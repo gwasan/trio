@@ -17,7 +17,8 @@
     "config:check": "node --experimental-strip-types platform/gate/src/check-config.ts",
     "ownership": "node --experimental-strip-types platform/gate/src/check-ownership.ts",
     "gate:scope": "node --experimental-strip-types platform/gate/src/check-scope-cli.ts",
-    "gate": "pnpm lint && pnpm typecheck && pnpm boundaries && pnpm test && pnpm config:check && pnpm ownership && pnpm test:smoke"
+    "test:spike": "npm ci --prefix spikes/runtime && npm test --prefix spikes/runtime",
+    "gate": "pnpm lint && pnpm typecheck && pnpm boundaries && pnpm test && pnpm config:check && pnpm ownership && pnpm test:spike && pnpm test:smoke"
   },
   "devDependencies": {
     "@playwright/test": "^1.57.0",

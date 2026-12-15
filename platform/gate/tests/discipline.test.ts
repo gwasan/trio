@@ -80,6 +80,17 @@ test("the test manifest matches the files the gate runs", () => {
   assert.deepEqual(repoTestManifestProblems(root), []);
 });
 
+test("the gate runs the runtime spike tests on Node 22", () => {
+  const workflow = readFileSync(join(root, ".github/workflows/gate.yml"), "utf8");
+  assert.match(workflow, /node-version:\s*22/);
+  assert.match(workflow, /working-directory: spikes\/runtime\n {8}run: npm ci && npm test/);
+  const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
+    scripts: { gate: string; "test:spike"?: string };
+  };
+  assert.match(pkg.scripts.gate, /test:spike/);
+  assert.match(pkg.scripts["test:spike"] ?? "", /spikes\/runtime/);
+});
+
 test("playwright does not retry in CI", () => {
   const config = readPlaywrightConfig(true);
   assert.equal(config.retries, 0);

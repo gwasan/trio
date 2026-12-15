@@ -181,6 +181,13 @@ test("a tester failure steps the engineer, and a pass does not", { timeout: 60_0
       check_run: { name: "gate", conclusion: "success", pull_requests: [{ head: { ref: workRef } }] },
     });
     assert.equal(runtime.currentItem()?.state, "GateChecks");
+    const testerCall = callsFor(bedrock, "tester").at(-1);
+    assert.ok(testerCall);
+    assert.equal(testerCall.system, "Role: tester");
+    assert.equal(testerCall.modelId, ladder[0]);
+    const testerText = testerCall.messages[0]?.content[0];
+    assert.ok(testerText && "text" in testerText);
+    assert.match(testerText.text, /^[0-9a-f]{12}$/);
     assert.equal(callsFor(bedrock, "engineer").at(-1)?.modelId, ladder[1]);
     assert.equal(runtime.modelId("engineer"), ladder[1]);
     assert.equal(runtime.modelId("tester"), ladder[1]);

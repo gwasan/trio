@@ -300,8 +300,6 @@ export class ChiefRuntime {
     const counts = failureCounts(item);
     if (trigger === "gate_fail" || trigger === "tester_fail") counts.engineer += 1;
     if (trigger === "tester_fail") counts.tester += 1;
-    if (trigger === "gate_pass") this.adapterFor("engineer", counts.engineer).noteCheckPassed();
-    if (trigger === "tester_pass") this.adapterFor("tester", counts.tester).noteCheckPassed();
     item.checkFailures = counts;
   }
 
@@ -341,12 +339,12 @@ export class ChiefRuntime {
 
   private async engageTester(item: WorkItem): Promise<WorkItem> {
     if (!item.commit) throw new Error("Tester requires the engineer commit");
+    await this.callModel(item, "tester", item.commit);
     const task = {
       commit: item.commit,
       repository: this.options.repository ?? "gwasan/trio",
       checks: item.checks,
     };
-    await this.callModel(item, "tester", item.commit);
     const text = await handOff({ name: "tester", cardUrl: this.options.testerCardUrl, task });
     const result = parseResult<TesterResult>(text);
     if (result.commit !== item.commit || (result.verdict !== "pass" && result.verdict !== "fail")) {

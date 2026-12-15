@@ -160,13 +160,21 @@ export async function startContractServer(options: {
 }
 
 function assertTeamPath(taskFile: string, team: string): void {
+  if (taskFile.startsWith("/")) {
+    throw new Error("Engineer path is absolute");
+  }
+  if (taskFile.includes("\\")) {
+    throw new Error("Engineer path contains a backslash");
+  }
   const parts = taskFile.split("/");
-  if (
-    taskFile.startsWith("/") ||
-    taskFile.includes("\\") ||
-    parts.some((part) => part === "" || part === "." || part === "..")
-  ) {
-    throw new Error("Engineer path is outside the team folders");
+  if (parts.some((part) => part === "")) {
+    throw new Error("Engineer path contains an empty segment");
+  }
+  if (parts.some((part) => part === ".")) {
+    throw new Error("Engineer path contains a dot segment");
+  }
+  if (parts.some((part) => part === "..")) {
+    throw new Error("Engineer path contains a parent segment");
   }
   const allowed = [`specs/${team}/`, `apis/${team}/`, `screens/${team}/`, `config/teams/${team}/`];
   if (!allowed.some((prefix) => taskFile.startsWith(prefix))) {
@@ -192,14 +200,23 @@ export function engineerResult(
   ) {
     throw new Error("Engineer task requires taskFile, repository, team, and identifier");
   }
-  if (repository !== "gwasan/trio" || (scope && repository !== scope.repository)) {
+  if (repository !== "gwasan/trio") {
     throw new Error("Engineer repository must be gwasan/trio");
+  }
+  if (scope && repository !== scope.repository) {
+    throw new Error("Engineer repository does not match its scope");
   }
   if (scope && team !== scope.team) {
     throw new Error("Engineer team does not match its scope");
   }
-  if (!/^[a-z][a-z0-9-]{0,31}$/.test(team) || !/^[a-z0-9-]+$/.test(identifier)) {
-    throw new Error("Engineer team or identifier is outside its scope");
+  if (!/^[a-z][a-z0-9-]{0,31}$/.test(team)) {
+    throw new Error("Engineer team is outside its scope");
+  }
+  if (!/^[a-z0-9-]+$/.test(identifier)) {
+    throw new Error("Engineer identifier is outside its scope");
+  }
+  if (identifier === "main") {
+    throw new Error("Engineer identifier is reserved");
   }
   assertTeamPath(taskFile, team);
   sequence.n += 1;
@@ -224,8 +241,11 @@ export function testerResult(
   if (typeof commit !== "string" || !/^[0-9a-f]{7,64}$/.test(commit)) {
     throw new Error("Tester requires a real non-empty commit");
   }
-  if (typeof repository !== "string" || repository !== "gwasan/trio" || !Array.isArray(checks) || checks.length === 0) {
-    throw new Error("Tester task requires commit, repository, and checks");
+  if (typeof repository !== "string" || repository !== "gwasan/trio") {
+    throw new Error("Tester repository must be gwasan/trio");
+  }
+  if (!Array.isArray(checks) || checks.length === 0) {
+    throw new Error("Tester task requires checks");
   }
   const results: TesterCheckResult[] = checks.map((check, index) => {
     if (!isRecord(check) || typeof check.number !== "number") {

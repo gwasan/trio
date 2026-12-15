@@ -7,7 +7,7 @@ cd spikes/runtime
 npm test
 ```
 
-No AWS credentials, network calls to Bedrock, or paid services. Node.js 22 is enough. `node:sqlite` prints an experimental warning; that is Node itself.
+No AWS credentials, network calls to Bedrock, or paid services. The gate workflow runs `npm test` in this folder on Node 22. Local runs of these tests used Node 22.24.0. `node:sqlite` prints an experimental warning; that is Node itself.
 
 Claims below are proven only where a test in this folder shows them.
 

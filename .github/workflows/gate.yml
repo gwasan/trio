@@ -58,6 +58,10 @@ jobs:
       - name: Tests
         run: pnpm test
 
+      - name: Runtime spike
+        working-directory: spikes/runtime
+        run: npm ci && npm test
+
       - name: Configuration
         run: pnpm config:check
 

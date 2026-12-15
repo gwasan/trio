@@ -64,6 +64,25 @@ test("steps up a rung only after a failed check, and stays on a pass", async () 
   assert.equal(scripted.calls[4]?.modelId, "big");
 });
 
+test("a pass leaves the rung where it is when one failure changes the model", async () => {
+  const scripted = new ScriptedBedrockClient((request) => ok(request.modelId));
+  const adapter = new ModelAdapter(scripted, settings(["cheap", "mid", "big"], 1), region);
+
+  await adapter.converse(ping);
+  adapter.noteCheckPassed();
+  await adapter.converse(ping);
+  assert.equal(scripted.calls[1]?.modelId, "cheap");
+
+  adapter.noteCheckFailed();
+  await adapter.converse(ping);
+  assert.equal(scripted.calls[2]?.modelId, "mid");
+
+  adapter.noteCheckPassed();
+  await adapter.converse(ping);
+  assert.equal(scripted.calls[3]?.modelId, "mid");
+  assert.equal(adapter.currentModelId(), "mid");
+});
+
 test("a failed model call retries with growing waits and does not change the rung", async () => {
   let attempts = 0;
   const scripted = new ScriptedBedrockClient((request) => {

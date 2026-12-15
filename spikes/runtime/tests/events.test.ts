@@ -83,11 +83,14 @@ test("the scheduler arms one timer and does not call back until that timer fires
   assert.equal(timers[1]?.cancelled, true);
 });
 
-test("a monthly routine caps the timer and does not fire early or poll", async () => {
+test("a monthly routine caps the timer and does not fire early or poll", () => {
   const maxDelay = 2_147_483_647;
   const monthMs = 43_200 * 60_000;
   const timers: Array<{ delay: number; fire: () => void }> = [];
+  let arms = 0;
   const scheduler = new DueScheduler((callback, delay) => {
+    arms += 1;
+    if (arms > 3) throw new Error(`scheduler polled: ${arms} arms`);
     const timer = { delay, fire: callback };
     timers.push(timer);
     return { cancel() {} };
@@ -98,26 +101,22 @@ test("a monthly routine caps the timer and does not fire early or poll", async (
     (routine) => woken.push(routine.name),
     0,
   );
+  assert.equal(arms, 1);
   assert.equal(timers[0]?.delay, maxDelay);
   timers[0]?.fire();
   assert.deepEqual(woken, []);
-  assert.ok((timers[1]?.delay ?? 0) > 0);
-  assert.ok((timers[1]?.delay ?? 0) <= maxDelay);
+  assert.equal(arms, 2);
+  assert.equal(timers[1]?.delay, monthMs - maxDelay);
+  timers[1]?.fire();
+  assert.deepEqual(woken, ["monthly"]);
+  assert.equal(arms, 3);
+  assert.equal(timers[2]?.delay, maxDelay);
   scheduler.stop();
+});
 
-  let fires = 0;
-  const live = new DueScheduler(nodeSchedule);
-  const started = Date.now();
-  live.arm(
-    [{ name: "monthly", team: "payments", dueAt: started + monthMs, everyMs: monthMs }],
-    () => {
-      fires += 1;
-    },
-    started,
-  );
-  await new Promise((resolve) => setTimeout(resolve, 500));
-  live.stop();
-  assert.equal(fires, 0);
+test("nodeSchedule rejects a delay above the 32-bit cap without arming a timer", () => {
+  assert.throws(() => nodeSchedule(() => undefined, 2_147_483_648), /exceeds 2147483647/);
+  assert.throws(() => nodeSchedule(() => undefined, Number.POSITIVE_INFINITY), /exceeds/);
 });
 
 test("runtime source does not poll with setInterval and does not use a model gateway", () => {
@@ -144,6 +143,10 @@ test("runtime source does not poll with setInterval and does not use a model gat
   walkConfig(configRoot);
   const configSource = configFiles.map((file) => readFileSync(file, "utf8")).join("\n");
   const combined = `${source}\n${configSource}`;
+  const schedulerSource = readFileSync(fileURLToPath(new URL("../../src/scheduler.ts", import.meta.url)), "utf8");
+  const [timerFn = "", dueScheduler = ""] = schedulerSource.split("export class DueScheduler");
+  assert.equal(dueScheduler.includes("setTimeout"), false);
+  assert.deepEqual(timerFn.match(/\bsetTimeout\(/g), ["setTimeout("]);
   assert.equal(source.includes("setInterval"), false);
   for (const host of ["openrouter", "portkey", "litellm", "openai.com", "groq.com", "together.ai", "together.xyz"]) {
     assert.equal(combined.includes(host), false, host);
