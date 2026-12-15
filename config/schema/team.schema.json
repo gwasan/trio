@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["team", "extra_checks", "tools"],
+  "properties": {
+    "team": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$" },
+    "extra_checks": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" }
+    },
+    "tools": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" }
+    },
+    "model_ladders": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "chief_of_staff": { "$ref": "#/$defs/ladder" },
+        "engineer": { "$ref": "#/$defs/ladder" },
+        "tester": { "$ref": "#/$defs/ladder" }
+      }
+    }
+  },
+  "$defs": {
+    "ladder": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 5,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["provider", "name"],
+        "properties": {
+          "provider": { "const": "bedrock" },
+          "name": {
+            "enum": [
+              "openai.gpt-oss-20b-1:0",
+              "qwen.qwen3-coder-30b-a3b-v1:0",
+              "openai.gpt-oss-120b-1:0",
+              "qwen.qwen3-coder-480b-a35b-v1:0"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

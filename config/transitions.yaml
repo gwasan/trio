@@ -1,0 +1,39 @@
+version: 1
+retry_limit: 2
+states:
+  - requested
+  - spec-drafted
+  - waiting-owner-yes
+  - building
+  - gate-checks
+  - testing
+  - waiting-deploy-yes
+  - deployed
+  - verified
+  - escalated
+  - cancelled
+transitions:
+  - { from: requested, to: spec-drafted, when: always }
+  - { from: requested, to: cancelled, when: always }
+  - { from: spec-drafted, to: waiting-owner-yes, when: always }
+  - { from: spec-drafted, to: cancelled, when: always }
+  - { from: waiting-owner-yes, to: building, when: always }
+  - { from: waiting-owner-yes, to: spec-drafted, when: always }
+  - { from: waiting-owner-yes, to: cancelled, when: always }
+  - { from: building, to: gate-checks, when: always }
+  - { from: building, to: cancelled, when: always }
+  - { from: gate-checks, to: testing, when: always }
+  - { from: gate-checks, to: building, when: retries-left }
+  - { from: gate-checks, to: escalated, when: retry-limit-reached }
+  - { from: gate-checks, to: cancelled, when: always }
+  - { from: testing, to: waiting-deploy-yes, when: always }
+  - { from: testing, to: building, when: retries-left }
+  - { from: testing, to: escalated, when: retry-limit-reached }
+  - { from: testing, to: cancelled, when: always }
+  - { from: waiting-deploy-yes, to: deployed, when: always }
+  - { from: waiting-deploy-yes, to: building, when: owner-no }
+  - { from: waiting-deploy-yes, to: cancelled, when: always }
+  - { from: deployed, to: verified, when: always }
+  - { from: deployed, to: escalated, when: production-fail }
+  - { from: escalated, to: building, when: reset-retries }
+  - { from: escalated, to: cancelled, when: always }

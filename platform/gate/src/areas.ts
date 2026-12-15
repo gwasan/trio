@@ -1,0 +1,38 @@
+import { PLATFORM_FILES, PLATFORM_PREFIXES, REQUIRED_TEAMS } from "./teams.ts";
+
+export type Area =
+  | { readonly kind: "team"; readonly team: string }
+  | { readonly kind: "platform" };
+
+const teamPattern = new RegExp(
+  `^(?:apis|screens|specs|config/teams)/(${REQUIRED_TEAMS.join("|")})(?:/|$)`,
+);
+
+export function areaForPath(file: string): Area | { readonly kind: "unknown"; readonly file: string } | null {
+  const normalised = file.replaceAll("\\", "/").replace(/^\.\//, "");
+  if (normalised === "" || normalised.endsWith("/")) return null;
+  const team = teamPattern.exec(normalised);
+  if (team?.[1] !== undefined) return { kind: "team", team: team[1] };
+  if (normalised.startsWith("config/teams/") || /^(?:apis|screens|specs)\//.test(normalised)) {
+    return { kind: "unknown", file: normalised };
+  }
+  if (
+    PLATFORM_PREFIXES.some((prefix) => normalised.startsWith(prefix)) ||
+    (PLATFORM_FILES as readonly string[]).includes(normalised)
+  ) {
+    return { kind: "platform" };
+  }
+  return { kind: "platform" };
+}
+
+export function teamsTouched(files: readonly string[]): { teams: string[]; unknown: string[] } {
+  const teams = new Set<string>();
+  const unknown: string[] = [];
+  for (const file of files) {
+    const area = areaForPath(file);
+    if (area === null) continue;
+    if (area.kind === "team") teams.add(area.team);
+    if (area.kind === "unknown") unknown.push(area.file);
+  }
+  return { teams: [...teams].sort(), unknown };
+}

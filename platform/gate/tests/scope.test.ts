@@ -1,0 +1,110 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { approvalsFromReviews, reviewsFromPages } from "../src/check-scope-cli.ts";
+import { checkScope, identityFromGithub, type OwnedIdentity } from "../src/check-scope.ts";
+
+const alice: OwnedIdentity = { kind: "user", login: "alice", owns: ["payments"] };
+const bob: OwnedIdentity = { kind: "user", login: "bob", owns: ["orders"] };
+const gwasan: OwnedIdentity = { kind: "user", login: "gwasan", owns: "all" };
+const ordersApp: OwnedIdentity = { kind: "github_app", slug: "trio-agents", owns: ["orders"] };
+
+const both = ["apis/payments/src/index.ts", "apis/orders/src/internal.ts"];
+
+test("one team needs no extra approval", () => {
+  const result = checkScope({
+    files: ["apis/payments/src/index.ts", "platform/portal/src/server.ts"],
+    author: alice,
+    approvals: [],
+    identities: [alice, bob],
+  });
+  assert.equal(result.ok, true);
+});
+
+test("two teams fail without the second owner's approval and pass with it", () => {
+  const missing = checkScope({
+    files: both,
+    author: alice,
+    approvals: [],
+    identities: [alice, bob],
+  });
+  assert.equal(missing.ok, false);
+  if (missing.ok) return;
+  assert.match(missing.message, /orders/);
+  assert.match(missing.message, /@bob/);
+  assert.match(missing.message, /Fix: get an approval/);
+
+  const authorOnly = checkScope({
+    files: both,
+    author: alice,
+    approvals: [alice],
+    identities: [alice, bob],
+  });
+  assert.equal(authorOnly.ok, false);
+
+  const approved = checkScope({
+    files: both,
+    author: alice,
+    approvals: [bob],
+    identities: [alice, bob],
+  });
+  assert.equal(approved.ok, true);
+});
+
+test("a configured GitHub App can approve for a team it owns", () => {
+  const app = identityFromGithub("trio-agents[bot]", "Bot");
+  assert.deepEqual(app, { kind: "github_app", slug: "trio-agents" });
+  const result = checkScope({
+    files: both,
+    author: alice,
+    approvals: [app],
+    identities: [alice, ordersApp],
+  });
+  assert.equal(result.ok, true);
+});
+
+test("the placeholder owner of every team can change every team", () => {
+  const result = checkScope({
+    files: both,
+    author: gwasan,
+    approvals: [],
+    identities: [gwasan],
+  });
+  assert.equal(result.ok, true);
+});
+
+test("an author who owns nothing needs each team's owner", () => {
+  const author = identityFromGithub("cursor[bot]", "Bot");
+  const missing = checkScope({
+    files: both,
+    author,
+    approvals: [],
+    identities: [gwasan],
+  });
+  assert.equal(missing.ok, false);
+  const approved = checkScope({
+    files: both,
+    author,
+    approvals: [gwasan],
+    identities: [gwasan],
+  });
+  assert.equal(approved.ok, true);
+});
+
+test("review pages are flattened before the latest state is kept", () => {
+  const approvals = approvalsFromReviews(
+    reviewsFromPages([
+      [{ user: { login: "bob", type: "User" }, state: "APPROVED", submitted_at: "2026-12-16T00:00:00Z" }],
+      [{ user: { login: "bob", type: "User" }, state: "CHANGES_REQUESTED", submitted_at: "2026-12-16T01:00:00Z" }],
+    ]),
+  );
+  assert.deepEqual(approvals, []);
+});
+
+test("a later request-changes review replaces an approval", () => {
+  const approvals = approvalsFromReviews([
+    { user: { login: "bob", type: "User" }, state: "APPROVED", submitted_at: "2026-12-16T00:00:00Z" },
+    { user: { login: "bob", type: "User" }, state: "CHANGES_REQUESTED", submitted_at: "2026-12-16T01:00:00Z" },
+  ]);
+  assert.deepEqual(approvals, []);
+});

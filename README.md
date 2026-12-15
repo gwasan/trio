@@ -1,2 +1,55 @@
 # trio
+
 Each team gets an always-on trio of agents: chief of staff, engineer and tester. Open source, configuration-driven monorepo prototype.
+
+This repository is the platform foundation. Agents are not connected yet. The payments team has one small API and one screen, seeded with fake fares. The other four teams are valid empty placeholders.
+
+## Run
+
+Install dependencies, then start the portal:
+
+```sh
+pnpm install
+pnpm dev
+```
+
+Open <http://127.0.0.1:8080/team/payments>. The page lists the seeded payments and shows the in-portal chat panel. No agent is connected in this step, and the composer is disabled.
+
+`pnpm gate` runs lint, typecheck, boundary rules, tests, configuration checks, ownership, and the Playwright smoke test. The first configuration check creates `.venv` and installs `check-jsonschema` from `platform/gate/requirements.txt`. The smoke test needs Chromium:
+
+```sh
+pnpm exec playwright install chromium
+```
+
+With Docker installed, `make start` builds and starts the same portal with Compose and waits until `/health` succeeds. `make stop` shuts it down. Nothing in this step calls a paid service.
+
+## Add a team
+
+Copy an existing team and add one config overlay.
+
+1. Copy `apis/orders`, `screens/orders`, and `specs/orders` to the new team name. Set the package name and the `team` export.
+2. Copy `config/teams/orders` to `config/teams/<team>/` and set `team:`.
+3. Add `<team>` to `REQUIRED_TEAMS` in `platform/gate/src/teams.ts` and to `TEAMS` in `platform/portal/src/teams.ts`, in the same order.
+4. Add `secrets.team_passwords.<team>: secret://team-<team>-password` to `config/base.yaml`. The value is a reference. The password stays outside the repository.
+5. Add the CODEOWNERS lines the ownership check prints if you skip them: `/apis/<team>/`, `/screens/<team>/`, `/specs/<team>/`, and `/config/teams/<team>/`.
+
+`@gwasan` is the placeholder owner. A GitHub App can be added later as a `kind: github_app` identity in `config/base.yaml`. The gate already accepts an approval from `<slug>[bot]`. Do not create the app until the owner says so.
+
+Then run `pnpm gate`.
+
+## Branch protection
+
+The gate workflow's job is named `gate` (`.github/workflows/gate.yml`). Require that status check on `main`. If GitHub lists it as `gate / gate`, select that one.
+
+This repository is public. GitHub Free includes branch protection and required code owner review on public repositories, so no plan upgrade is required for those features. Private personal repositories on the free plan do not include them. The token used from this environment could not read the current protection setting (HTTP 403), and this pull request does not change repository settings.
+
+The cross-team check runs in that same `gate` job. A pull request that touches a second team's folders fails unless an owner of that team approves. The author's own review does not count. Someone who owns every team they touch, which is the placeholder owner today, is not blocked.
+
+## Licences
+
+Runtime and gate dependencies are open source: Node.js, TypeScript (Apache-2.0), pnpm (MIT), dependency-cruiser (MIT), Playwright (Apache-2.0), the `yaml` package (ISC), `@types/node` (MIT), and check-jsonschema (Apache-2.0).
+
+These are not open-source dependencies of the running app, and this pull request does not call them:
+
+- GitHub Actions, the hosted service that runs `.github/workflows/gate.yml`, is not open source. The spec names it as the gate. `actions/checkout`, `actions/setup-node`, and `pnpm/action-setup` are MIT. The Actions runner is MIT.
+- Amazon Bedrock is named in configuration as the later model host. It is a hosted service. The model ids are data. No model call is made here.

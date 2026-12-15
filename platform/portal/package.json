@@ -1,0 +1,16 @@
+{
+  "name": "@trio/portal",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@trio/accounts-screen": "workspace:*",
+    "@trio/catalog-screen": "workspace:*",
+    "@trio/orders-screen": "workspace:*",
+    "@trio/payments-api": "workspace:*",
+    "@trio/payments-screen": "workspace:*",
+    "@trio/support-screen": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.19.0"
+  }
+}

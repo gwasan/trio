@@ -1,0 +1,65 @@
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { findSecretValues } from "../src/identities.ts";
+import { checkJsonschemaBin, overlayProblems, secretProblems, transitionDrift, validateSchema } from "../src/check-config.ts";
+import { repoRoot } from "../src/repo-root.ts";
+
+const root = repoRoot(import.meta.url);
+const bin = checkJsonschemaBin(root);
+const fixtures = join(root, "platform/gate/fixtures/config");
+
+test("valid configuration matches its schema", () => {
+  const result = validateSchema(bin, join(root, "config/schema/base.schema.json"), join(root, "config/base.yaml"));
+  assert.equal(result.ok, true, result.message);
+  const transitions = validateSchema(
+    bin,
+    join(root, "config/schema/transitions.schema.json"),
+    join(root, "config/transitions.yaml"),
+  );
+  assert.equal(transitions.ok, true, transitions.message);
+});
+
+test("an unknown key is rejected", () => {
+  const result = validateSchema(
+    bin,
+    join(root, "config/schema/team.schema.json"),
+    join(fixtures, "unknown-key.yaml"),
+  );
+  assert.equal(result.ok, false);
+  assert.match(result.message, /Fix:/);
+  assert.match(result.message, /gateway/);
+});
+
+test("an overlay that changes approval rules is rejected", () => {
+  const result = validateSchema(
+    bin,
+    join(root, "config/schema/team.schema.json"),
+    join(fixtures, "approvals-overlay.yaml"),
+  );
+  assert.equal(result.ok, false);
+  const problems = overlayProblems(join(fixtures, "approvals-overlay.yaml"));
+  assert.match(problems.join("\n"), /cannot change approval rules/);
+});
+
+test("a secret value is rejected and a secret:// reference passes", () => {
+  const schema = join(fixtures, "secret-value.schema.json");
+  const rejected = validateSchema(bin, schema, join(fixtures, "secret-value.yaml"));
+  assert.equal(rejected.ok, false);
+  assert.match(rejected.message, /secret:\/\//);
+  const walker = secretProblems(join(fixtures, "secret-value.yaml"));
+  assert.match(walker.join("\n"), /Fix: .*secret:\/\//);
+  const accepted = validateSchema(bin, schema, join(fixtures, "secret-reference.yaml"));
+  assert.equal(accepted.ok, true, accepted.message);
+});
+
+test("a raw key-shaped value is rejected", () => {
+  const problems: string[] = [];
+  findSecretValues({ note: `AKIA${"A".repeat(16)}` }, "fixture", problems);
+  assert.match(problems.join("\n"), /secret:\/\//);
+});
+
+test("transitions.yaml and the Mermaid block match the state machine", () => {
+  assert.deepEqual(transitionDrift(root), []);
+});
