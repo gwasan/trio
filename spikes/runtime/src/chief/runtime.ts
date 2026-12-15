@@ -1,0 +1,339 @@
+import { appendFileSync, mkdirSync } from "node:fs";
+import path from "node:path";
+
+import type { RuntimeConfig } from "../config.js";
+import type { TeamMemory } from "../memory.js";
+import { ModelAdapter, isModelCallError } from "../model/adapter.js";
+import type { BedrockConverseClient } from "../model/types.js";
+import { DueScheduler, type ScheduleFn } from "../scheduler.js";
+import {
+  IllegalMoveError,
+  markStalled,
+  move,
+  moveMessage,
+  type Trigger,
+  type WorkItem,
+} from "../state-machine.js";
+import { handOff, parseResult } from "../a2a/handoff.js";
+import type { EngineerResult, TesterResult } from "../a2a/stub-server.js";
+import { specRelativePath, validateChecks, writeWorkItem, type AcceptanceCheck } from "../work-item.js";
+import { createChiefAgent, runChiefTurn, type DraftBox } from "./agent.js";
+
+export type WakeEvent =
+  | { id: string; kind: "chat"; team: string; text: string }
+  | { id: string; kind: "schedule"; team: string; routine: string; text: string }
+  | { id: string; kind: "github"; team: string; identifier: string; trigger: Trigger };
+
+export interface AcceptResult {
+  accepted: boolean;
+  duplicate: boolean;
+  ignored?: boolean;
+  stalled?: boolean;
+  error?: string;
+  state?: string;
+}
+
+export interface ChiefRuntimeOptions {
+  config: RuntimeConfig;
+  memory: TeamMemory;
+  bedrock: BedrockConverseClient;
+  workRoot: string;
+  engineerCardUrl: string;
+  testerCardUrl: string;
+  repository?: string;
+  now?: () => Date;
+  sleep?: (ms: number) => Promise<void>;
+  schedule?: ScheduleFn;
+}
+
+function formatIdentifier(team: string, now: Date, sequence: number): string {
+  const year = now.getUTCFullYear();
+  const month = String(now.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(now.getUTCDate()).padStart(2, "0");
+  return `${team}-${year}${month}${day}-${String(sequence).padStart(2, "0")}`;
+}
+
+function slug(why: string): string {
+  const cleaned = why
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40);
+  return cleaned || "work";
+}
+
+/**
+ * One team's chief of staff. Chat, a due routine, or a GitHub delivery are
+ * the only ways in. Nothing here polls.
+ */
+export class ChiefRuntime {
+  readonly team: string;
+  readonly wakes: Array<{ id: string; kind: WakeEvent["kind"] }> = [];
+  readonly journal: string[] = [];
+  readonly adapters: Record<"chief_of_staff" | "engineer" | "tester", ModelAdapter>;
+  private item: WorkItem | undefined;
+  private sequence = 0;
+  private readonly seen = new Set<string>();
+  private readonly drafts: DraftBox = { drafts: [] };
+  private readonly scheduler: DueScheduler;
+  private tail: Promise<void> = Promise.resolve();
+
+  constructor(private readonly options: ChiefRuntimeOptions) {
+    this.team = options.config.team;
+    this.adapters = {
+      chief_of_staff: new ModelAdapter(options.bedrock, options.config.agents.chief_of_staff, options.config.region),
+      engineer: new ModelAdapter(options.bedrock, options.config.agents.engineer, options.config.region),
+      tester: new ModelAdapter(options.bedrock, options.config.agents.tester, options.config.region),
+    };
+    this.scheduler = new DueScheduler(options.schedule ?? ((callback, delay) => {
+      const handle = setTimeout(callback, delay);
+      return { cancel: () => clearTimeout(handle) };
+    }));
+  }
+
+  currentItem(): WorkItem | undefined {
+    return this.item ? { ...this.item, checks: this.item.checks.map((check) => ({ ...check })) } : undefined;
+  }
+
+  modelId(role: "chief_of_staff" | "engineer" | "tester"): string {
+    return this.adapters[role].currentModelId();
+  }
+
+  armScheduler(now = Date.now()): void {
+    const routines = this.options.config.routines.map((routine) => ({
+      name: routine.name,
+      team: this.team,
+      dueAt: now + routine.everyMinutes * 60_000,
+      everyMs: routine.everyMinutes * 60_000,
+    }));
+    this.scheduler.arm(
+      routines,
+      (routine) => {
+        void this.accept({
+          id: `schedule:${routine.team}:${routine.name}:${routine.dueAt}`,
+          kind: "schedule",
+          team: routine.team,
+          routine: routine.name,
+          text: `Routine ${routine.name} is due`,
+        });
+      },
+      now,
+    );
+  }
+
+  stop(): void {
+    this.scheduler.stop();
+  }
+
+  async flush(): Promise<void> {
+    await this.tail;
+  }
+
+  /** Used when a work item file already exists, for example after a restart. */
+  restore(item: WorkItem): void {
+    if (item.team !== this.team) {
+      throw new Error(`Refusing to restore a ${item.team} item into the ${this.team} runtime`);
+    }
+    this.item = item;
+    this.write(item);
+  }
+
+  updateChecks(checks: AcceptanceCheck[]): void {
+    if (!this.item) throw new Error("No work item");
+    if (this.item.checksLocked) {
+      throw new Error("Acceptance checks are locked after the spec is approved");
+    }
+    validateChecks(checks);
+    this.item = { ...this.item, checks: checks.map((check) => ({ ...check })) };
+    this.write(this.item);
+  }
+
+  accept(event: WakeEvent): Promise<AcceptResult> {
+    const run = this.tail.then(() => this.handle(event));
+    this.tail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  private async handle(event: WakeEvent): Promise<AcceptResult> {
+    if (this.seen.has(event.id)) {
+      return { accepted: false, duplicate: true, state: this.item?.state };
+    }
+    if (event.team !== this.team) {
+      return { accepted: false, duplicate: false, ignored: true, error: "wrong team" };
+    }
+    this.seen.add(event.id);
+    this.wakes.push({ id: event.id, kind: event.kind });
+    try {
+      if (event.kind === "chat" || event.kind === "schedule") {
+        return await this.draftFrom(event.kind === "chat" ? event.text : event.text);
+      }
+      return await this.applyGithub(event.identifier, event.trigger);
+    } catch (error) {
+      this.seen.delete(event.id);
+      if (isModelCallError(error) || (error instanceof Error && error.name === "ModelCallError")) {
+        return this.stall();
+      }
+      throw error;
+    }
+  }
+
+  private async draftFrom(text: string): Promise<AcceptResult> {
+    if (this.item && this.item.state !== "Verified" && this.item.state !== "Cancelled") {
+      return { accepted: true, duplicate: false, ignored: true, state: this.item.state };
+    }
+    const now = (this.options.now ?? (() => new Date()))();
+    this.sequence += 1;
+    let item: WorkItem = {
+      identifier: formatIdentifier(this.team, now, this.sequence),
+      team: this.team,
+      name: slug(text),
+      state: "Requested",
+      retryCount: 0,
+      stalled: false,
+      why: text,
+      checks: [],
+      checksLocked: false,
+    };
+    this.item = item;
+    this.write(item);
+    const before = this.drafts.drafts.length;
+    try {
+      const agent = createChiefAgent({
+        team: this.team,
+        adapter: this.adapters.chief_of_staff,
+        memory: this.options.memory,
+        drafts: this.drafts,
+        sleep: this.options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))),
+      });
+      await runChiefTurn(agent, this.team, text);
+    } catch (error) {
+      if (isModelCallError(error) || (error instanceof Error && /Model call failed/.test(error.message))) {
+        return this.stall();
+      }
+      throw error;
+    }
+    const draft = this.drafts.drafts[this.drafts.drafts.length - 1];
+    if (!draft || this.drafts.drafts.length === before) {
+      return this.stall();
+    }
+    item = { ...item, why: draft.why, name: slug(draft.why), checks: draft.checks };
+    item = this.commit(item, "draft_spec");
+    item = this.commit(item, "submit_spec");
+    this.item = item;
+    return { accepted: true, duplicate: false, state: item.state };
+  }
+
+  private async applyGithub(identifier: string, trigger: Trigger): Promise<AcceptResult> {
+    if (!this.item || this.item.identifier !== identifier) {
+      return { accepted: true, duplicate: false, ignored: true, error: "no matching work item" };
+    }
+    try {
+      this.item = await this.after(this.item, trigger);
+    } catch (error) {
+      if (error instanceof IllegalMoveError) {
+        return { accepted: false, duplicate: false, error: error.message, state: this.item.state };
+      }
+      throw error;
+    }
+    return { accepted: true, duplicate: false, state: this.item.state, stalled: this.item.stalled };
+  }
+
+  private async after(item: WorkItem, trigger: Trigger): Promise<WorkItem> {
+    let next = this.commit(item, trigger);
+    if (trigger === "gate_fail") this.adapters.engineer.noteCheckFailed();
+    if (trigger === "gate_pass") this.adapters.engineer.noteCheckPassed();
+    if (
+      next.state === "Building" &&
+      (trigger === "owner_yes_spec" ||
+        trigger === "gate_fail" ||
+        trigger === "tester_fail" ||
+        trigger === "owner_no_deploy" ||
+        trigger === "send_back")
+    ) {
+      next = await this.engageEngineer(next);
+    }
+    if (next.state === "Testing" && trigger === "gate_pass") {
+      next = await this.engageTester(next);
+    }
+    this.item = next;
+    return next;
+  }
+
+  private async engageEngineer(item: WorkItem): Promise<WorkItem> {
+    const task = {
+      taskFile: specRelativePath(item),
+      repository: this.options.repository ?? "gwasan/trio",
+      team: item.team,
+      identifier: item.identifier,
+    };
+    let text: string;
+    try {
+      text = await handOff({ name: "engineer", cardUrl: this.options.engineerCardUrl, task });
+    } catch (error) {
+      this.item = markStalled(item);
+      this.write(this.item);
+      throw error;
+    }
+    const result = parseResult<EngineerResult>(text);
+    const expectedBranch = `work/${item.team}/${item.identifier}`;
+    if (result.branch !== expectedBranch || !result.pullRequest || !result.commit) {
+      throw new Error(`Engineer contract was not met: ${text}`);
+    }
+    const withResult: WorkItem = {
+      ...item,
+      branch: result.branch,
+      pullRequest: result.pullRequest,
+      commit: result.commit,
+    };
+    return this.after(withResult, "open_build_pr");
+  }
+
+  private async engageTester(item: WorkItem): Promise<WorkItem> {
+    if (!item.commit) throw new Error("Tester requires the engineer commit");
+    const task = {
+      commit: item.commit,
+      repository: this.options.repository ?? "gwasan/trio",
+      checks: item.checks,
+    };
+    const text = await handOff({ name: "tester", cardUrl: this.options.testerCardUrl, task });
+    const result = parseResult<TesterResult>(text);
+    if (result.commit !== item.commit || (result.verdict !== "pass" && result.verdict !== "fail")) {
+      throw new Error(`Tester contract was not met: ${text}`);
+    }
+    if (!result.evidence || result.evidence.length === 0) {
+      throw new Error("Tester verdict has no evidence");
+    }
+    const trigger: Trigger = result.verdict === "pass" ? "tester_pass" : "tester_fail";
+    if (trigger === "tester_fail") this.adapters.tester.noteCheckFailed();
+    else this.adapters.tester.noteCheckPassed();
+    const withVerdict: WorkItem = { ...item, verdict: result.verdict, evidence: result.evidence };
+    return this.after(withVerdict, trigger);
+  }
+
+  private commit(item: WorkItem, trigger: Trigger): WorkItem {
+    const from = item.state;
+    const next = move(item, trigger, this.options.config.retryLimit);
+    const line = moveMessage(next.identifier, from, next.state);
+    this.journal.push(line);
+    this.write(next);
+    const logPath = path.join(this.options.workRoot, "specs", this.team, "moves.log");
+    mkdirSync(path.dirname(logPath), { recursive: true });
+    appendFileSync(logPath, line + "\n", "utf8");
+    return next;
+  }
+
+  private stall(): AcceptResult {
+    if (this.item) {
+      this.item = markStalled(this.item);
+      this.write(this.item);
+    }
+    return { accepted: true, duplicate: false, stalled: true, state: this.item?.state };
+  }
+
+  private write(item: WorkItem): void {
+    writeWorkItem(this.options.workRoot, item);
+  }
+}

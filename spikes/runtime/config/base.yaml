@@ -1,0 +1,32 @@
+# Spike copy of the runtime settings the spec puts in config/base.yaml.
+# Secrets are references only. Bedrock mode "fake" is the local stand-in.
+version: 1
+environment: free-box
+bedrock:
+  region: ap-southeast-2
+  mode: fake
+  profile: gday
+agents:
+  chief_of_staff:
+    framework: google-adk
+    model_ladder:
+      - { provider: bedrock, name: openai.gpt-oss-20b-1:0 }
+    step_up_after_failures: 1
+  engineer:
+    framework: openhands
+    model_ladder:
+      - { provider: bedrock, name: qwen.qwen3-coder-30b-a3b-v1:0 }
+      - { provider: bedrock, name: qwen.qwen3-coder-480b-a3b-v1:0 }
+    step_up_after_failures: 1
+  tester:
+    framework: playwright
+    model_ladder:
+      - { provider: bedrock, name: openai.gpt-oss-20b-1:0 }
+      - { provider: bedrock, name: openai.gpt-oss-120b-1:0 }
+    step_up_after_failures: 1
+memory:
+  backend: sqlite
+state_machine:
+  retry_limit: 2
+github:
+  webhook_secret: env:TRIO_GITHUB_WEBHOOK_SECRET
