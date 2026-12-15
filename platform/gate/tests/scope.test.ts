@@ -184,6 +184,26 @@ test("review pages are flattened before the latest state is kept", () => {
   assert.deepEqual(approvals, []);
 });
 
+test("the platform spec is a platform path and a stray specs folder is not", () => {
+  const spec = checkScope({
+    files: ["specs/platform/2026-12-16-prototype-design.md", "spikes/runtime/src/chief/runtime.ts"],
+    author: gwasan,
+    approvals: [],
+    identities: [gwasan],
+  });
+  assert.equal(spec.ok, true);
+
+  const stray = checkScope({
+    files: ["specs/billing/secret.md"],
+    author: gwasan,
+    approvals: [],
+    identities: [gwasan],
+  });
+  assert.equal(stray.ok, false);
+  if (stray.ok) return;
+  assert.match(stray.message, /specs\/billing\/secret\.md/);
+});
+
 test("a later request-changes review replaces an approval", () => {
   const approvals = approvalsFromReviews(
     [
