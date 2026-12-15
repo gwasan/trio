@@ -33,3 +33,11 @@ test("an import through the other team's public entry point passes", () => {
   const result = cruise("legal-public-entry");
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
 });
+
+test("createRequire cannot load another team's internal file", () => {
+  const result = cruise("create-require-internal");
+  const flat = `${result.stdout}\n${result.stderr}`.replaceAll(/\s+/g, " ");
+  assert.notEqual(result.status, 0, flat);
+  assert.match(flat, /createRequire/);
+  assert.match(flat, /Fix:/);
+});

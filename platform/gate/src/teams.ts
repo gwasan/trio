@@ -1,4 +1,4 @@
-import { readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 /** Approved team names, in portal order. payments is first. */
@@ -32,11 +32,20 @@ export const PLATFORM_FILES = [
   ".dockerignore",
 ] as const;
 
+/** Names that sit next to team folders and are not teams. specs/platform is one. */
+const RESERVED_DIRS = new Set(["platform"]);
+
 export function discoverTeamDirs(root: string): string[] {
-  const dir = join(root, "config/teams");
-  return readdirSync(dir)
-    .filter((name) => statSync(join(dir, name)).isDirectory())
-    .sort();
+  const found = new Set<string>();
+  for (const area of TEAM_AREAS) {
+    const dir = join(root, area);
+    if (!existsSync(dir)) continue;
+    for (const name of readdirSync(dir)) {
+      if (name.startsWith(".") || RESERVED_DIRS.has(name)) continue;
+      if (statSync(join(dir, name)).isDirectory()) found.add(name);
+    }
+  }
+  return [...found].sort();
 }
 
 export function assertApprovedTeams(found: readonly string[]): string[] {

@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+
+import { parse } from "yaml";
 
 import { findSecretValues } from "../src/identities.ts";
 import { checkJsonschemaBin, overlayProblems, secretProblems, transitionDrift, validateSchema } from "../src/check-config.ts";
@@ -62,4 +65,25 @@ test("a raw key-shaped value is rejected", () => {
 
 test("transitions.yaml and the Mermaid block match the state machine", () => {
   assert.deepEqual(transitionDrift(root), []);
+});
+
+const defaultLadder = [
+  "openai.gpt-oss-20b-1:0",
+  "qwen.qwen3-coder-30b-a3b-v1:0",
+  "openai.gpt-oss-120b-1:0",
+];
+
+test("the default model ladder is those three Bedrock models in that order", () => {
+  const document = parse(readFileSync(join(root, "config/base.yaml"), "utf8")) as {
+    agents: Record<string, { model_ladder: { provider: string; name: string }[] }>;
+  };
+  for (const agent of ["chief_of_staff", "engineer", "tester"]) {
+    const ladder = document.agents[agent]?.model_ladder;
+    assert.ok(ladder, agent);
+    assert.deepEqual(
+      ladder.map((step) => step.name),
+      defaultLadder,
+    );
+    for (const step of ladder) assert.equal(step.provider, "bedrock");
+  }
 });

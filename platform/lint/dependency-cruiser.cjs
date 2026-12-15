@@ -32,6 +32,20 @@ forbidden.push({
   },
 });
 
+const createRequireFix =
+  "Fix: do not use createRequire. Importing node:module lets a file load another team's internal module and skip the public entry point (apis/<team>/src/index.ts or screens/<team>/src/index.ts).";
+
+forbidden.push({
+  name: "no-create-require",
+  comment: createRequireFix,
+  severity: "error",
+  from: { path: "^(apis|screens|platform)/" },
+  to: {
+    path: "^module$",
+    dependencyTypes: ["core"],
+  },
+});
+
 module.exports = {
   forbidden,
   options: {
