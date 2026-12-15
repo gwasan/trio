@@ -11,7 +11,7 @@
     "start": "node --experimental-strip-types platform/portal/src/server.ts",
     "lint": "node --experimental-strip-types platform/gate/src/check-strict.ts",
     "typecheck": "node --experimental-strip-types platform/gate/src/typecheck.ts",
-    "boundaries": "depcruise --config platform/lint/dependency-cruiser.cjs --output-type err-long apis screens platform",
+    "boundaries": "depcruise --config platform/lint/dependency-cruiser.cjs --output-type err-long apis screens platform && node --experimental-strip-types platform/gate/src/check-dynamic.ts",
     "test": "node --experimental-strip-types platform/gate/src/run-tests.ts",
     "test:smoke": "playwright test",
     "config:check": "node --experimental-strip-types platform/gate/src/check-config.ts",

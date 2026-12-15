@@ -7,16 +7,20 @@ export function gateStatus(skipped: number, status: FullResult["status"]): FullR
 
 class FailOnSkipReporter implements Reporter {
   private skipped = 0;
+  private readonly counted = new Set<string>();
 
   onBegin(_config: FullConfig, suite: Suite): void {
     for (const test of suite.allTests()) {
-      if (test.expectedStatus === "skipped") this.skipped += 1;
+      if (test.expectedStatus !== "skipped") continue;
+      this.skipped += 1;
+      this.counted.add(test.id);
     }
   }
 
   onTestEnd(test: TestCase, result: TestResult): void {
-    if (test.expectedStatus === "skipped") return;
-    if (result.status === "skipped") this.skipped += 1;
+    if (this.counted.has(test.id) || result.status !== "skipped") return;
+    this.skipped += 1;
+    this.counted.add(test.id);
   }
 
   onEnd(result: FullResult): Promise<{ status: FullResult["status"] } | undefined> {

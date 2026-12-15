@@ -48,6 +48,25 @@ export function discoverTeamDirs(root: string): string[] {
   return [...found].sort();
 }
 
+export function unexpectedTeamRootProblems(root: string): string[] {
+  const problems: string[] = [];
+  for (const area of TEAM_AREAS) {
+    const dir = join(root, area);
+    if (!existsSync(dir)) continue;
+    for (const name of readdirSync(dir)) {
+      const allowedPlatform = area === "specs" && name === "platform";
+      const hidden = name.startsWith(".");
+      const platformNamed = name === "platform" && !allowedPlatform;
+      if (!hidden && !platformNamed) continue;
+      if (!statSync(join(dir, name)).isDirectory()) continue;
+      problems.push(
+        `Fix: remove ${area}/${name}. The scope check rejects a folder named platform or a folder whose name starts with a dot under a team root. specs/platform is the only exception.`,
+      );
+    }
+  }
+  return problems;
+}
+
 export function assertApprovedTeams(found: readonly string[]): string[] {
   const problems: string[] = [];
   const expected = [...REQUIRED_TEAMS];

@@ -80,6 +80,35 @@ test("a new api folder with no CODEOWNERS line is rejected", () => {
   }
 });
 
+test("an alternate CODEOWNERS file is rejected", () => {
+  const dir = copyRepo();
+  try {
+    writeFileSync(join(dir, ".github/CODEOWNERS"), "* @other\n");
+    mkdirSync(join(dir, "docs"));
+    writeFileSync(join(dir, "docs/CODEOWNERS"), "* @other\n");
+    const problems = checkOwnership(dir).join("\n");
+    assert.match(problems, /Fix:/);
+    assert.match(problems, /\.github\/CODEOWNERS/);
+    assert.match(problems, /docs\/CODEOWNERS/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a platform or dot folder under a team root is rejected", () => {
+  const dir = copyRepo();
+  try {
+    mkdirSync(join(dir, "screens/platform"));
+    mkdirSync(join(dir, "apis/.hidden"));
+    const problems = checkOwnership(dir).join("\n");
+    assert.match(problems, /screens\/platform/);
+    assert.match(problems, /apis\/\.hidden/);
+    assert.match(problems, /Fix:/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("the portal lists the same teams in the same order", () => {
   const source = readFileSync(join(root, "platform/portal/src/teams.ts"), "utf8");
   const match = source.match(/TEAMS = \[([^\]]+)\]/);

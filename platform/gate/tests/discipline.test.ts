@@ -5,8 +5,9 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
+import { dynamicBypassProblems } from "../src/check-dynamic.ts";
 import { gateStatus } from "../src/fail-on-skip-reporter.ts";
-import { runNodeTests } from "../src/run-tests.ts";
+import { configuredRetryProblems, repoTestManifestProblems, runNodeTests, testManifestProblems } from "../src/run-tests.ts";
 import { repoRoot } from "../src/repo-root.ts";
 
 const root = repoRoot(import.meta.url);
@@ -55,8 +56,15 @@ test("test.only fails the gate even when it is the only test", () => {
 });
 
 test("the test script uses the gate runner", () => {
-  const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { scripts: { test: string } };
+  const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
+    scripts: { test: string; boundaries: string };
+  };
   assert.match(pkg.scripts.test, /run-tests\.ts/);
+  assert.match(pkg.scripts.boundaries, /check-dynamic\.ts/);
+});
+
+test("the test manifest matches the files the gate runs", () => {
+  assert.deepEqual(repoTestManifestProblems(root), []);
 });
 
 test("playwright does not retry in CI", () => {
@@ -83,4 +91,52 @@ test("playwright fails a skipped test", () => {
   assert.notEqual(result.status, 0, output);
   assert.match(output, /Fix:/);
   assert.match(output, /skipped/i);
+});
+
+test("a todo test fails the gate", () => {
+  const result = runNodeTests([join(nodeFixtures, "todo/todo.test.ts")]);
+  assert.notEqual(result.status, 0, result.output);
+  assert.match(result.output, /Fix:/);
+  assert.match(result.output, /todo/i);
+});
+
+test("playwright fails a skip or fixme inside the test body", () => {
+  const result = spawnSync(
+    "pnpm",
+    ["exec", "playwright", "test", "-c", join(root, "platform/gate/fixtures/playwright/body-skip/playwright.config.ts")],
+    { cwd: root, encoding: "utf8" },
+  );
+  const output = `${result.stdout}\n${result.stderr}`;
+  assert.notEqual(result.status, 0, output);
+  assert.match(output, /Fix:/);
+  assert.match(output, /2 Playwright/);
+});
+
+test("describe.configure cannot raise retries", () => {
+  const file = join(nodeFixtures, "retries/retries.test.ts");
+  const problems = configuredRetryProblems(readFileSync(file, "utf8"), file);
+  assert.match(problems.join("\n"), /Fix:/);
+  assert.match(problems.join("\n"), /retries/);
+});
+
+test("a test file that leaves the run is rejected", () => {
+  const problems = testManifestProblems(
+    ["apis/payments/tests/payments.test.ts"],
+    ["apis/payments/tests/payments.test.ts", "apis/payments/tests/gone.test.ts"],
+  );
+  assert.match(problems.join("\n"), /gone\.test\.ts/);
+  assert.match(problems.join("\n"), /Fix:/);
+  const extra = testManifestProblems(
+    ["apis/payments/tests/payments.test.ts", "apis/payments/tests/extra.test.ts"],
+    ["apis/payments/tests/payments.test.ts"],
+  );
+  assert.match(extra.join("\n"), /extra\.test\.ts/);
+});
+
+test("getBuiltinModule, a computed import, and import.meta.resolve are rejected in a team folder", () => {
+  const problems = dynamicBypassProblems(join(root, "platform/gate/fixtures/dynamic-bypass")).join("\n");
+  assert.match(problems, /getBuiltinModule/);
+  assert.match(problems, /import\.meta\.resolve/);
+  assert.match(problems, /computed import/);
+  assert.match(problems, /Fix:/);
 });
