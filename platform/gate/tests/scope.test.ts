@@ -91,20 +91,75 @@ test("an author who owns nothing needs each team's owner", () => {
   assert.equal(approved.ok, true);
 });
 
+const head = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const older = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+test("an approval on an older commit does not count", () => {
+  const approvals = approvalsFromReviews(
+    [
+      {
+        user: { login: "bob", type: "User" },
+        state: "APPROVED",
+        submitted_at: "2026-12-16T03:00:00Z",
+        commit_id: older,
+      },
+    ],
+    head,
+  );
+  assert.deepEqual(approvals, []);
+});
+
+test("a review on an older commit does not replace an approval on the head", () => {
+  const approvals = approvalsFromReviews(
+    [
+      {
+        user: { login: "bob", type: "User" },
+        state: "APPROVED",
+        submitted_at: "2026-12-16T01:00:00Z",
+        commit_id: head,
+      },
+      {
+        user: { login: "bob", type: "User" },
+        state: "CHANGES_REQUESTED",
+        submitted_at: "2026-12-16T02:00:00Z",
+        commit_id: older,
+      },
+    ],
+    head,
+  );
+  assert.deepEqual(approvals, [{ kind: "user", login: "bob" }]);
+});
+
 test("review pages are flattened before the latest state is kept", () => {
   const approvals = approvalsFromReviews(
     reviewsFromPages([
-      [{ user: { login: "bob", type: "User" }, state: "APPROVED", submitted_at: "2026-12-16T00:00:00Z" }],
-      [{ user: { login: "bob", type: "User" }, state: "CHANGES_REQUESTED", submitted_at: "2026-12-16T01:00:00Z" }],
+      [{ user: { login: "bob", type: "User" }, state: "APPROVED", submitted_at: "2026-12-16T00:00:00Z", commit_id: head }],
+      [
+        {
+          user: { login: "bob", type: "User" },
+          state: "CHANGES_REQUESTED",
+          submitted_at: "2026-12-16T01:00:00Z",
+          commit_id: head,
+        },
+      ],
     ]),
+    head,
   );
   assert.deepEqual(approvals, []);
 });
 
 test("a later request-changes review replaces an approval", () => {
-  const approvals = approvalsFromReviews([
-    { user: { login: "bob", type: "User" }, state: "APPROVED", submitted_at: "2026-12-16T00:00:00Z" },
-    { user: { login: "bob", type: "User" }, state: "CHANGES_REQUESTED", submitted_at: "2026-12-16T01:00:00Z" },
-  ]);
+  const approvals = approvalsFromReviews(
+    [
+      { user: { login: "bob", type: "User" }, state: "APPROVED", submitted_at: "2026-12-16T00:00:00Z", commit_id: head },
+      {
+        user: { login: "bob", type: "User" },
+        state: "CHANGES_REQUESTED",
+        submitted_at: "2026-12-16T01:00:00Z",
+        commit_id: head,
+      },
+    ],
+    head,
+  );
   assert.deepEqual(approvals, []);
 });

@@ -5,7 +5,7 @@ import { loadIdentities } from "./identities.ts";
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
 import { layoutProblems } from "./layout.ts";
-import { REQUIRED_TEAMS } from "./teams.ts";
+import { assertApprovedTeams, discoverTeamDirs, REQUIRED_TEAMS } from "./teams.ts";
 
 export type CodeownerLine = { readonly pattern: string; readonly owners: readonly string[] };
 
@@ -36,7 +36,7 @@ const platformPatterns = [
 
 export function checkOwnership(root: string): readonly string[] {
   const text = readFileSync(join(root, "CODEOWNERS"), "utf8");
-  const problems: string[] = [...layoutProblems(root)];
+  const problems: string[] = [...layoutProblems(root), ...assertApprovedTeams(discoverTeamDirs(root))];
   if (!text.includes("Placeholder owner: @gwasan")) {
     problems.push(
       "Fix: note in a CODEOWNERS comment that @gwasan is the placeholder owner, and that a GitHub App identity can be added later in config/base.yaml.",
@@ -58,15 +58,24 @@ export function checkOwnership(root: string): readonly string[] {
     ]),
   ];
 
-  for (const pattern of required) {
-    const line = lines.find((candidate) => candidate.pattern === pattern);
-    if (line === undefined) {
-      const owner = userLogins[0] ?? "gwasan";
-      problems.push(`Fix: add this line to CODEOWNERS: ${pattern} @${owner}`);
+  const expected = new Set<string>(required);
+  const seen = new Set<string>();
+  for (const line of lines) {
+    if (!expected.has(line.pattern)) {
+      const rendered = [line.pattern, ...line.owners].join(" ");
+      problems.push(
+        `Fix: remove this CODEOWNERS line: ${rendered}. The ownership check does not expect it. An extra line such as * @other would take over every team.`,
+      );
       continue;
     }
+    if (seen.has(line.pattern)) {
+      problems.push(
+        `Fix: ${line.pattern} is listed more than once in CODEOWNERS. Keep one line. A later line overrides the earlier one.`,
+      );
+    }
+    seen.add(line.pattern);
     if (line.owners.length === 0) {
-      problems.push(`Fix: ${pattern} in CODEOWNERS needs an owner, for example @gwasan.`);
+      problems.push(`Fix: ${line.pattern} in CODEOWNERS needs an owner, for example @gwasan.`);
       continue;
     }
     for (const owner of line.owners) {
@@ -76,10 +85,16 @@ export function checkOwnership(root: string): readonly string[] {
       );
       if (known === undefined) {
         problems.push(
-          `Fix: ${owner} on ${pattern} is not a kind: user identity in config/base.yaml. Add the identity or change the line. A GitHub App is configured as kind: github_app and is not written into CODEOWNERS.`,
+          `Fix: ${owner} on ${line.pattern} is not a kind: user identity in config/base.yaml. Add the identity or change the line. A GitHub App is configured as kind: github_app and is not written into CODEOWNERS.`,
         );
       }
     }
+  }
+
+  const owner = userLogins[0] ?? "gwasan";
+  for (const pattern of required) {
+    if (seen.has(pattern)) continue;
+    problems.push(`Fix: add this line to CODEOWNERS: ${pattern} @${owner}`);
   }
 
   return problems;

@@ -9,11 +9,13 @@ type Review = {
   readonly user?: { readonly login?: string; readonly type?: string };
   readonly state?: string;
   readonly submitted_at?: string;
+  readonly commit_id?: string;
 };
 
-export function approvalsFromReviews(reviews: readonly Review[]): Identity[] {
+export function approvalsFromReviews(reviews: readonly Review[], headSha: string): Identity[] {
   const latest = new Map<string, Review>();
   for (const review of reviews) {
+    if (review.commit_id !== headSha) continue;
     const login = review.user?.login;
     if (login === undefined) continue;
     const previous = latest.get(login);
@@ -94,7 +96,7 @@ export function runScopeCheck(root: string, env: NodeJS.ProcessEnv): string[] {
   const approvals =
     env.APPROVALS_JSON !== undefined
       ? (JSON.parse(env.APPROVALS_JSON) as Identity[])
-      : approvalsFromReviews(reviewsFromGitHub(repository, number));
+      : approvalsFromReviews(reviewsFromGitHub(repository, number), head);
   const result = checkScope({
     files,
     author: identityFromGithub(authorLogin, authorType),
