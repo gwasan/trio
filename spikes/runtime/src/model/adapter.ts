@@ -30,12 +30,13 @@ export function isModelCallError(error: unknown): error is ModelCallError {
  * error does not change the rung.
  */
 export class ModelAdapter {
-  private failureCount = 0;
+  private failureCount: number;
 
   constructor(
     private readonly client: BedrockConverseClient,
     private readonly settings: AgentSettings,
     private readonly region: string,
+    failureCount = 0,
   ) {
     if (settings.modelLadder.length === 0) {
       throw new Error("Model ladder is empty");
@@ -43,6 +44,10 @@ export class ModelAdapter {
     if (region !== "ap-southeast-2") {
       throw new Error(`Refusing to call Bedrock outside ap-southeast-2 (got ${region})`);
     }
+    if (!Number.isInteger(failureCount) || failureCount < 0) {
+      throw new Error("Failure count must be a non-negative integer");
+    }
+    this.failureCount = failureCount;
   }
 
   get rung(): number {

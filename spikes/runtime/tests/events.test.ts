@@ -11,7 +11,7 @@ import { loadConfig } from "../src/config.js";
 import { parseGithubWebhook, verifyGithubSignature } from "../src/github.js";
 import { SqliteTeamMemory } from "../src/memory.js";
 import { ScriptedBedrockClient } from "../src/model/fake-client.js";
-import { DueScheduler, type ScheduledRoutine } from "../src/scheduler.js";
+import { DueScheduler, nodeSchedule, type ScheduledRoutine } from "../src/scheduler.js";
 import { startEventServer } from "../src/server.js";
 
 const configDir = fileURLToPath(new URL("../../config", import.meta.url));
@@ -83,6 +83,43 @@ test("the scheduler arms one timer and does not call back until that timer fires
   assert.equal(timers[1]?.cancelled, true);
 });
 
+test("a monthly routine caps the timer and does not fire early or poll", async () => {
+  const maxDelay = 2_147_483_647;
+  const monthMs = 43_200 * 60_000;
+  const timers: Array<{ delay: number; fire: () => void }> = [];
+  const scheduler = new DueScheduler((callback, delay) => {
+    const timer = { delay, fire: callback };
+    timers.push(timer);
+    return { cancel() {} };
+  });
+  const woken: string[] = [];
+  scheduler.arm(
+    [{ name: "monthly", team: "payments", dueAt: monthMs, everyMs: monthMs }],
+    (routine) => woken.push(routine.name),
+    0,
+  );
+  assert.equal(timers[0]?.delay, maxDelay);
+  timers[0]?.fire();
+  assert.deepEqual(woken, []);
+  assert.ok((timers[1]?.delay ?? 0) > 0);
+  assert.ok((timers[1]?.delay ?? 0) <= maxDelay);
+  scheduler.stop();
+
+  let fires = 0;
+  const live = new DueScheduler(nodeSchedule);
+  const started = Date.now();
+  live.arm(
+    [{ name: "monthly", team: "payments", dueAt: started + monthMs, everyMs: monthMs }],
+    () => {
+      fires += 1;
+    },
+    started,
+  );
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  live.stop();
+  assert.equal(fires, 0);
+});
+
 test("runtime source does not poll with setInterval and does not use a model gateway", () => {
   const srcDir = fileURLToPath(new URL("../../src", import.meta.url));
   const files: string[] = [];
@@ -95,8 +132,22 @@ test("runtime source does not poll with setInterval and does not use a model gat
   };
   walk(srcDir);
   const source = files.map((file) => readFileSync(file, "utf8")).join("\n");
+  const configRoot = fileURLToPath(new URL("../../config", import.meta.url));
+  const configFiles: string[] = [];
+  const walkConfig = (directory: string): void => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const full = path.join(directory, entry.name);
+      if (entry.isDirectory()) walkConfig(full);
+      else configFiles.push(full);
+    }
+  };
+  walkConfig(configRoot);
+  const configSource = configFiles.map((file) => readFileSync(file, "utf8")).join("\n");
+  const combined = `${source}\n${configSource}`;
   assert.equal(source.includes("setInterval"), false);
-  assert.equal(/from ["']litellm|from ["']portkey|openai\.com\/v1/.test(source), false);
+  for (const host of ["openrouter", "portkey", "litellm", "openai.com", "groq.com", "together.ai", "together.xyz"]) {
+    assert.equal(combined.includes(host), false, host);
+  }
 });
 
 test("agents stay idle until a signed github delivery or a chat post", async () => {

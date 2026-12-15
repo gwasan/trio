@@ -58,6 +58,12 @@ export interface AcceptanceCheck {
   test: string;
 }
 
+export interface FailureCounts {
+  chief_of_staff: number;
+  engineer: number;
+  tester: number;
+}
+
 export interface WorkItem {
   identifier: string;
   team: string;
@@ -68,6 +74,7 @@ export interface WorkItem {
   why: string;
   checks: AcceptanceCheck[];
   checksLocked: boolean;
+  checkFailures?: FailureCounts;
   branch?: string;
   pullRequest?: string;
   commit?: string;
@@ -99,6 +106,20 @@ export function transitionCount(): number {
   return STATES.reduce((sum, state) => sum + TRANSITIONS[state].length, 0);
 }
 
+const TRIGGERS_FROM: Record<WorkState, readonly Trigger[]> = {
+  Requested: ["draft_spec", "cancel"],
+  SpecDrafted: ["submit_spec", "cancel"],
+  WaitingOwnerYes: ["owner_yes_spec", "owner_no_spec", "cancel"],
+  Building: ["open_build_pr", "cancel"],
+  GateChecks: ["gate_pass", "gate_fail", "cancel"],
+  Testing: ["tester_pass", "tester_fail", "cancel"],
+  WaitingDeployYes: ["owner_yes_deploy", "owner_no_deploy", "cancel"],
+  Deployed: ["production_pass", "production_fail"],
+  Verified: [],
+  Escalated: ["send_back", "cancel"],
+  Cancelled: [],
+};
+
 export function assertRetryLimit(retryLimit: number): void {
   if (!Number.isInteger(retryLimit) || retryLimit < 0 || retryLimit > 3) {
     throw new Error(`retry_limit must be an integer from 0 to 3, got ${retryLimit}`);
@@ -115,6 +136,9 @@ export function assertRetryLimit(retryLimit: number): void {
 export function move(item: WorkItem, trigger: Trigger, retryLimit: number): WorkItem {
   assertRetryLimit(retryLimit);
   const from = item.state;
+  if (!TRIGGERS_FROM[from].includes(trigger)) {
+    throw new IllegalMoveError(from, from);
+  }
   let to: WorkState;
   let retryCount = item.retryCount;
 
@@ -184,6 +208,7 @@ export function move(item: WorkItem, trigger: Trigger, retryLimit: number): Work
   return {
     ...item,
     checks: item.checks.map((check) => ({ ...check })),
+    checkFailures: item.checkFailures ? { ...item.checkFailures } : undefined,
     state: to,
     retryCount,
     checksLocked,

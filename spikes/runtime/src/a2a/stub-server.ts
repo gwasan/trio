@@ -159,7 +159,26 @@ export async function startContractServer(options: {
   };
 }
 
-export function engineerResult(input: unknown, sequence: { n: number }): EngineerResult {
+function assertTeamPath(taskFile: string, team: string): void {
+  const parts = taskFile.split("/");
+  if (
+    taskFile.startsWith("/") ||
+    taskFile.includes("\\") ||
+    parts.some((part) => part === "" || part === "." || part === "..")
+  ) {
+    throw new Error("Engineer path is outside the team folders");
+  }
+  const allowed = [`specs/${team}/`, `apis/${team}/`, `screens/${team}/`, `config/teams/${team}/`];
+  if (!allowed.some((prefix) => taskFile.startsWith(prefix))) {
+    throw new Error("Engineer path is outside the team folders");
+  }
+}
+
+export function engineerResult(
+  input: unknown,
+  sequence: { n: number },
+  scope?: { team: string; repository: string },
+): EngineerResult {
   if (!isRecord(input)) throw new Error("Engineer task must be a JSON object");
   const taskFile = input.taskFile;
   const repository = input.repository;
@@ -173,6 +192,16 @@ export function engineerResult(input: unknown, sequence: { n: number }): Enginee
   ) {
     throw new Error("Engineer task requires taskFile, repository, team, and identifier");
   }
+  if (repository !== "gwasan/trio" || (scope && repository !== scope.repository)) {
+    throw new Error("Engineer repository must be gwasan/trio");
+  }
+  if (scope && team !== scope.team) {
+    throw new Error("Engineer team does not match its scope");
+  }
+  if (!/^[a-z][a-z0-9-]{0,31}$/.test(team) || !/^[a-z0-9-]+$/.test(identifier)) {
+    throw new Error("Engineer team or identifier is outside its scope");
+  }
+  assertTeamPath(taskFile, team);
   sequence.n += 1;
   const branch = `work/${team}/${identifier}`;
   const commit = createHash("sha256").update(`${branch}:${sequence.n}`).digest("hex").slice(0, 12);
@@ -192,7 +221,10 @@ export function testerResult(
   const commit = input.commit;
   const repository = input.repository;
   const checks = input.checks;
-  if (typeof commit !== "string" || typeof repository !== "string" || !Array.isArray(checks) || checks.length === 0) {
+  if (typeof commit !== "string" || !/^[0-9a-f]{7,64}$/.test(commit)) {
+    throw new Error("Tester requires a real non-empty commit");
+  }
+  if (typeof repository !== "string" || repository !== "gwasan/trio" || !Array.isArray(checks) || checks.length === 0) {
     throw new Error("Tester task requires commit, repository, and checks");
   }
   const results: TesterCheckResult[] = checks.map((check, index) => {

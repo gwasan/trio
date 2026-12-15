@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import {
@@ -133,7 +133,9 @@ export function writeWorkItem(root: string, item: WorkItem): string {
   const relative = specRelativePath(item);
   const absolute = path.join(root, relative);
   mkdirSync(path.dirname(absolute), { recursive: true });
-  writeFileSync(absolute, renderWorkItem(item), "utf8");
+  const temporary = `${absolute}.tmp`;
+  writeFileSync(temporary, renderWorkItem(item), "utf8");
+  renameSync(temporary, absolute);
   return absolute;
 }
 

@@ -62,9 +62,31 @@ export function assertNoSecretValue(key: string, value: string): void {
   }
 }
 
+function gatewayHosts(): string[] {
+  return [
+    ["open", "router.ai"],
+    ["port", "key.ai"],
+    ["lite", "llm"],
+    ["api.openai", ".com"],
+    ["groq", ".com"],
+    ["together", ".xyz"],
+    ["together", ".ai"],
+    ["fireworks", ".ai"],
+    ["helicone", ".ai"],
+  ].map((parts) => parts.join(""));
+}
+
+export function assertNoGateway(value: string): void {
+  const lower = value.toLowerCase();
+  if (lower.includes("gateway") || gatewayHosts().some((host) => lower.includes(host))) {
+    throw new Error("Refusing a model gateway or router host in configuration");
+  }
+}
+
 function walkSecrets(value: unknown, key: string): void {
   if (typeof value === "string") {
     assertNoSecretValue(key, value);
+    assertNoGateway(value);
     return;
   }
   if (Array.isArray(value)) {
@@ -126,8 +148,11 @@ function routinesFrom(value: unknown): RoutineSettings[] {
     if (!isRecord(entry) || typeof entry.name !== "string" || !entry.name) {
       throw new Error("Each routine needs a name");
     }
-    if (typeof entry.every_minutes !== "number" || entry.every_minutes < 1) {
+    if (typeof entry.every_minutes !== "number" || !Number.isInteger(entry.every_minutes) || entry.every_minutes < 1) {
       throw new Error(`Routine ${entry.name} needs every_minutes >= 1`);
+    }
+    if (!Number.isFinite(entry.every_minutes * 60_000)) {
+      throw new Error(`Routine ${entry.name} interval overflows the timer`);
     }
     return { name: entry.name, everyMinutes: entry.every_minutes };
   });

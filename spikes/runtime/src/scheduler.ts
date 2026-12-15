@@ -17,7 +17,13 @@ export interface TimerHandle {
 
 export type ScheduleFn = (callback: () => void, delayMs: number) => TimerHandle;
 
+/** setTimeout stores the delay in a signed 32-bit integer. Anything larger becomes 1ms. */
+export const MAX_TIMER_DELAY_MS = 2_147_483_647;
+
 export function nodeSchedule(callback: () => void, delayMs: number): TimerHandle {
+  if (!Number.isFinite(delayMs) || delayMs > MAX_TIMER_DELAY_MS) {
+    throw new Error(`Timer delay ${delayMs} exceeds ${MAX_TIMER_DELAY_MS} ms`);
+  }
   const handle = setTimeout(callback, delayMs);
   return {
     cancel() {
@@ -51,9 +57,15 @@ export class DueScheduler {
       .filter((routine) => routine.dueAt >= now)
       .sort((left, right) => left.dueAt - right.dueAt)[0];
     if (!next || !this.onDue) return;
-    const delay = Math.max(0, next.dueAt - now);
+    const wait = Math.max(0, next.dueAt - now);
+    const delay = Math.min(wait, MAX_TIMER_DELAY_MS);
     const due = next;
+    const ready = wait <= MAX_TIMER_DELAY_MS;
     this.handle = this.schedule(() => {
+      if (!ready) {
+        this.armNext(now + delay);
+        return;
+      }
       this.onDue?.(due);
       due.dueAt += due.everyMs;
       this.armNext(due.dueAt - due.everyMs);

@@ -9,6 +9,8 @@ npm test
 
 No AWS credentials, network calls to Bedrock, or paid services. Node.js 22 is enough. `node:sqlite` prints an experimental warning; that is Node itself.
 
+Claims below are proven only where a test in this folder shows them.
+
 ## What was proven
 
 | Unknown | Result |
@@ -16,7 +18,7 @@ No AWS credentials, network calls to Bedrock, or paid services. Node.js 22 is en
 | Chief of staff on Google ADK, TypeScript, handing work to an engineer and a tester over A2A, driving the 11-state machine with retry limit 2 | Proven. TypeScript `@google/adk` 2.6.0 exposes the chief with `toA2a` and calls the other two with `RemoteA2AAgent`. Python was not needed. |
 | Event-driven wake-up from chat, a schedule tick, or a signed GitHub webhook, with no polling | Proven. One `setTimeout` until the next due time. Unsigned webhooks are rejected. Duplicate delivery ids are no-ops. |
 | Bedrock Converse adapter in `ap-southeast-2`, per-agent model ladder, step up only after a failed check | Proven against a fake client and a recorded Converse response. `bedrock.mode: aws` builds the real SDK client with `fromIni({ profile })` and is not called in tests. |
-| Per-team memory | Proven with SQLite. Team A cannot read or forget team B, including after the file is reopened. |
+| Per-team memory | Tested on SQLite. Mem0 was not verified. Team A cannot read or forget team B, including after the file is reopened. |
 | Engineer and tester contracts | Proven with local A2A stubs. Engineer: task in, branch and pull request out. Tester: commit in, verdict and evidence out. |
 
 ## Language
@@ -39,7 +41,7 @@ The team comes from the caller, never from a tool argument. The SQL predicate is
 
 `config/base.yaml` sets `bedrock.mode: fake` and `bedrock.profile: gday`. `fake` uses the scripted or recorded client. `aws` constructs `@aws-sdk/client-bedrock-runtime` `ConverseCommand` in `ap-southeast-2` with tools in `toolConfig`. There is no LiteLLM, Portkey, or other gateway.
 
-The engineer ladder matches the spec: `qwen.qwen3-coder-30b-a3b-v1:0`, then `qwen.qwen3-coder-480b-a3b-v1:0`, stepping up after one failed check. The tester ladder adds `openai.gpt-oss-120b-1:0` as a second rung so step-up can be tested. That second rung is a proposal; the spec example has one tester rung.
+Every agent uses the same ladder, cheapest first: `openai.gpt-oss-20b-1:0`, then `qwen.qwen3-coder-30b-a3b-v1:0`, then `openai.gpt-oss-120b-1:0`. That is the ladder approved with the platform configuration. The Sydney list also includes `qwen.qwen3-coder-480b-a35b-v1:0`. It is not the default. A rung belongs to one work item and one agent, and a new item starts at rung 0. A gate failure or a tester failure steps the engineer. A pass does not.
 
 A model transport failure retries three times with growing waits (100ms, then 200ms) and does not change the rung. The work item is marked stalled in its current state.
 

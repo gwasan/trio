@@ -17,13 +17,17 @@ test("loads the spike configuration: Sydney, fake Bedrock, retry limit 2, per-ag
   assert.equal(payments.retryLimit, 2);
   assert.equal(payments.webhookSecretEnv, "TRIO_GITHUB_WEBHOOK_SECRET");
   assert.equal(payments.agents.chief_of_staff.framework, "google-adk");
-  assert.deepEqual(
-    payments.agents.chief_of_staff.modelLadder.map((rung) => rung.name),
-    ["openai.gpt-oss-20b-1:0"],
-  );
-  assert.deepEqual(
-    payments.agents.engineer.modelLadder.map((rung) => rung.name),
-    ["qwen.qwen3-coder-30b-a3b-v1:0", "qwen.qwen3-coder-480b-a3b-v1:0"],
+  const approved = [
+    "openai.gpt-oss-20b-1:0",
+    "qwen.qwen3-coder-30b-a3b-v1:0",
+    "openai.gpt-oss-120b-1:0",
+  ];
+  assert.deepEqual(payments.agents.chief_of_staff.modelLadder.map((rung) => rung.name), approved);
+  assert.deepEqual(payments.agents.engineer.modelLadder.map((rung) => rung.name), approved);
+  assert.deepEqual(payments.agents.tester.modelLadder.map((rung) => rung.name), approved);
+  assert.equal(
+    JSON.stringify(payments.agents).includes("qwen.qwen3-coder-480b-a3b-v1:0"),
+    false,
   );
   assert.equal(payments.agents.engineer.stepUpAfterFailures, 1);
   assert.deepEqual(payments.routines, [{ name: "morning-check", everyMinutes: 1440 }]);
@@ -77,16 +81,22 @@ team: payments
 agents:
   engineer:
     model_ladder:
-      - { provider: bedrock, name: qwen.qwen3-coder-480b-a3b-v1:0 }
+      - { provider: bedrock, name: qwen.qwen3-coder-480b-a35b-v1:0 }
     step_up_after_failures: 2
 `,
   );
   const overlaid = loadConfig(directory, "payments");
   assert.deepEqual(
     overlaid.agents.engineer.modelLadder.map((rung) => rung.name),
-    ["qwen.qwen3-coder-480b-a3b-v1:0"],
+    ["qwen.qwen3-coder-480b-a35b-v1:0"],
   );
   assert.equal(overlaid.agents.engineer.stepUpAfterFailures, 2);
   assert.equal(overlaid.agents.engineer.framework, "openhands");
   assert.equal(overlaid.retryLimit, 2);
+
+  writeFileSync(
+    path.join(teamDir, "team.yaml"),
+    "team: payments\nendpoint: https://openrouter.ai/api/v1\n",
+  );
+  assert.throws(() => loadConfig(directory, "payments"), /gateway|router/i);
 });

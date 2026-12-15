@@ -11,6 +11,7 @@ import {
   markStalled,
   move,
   moveMessage,
+  type FailureCounts,
   type Trigger,
   type WorkItem,
 } from "../state-machine.js";
@@ -66,11 +67,20 @@ function slug(why: string): string {
  * One team's chief of staff. Chat, a due routine, or a GitHub delivery are
  * the only ways in. Nothing here polls.
  */
+type AgentRole = "chief_of_staff" | "engineer" | "tester";
+
+function failureCounts(item: WorkItem): FailureCounts {
+  return {
+    chief_of_staff: item.checkFailures?.chief_of_staff ?? 0,
+    engineer: item.checkFailures?.engineer ?? 0,
+    tester: item.checkFailures?.tester ?? 0,
+  };
+}
+
 export class ChiefRuntime {
   readonly team: string;
   readonly wakes: Array<{ id: string; kind: WakeEvent["kind"] }> = [];
   readonly journal: string[] = [];
-  readonly adapters: Record<"chief_of_staff" | "engineer" | "tester", ModelAdapter>;
   private item: WorkItem | undefined;
   private sequence = 0;
   private readonly seen = new Set<string>();
@@ -80,11 +90,6 @@ export class ChiefRuntime {
 
   constructor(private readonly options: ChiefRuntimeOptions) {
     this.team = options.config.team;
-    this.adapters = {
-      chief_of_staff: new ModelAdapter(options.bedrock, options.config.agents.chief_of_staff, options.config.region),
-      engineer: new ModelAdapter(options.bedrock, options.config.agents.engineer, options.config.region),
-      tester: new ModelAdapter(options.bedrock, options.config.agents.tester, options.config.region),
-    };
     this.scheduler = new DueScheduler(options.schedule ?? ((callback, delay) => {
       const handle = setTimeout(callback, delay);
       return { cancel: () => clearTimeout(handle) };
@@ -92,11 +97,27 @@ export class ChiefRuntime {
   }
 
   currentItem(): WorkItem | undefined {
-    return this.item ? { ...this.item, checks: this.item.checks.map((check) => ({ ...check })) } : undefined;
+    return this.item
+      ? {
+          ...this.item,
+          checks: this.item.checks.map((check) => ({ ...check })),
+          checkFailures: this.item.checkFailures ? { ...this.item.checkFailures } : undefined,
+        }
+      : undefined;
   }
 
-  modelId(role: "chief_of_staff" | "engineer" | "tester"): string {
-    return this.adapters[role].currentModelId();
+  modelId(role: AgentRole): string {
+    const failures = this.item ? failureCounts(this.item)[role] : 0;
+    return this.adapterFor(role, failures).currentModelId();
+  }
+
+  private adapterFor(role: AgentRole, failures: number): ModelAdapter {
+    return new ModelAdapter(
+      this.options.bedrock,
+      this.options.config.agents[role],
+      this.options.config.region,
+      failures,
+    );
   }
 
   armScheduler(now = Date.now()): void {
@@ -196,6 +217,7 @@ export class ChiefRuntime {
       why: text,
       checks: [],
       checksLocked: false,
+      checkFailures: { chief_of_staff: 0, engineer: 0, tester: 0 },
     };
     this.item = item;
     this.write(item);
@@ -203,7 +225,7 @@ export class ChiefRuntime {
     try {
       const agent = createChiefAgent({
         team: this.team,
-        adapter: this.adapters.chief_of_staff,
+        adapter: this.adapterFor("chief_of_staff", failureCounts(item).chief_of_staff),
         memory: this.options.memory,
         drafts: this.drafts,
         sleep: this.options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))),
@@ -220,8 +242,8 @@ export class ChiefRuntime {
       return this.stall();
     }
     item = { ...item, why: draft.why, name: slug(draft.why), checks: draft.checks };
-    item = this.commit(item, "draft_spec");
-    item = this.commit(item, "submit_spec");
+    item = await this.after(item, "draft_spec");
+    item = await this.after(item, "submit_spec");
     this.item = item;
     return { accepted: true, duplicate: false, state: item.state };
   }
@@ -242,24 +264,56 @@ export class ChiefRuntime {
   }
 
   private async after(item: WorkItem, trigger: Trigger): Promise<WorkItem> {
-    let next = this.commit(item, trigger);
-    if (trigger === "gate_fail") this.adapters.engineer.noteCheckFailed();
-    if (trigger === "gate_pass") this.adapters.engineer.noteCheckPassed();
-    if (
-      next.state === "Building" &&
+    const from = item.state;
+    const moved = move(item, trigger, this.options.config.retryLimit);
+    this.applyFailure(moved, trigger);
+    this.record(from, moved);
+    try {
+      let next = moved;
+      if (this.needsEngineer(moved, trigger)) {
+        next = await this.engageEngineer(moved);
+      } else if (moved.state === "Testing" && trigger === "gate_pass") {
+        next = await this.engageTester(moved);
+      }
+      this.item = next;
+      return next;
+    } catch (error) {
+      const stalled = markStalled(this.item ?? moved);
+      this.item = stalled;
+      this.write(stalled);
+      throw error;
+    }
+  }
+
+  private needsEngineer(item: WorkItem, trigger: Trigger): boolean {
+    return (
+      item.state === "Building" &&
       (trigger === "owner_yes_spec" ||
         trigger === "gate_fail" ||
         trigger === "tester_fail" ||
         trigger === "owner_no_deploy" ||
         trigger === "send_back")
-    ) {
-      next = await this.engageEngineer(next);
-    }
-    if (next.state === "Testing" && trigger === "gate_pass") {
-      next = await this.engageTester(next);
-    }
-    this.item = next;
-    return next;
+    );
+  }
+
+  private applyFailure(item: WorkItem, trigger: Trigger): void {
+    const counts = failureCounts(item);
+    if (trigger === "gate_fail" || trigger === "tester_fail") counts.engineer += 1;
+    if (trigger === "tester_fail") counts.tester += 1;
+    if (trigger === "gate_pass") this.adapterFor("engineer", counts.engineer).noteCheckPassed();
+    if (trigger === "tester_pass") this.adapterFor("tester", counts.tester).noteCheckPassed();
+    item.checkFailures = counts;
+  }
+
+  private async callModel(item: WorkItem, role: AgentRole, text: string): Promise<void> {
+    const adapter = this.adapterFor(role, failureCounts(item)[role]);
+    await adapter.converseReliably(
+      {
+        system: `Role: ${role}`,
+        messages: [{ role: "user", content: [{ text }] }],
+      },
+      this.options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))),
+    );
   }
 
   private async engageEngineer(item: WorkItem): Promise<WorkItem> {
@@ -269,14 +323,8 @@ export class ChiefRuntime {
       team: item.team,
       identifier: item.identifier,
     };
-    let text: string;
-    try {
-      text = await handOff({ name: "engineer", cardUrl: this.options.engineerCardUrl, task });
-    } catch (error) {
-      this.item = markStalled(item);
-      this.write(this.item);
-      throw error;
-    }
+    await this.callModel(item, "engineer", JSON.stringify(task));
+    const text = await handOff({ name: "engineer", cardUrl: this.options.engineerCardUrl, task });
     const result = parseResult<EngineerResult>(text);
     const expectedBranch = `work/${item.team}/${item.identifier}`;
     if (result.branch !== expectedBranch || !result.pullRequest || !result.commit) {
@@ -298,6 +346,7 @@ export class ChiefRuntime {
       repository: this.options.repository ?? "gwasan/trio",
       checks: item.checks,
     };
+    await this.callModel(item, "tester", item.commit);
     const text = await handOff({ name: "tester", cardUrl: this.options.testerCardUrl, task });
     const result = parseResult<TesterResult>(text);
     if (result.commit !== item.commit || (result.verdict !== "pass" && result.verdict !== "fail")) {
@@ -307,22 +356,18 @@ export class ChiefRuntime {
       throw new Error("Tester verdict has no evidence");
     }
     const trigger: Trigger = result.verdict === "pass" ? "tester_pass" : "tester_fail";
-    if (trigger === "tester_fail") this.adapters.tester.noteCheckFailed();
-    else this.adapters.tester.noteCheckPassed();
     const withVerdict: WorkItem = { ...item, verdict: result.verdict, evidence: result.evidence };
     return this.after(withVerdict, trigger);
   }
 
-  private commit(item: WorkItem, trigger: Trigger): WorkItem {
-    const from = item.state;
-    const next = move(item, trigger, this.options.config.retryLimit);
+  private record(from: WorkItem["state"], next: WorkItem): void {
     const line = moveMessage(next.identifier, from, next.state);
     this.journal.push(line);
+    this.item = next;
     this.write(next);
     const logPath = path.join(this.options.workRoot, "specs", this.team, "moves.log");
     mkdirSync(path.dirname(logPath), { recursive: true });
     appendFileSync(logPath, line + "\n", "utf8");
-    return next;
   }
 
   private stall(): AcceptResult {

@@ -86,7 +86,7 @@ describe("work state machine", () => {
     assert.equal(current.state, "Building");
     assert.equal(current.retryCount, 2);
     current = move(current, "open_build_pr", 2);
-    current = move(current, "tester_fail", 2);
+    current = move(current, "gate_fail", 2);
     assert.equal(current.state, "Escalated");
     assert.equal(current.retryCount, 2);
     current = move(current, "send_back", 2);
@@ -128,7 +128,14 @@ describe("work state machine", () => {
     assert.equal(cancelled.state, "Cancelled");
   });
 
-  test("every trigger that the runtime can send is a known trigger", () => {
+  test("send-back is refused outside Escalated and does not reset the counter", () => {
+    const current = item("GateChecks", 2);
+    assert.throws(() => move(current, "send_back", 2), IllegalMoveError);
+    assert.equal(current.state, "GateChecks");
+    assert.equal(current.retryCount, 2);
+  });
+
+  test("every trigger is legal only from the states the table names", () => {
     const triggers: Trigger[] = [
       "draft_spec",
       "submit_spec",
@@ -146,6 +153,53 @@ describe("work state machine", () => {
       "send_back",
       "cancel",
     ];
-    assert.equal(new Set(triggers).size, triggers.length);
+    const legal: Record<Trigger, readonly WorkState[]> = {
+      draft_spec: ["Requested"],
+      submit_spec: ["SpecDrafted"],
+      owner_yes_spec: ["WaitingOwnerYes"],
+      owner_no_spec: ["WaitingOwnerYes"],
+      open_build_pr: ["Building"],
+      gate_pass: ["GateChecks"],
+      gate_fail: ["GateChecks"],
+      tester_pass: ["Testing"],
+      tester_fail: ["Testing"],
+      owner_yes_deploy: ["WaitingDeployYes"],
+      owner_no_deploy: ["WaitingDeployYes"],
+      production_pass: ["Deployed"],
+      production_fail: ["Deployed"],
+      send_back: ["Escalated"],
+      cancel: [
+        "Requested",
+        "SpecDrafted",
+        "WaitingOwnerYes",
+        "Building",
+        "GateChecks",
+        "Testing",
+        "WaitingDeployYes",
+        "Escalated",
+      ],
+    };
+    for (const trigger of triggers) {
+      assert.ok(legal[trigger].length >= 1, trigger);
+      for (const state of STATES) {
+        for (const retry of [0, 2]) {
+          const current = item(state, retry);
+          if (legal[trigger].includes(state)) {
+            const next = move(current, trigger, 2);
+            assert.equal(current.state, state);
+            assert.equal(current.retryCount, retry);
+            assert.equal(tryMove(state, next.state), true, `${state} ${trigger}`);
+          } else {
+            assert.throws(
+              () => move(current, trigger, 2),
+              IllegalMoveError,
+              `${state} + ${trigger} at retry ${retry} is not in the table`,
+            );
+            assert.equal(current.state, state);
+            assert.equal(current.retryCount, retry);
+          }
+        }
+      }
+    }
   });
 });
