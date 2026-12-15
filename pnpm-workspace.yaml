@@ -1,0 +1,6 @@
+packages:
+  - "apis/*"
+  - "screens/*"
+  - "platform/agent-runtime"
+  - "platform/gate"
+  - "platform/portal"

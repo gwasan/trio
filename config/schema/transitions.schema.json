@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "retry_limit", "states", "transitions"],
+  "properties": {
+    "version": { "const": 1 },
+    "retry_limit": { "type": "integer", "minimum": 0, "maximum": 3 },
+    "states": {
+      "type": "array",
+      "minItems": 11,
+      "maxItems": 11,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "requested",
+          "spec-drafted",
+          "waiting-owner-yes",
+          "building",
+          "gate-checks",
+          "testing",
+          "waiting-deploy-yes",
+          "deployed",
+          "verified",
+          "escalated",
+          "cancelled"
+        ]
+      }
+    },
+    "transitions": {
+      "type": "array",
+      "minItems": 24,
+      "maxItems": 24,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["from", "to", "when"],
+        "properties": {
+          "from": { "type": "string" },
+          "to": { "type": "string" },
+          "when": {
+            "enum": [
+              "always",
+              "retries-left",
+              "retry-limit-reached",
+              "owner-no",
+              "reset-retries",
+              "production-fail"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "payments": [
+    {
+      "id": "pay_test_1001",
+      "amount_cents": 2500,
+      "currency": "AUD",
+      "status": "captured",
+      "description": "Test fare, harbour ferry"
+    },
+    {
+      "id": "pay_test_1002",
+      "amount_cents": 800,
+      "currency": "AUD",
+      "status": "refunded",
+      "description": "Test fare, bus"
+    }
+  ]
+}

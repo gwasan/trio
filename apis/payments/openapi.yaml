@@ -1,0 +1,60 @@
+openapi: 3.0.3
+info:
+  title: Payments
+  version: 0.0.1
+  description: Fake payments for the trio prototype. No real charges.
+paths:
+  /health:
+    get:
+      operationId: getHealth
+      responses:
+        "200":
+          description: The service is up.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [ok]
+  /v1/payments:
+    get:
+      operationId: listPayments
+      responses:
+        "200":
+          description: Seeded test payments.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [payments]
+                properties:
+                  payments:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Payment"
+components:
+  schemas:
+    Payment:
+      type: object
+      additionalProperties: false
+      required: [id, amount_cents, currency, status, description]
+      properties:
+        id:
+          type: string
+          pattern: "^pay_test_[0-9]{4}$"
+        amount_cents:
+          type: integer
+          minimum: 0
+        currency:
+          type: string
+          enum: [AUD]
+        status:
+          type: string
+          enum: [captured, refunded]
+        description:
+          type: string

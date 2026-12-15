@@ -1,0 +1,76 @@
+# Shared runtime settings. Team overlays may add a model ladder, checks, or tools.
+# They cannot change approvals, the state machine, or this checks list.
+# @gwasan is the placeholder owner. A GitHub App is a kind: github_app identity
+# added here when it exists. Do not create the app in this step.
+version: 1
+environment: free-box
+region: ap-southeast-2
+portal:
+  chat: in-portal
+demo:
+  https: temporary-tunnel
+  domain: none
+identities:
+  - kind: user
+    login: gwasan
+    owns: all
+agents:
+  chief_of_staff:
+    framework: google-adk
+    step_up_after_failures: 1
+    model_ladder:
+      - provider: bedrock
+        name: openai.gpt-oss-20b-1:0
+      - provider: bedrock
+        name: qwen.qwen3-coder-30b-a3b-v1:0
+      - provider: bedrock
+        name: openai.gpt-oss-120b-1:0
+  engineer:
+    framework: openhands
+    step_up_after_failures: 1
+    model_ladder:
+      - provider: bedrock
+        name: openai.gpt-oss-20b-1:0
+      - provider: bedrock
+        name: qwen.qwen3-coder-30b-a3b-v1:0
+      - provider: bedrock
+        name: openai.gpt-oss-120b-1:0
+  tester:
+    framework: playwright
+    step_up_after_failures: 1
+    model_ladder:
+      - provider: bedrock
+        name: openai.gpt-oss-20b-1:0
+      - provider: bedrock
+        name: qwen.qwen3-coder-30b-a3b-v1:0
+      - provider: bedrock
+        name: openai.gpt-oss-120b-1:0
+memory:
+  backend: mem0
+  endpoint: http://memory:8000
+state_machine:
+  retry_limit: 2
+  transitions_file: config/transitions.yaml
+approvals:
+  spec: owner
+  deploy: owner
+  cross_team: owner
+  spend: owner
+checks:
+  - config
+  - types
+  - boundaries
+  - tests
+  - scope
+  - ownership
+  - state-machine
+limits:
+  max_open_work_items_per_team: 3
+  sandbox_minutes: 30
+secrets:
+  team_passwords:
+    payments: secret://team-payments-password
+    orders: secret://team-orders-password
+    catalog: secret://team-catalog-password
+    accounts: secret://team-accounts-password
+    support: secret://team-support-password
