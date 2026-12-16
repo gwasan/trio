@@ -1,141 +1,84 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { extname, join, relative } from "node:path";
+import ts from "typescript";
 
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
 
 const areas = ["apis", "screens", "config/teams"];
 const extensions = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs"]);
+const bannedIdentifiers = new Set(["getBuiltinModule", "createRequire", "eval"]);
+const bannedModules = new Set([
+  "vm",
+  "node:vm",
+  "worker_threads",
+  "node:worker_threads",
+  "child_process",
+  "node:child_process",
+]);
 
-function isIdent(ch: string | undefined): boolean {
-  if (ch === undefined) return false;
-  const code = ch.charCodeAt(0);
-  return (
-    (code >= 48 && code <= 57) ||
-    (code >= 65 && code <= 90) ||
-    (code >= 97 && code <= 122) ||
-    ch === "_" ||
-    ch === "$"
-  );
+function scriptKind(file: string): ts.ScriptKind {
+  if (file.endsWith(".tsx")) return ts.ScriptKind.TSX;
+  if (file.endsWith(".jsx")) return ts.ScriptKind.JSX;
+  if (file.endsWith(".js") || file.endsWith(".mjs") || file.endsWith(".cjs")) return ts.ScriptKind.JS;
+  return ts.ScriptKind.TS;
 }
 
-function hasToken(text: string, token: string): boolean {
-  let from = 0;
-  while (from < text.length) {
-    const at = text.indexOf(token, from);
-    if (at < 0) return false;
-    if (!isIdent(text[at - 1]) && !isIdent(text[at + token.length])) return true;
-    from = at + token.length;
+function isMetaTarget(expression: ts.Expression): boolean {
+  if (expression.kind === ts.SyntaxKind.MetaProperty) return true;
+  if (ts.isIdentifier(expression)) return expression.text === "meta";
+  return ts.isPropertyAccessExpression(expression) && expression.name.text === "meta";
+}
+
+function moduleSpecifier(node: ts.Node): string | undefined {
+  if (
+    (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
+    node.moduleSpecifier !== undefined &&
+    ts.isStringLiteral(node.moduleSpecifier)
+  ) {
+    return node.moduleSpecifier.text;
   }
-  return false;
-}
-
-function hasCall(text: string, token: string): boolean {
-  let from = 0;
-  while (from < text.length) {
-    const at = text.indexOf(token, from);
-    if (at < 0) return false;
-    if (!isIdent(text[at - 1])) {
-      let i = at + token.length;
-      while (text[i] === " " || text[i] === "\n" || text[i] === "\t") i += 1;
-      if (text[i] === "(") return true;
-    }
-    from = at + token.length;
+  if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
+    const expression = node.moduleReference.expression;
+    if (ts.isStringLiteral(expression)) return expression.text;
   }
-  return false;
-}
-
-function hasMetaAccess(text: string): boolean {
-  let from = 0;
-  while (from < text.length) {
-    const at = text.indexOf("meta", from);
-    if (at < 0) return false;
-    let i = at + "meta".length;
-    while (text[i] === " " || text[i] === "\n" || text[i] === "\t") i += 1;
-    if (text.startsWith(".resolve", i) || text[i] === "[") return true;
-    from = at + "meta".length;
+  if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "require") {
+    const argument = node.arguments[0];
+    if (argument !== undefined && ts.isStringLiteral(argument)) return argument.text;
   }
-  return false;
+  return undefined;
 }
 
-function bannedNames(text: string): string[] {
-  const names: string[] = [];
-  if (text.includes("getBuiltinModule")) names.push("getBuiltinModule");
-  if (text.includes("createRequire")) names.push("createRequire");
-  if (hasToken(text, "eval")) names.push("eval");
-  if (hasCall(text, "Function")) names.push("Function(");
-  if (hasMetaAccess(text)) names.push(text.includes("meta.resolve") ? "import.meta.resolve" : "meta[");
-  return names;
+function callee(expression: ts.Expression): ts.Expression {
+  let current = expression;
+  while (ts.isParenthesizedExpression(current)) current = current.expression;
+  return current;
 }
 
-function readBalanced(text: string, openIndex: number): string | null {
-  let depth = 0;
-  let quote: string | null = null;
-  let escaped = false;
-  for (let i = openIndex; i < text.length; i += 1) {
-    const ch = text[i];
-    if (ch === undefined) return null;
-    if (quote !== null) {
-      if (escaped) {
-        escaped = false;
-        continue;
-      }
-      if (ch === "\\") {
-        escaped = true;
-        continue;
-      }
-      if (ch === quote) quote = null;
-      continue;
-    }
-    if (ch === '"' || ch === "'" || ch === "`") {
-      quote = ch;
-      continue;
-    }
-    if (ch === "(") depth += 1;
-    else if (ch === ")") {
-      depth -= 1;
-      if (depth === 0) return text.slice(openIndex + 1, i);
+function collect(node: ts.Node, found: Set<string>): void {
+  if (ts.isIdentifier(node) && bannedIdentifiers.has(node.text)) found.add(node.text);
+  if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) && bannedIdentifiers.has(node.text)) {
+    found.add(node.text);
+  }
+  if ((ts.isCallExpression(node) || ts.isNewExpression(node)) && node.expression !== undefined) {
+    const called = callee(node.expression);
+    if (ts.isIdentifier(called) && called.text === "Function") found.add("Function(");
+  }
+  if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+    const argument = node.arguments[0];
+    if (node.arguments.length !== 1 || argument === undefined || !ts.isStringLiteral(argument)) {
+      found.add("a computed import()");
+    } else if (bannedModules.has(argument.text)) {
+      found.add(argument.text);
     }
   }
-  return null;
-}
-
-function plainStringImport(argument: string): boolean {
-  const text = argument.trim();
-  const quote = text[0];
-  if ((quote !== '"' && quote !== "'") || text.length < 2) return false;
-  let escaped = false;
-  for (let i = 1; i < text.length; i += 1) {
-    const ch = text[i];
-    if (escaped) {
-      escaped = false;
-      continue;
-    }
-    if (ch === "\\") {
-      escaped = true;
-      continue;
-    }
-    if (ch === quote) return i === text.length - 1;
+  const specifier = moduleSpecifier(node);
+  if (specifier !== undefined && bannedModules.has(specifier)) found.add(specifier);
+  if (ts.isPropertyAccessExpression(node) && node.name.text === "resolve" && isMetaTarget(node.expression)) {
+    found.add("import.meta.resolve");
   }
-  return false;
-}
-
-function hasComputedImport(text: string): boolean {
-  let from = 0;
-  while (from < text.length) {
-    const at = text.indexOf("import", from);
-    if (at < 0) return false;
-    if (!isIdent(text[at - 1])) {
-      let i = at + "import".length;
-      while (text[i] === " " || text[i] === "\n" || text[i] === "\t") i += 1;
-      if (text[i] === "(") {
-        const argument = readBalanced(text, i);
-        if (argument === null || !plainStringImport(argument)) return true;
-      }
-    }
-    from = at + "import".length;
-  }
-  return false;
+  if (ts.isElementAccessExpression(node) && isMetaTarget(node.expression)) found.add("meta[");
+  ts.forEachChild(node, (child) => collect(child, found));
 }
 
 function walk(dir: string, root: string, files: string[]): void {
@@ -154,7 +97,7 @@ function walk(dir: string, root: string, files: string[]): void {
 }
 
 function fix(display: string, name: string): string {
-  return `Fix: ${display} uses ${name}. That can load another team's internal file without a static import. Use the public entry point (apis/<team>/src/index.ts or screens/<team>/src/index.ts).`;
+  return `Fix: ${display} uses ${name}. That can load another team's internal file without a static import. This ban applies to team folders only (apis/, screens/, and config/teams/), not platform/. Use the public entry point (apis/<team>/src/index.ts or screens/<team>/src/index.ts).`;
 }
 
 export function dynamicBypassProblems(root: string): string[] {
@@ -163,9 +106,11 @@ export function dynamicBypassProblems(root: string): string[] {
   const problems: string[] = [];
   for (const file of files) {
     const text = readFileSync(file, "utf8");
+    const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKind(file));
+    const found = new Set<string>();
+    collect(source, found);
     const display = relative(root, file);
-    for (const name of bannedNames(text)) problems.push(fix(display, name));
-    if (hasComputedImport(text)) problems.push(fix(display, "a computed import()"));
+    for (const name of found) problems.push(fix(display, name));
   }
   return problems;
 }

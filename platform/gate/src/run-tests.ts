@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, globSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join, relative } from "node:path";
+import ts from "typescript";
 
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
@@ -68,97 +69,78 @@ function teamTestFiles(root: string): string[] {
   return found;
 }
 
-function readBalanced(text: string, openIndex: number): string | null {
-  let depth = 0;
-  let quote: string | null = null;
-  let escaped = false;
-  for (let i = openIndex; i < text.length; i += 1) {
-    const ch = text[i];
-    if (ch === undefined) return null;
-    if (quote !== null) {
-      if (escaped) {
-        escaped = false;
-        continue;
-      }
-      if (ch === "\\") {
-        escaped = true;
-        continue;
-      }
-      if (ch === quote) quote = null;
-      continue;
-    }
-    if (ch === '"' || ch === "'" || ch === "`") {
-      quote = ch;
-      continue;
-    }
-    if (ch === "(") depth += 1;
-    else if (ch === ")") {
-      depth -= 1;
-      if (depth === 0) return text.slice(openIndex + 1, i);
-    }
-  }
-  return null;
+function scriptKind(file: string): ts.ScriptKind {
+  if (file.endsWith(".tsx")) return ts.ScriptKind.TSX;
+  if (file.endsWith(".jsx")) return ts.ScriptKind.JSX;
+  if (file.endsWith(".js") || file.endsWith(".mjs") || file.endsWith(".cjs")) return ts.ScriptKind.JS;
+  return ts.ScriptKind.TS;
 }
 
-function retriesValueIsZero(text: string, index: number): boolean {
-  let i = index;
-  while (i < text.length && (text[i] === " " || text[i] === "\t" || text[i] === "\n" || text[i] === "\r")) i += 1;
-  if (text[i] !== "0") return false;
-  const next = text[i + 1];
-  return next === undefined || !/[0-9A-Za-z_.$]/.test(next);
+function unwrap(expression: ts.Expression): ts.Expression {
+  let current = expression;
+  while (ts.isParenthesizedExpression(current)) current = current.expression;
+  return current;
 }
 
-function hasNonZeroRetries(text: string): boolean {
-  let from = 0;
-  while (from < text.length) {
-    const at = text.indexOf("retries", from);
-    if (at < 0) return false;
-    const before = text[at - 1];
-    const after = text[at + "retries".length];
-    const quoted = (before === '"' || before === "'") && after === before;
-    const bare = before !== undefined && !/[A-Za-z0-9_$]/.test(before) && (after === undefined || !/[A-Za-z0-9_$]/.test(after));
-    const bareStart = before === undefined && (after === undefined || !/[A-Za-z0-9_$]/.test(after));
-    if (quoted || bare || bareStart) {
-      let i = at + "retries".length;
-      if (quoted) i += 1;
-      while (text[i] === " " || text[i] === "\n" || text[i] === "\t") i += 1;
-      if (text[i] === ":" && !retriesValueIsZero(text, i + 1)) return true;
-    }
-    from = at + "retries".length;
-  }
-  return false;
+function propertyNameText(name: ts.PropertyName): string | undefined {
+  if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNumericLiteral(name)) return name.text;
+  if (!ts.isComputedPropertyName(name)) return undefined;
+  const expression = name.expression;
+  if (ts.isStringLiteral(expression) || ts.isNoSubstitutionTemplateLiteral(expression)) return expression.text;
+  return undefined;
 }
 
-function retryRegions(text: string, file: string): string[] {
-  if (basename(file).startsWith("playwright.config.")) return [text];
-  const regions: string[] = [];
-  const marker = "describe.configure";
-  let from = 0;
-  while (from < text.length) {
-    const at = text.indexOf(marker, from);
-    if (at < 0) break;
-    let i = at + marker.length;
-    while (text[i] === " " || text[i] === "\n" || text[i] === "\t") i += 1;
-    if (text[i] !== "(") {
-      from = at + marker.length;
-      continue;
-    }
-    const argument = readBalanced(text, i);
-    if (argument === null) break;
-    regions.push(argument);
-    from = i + argument.length + 1;
+function isLiteralZero(expression: ts.Expression): boolean {
+  return ts.isNumericLiteral(expression) && expression.text === "0";
+}
+
+function isBadRetriesProperty(node: ts.Node): boolean {
+  if (ts.isShorthandPropertyAssignment(node)) return node.name.text === "retries";
+  if (!ts.isPropertyAssignment(node)) return false;
+  if (propertyNameText(node.name) !== "retries") return false;
+  return !isLiteralZero(node.initializer);
+}
+
+function subtreeHasBadRetries(node: ts.Node): boolean {
+  if (isBadRetriesProperty(node)) return true;
+  let found = false;
+  ts.forEachChild(node, (child) => {
+    if (subtreeHasBadRetries(child)) found = true;
+  });
+  return found;
+}
+
+function isConfigureCallee(expression: ts.Expression): boolean {
+  const callee = unwrap(expression);
+  if (ts.isIdentifier(callee) || ts.isPropertyAccessExpression(callee)) {
+    const name = ts.isIdentifier(callee) ? callee.text : callee.name.text;
+    return name === "configure";
   }
-  return regions;
+  if (!ts.isElementAccessExpression(callee)) return false;
+  const argument = callee.argumentExpression;
+  return argument !== undefined && ts.isStringLiteral(argument) && argument.text === "configure";
+}
+
+function hasRetryProblem(node: ts.Node, wholeFile: boolean): boolean {
+  if (wholeFile && isBadRetriesProperty(node)) return true;
+  if (ts.isCallExpression(node) && isConfigureCallee(node.expression)) {
+    for (const argument of node.arguments) {
+      if (!ts.isObjectLiteralExpression(argument) || subtreeHasBadRetries(argument)) return true;
+    }
+  }
+  let found = false;
+  ts.forEachChild(node, (child) => {
+    if (hasRetryProblem(child, wholeFile)) found = true;
+  });
+  return found;
 }
 
 export function configuredRetryProblems(text: string, file: string): string[] {
-  for (const region of retryRegions(text, file)) {
-    if (!hasNonZeroRetries(region)) continue;
-    return [
-      `Fix: ${file} sets retries to something other than 0. The gate sets Playwright retries to 0 and a test file cannot raise that limit.`,
-    ];
-  }
-  return [];
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKind(file));
+  if (!hasRetryProblem(source, basename(file).startsWith("playwright.config."))) return [];
+  return [
+    `Fix: ${file} sets retries to something other than 0. The gate sets Playwright retries to 0 and a test file cannot raise that limit.`,
+  ];
 }
 
 export function testManifestProblems(found: readonly string[], listed: readonly string[]): string[] {
@@ -198,6 +180,11 @@ export function repoTestManifestProblems(root: string): string[] {
   if (!existsSync(path)) {
     return [
       `Fix: ${manifestPath} is missing. Add the list of test files the gate runs, so deleting or renaming a test out of the glob fails the gate.`,
+    ];
+  }
+  if (statSync(path).isDirectory()) {
+    return [
+      `Fix: ${manifestPath} is a directory, not a file. Replace it with the list of test files the gate runs.`,
     ];
   }
   const listed = readFileSync(path, "utf8")

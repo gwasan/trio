@@ -11,6 +11,7 @@ const teamPattern = new RegExp(
 export function areaForPath(file: string): Area | { readonly kind: "unknown"; readonly file: string } | null {
   const normalised = file.replaceAll("\\", "/").replace(/^\.\//, "");
   if (normalised === "" || normalised.endsWith("/")) return null;
+  if (normalised.split("/").includes("..")) return { kind: "unknown", file: normalised };
   const team = teamPattern.exec(normalised);
   if (team?.[1] !== undefined) return { kind: "team", team: team[1] };
   if (

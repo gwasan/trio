@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -225,6 +225,37 @@ test("the gate fixture folder is not a team folder", () => {
   assert.deepEqual(dynamicBypassProblems(root), []);
 });
 
+test("a unicode escape does not hide eval or getBuiltinModule", () => {
+  const problems = dynamicText();
+  assert.match(problems, /escape-eval\.ts/);
+  assert.match(problems, /\beval\b/);
+  assert.match(problems, /escape-builtin\.ts/);
+  assert.match(problems, /getBuiltinModule/);
+});
+
+test("vm, worker_threads, and child_process are rejected in a team folder", () => {
+  const problems = dynamicText();
+  for (const file of [
+    "import-node-vm.ts",
+    "import-vm.ts",
+    "import-node-worker.ts",
+    "import-worker.ts",
+    "import-node-child.ts",
+    "require-child.cjs",
+  ]) {
+    assert.match(problems, new RegExp(file.replace(".", "\\.")));
+  }
+  assert.match(problems, /node:vm/);
+  assert.match(problems, /worker_threads/);
+  assert.match(problems, /child_process/);
+});
+
+test("the dynamic ban says it applies to team folders only", () => {
+  const problems = dynamicText();
+  assert.match(problems, /team folders/);
+  assert.match(problems, /not platform/);
+});
+
 test("describe.configure retries of 0 is allowed", () => {
   const file = join(nodeFixtures, "retries/zero.test.ts");
   assert.deepEqual(configuredRetryProblems(readFileSync(file, "utf8"), file), []);
@@ -242,6 +273,47 @@ test("a project retries setting above 0 is rejected", () => {
   const problems = configuredRetryProblems(readFileSync(file, "utf8"), file).join("\n");
   assert.match(problems, /Fix:/);
   assert.match(problems, /retries/);
+});
+
+test("a computed retries key is rejected", () => {
+  const file = join(nodeFixtures, "retries/computed.test.ts");
+  const problems = configuredRetryProblems(readFileSync(file, "utf8"), file).join("\n");
+  assert.match(problems, /Fix:/);
+  assert.match(problems, /retries/);
+});
+
+test("an options variable passed to configure is rejected", () => {
+  const file = join(nodeFixtures, "retries/options.test.ts");
+  const problems = configuredRetryProblems(readFileSync(file, "utf8"), file).join("\n");
+  assert.match(problems, /Fix:/);
+  assert.match(problems, /retries/);
+});
+
+test("configure reached through bracket access is rejected", () => {
+  const file = join(nodeFixtures, "retries/bracket-configure.test.ts");
+  const problems = configuredRetryProblems(readFileSync(file, "utf8"), file).join("\n");
+  assert.match(problems, /Fix:/);
+  assert.match(problems, /retries/);
+});
+
+test("a shorthand retries property is rejected", () => {
+  const file = join(nodeFixtures, "retries/shorthand.test.ts");
+  const problems = configuredRetryProblems(readFileSync(file, "utf8"), file).join("\n");
+  assert.match(problems, /Fix:/);
+  assert.match(problems, /retries/);
+});
+
+test("a manifest directory fails with a Fix message", () => {
+  const dir = mkdtempSync(join(tmpdir(), "trio-manifest-dir-"));
+  try {
+    mkdirSync(join(dir, "platform/gate/test-manifest.txt"), { recursive: true });
+    const problems = repoTestManifestProblems(dir).join("\n");
+    assert.match(problems, /Fix:/);
+    assert.match(problems, /test-manifest/);
+    assert.doesNotMatch(problems, /EISDIR/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("a missing manifest fails with a Fix message", () => {
@@ -305,6 +377,14 @@ test("deleting or gutting one test is a code-owner review", () => {
     spec,
     /Deleting or gutting an individual test is caught by required code-owner review, not by the gate\./,
   );
+  assert.match(
+    spec,
+    /The dynamic-load ban applies to team folders only \(apis\/, screens\/, and config\/teams\/\), not to platform\/\./,
+  );
+  assert.match(
+    spec,
+    /Code owner protection holds today only because CODEOWNERS gives @gwasan every path and admins can bypass branch protection\./,
+  );
 });
 
 test("the test runner main checks the manifest and retries", () => {
@@ -315,6 +395,7 @@ test("the test runner main checks the manifest and retries", () => {
       copyFileSync(join(root, "platform/gate/src", file), join(dir, "platform/gate/src", file));
     }
     writeFileSync(join(dir, "pnpm-workspace.yaml"), "packages: []\n");
+    symlinkSync(join(root, "node_modules"), join(dir, "node_modules"), "dir");
     mkdirSync(join(dir, "apis/payments/tests/nested"), { recursive: true });
     writeFileSync(
       join(dir, "apis/payments/tests/nested/more.test.ts"),
@@ -335,6 +416,36 @@ test("the test runner main checks the manifest and retries", () => {
     assert.match(output, /test-manifest/);
     assert.match(output, /retries/);
     assert.doesNotMatch(output, /ENOENT/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the test runner main rejects a spec it does not run", () => {
+  const dir = mkdtempSync(join(tmpdir(), "trio-unrun-"));
+  try {
+    mkdirSync(join(dir, "platform/gate/src"), { recursive: true });
+    for (const file of ["run-tests.ts", "is-main.ts", "repo-root.ts"]) {
+      copyFileSync(join(root, "platform/gate/src", file), join(dir, "platform/gate/src", file));
+    }
+    writeFileSync(join(dir, "pnpm-workspace.yaml"), "packages: []\n");
+    symlinkSync(join(root, "node_modules"), join(dir, "node_modules"), "dir");
+    mkdirSync(join(dir, "apis/payments/tests"), { recursive: true });
+    mkdirSync(join(dir, "platform/gate"), { recursive: true });
+    const testFile = "apis/payments/tests/ok.test.ts";
+    writeFileSync(join(dir, testFile), "import { test } from 'node:test';\ntest('ok', () => {});\n");
+    writeFileSync(join(dir, "platform/gate/test-manifest.txt"), `${testFile}\n`);
+    writeFileSync(join(dir, "playwright.config.ts"), "export default { retries: 0 };\n");
+    writeFileSync(join(dir, "apis/payments/tests/flow.spec.ts"), "test('nope', () => {});\n");
+    const result = spawnSync(
+      process.execPath,
+      ["--experimental-strip-types", "platform/gate/src/run-tests.ts"],
+      { cwd: dir, encoding: "utf8" },
+    );
+    const output = `${result.stdout}\n${result.stderr}`;
+    assert.notEqual(result.status, 0, output);
+    assert.match(output, /Fix:/);
+    assert.match(output, /apis\/payments\/tests\/flow\.spec\.ts/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

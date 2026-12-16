@@ -28,6 +28,25 @@ test("the platform design spec is a platform path", () => {
   assert.equal(stray.ok, false);
 });
 
+test("a changed path with a parent segment is rejected", () => {
+  const platformEscape = checkScope({
+    files: ["specs/platform/../orders/x.md"],
+    author: alice,
+    approvals: [],
+    identities: [alice],
+  });
+  assert.equal(platformEscape.ok, false);
+  if (!platformEscape.ok) assert.match(platformEscape.message, /\.\./);
+  const teamEscape = checkScope({
+    files: ["apis/payments/../orders/secret.ts"],
+    author: alice,
+    approvals: [],
+    identities: [alice],
+  });
+  assert.equal(teamEscape.ok, false);
+  if (!teamEscape.ok) assert.match(teamEscape.message, /\.\./);
+});
+
 test("one team needs no extra approval", () => {
   const result = checkScope({
     files: ["apis/payments/src/index.ts", "platform/portal/src/server.ts"],
