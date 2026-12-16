@@ -5,7 +5,12 @@ import { bugCases } from "./bug-properties.ts";
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
 
-export function counterexampleGaps(invariants: string, testSource: string, caseNames: readonly string[]): string[] {
+export function counterexampleGaps(
+  invariants: string,
+  testSource: string,
+  cases: readonly { readonly name: string; readonly known: boolean }[],
+): string[] {
+  const known = new Set(cases.filter((bug) => bug.known).map((bug) => bug.name));
   const problems: string[] = [];
   for (const line of invariants.split("\n")) {
     if (!line.includes("COUNTEREXAMPLE FOUND")) continue;
@@ -19,9 +24,9 @@ export function counterexampleGaps(invariants: string, testSource: string, caseN
     }
     for (const name of names) {
       const locked = testSource.includes(`"${name}":`);
-      if (!caseNames.includes(name) || !locked) {
+      if (!known.has(name) || !locked) {
         problems.push(
-          `Fix: docs/invariants.md counterexample "${title}" names \`${name}\`, and that test does not lock a counterexample.`,
+          `Fix: docs/invariants.md counterexample "${title}" names \`${name}\`, and that test is not a known-counterexample lock. A property that already holds does not lock this row.`,
         );
       }
     }
@@ -32,8 +37,8 @@ export function counterexampleGaps(invariants: string, testSource: string, caseN
 if (isDirectRun(import.meta.url)) {
   const root = repoRoot(import.meta.url);
   const invariants = readFileSync(join(root, "docs/invariants.md"), "utf8");
-  const tests = readFileSync(join(root, "platform/gate/tests/bug-properties.test.ts"), "utf8");
-  const problems = counterexampleGaps(invariants, tests, bugCases.map((bug) => bug.name));
+  const tests = readFileSync(join(root, "platform/gate/tests/property-locks.ts"), "utf8");
+  const problems = counterexampleGaps(invariants, tests, bugCases);
   if (problems.length === 0) {
     console.log("counterexamples: ok");
   } else {
