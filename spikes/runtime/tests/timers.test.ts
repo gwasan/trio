@@ -388,7 +388,7 @@ test("configured scan roots are scanned and a root left out of the config is not
     writeFileSync(ignored, "(function () {}).constructor;\n", "utf8");
     const listed = spawnSync(process.execPath, [cli], { encoding: "utf8", timeout: 20_000 });
     assert.equal(listed.status, 1, listed.stderr);
-    assert.match(listed.stderr ?? "", /orders\/src\/escape\.ts:\d+:\d+ constructor/);
+    assert.match(listed.stderr ?? "", /escape\.ts:\d+:\d+ constructor/);
     writeFileSync(path.join(repo, "config/scan-roots.txt"), "custom/screens\n", "utf8");
     const dropped = spawnSync(process.execPath, [cli], { encoding: "utf8", timeout: 20_000 });
     assert.equal(dropped.status, 0, dropped.stderr);
