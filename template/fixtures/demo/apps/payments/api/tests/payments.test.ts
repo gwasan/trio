@@ -19,7 +19,7 @@ test("listPayments returns the seeded test fares", () => {
 });
 
 test("a seed that is not the contract is refused", () => {
-  assert.throws(() => listPayments({ payments: [{ id: "real_card" }] }), /Fix: edit apis\/payments\/seed\/payments.json/);
+  assert.throws(() => listPayments({ payments: [{ id: "real_card" }] }), /Fix: edit apps\/payments\/api\/seed\/payments.json/);
 });
 
 test("the OpenAPI file names the health and list operations", () => {
