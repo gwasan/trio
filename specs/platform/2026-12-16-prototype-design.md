@@ -336,6 +336,7 @@ Unverified: that Mem0 keeps teams apart reliably. S8 tests it. If S8 fails, each
 - Every spec lists acceptance checks. Each has a number, plain-language text, and the path of the test that proves it. The gate fails if a check has no test or a test has no check.
 - Deleting or gutting an individual test is caught by required code-owner review, not by the gate.
 - The dynamic-load ban applies to team folders only (apis/, screens/, and config/teams/), not to platform/.
+- Team folders may import a relative path only when it stays inside that team's own folder, or a package named in config/allowed-imports.txt. Any node: builtin or other package that is not on that list is rejected.
 - The engineer writes the tests. The tester checks each acceptance check independently from the spec text, so weakened tests are caught.
 - The tester works in a throwaway sandbox at one exact commit, with test data. It posts a verdict naming that commit: pass or fail per check, plus screenshots and a Playwright trace as evidence.
 - Evidence is kept as GitHub Actions artifacts and linked from the work page. Retention length is unverified.

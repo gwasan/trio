@@ -275,6 +275,39 @@ test("a plain node:fs require is allowed", () => {
   assert.doesNotMatch(dynamicText(), /plain-node-fs\.cjs/);
 });
 
+test("node:process is rejected in every import form", () => {
+  const problems = dynamicText();
+  for (const file of [
+    "import-node-process.ts",
+    "import-process-named.ts",
+    "import-node-process-ns.ts",
+    "export-node-process.ts",
+    "import-call-node-process.ts",
+    "require-process.cjs",
+  ]) {
+    assert.match(problems, new RegExp(file.replaceAll(".", "\\.")));
+  }
+  assert.match(problems, /import-node-process\.ts uses node:process/);
+  assert.match(problems, /import-process-named\.ts uses process/);
+  assert.match(problems, /import-node-process-ns\.ts uses node:process/);
+  assert.match(problems, /export-node-process\.ts uses node:process/);
+  assert.match(problems, /import-call-node-process\.ts uses node:process/);
+  assert.match(problems, /require-process\.cjs uses node:process/);
+  assert.match(problems, /escape-team\.ts uses \.\.\/\.\.\/orders\/src\/index\.ts/);
+  assert.match(problems, /Fix:/);
+  const list = readFileSync(join(root, "config/allowed-imports.txt"), "utf8");
+  assert.match(list, /^node:fs$/m);
+  assert.match(list, /^fs$/m);
+  assert.match(list, /^node:assert$/m);
+  assert.match(list, /^node:test$/m);
+  assert.match(list, /^@playwright\/test$/m);
+  assert.match(list, /^@trio\/payments-api$/m);
+  assert.doesNotMatch(list, /^(?:node:)?process$/m);
+  assert.doesNotMatch(list, /^node:vm$/m);
+  assert.doesNotMatch(list, /^node:child_process$/m);
+  assert.doesNotMatch(list, /^node:worker_threads$/m);
+});
+
 test("a type assertion does not hide process, globalThis, or module.constructor", () => {
   const problems = dynamicText();
   for (const file of [
@@ -485,6 +518,10 @@ test("deleting or gutting one test is a code-owner review", () => {
   assert.match(
     spec,
     /Code owner protection holds today only because CODEOWNERS gives @gwasan every path and admins can bypass branch protection\./,
+  );
+  assert.match(
+    spec,
+    /Team folders may import a relative path only when it stays inside that team's own folder, or a package named in config\/allowed-imports\.txt\. Any node: builtin or other package that is not on that list is rejected\./,
   );
 });
 

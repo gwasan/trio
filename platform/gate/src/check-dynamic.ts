@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { extname, join, relative } from "node:path";
+import { dirname, extname, join, normalize, relative } from "node:path";
 import ts from "typescript";
 
 import { isDirectRun } from "./is-main.ts";
@@ -15,19 +15,52 @@ const bannedIdentifiers = new Set([
   "globalThis",
   "global",
 ]);
-const bannedModules = new Set([
-  "vm",
-  "node:vm",
-  "worker_threads",
-  "node:worker_threads",
-  "child_process",
-  "node:child_process",
-]);
 const bannedMembers: Readonly<Record<string, readonly string[]>> = {
   process: ["binding", "dlopen", "mainModule"],
   module: ["constructor"],
   globalThis: ["require"],
 };
+
+function readAllowedImports(start: string): readonly string[] {
+  let dir = start;
+  for (let hop = 0; hop < 8; hop += 1) {
+    const path = join(dir, "config/allowed-imports.txt");
+    if (existsSync(path)) {
+      return readFileSync(path, "utf8")
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => line !== "" && !line.startsWith("#"));
+    }
+    const parent = dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return [];
+}
+
+function teamOf(fileRel: string): string | undefined {
+  const parts = fileRel.split("/");
+  const area = parts[0];
+  const team = parts[1];
+  if ((area === "apis" || area === "screens") && team !== undefined && team !== "") return `${area}/${team}`;
+  if (area === "config" && team === "teams" && parts[2] !== undefined && parts[2] !== "") {
+    return `config/teams/${parts[2]}`;
+  }
+  return undefined;
+}
+
+function relativeStaysInTeam(fileRel: string, specifier: string): boolean {
+  const team = teamOf(fileRel);
+  if (team === undefined) return false;
+  const resolved = normalize(join(dirname(fileRel), specifier)).replaceAll("\\", "/");
+  if (resolved.split("/").includes("..")) return false;
+  return resolved === team || resolved.startsWith(`${team}/`);
+}
+
+function specifierAllowed(fileRel: string, specifier: string, allowed: readonly string[]): boolean {
+  if (specifier.startsWith(".")) return relativeStaysInTeam(fileRel, specifier);
+  return allowed.some((entry) => specifier === entry || specifier.startsWith(`${entry}/`));
+}
 
 function scriptKind(file: string): ts.ScriptKind {
   if (file.endsWith(".tsx")) return ts.ScriptKind.TSX;
@@ -101,7 +134,7 @@ function bannedMember(node: ts.Node): string | undefined {
   return `${object.text}.${name}`;
 }
 
-function collect(node: ts.Node, found: Set<string>): void {
+function collect(node: ts.Node, fileRel: string, allowed: readonly string[], found: Set<string>): void {
   if (ts.isIdentifier(node) && bannedIdentifiers.has(node.text)) found.add(node.text);
   if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) && bannedIdentifierStrings.has(node.text)) {
     found.add(node.text);
@@ -122,19 +155,19 @@ function collect(node: ts.Node, found: Set<string>): void {
     const argument = node.arguments[0];
     if (node.arguments.length !== 1 || argument === undefined || !ts.isStringLiteral(argument)) {
       found.add("a computed import()");
-    } else if (bannedModules.has(argument.text)) {
+    } else if (!specifierAllowed(fileRel, argument.text, allowed)) {
       found.add(argument.text);
     }
   }
   const specifier = moduleSpecifier(node);
-  if (specifier !== undefined && bannedModules.has(specifier)) found.add(specifier);
+  if (specifier !== undefined && !specifierAllowed(fileRel, specifier, allowed)) found.add(specifier);
   if (ts.isPropertyAccessExpression(node) && node.name.text === "resolve" && isMetaTarget(node.expression)) {
     found.add("import.meta.resolve");
   }
   if (ts.isElementAccessExpression(node) && isMetaTarget(node.expression)) found.add("meta[");
   const member = bannedMember(node);
   if (member !== undefined) found.add(member);
-  ts.forEachChild(node, (child) => collect(child, found));
+  ts.forEachChild(node, (child) => collect(child, fileRel, allowed, found));
 }
 
 function walk(dir: string, root: string, files: string[]): void {
@@ -159,13 +192,14 @@ function fix(display: string, name: string): string {
 export function dynamicBypassProblems(root: string): string[] {
   const files: string[] = [];
   for (const area of areas) walk(join(root, area), root, files);
+  const allowed = readAllowedImports(root);
   const problems: string[] = [];
   for (const file of files) {
     const text = readFileSync(file, "utf8");
     const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKind(file));
     const found = new Set<string>();
-    collect(source, found);
-    const display = relative(root, file);
+    const display = relative(root, file).replaceAll("\\", "/");
+    collect(source, display, allowed, found);
     for (const name of found) problems.push(fix(display, name));
   }
   return problems;
