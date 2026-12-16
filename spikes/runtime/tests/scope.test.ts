@@ -77,6 +77,18 @@ test("the engineer accepts its own team folders and refuses every other scope", 
   );
 });
 
+test("the engineer allow-list is a slash-terminated prefix and includes screens", () => {
+  assert.equal(engineer({ taskFile: "screens/payments/refund.tsx" }).branch, "work/payments/payments-20261216-01");
+  assert.equal(
+    message(() => engineer({ taskFile: "notes/specs/payments/secret.md" })),
+    "Engineer path is outside the team folders",
+  );
+  assert.equal(
+    message(() => engineer({ taskFile: "specs/paymentsX/secret.md" })),
+    "Engineer path is outside the team folders",
+  );
+});
+
 test("the tester refuses an empty commit, a foreign repository, and missing checks", () => {
   const checks = [{ number: 1, says: "Refused", test: "apis/payments/tests/check-1.test.ts" }];
   const good = testerResult(

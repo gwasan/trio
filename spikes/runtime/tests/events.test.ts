@@ -115,6 +115,8 @@ test("a monthly routine caps the timer and does not fire early or poll", () => {
 });
 
 test("nodeSchedule rejects a delay above the 32-bit cap without arming a timer", () => {
+  const capped = nodeSchedule(() => undefined, 2_147_483_647);
+  capped.cancel();
   assert.throws(() => nodeSchedule(() => undefined, 2_147_483_648), /exceeds 2147483647/);
   assert.throws(() => nodeSchedule(() => undefined, Number.POSITIVE_INFINITY), /exceeds/);
 });
@@ -143,10 +145,17 @@ test("runtime source does not poll with setInterval and does not use a model gat
   walkConfig(configRoot);
   const configSource = configFiles.map((file) => readFileSync(file, "utf8")).join("\n");
   const combined = `${source}\n${configSource}`;
-  const schedulerSource = readFileSync(fileURLToPath(new URL("../../src/scheduler.ts", import.meta.url)), "utf8");
-  const [timerFn = "", dueScheduler = ""] = schedulerSource.split("export class DueScheduler");
-  assert.equal(dueScheduler.includes("setTimeout"), false);
-  assert.deepEqual(timerFn.match(/\bsetTimeout\(/g), ["setTimeout("]);
+  for (const file of files) {
+    const text = readFileSync(file, "utf8");
+    const calls = text.match(/\bsetTimeout\s*\(/g) ?? [];
+    if (file.endsWith(`${path.sep}scheduler.ts`)) {
+      assert.deepEqual(calls, ["setTimeout("], file);
+      const dueScheduler = text.split("export class DueScheduler")[1] ?? "";
+      assert.equal(/\bsetTimeout\s*\(/.test(dueScheduler), false);
+    } else {
+      assert.deepEqual(calls, [], file);
+    }
+  }
   assert.equal(source.includes("setInterval"), false);
   for (const host of ["openrouter", "portkey", "litellm", "openai.com", "groq.com", "together.ai", "together.xyz"]) {
     assert.equal(combined.includes(host), false, host);

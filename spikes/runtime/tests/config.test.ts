@@ -146,10 +146,10 @@ test("the spec gives every agent the approved ladder and allows the 480b id only
   );
   const section7 = spec.split("## 8.")[0]?.split("## 7.")[1] ?? "";
   const section14 = spec.split("## 15.")[0]?.split("## 14.")[1] ?? "";
+  const ladderInOrder =
+    /openai\.gpt-oss-20b-1:0[\s\S]*?qwen\.qwen3-coder-30b-a3b-v1:0[\s\S]*?openai\.gpt-oss-120b-1:0/;
   for (const section of [section7, section14]) {
-    assert.match(section, /openai\.gpt-oss-20b-1:0/);
-    assert.match(section, /qwen\.qwen3-coder-30b-a3b-v1:0/);
-    assert.match(section, /openai\.gpt-oss-120b-1:0/);
+    assert.match(section, ladderInOrder);
     assert.match(section, /qwen\.qwen3-coder-480b-a35b-v1:0` is allowed only as an overlay/);
   }
 });

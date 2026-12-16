@@ -5,7 +5,7 @@ import type { RuntimeConfig } from "../config.js";
 import type { TeamMemory } from "../memory.js";
 import { ModelAdapter, isModelCallError } from "../model/adapter.js";
 import type { BedrockConverseClient } from "../model/types.js";
-import { DueScheduler, type ScheduleFn } from "../scheduler.js";
+import { DueScheduler, nodeSchedule, type ScheduleFn } from "../scheduler.js";
 import {
   IllegalMoveError,
   markStalled,
@@ -90,10 +90,7 @@ export class ChiefRuntime {
 
   constructor(private readonly options: ChiefRuntimeOptions) {
     this.team = options.config.team;
-    this.scheduler = new DueScheduler(options.schedule ?? ((callback, delay) => {
-      const handle = setTimeout(callback, delay);
-      return { cancel: () => clearTimeout(handle) };
-    }));
+    this.scheduler = new DueScheduler(options.schedule ?? nodeSchedule);
   }
 
   currentItem(): WorkItem | undefined {
@@ -228,7 +225,9 @@ export class ChiefRuntime {
         adapter: this.adapterFor("chief_of_staff", failureCounts(item).chief_of_staff),
         memory: this.options.memory,
         drafts: this.drafts,
-        sleep: this.options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))),
+        sleep: this.options.sleep ?? ((ms) => new Promise((resolve) => {
+          nodeSchedule(() => resolve(), ms);
+        })),
       });
       await runChiefTurn(agent, this.team, text);
     } catch (error) {
@@ -310,7 +309,9 @@ export class ChiefRuntime {
         system: `Role: ${role}`,
         messages: [{ role: "user", content: [{ text }] }],
       },
-      this.options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))),
+      this.options.sleep ?? ((ms) => new Promise((resolve) => {
+        nodeSchedule(() => resolve(), ms);
+      })),
     );
   }
 

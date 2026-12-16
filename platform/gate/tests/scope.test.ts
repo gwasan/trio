@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { areaForPath } from "../src/areas.ts";
 import { approvalsFromReviews, reviewsFromPages } from "../src/check-scope-cli.ts";
 import { checkScope, identityFromGithub, type OwnedIdentity } from "../src/check-scope.ts";
 
@@ -182,6 +183,15 @@ test("review pages are flattened before the latest state is kept", () => {
     head,
   );
   assert.deepEqual(approvals, []);
+});
+
+test("platform prefixes keep a trailing-slash boundary and do not follow parent segments", () => {
+  assert.deepEqual(areaForPath("specs/platform/x.md"), { kind: "platform" });
+  assert.deepEqual(areaForPath("specs/platformx/x.md"), { kind: "unknown", file: "specs/platformx/x.md" });
+  assert.deepEqual(areaForPath("specs/platform"), { kind: "unknown", file: "specs/platform" });
+  assert.deepEqual(areaForPath("apis/orders/platform/x.ts"), { kind: "team", team: "orders" });
+  assert.deepEqual(areaForPath("specs/orders/x.md"), { kind: "team", team: "orders" });
+  assert.deepEqual(areaForPath("specs/platform/../orders/x.md"), { kind: "team", team: "orders" });
 });
 
 test("the platform spec is a platform path and a stray specs folder is not", () => {
