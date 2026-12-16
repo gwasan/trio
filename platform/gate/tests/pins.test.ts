@@ -13,12 +13,19 @@ const pinned = [
 ] as const;
 
 test("Model Context Protocol and OpenTelemetry packages are pinned exactly", () => {
-  const pkg = JSON.parse(readFileSync(join(repoRoot(import.meta.url), "spikes/runtime/package.json"), "utf8")) as {
+  const spike = join(repoRoot(import.meta.url), "spikes/runtime");
+  const pkg = JSON.parse(readFileSync(join(spike, "package.json"), "utf8")) as {
     dependencies: Record<string, string>;
   };
+  const lock = JSON.parse(readFileSync(join(spike, "package-lock.json"), "utf8")) as {
+    packages: Record<string, { version?: string; dependencies?: Record<string, string> }>;
+  };
+  const declared = lock.packages[""]?.dependencies ?? {};
   for (const name of pinned) {
     const version = pkg.dependencies[name];
     assert.equal(typeof version, "string", name);
     assert.match(version ?? "", /^\d+\.\d+\.\d+$/, name);
+    assert.equal(declared[name], version, name);
+    assert.equal(lock.packages[`node_modules/${name}`]?.version, version, name);
   }
 });

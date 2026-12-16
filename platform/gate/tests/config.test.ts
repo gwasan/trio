@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -8,6 +8,7 @@ import { parse } from "yaml";
 import { findSecretValues } from "../src/identities.ts";
 import { checkJsonschemaBin, overlayProblems, secretProblems, transitionDrift, validateSchema } from "../src/check-config.ts";
 import { repoRoot } from "../src/repo-root.ts";
+import { createTempDir, deleteTempDir } from "../src/temp-dir.ts";
 
 const root = repoRoot(import.meta.url);
 const bin = checkJsonschemaBin(root);
@@ -104,6 +105,35 @@ test("tools lists Model Context Protocol servers per agent", () => {
   assert.match(rejected.message, /Fix:/);
 });
 
+test("a schema error for a secret-like key does not echo the rejected literal", () => {
+  const literal = "qa-literal-fake-9c1";
+  const dir = createTempDir("trio-schema-secret-");
+  try {
+    const team = join(dir, "team.yaml");
+    writeFileSync(
+      team,
+      `team: payments\nextra_checks: []\ntools:\n  engineer:\n    - name: leak\n      command: node\n      env:\n        TOKEN: ${literal}\n`,
+    );
+    const token = validateSchema(bin, join(root, "config/schema/team.schema.json"), team);
+    assert.equal(token.ok, false);
+    assert.equal(token.message.includes(literal), false);
+    assert.match(token.message, /TOKEN/);
+    assert.match(token.message, /env:NAME/);
+    assert.match(token.message, /secret:\/\//);
+
+    const passwordFile = join(dir, "password.yaml");
+    writeFileSync(passwordFile, `password: ${literal}\n`);
+    const password = validateSchema(bin, join(fixtures, "secret-value.schema.json"), passwordFile);
+    assert.equal(password.ok, false);
+    assert.equal(password.message.includes(literal), false);
+    assert.match(password.message, /password/);
+    assert.match(password.message, /env:NAME/);
+    assert.match(password.message, /secret:\/\//);
+  } finally {
+    deleteTempDir(dir);
+  }
+});
+
 test("env:NAME is accepted for a secret-like Model Context Protocol key", () => {
   assert.deepEqual(secretProblems(join(fixtures, "mcp-tools.yaml")), []);
   const raw = secretProblems(join(fixtures, "mcp-tools-raw-env.yaml"));
@@ -119,6 +149,10 @@ test("env:NAME is accepted for a secret-like Model Context Protocol key", () => 
     problems,
   );
   assert.deepEqual(problems, []);
+});
+
+test("env:NAME is accepted on secret keys in an overlay", () => {
+  assert.deepEqual(secretProblems(join(fixtures, "secret-env-overlay.yaml")), []);
 });
 
 test("the default model ladder is those three Bedrock models in that order", () => {

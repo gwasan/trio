@@ -14,7 +14,7 @@ import {
   states,
 } from "../../agent-runtime/src/index.ts";
 
-import { findSecretValues } from "./identities.ts";
+import { findSecretValues, rejectedSecretPaths, secretKeyMessage } from "./identities.ts";
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
 import { approvedTeams } from "./teams.ts";
@@ -56,11 +56,23 @@ export type SchemaCheck = {
 export function validateSchema(bin: string, schema: string, file: string): SchemaCheck {
   const result = spawnSync(bin, ["--schemafile", schema, file], { encoding: "utf8" });
   if (result.status === 0) return { ok: true, message: "" };
+  const secrets = secretPathsIn(file);
+  if (secrets.length > 0) {
+    return { ok: false, message: secrets.map((path) => secretKeyMessage(path)).join("\n") };
+  }
   const detail = `${result.stdout}${result.stderr}`.trim();
   return {
     ok: false,
     message: `${detail}\nFix: ${file} does not match its schema. Remove unknown keys, keep secrets as secret:// references, and do not let a team overlay change approvals, the state machine, or platform checks.`,
   };
+}
+
+function secretPathsIn(file: string): readonly string[] {
+  try {
+    return rejectedSecretPaths(parse(readFileSync(file, "utf8")) as unknown);
+  } catch {
+    return [];
+  }
 }
 
 export function secretProblems(file: string): string[] {

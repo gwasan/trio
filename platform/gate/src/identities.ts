@@ -53,7 +53,40 @@ const secretKey = /^(?:password|passwd|secret|token|api_key|apikey|access_key|cr
 const secretValue =
   /(?:AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9]{10,}|xox[baprs]-[A-Za-z0-9-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)/;
 
+export function secretKeyMessage(path: string): string {
+  return `Fix: ${path} must be an env:NAME reference or a secret:// reference. Do not commit the value.`;
+}
+
+export function rejectedSecretPaths(value: unknown, path = ""): string[] {
+  const paths: string[] = [];
+  collectRejectedSecrets(value, path, paths);
+  return paths;
+}
+
+function collectRejectedSecrets(value: unknown, path: string, paths: string[]): void {
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => collectRejectedSecrets(item, `${path}[${index}]`, paths));
+    return;
+  }
+  if (typeof value !== "object" || value === null) return;
+  for (const [key, child] of Object.entries(value)) {
+    const childPath = path === "" ? key : `${path}.${key}`;
+    if (secretKey.test(key)) {
+      const allowed = typeof child === "string" && (secretReference.test(child) || envReference.test(child));
+      if (!allowed) paths.push(childPath);
+    }
+    collectRejectedSecrets(child, childPath, paths);
+  }
+}
+
 export function findSecretValues(value: unknown, path: string, problems: string[]): void {
+  for (const secretPath of rejectedSecretPaths(value, path)) {
+    problems.push(secretKeyMessage(secretPath));
+  }
+  findShapedSecrets(value, path, problems);
+}
+
+function findShapedSecrets(value: unknown, path: string, problems: string[]): void {
   if (typeof value === "string") {
     if (secretValue.test(value)) {
       problems.push(
@@ -63,21 +96,13 @@ export function findSecretValues(value: unknown, path: string, problems: string[
     return;
   }
   if (Array.isArray(value)) {
-    value.forEach((item, index) => findSecretValues(item, `${path}[${index}]`, problems));
+    value.forEach((item, index) => findShapedSecrets(item, `${path}[${index}]`, problems));
     return;
   }
   if (typeof value === "object" && value !== null) {
     for (const [key, child] of Object.entries(value)) {
       const childPath = path === "" ? key : `${path}.${key}`;
-      if (secretKey.test(key)) {
-        const allowed = typeof child === "string" && (secretReference.test(child) || envReference.test(child));
-        if (!allowed) {
-          problems.push(
-            `Fix: ${childPath} must be a secret:// reference such as secret://team-payments-password, or an env:NAME reference. Do not commit the value.`,
-          );
-        }
-      }
-      findSecretValues(child, childPath, problems);
+      findShapedSecrets(child, childPath, problems);
     }
   }
 }
