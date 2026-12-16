@@ -1146,9 +1146,23 @@ const paymentsScreenSpec = readFileSync(
   "utf8",
 );
 
+const stackDockerfiles = [
+  "deploy/Dockerfile",
+  "deploy/runtime/Dockerfile",
+  "deploy/aws/agent.Dockerfile",
+  "deploy/aws/memory.Dockerfile",
+  "template/app/deploy/Dockerfile",
+];
+
 function composeRetriesRateLimit(): boolean {
   const script = readFileSync(join(root, "deploy/compose-check.sh"), "utf8");
+  const mirror = "public.ecr.aws/docker/library/node:22-bookworm-slim";
+  const images = stackDockerfiles.every((file) => {
+    const text = readFileSync(join(root, file), "utf8");
+    return text.startsWith(`FROM ${mirror}`) && !text.includes("FROM node:");
+  });
   return (
+    images &&
     script.includes("COMPOSE_PARALLEL_LIMIT=1") &&
     script.includes("429 Too Many Requests") &&
     script.includes("failed to fetch oauth token") &&
