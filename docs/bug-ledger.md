@@ -46,7 +46,7 @@ Each row is a bug that was fixed on `main`. The property test generates many inp
 | Widening the spike retry bound leaves the diff empty | PR 16 | `bug: PR16 spike retry bound is compared` | `retryLimit > 4`. The pre-fix diff has no `retry-bound` line. |
 | A mutated tree still exits 0 | PR 16 QA | `bug: PR16 mutated tree exits 1` | Delete `"tester_fail", ` and run the work-item command. The pre-fix command prints `work-item: ok` and exits 0. |
 
-41 properties above hold on this tree. Seed `20261216`. Each property runs 100 times. The slow property files run as separate test files so the runner executes them concurrently.
+41 properties above hold on this tree. Seed `20261216`. Each property runs 100 times. The slow property files run as separate test files so the runner executes them concurrently. The CODEOWNERS and work-item properties copy only the files those checks read.
 
 ## Known counterexamples
 

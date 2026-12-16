@@ -6,7 +6,7 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -192,22 +192,29 @@ function withDir<T>(prefix: string, body: (dir: string) => T): T {
   }
 }
 
+const ownershipAreas = ["apis", "screens", "specs", "config/teams"] as const;
+
+/** Files `checkOwnership` reads. The rest of the tree, including deploy, is not part of the check. */
 function copyRepo(prefix: string): string {
   const dir = createTempDir(prefix);
-  cpSync(root, dir, {
-    recursive: true,
-    filter: (source) => {
-      const relativePath = source.slice(root.length);
-      return (
-        !relativePath.includes("/node_modules") &&
-        !relativePath.includes("/.git") &&
-        !relativePath.includes("/.venv") &&
-        !relativePath.includes("/test-results") &&
-        !relativePath.includes("/playwright-report") &&
-        !relativePath.includes("/dist")
-      );
-    },
-  });
+  for (const path of ["CODEOWNERS", "config/base.yaml", "platform/gate/src/teams.ts"]) {
+    writeText(dir, path, readFileSync(join(root, path), "utf8"));
+  }
+  for (const area of ownershipAreas) {
+    const source = join(root, area);
+    if (!existsSync(source)) continue;
+    for (const name of readdirSync(source)) {
+      if (!statSync(join(source, name)).isDirectory()) continue;
+      mkdirSync(join(dir, area, name), { recursive: true });
+      const teamFile = join(source, name, "team.yaml");
+      if (!existsSync(teamFile)) continue;
+      writeText(dir, `${area}/${name}/team.yaml`, readFileSync(teamFile, "utf8"));
+      for (const pattern of ["package.json", "tsconfig.json", "openapi.yaml", "src/index.ts", "routines.yaml", ".gitkeep"]) {
+        const file = join(source, name, pattern);
+        if (existsSync(file)) writeText(dir, `${area}/${name}/${pattern}`, readFileSync(file, "utf8"));
+      }
+    }
+  }
   return dir;
 }
 
@@ -415,19 +422,16 @@ function oldFromToCaught(edit: (text: string) => string): boolean {
 
 function cliOnMutatedTree(edit: (text: string) => string): { readonly status: number; readonly output: string } {
   return withDir("trio-bug-cli-", (dir) => {
-    cpSync(root, dir, {
-      recursive: true,
-      filter: (source) => {
-        const relativePath = source.slice(root.length);
-        return (
-          !relativePath.includes("/node_modules") &&
-          !relativePath.includes("/.git") &&
-          !relativePath.includes("/.venv") &&
-          !relativePath.includes("/test-results") &&
-          !relativePath.includes("/playwright-report")
-        );
-      },
-    });
+    for (const path of [
+      ...copied,
+      "pnpm-workspace.yaml",
+      "platform/gate/src/check-work-item.ts",
+      "platform/gate/src/is-main.ts",
+      "platform/gate/src/repo-root.ts",
+      "platform/gate/src/temp-dir.ts",
+    ]) {
+      writeText(dir, path, readFileSync(join(root, path), "utf8"));
+    }
     mkdirSync(join(dir, "platform/gate/node_modules"), { recursive: true });
     symlinkSync(realpathSync(join(root, "platform/gate/node_modules/yaml")), join(dir, "platform/gate/node_modules/yaml"));
     const spike = join(dir, spikeFile);
