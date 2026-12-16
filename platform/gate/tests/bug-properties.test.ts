@@ -42,6 +42,9 @@ const counterexamples: Record<string, string> = {
   "bug: PR13 MD and specs root duplicates": '[{"id":"a","kind":"MD"}]',
   "bug: PR13 writeSpec removes cross-team copies": '[{"id":"a","ext":"md","folder":"orders"}]',
   "bug: PR13 aliased test import is not a real call": '["check"]',
+  "bug: PR16 spike guard is compared": '["\\"tester_fail\\", "]',
+  "bug: PR16 spike retry bound is compared": "[4]",
+  "bug: PR16 mutated tree exits 1": '["\\"tester_fail\\", "]',
 };
 
 test("property tests use the fixed seed", () => {

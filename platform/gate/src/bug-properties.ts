@@ -6,7 +6,7 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
 import fc from "fast-check";
@@ -227,6 +227,7 @@ function bounded(fails: number): boolean {
 
 const copied = [
   "config/transitions.yaml",
+  "config/schema/transitions.schema.json",
   "specs/platform/model/WorkItem.tla",
   "specs/platform/model/WorkItem.cfg",
   "specs/platform/2026-12-16-prototype-design.md",
@@ -234,6 +235,55 @@ const copied = [
   "spikes/runtime/src/state-machine.ts",
   "platform/agent-runtime/src/state-machine.ts",
 ];
+
+const spikeFile = "spikes/runtime/src/state-machine.ts";
+
+function transitionsBlock(text: string): string {
+  return /export const TRANSITIONS\b[\s\S]*?\n\};/.exec(text)?.[0] ?? "";
+}
+
+function editedSpikeDrift(edit: (text: string) => string): string {
+  return withDir("trio-bug-spike-", (dir) => {
+    for (const path of copied) writeText(dir, path, readFileSync(join(root, path), "utf8"));
+    const spike = join(dir, spikeFile);
+    writeFileSync(spike, edit(readFileSync(spike, "utf8")));
+    return workItemDrift(dir);
+  });
+}
+
+function oldFromToCaught(edit: (text: string) => string): boolean {
+  const original = readFileSync(join(root, spikeFile), "utf8");
+  const edited = edit(original);
+  return transitionsBlock(original) !== transitionsBlock(edited);
+}
+
+function cliOnMutatedTree(edit: (text: string) => string): { readonly status: number; readonly output: string } {
+  return withDir("trio-bug-cli-", (dir) => {
+    cpSync(root, dir, {
+      recursive: true,
+      filter: (source) => {
+        const relativePath = source.slice(root.length);
+        return (
+          !relativePath.includes("/node_modules") &&
+          !relativePath.includes("/.git") &&
+          !relativePath.includes("/.venv") &&
+          !relativePath.includes("/test-results") &&
+          !relativePath.includes("/playwright-report")
+        );
+      },
+    });
+    mkdirSync(join(dir, "platform/gate/node_modules"), { recursive: true });
+    symlinkSync(realpathSync(join(root, "platform/gate/node_modules/yaml")), join(dir, "platform/gate/node_modules/yaml"));
+    const spike = join(dir, spikeFile);
+    writeFileSync(spike, edit(readFileSync(spike, "utf8")));
+    const result = spawnSync(process.execPath, ["--experimental-strip-types", "platform/gate/src/check-work-item.ts"], {
+      cwd: dir,
+      encoding: "utf8",
+      timeout: 20000,
+    });
+    return { status: result.status ?? -1, output: `${result.stdout ?? ""}${result.stderr ?? ""}` };
+  });
+}
 
 function spikeDrift(extra: string): string {
   return withDir("trio-bug-spike-", (dir) => {
@@ -679,5 +729,44 @@ export const bugCases: readonly BugCase[] = [
     fc.constantFrom("check", "verify", "gate", "spec"),
     (alias) => !hasRealTestCall(`import { test as ${alias} } from "node:test";\n${alias}("x", () => {});\n`),
     () => false,
+  ),
+  make(
+    "bug: PR16 spike guard is compared",
+    "PR 16",
+    3,
+    fc.constantFrom('\"tester_fail\", ', '\"gate_fail\", ', '\"tester_pass\", '),
+    (token) => editedSpikeDrift((text) => text.replace(token, "")).includes("missing"),
+    (token) => oldFromToCaught((text) => text.replace(token, "")),
+  ),
+  make(
+    "bug: PR16 spike retry bound is compared",
+    "PR 16",
+    4,
+    fc.constantFrom(4, 5, 6, 9),
+    (max) => {
+      const drift = editedSpikeDrift((text) => text.replace("retryLimit > 3", `retryLimit > ${max}`));
+      return drift.includes("-retry-bound 0 3") && drift.includes(`+retry-bound 0 ${max}`);
+    },
+    (max) => oldFromToCaught((text) => text.replace("retryLimit > 3", `retryLimit > ${max}`)),
+  ),
+  make(
+    "bug: PR16 mutated tree exits 1",
+    "PR 16 QA",
+    3,
+    fc.constantFrom('\"tester_fail\", ', '\"gate_fail\", ', "retryLimit > 5"),
+    (token) => {
+      const edit =
+        token === "retryLimit > 5"
+          ? (text: string) => text.replace("retryLimit > 3", token)
+          : (text: string) => text.replace(token, "");
+      const result = cliOnMutatedTree(edit);
+      return result.status === 1 && (result.output.includes("missing") || result.output.includes("retry-bound"));
+    },
+    (token) =>
+      oldFromToCaught(
+        token === "retryLimit > 5"
+          ? (text) => text.replace("retryLimit > 3", token)
+          : (text) => text.replace(token, ""),
+      ),
   ),
 ];

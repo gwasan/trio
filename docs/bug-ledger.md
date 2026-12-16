@@ -41,8 +41,11 @@ Each row is a bug that was fixed on `main`. The property test generates many inp
 | `.MD` and specs outside a team folder hide a duplicate id | PR 13 | `bug: PR13 MD and specs root duplicates` | Id `a` also in `specs/payments/a-upper.MD`. |
 | `writeSpec` leaves a same-id copy in another team | PR 13 | `bug: PR13 writeSpec removes cross-team copies` | Id `a` also at `specs/orders/a-copy.md`. |
 | An aliased `test` import counts as a real call | PR 13 | `bug: PR13 aliased test import is not a real call` | `import { test as check }` and then `check()`. |
+| Dropping a spike guard leaves the from/to diff empty | PR 16 | `bug: PR16 spike guard is compared` | Delete `"tester_fail", `. The from/to table is unchanged, and the guard on `testing -> building` becomes `missing`. |
+| Widening the spike retry bound leaves the diff empty | PR 16 | `bug: PR16 spike retry bound is compared` | `retryLimit > 4`. The pre-fix diff has no `retry-bound` line. |
+| A mutated tree still exits 0 | PR 16 QA | `bug: PR16 mutated tree exits 1` | Delete `"tester_fail", ` and run the work-item command. The pre-fix command prints `work-item: ok` and exits 0. |
 
-37 properties. Seed `20261216`. Runs per property are 3 to 12, so this file stays a small part of the gate.
+40 properties. Seed `20261216`. Runs per property are 3 to 12, so this file stays a small part of the gate.
 
 ## Pending
 
@@ -66,6 +69,3 @@ These are not properties yet. The fixing code is not on `main`, or the check sti
 | Each agent sends its configured `max_tokens` | PR 15, gap 10 | Not on `main`. |
 | The engineer accepts the handoff and reports on `/events/agent` | PR 15, gap 11 | Not on `main`. |
 | A spend meter stalls the item at `spend_cap_usd` | PR 15, gap 12 | Not on `main`. |
-| The sync check compares spike guard conditions | PR 16 | Open. `main` compares the spike's from/to table only. |
-| The sync check compares the spike retry bound | PR 16 | Open. Changing `retryLimit > 3` to `> 5` is not in the `main` diff. |
-| The work-item command exits 1 when a mutated copy drifts | PR 16 QA | The library diff is tested. The process exit on a mutated tree is not. |
