@@ -128,7 +128,9 @@ export interface ConfiguredRoutine {
   schedule: string;
   says: string;
 }
+export function assertCron(schedule: string): void;
 export function cronMatches(schedule: string, date: Date): boolean;
+export function nextCron(schedule: string, afterMs: number): number;
 export function dueRoutines(routines: readonly ConfiguredRoutine[], date: Date): ConfiguredRoutine[];
 
 export const approvalActions: readonly ["spec", "deploy", "cross_team", "spend", "send", "delete"];
@@ -138,6 +140,8 @@ export interface ApprovalRecord {
   by: "owner";
 }
 export function requireOwnerYes(action: "send" | "delete", approval: ApprovalRecord | undefined): void;
+export function send(message: string, approval: ApprovalRecord | undefined): string;
+export function deleteRecord(id: string, approval: ApprovalRecord | undefined): string;
 
 export interface RuntimeWiring {
   chiefFramework: "google-adk";
@@ -149,4 +153,36 @@ export function wireRuntime(config: {
   memory: { backend: string };
 }): RuntimeWiring;
 
-export function acceptTeamChat(team: string, text: string): string;
+export interface TrioConfig {
+  agents: { chief_of_staff: { framework: string } };
+  memory: { backend: string };
+}
+export function loadTrioConfig(file: string): TrioConfig;
+export function loadTeamRoutines(file: string): ConfiguredRoutine[];
+export function startRuntime(start: string): RuntimeWiring;
+
+export function acceptTeamChat(team: string, text: string, model?: object): Promise<string>;
+
+export const ENGINEER_BRIEF: string;
+export interface OpenHandsLaunch {
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+  prompt: string;
+  container: string;
+}
+export function openHandsLaunch(options: {
+  model: string;
+  profile: string;
+  region: string;
+  promptFile: string;
+  taskFile: string;
+  team: string;
+  lastFailure: string;
+  taskId: string;
+  repositoryDir: string;
+  token: string;
+}): OpenHandsLaunch;
+
+export const PROTOTYPE_ESCAPES: readonly string[];
+export const PROTOTYPE_ESCAPE_NAMES: ReadonlySet<string>;

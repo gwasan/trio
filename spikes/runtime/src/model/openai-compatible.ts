@@ -195,7 +195,8 @@ export class OpenAICompatibleClient {
     const response = await fetchImpl(url, { method: "POST", body: JSON.stringify(body), headers });
     const text = await response.text();
     if (!response.ok) {
-      throw new Error(redactText(`Provider ${this.options.id} returned ${response.status}: ${text.slice(0, 500)}`, secrets));
+      const body = redactText(text, secrets).slice(0, 500);
+      throw new Error(`Provider ${this.options.id} returned ${response.status}: ${body}`);
     }
     let payload: unknown;
     try {

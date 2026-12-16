@@ -1,1 +1,1 @@
-export { handOff, parseResult } from "@trio/agent-runtime";
+export { handOff, parseResult } from "@trio/runtime";

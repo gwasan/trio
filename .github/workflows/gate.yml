@@ -1,5 +1,7 @@
 # Branch protection: require the status check named gate.
-# It is the job below. If GitHub shows gate / gate, select that check.
+# This job is a normal job, so the reported check name is gate.
+# The adopt job calls the reusable workflow. That check is named adopt / gate.
+# Steps live in packages/cli/src/gate-steps.ts. pnpm gate and trio check both run that list.
 name: gate
 
 on:
@@ -52,63 +54,8 @@ jobs:
           python3 -m venv .venv
           .venv/bin/pip install -r platform/gate/requirements.txt
 
-      - name: Lint
-        run: pnpm lint
-
-      - name: Imports
-        run: node --experimental-strip-types platform/gate/src/check-dynamic.ts
-
-      - name: Typecheck
-        run: pnpm typecheck
-
-      - name: Boundaries
-        run: pnpm boundaries
-
-      - name: Tests
-        run: pnpm test
-
-      - name: Runtime spike
-        working-directory: spikes/runtime
-        run: npm ci && npm test
-
-      - name: No timers
-        working-directory: spikes/runtime
-        run: npm ci && npx tsc -p tsconfig.json && node dist/src/check-timers-cli.js && node --test --test-timeout=20000 --test-force-exit dist/tests/timers.test.js
-
-      - name: Configuration
-        run: pnpm config:check
-
-      - name: Ownership
-        run: pnpm ownership
-
-      - name: Team source tests and spec ids
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: pnpm evidence
-
-      - name: AWS module
-        timeout-minutes: 20
-        run: bash deploy/aws/check.sh
-
       - name: Install Playwright
         run: pnpm exec playwright install --with-deps chromium
-
-      - name: Payments screen
-        run: pnpm test:smoke
-
-      - name: Cross-team scope
-        if: github.event_name == 'pull_request' || github.event_name == 'pull_request_review'
-        env:
-          CI: "true"
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
-          PR_AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          REPOSITORY: ${{ github.repository }}
-        run: pnpm gate:scope
 
       - name: Set up Java
         uses: actions/setup-java@v4
@@ -122,5 +69,20 @@ jobs:
           path: ~/.cache/trio
           key: tla2tools-v1.8.0-b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7
 
-      - name: Work item model
-        run: node --experimental-strip-types platform/gate/src/check-work-item.ts --tlc
+      - name: Gate
+        env:
+          CI: "true"
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          REPOSITORY: ${{ github.repository }}
+        run: pnpm gate
+
+  adopt:
+    name: adopt
+    uses: ./.github/workflows/gate-reusable.yml
+    with:
+      adopt: true

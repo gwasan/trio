@@ -1,0 +1,447 @@
+import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
+import { existsSync, globSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+
+import { parse, stringify } from "yaml";
+
+import { overlayProblems, secretProblems, validateSchema } from "../../../platform/gate/src/check-config.ts";
+import { dynamicBypassProblems } from "../../../platform/gate/src/check-dynamic.ts";
+import { duplicateSpecProblems, evidenceProblems } from "../../../platform/gate/src/check-evidence.ts";
+import { checkOwnership } from "../../../platform/gate/src/check-ownership.ts";
+import { checkStrict } from "../../../platform/gate/src/check-strict.ts";
+import { isDirectRun } from "../../../platform/gate/src/is-main.ts";
+import { runNodeTests } from "../../../platform/gate/src/run-tests.ts";
+import { runScopeCheck } from "../../../platform/gate/src/check-scope-cli.ts";
+import { repoRoot } from "../../../platform/gate/src/repo-root.ts";
+import { approvedTeams } from "../../../platform/gate/src/teams.ts";
+import { portalLinkProblems } from "../../../platform/portal/src/links.ts";
+
+import { gateSteps } from "./gate-steps.ts";
+
+import { parseSemver } from "./semver.ts";
+import { trioRootFrom, trioVersion } from "./version.ts";
+
+const require = createRequire(import.meta.url);
+
+const allowedKeys = new Set([
+  "trio",
+  "extends",
+  "identities",
+  "secrets",
+  "app",
+  "region",
+  "git",
+  "teams",
+  "models",
+  "aws",
+]);
+
+const awsRegion = /^[a-z]{2}(-[a-z0-9]+)+$/;
+const secretText = /AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|github_pat_|sk-[A-Za-z0-9]{10,}|BEGIN [A-Z ]*PRIVATE KEY/;
+
+type YamlRecord = Record<string, unknown>;
+
+function readYaml(file: string): YamlRecord {
+  const document = parse(readFileSync(file, "utf8")) as unknown;
+  if (typeof document !== "object" || document === null || Array.isArray(document)) {
+    throw new Error(`Fix: ${file} must be a mapping.`);
+  }
+  return document as YamlRecord;
+}
+
+function packageBin(name: string, binName: string): string {
+  const paths = require.resolve.paths(name) ?? [];
+  for (const entry of paths) {
+    const pkgPath = join(entry, name, "package.json");
+    if (!existsSync(pkgPath)) continue;
+    const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { bin?: string | Record<string, string> };
+    const relative = typeof pkg.bin === "string" ? pkg.bin : pkg.bin?.[binName];
+    if (relative === undefined) continue;
+    return join(dirname(pkgPath), relative);
+  }
+  throw new Error(`Fix: ${name} does not expose ${binName}.`);
+}
+
+function run(command: string, args: readonly string[], cwd: string, env: NodeJS.ProcessEnv = process.env): number {
+  const result = spawnSync(command, args, { cwd, stdio: "inherit", env });
+  return result.status ?? 1;
+}
+
+function schemaBinary(appRoot: string, trioRoot: string): string {
+  const fromEnv = process.env.TRIO_JSONSCHEMA_BIN;
+  if (fromEnv !== undefined && fromEnv !== "" && existsSync(fromEnv)) return fromEnv;
+  for (const root of [trioRoot, appRoot]) {
+    const bin = join(root, ".venv/bin/check-jsonschema");
+    if (existsSync(bin)) return bin;
+  }
+  const venv = join(appRoot, ".venv");
+  const requirements = join(trioRoot, "platform/gate/requirements.txt");
+  const created = spawnSync("python3", ["-m", "venv", venv], { cwd: appRoot, stdio: "inherit" });
+  if (created.status !== 0) {
+    throw new Error("Fix: install Python 3 so the gate can create .venv and install check-jsonschema.");
+  }
+  const pip = spawnSync(join(venv, "bin/pip"), ["install", "-r", requirements], { cwd: appRoot, stdio: "inherit" });
+  if (pip.status !== 0) {
+    throw new Error("Fix: pip install of check-jsonschema failed. The requirements file ships with trio.");
+  }
+  return join(venv, "bin/check-jsonschema");
+}
+
+export function appOverlayProblems(trioRoot: string, appRoot: string): readonly string[] {
+  return mergedConfig(trioRoot, appRoot).problems;
+}
+
+function deployProblems(overlay: YamlRecord): string[] {
+  const problems: string[] = [];
+  if (secretText.test(stringify(overlay))) {
+    problems.push("Fix: trio.config.yaml looks like it contains a key or token. Remove it.");
+  }
+  if ("region" in overlay && (typeof overlay.region !== "string" || !awsRegion.test(overlay.region))) {
+    problems.push("Fix: region must look like ap-southeast-2. The default is Sydney.");
+  }
+  if ("teams" in overlay) {
+    const teams = overlay.teams;
+    const names = Array.isArray(teams) ? teams : [];
+    if (!Array.isArray(teams) || names.some((name) => typeof name !== "string" || !/^[a-z][a-z0-9-]{0,31}$/.test(name))) {
+      problems.push("Fix: teams must be a list of lowercase names.");
+    }
+  }
+  if ("git" in overlay) {
+    const git = overlay.git;
+    const url =
+      typeof git === "object" && git !== null && !Array.isArray(git) && "url" in git
+        ? (git as { url?: unknown }).url
+        : undefined;
+    if (typeof url !== "string" || !url.startsWith("https://") || url.includes("@")) {
+      problems.push("Fix: git.url must be an https URL without credentials.");
+    }
+  }
+  if ("models" in overlay) {
+    const models = overlay.models;
+    if (!Array.isArray(models) || models.some((id) => typeof id !== "string" || !/^[a-z0-9][a-z0-9._:-]{0,127}$/.test(id))) {
+      problems.push("Fix: models must be a list of Bedrock model ids.");
+    }
+  }
+  if ("aws" in overlay) {
+    const aws = overlay.aws;
+    if (typeof aws !== "object" || aws === null || Array.isArray(aws)) {
+      problems.push("Fix: aws in trio.config.yaml must be a mapping.");
+    }
+  }
+  return problems;
+}
+
+function mergedConfig(trioRoot: string, appRoot: string): { readonly problems: string[]; readonly document?: YamlRecord } {
+  const defaults = readYaml(join(trioRoot, "config/base.yaml"));
+  const overlay = readYaml(join(appRoot, "trio.config.yaml"));
+  const problems: string[] = [];
+  if (overlay.extends !== "trio/defaults") {
+    problems.push("Fix: trio.config.yaml extends must be trio/defaults.");
+  }
+  if (typeof overlay.trio !== "string" || parseSemver(overlay.trio) === undefined) {
+    problems.push("Fix: trio.config.yaml trio must be a semver pin X.Y.Z.");
+  }
+  for (const key of Object.keys(overlay)) {
+    if (!allowedKeys.has(key)) {
+      problems.push(
+        `Fix: remove ${key} from trio.config.yaml. An app cannot change approvals, the state machine, checks, or the model ladder.`,
+      );
+    }
+  }
+  problems.push(...deployProblems(overlay));
+  if ("secrets" in overlay) {
+    const secrets = overlay.secrets;
+    if (typeof secrets !== "object" || secrets === null || Array.isArray(secrets)) {
+      problems.push("Fix: secrets in trio.config.yaml must be a mapping.");
+    } else {
+      for (const key of Object.keys(secrets)) {
+        if (key !== "team_passwords") problems.push(`Fix: remove secrets.${key} from trio.config.yaml.`);
+      }
+    }
+  }
+  if (problems.length > 0) return { problems };
+  const merged: YamlRecord = { ...defaults };
+  if ("identities" in overlay) merged.identities = overlay.identities;
+  const baseSecrets = defaults.secrets;
+  const basePasswords =
+    typeof baseSecrets === "object" && baseSecrets !== null && !Array.isArray(baseSecrets) &&
+    "team_passwords" in baseSecrets && typeof baseSecrets.team_passwords === "object" && baseSecrets.team_passwords !== null
+      ? { ...(baseSecrets.team_passwords as Record<string, string>) }
+      : {};
+  const extraSecrets = overlay.secrets;
+  const extraPasswords =
+    typeof extraSecrets === "object" && extraSecrets !== null && !Array.isArray(extraSecrets) &&
+    "team_passwords" in extraSecrets && typeof extraSecrets.team_passwords === "object" && extraSecrets.team_passwords !== null
+      ? (extraSecrets.team_passwords as Record<string, string>)
+      : {};
+  merged.secrets = { team_passwords: { ...basePasswords, ...extraPasswords } };
+  return { problems, document: merged };
+}
+
+function configGate(trioRoot: string, appRoot: string): number {
+  const problems: string[] = [];
+  if (existsSync(join(appRoot, "config/base.yaml"))) {
+    problems.push("Fix: remove config/base.yaml. trio.config.yaml extends trio defaults and cannot replace them.");
+  }
+  if (existsSync(join(appRoot, "config/transitions.yaml"))) {
+    problems.push("Fix: remove config/transitions.yaml. The state machine stays in trio.");
+  }
+  const merged = mergedConfig(trioRoot, appRoot);
+  problems.push(...merged.problems);
+  if (merged.document === undefined) {
+    for (const problem of problems) console.error(problem);
+    return 1;
+  }
+  const teams = approvedTeams(appRoot);
+  const passwords = (merged.document.secrets as { team_passwords: Record<string, string> }).team_passwords;
+  const overlayPasswords = appPasswords(appRoot);
+  for (const team of teams) {
+    const expected = `secret://team-${team}-password`;
+    if (passwords[team] !== expected) {
+      problems.push(`Fix: set secrets.team_passwords.${team} to ${expected} in trio.config.yaml. Do not commit the password.`);
+    }
+  }
+  for (const name of Object.keys(overlayPasswords)) {
+    if (!teams.includes(name)) {
+      problems.push(`Fix: secrets.team_passwords.${name} has no team. Remove it or run trio add team ${name}.`);
+    }
+  }
+  const dir = mkdtempSync(join(tmpdir(), "trio-config-"));
+  try {
+    const mergedFile = join(dir, "base.yaml");
+    writeFileSync(mergedFile, stringify(merged.document));
+    const bin = schemaBinary(appRoot, trioRoot);
+    const base = validateSchema(bin, join(trioRoot, "config/schema/base.schema.json"), mergedFile);
+    if (!base.ok) problems.push(base.message);
+    problems.push(...secretProblems(mergedFile));
+    for (const team of teams) {
+      const teamFile = join(appRoot, "config/teams", team, "team.yaml");
+      const routinesFile = join(appRoot, "config/teams", team, "routines.yaml");
+      const teamResult = validateSchema(bin, join(trioRoot, "config/schema/team.schema.json"), teamFile);
+      if (!teamResult.ok) problems.push(teamResult.message);
+      const routinesResult = validateSchema(bin, join(trioRoot, "config/schema/routines.schema.json"), routinesFile);
+      if (!routinesResult.ok) problems.push(routinesResult.message);
+      problems.push(...secretProblems(teamFile), ...overlayProblems(teamFile), ...secretProblems(routinesFile));
+    }
+    for (const relative of ["deploy/helm/values.yaml", "deploy/compose.yaml", "trio.config.yaml", "config/portal.yaml"]) {
+      const file = join(appRoot, relative);
+      if (existsSync(file)) problems.push(...secretProblems(file));
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  if (problems.length > 0) {
+    for (const problem of problems) console.error(problem);
+    return 1;
+  }
+  console.log("config: ok");
+  return 0;
+}
+
+function workflowProblems(appRoot: string): string[] {
+  const config = readYaml(join(appRoot, "trio.config.yaml"));
+  const version = typeof config.trio === "string" ? config.trio : "";
+  const file = join(appRoot, ".github/workflows/gate.yml");
+  if (!existsSync(file)) {
+    return ["Fix: .github/workflows/gate.yml must call the trio reusable gate workflow."];
+  }
+  const text = readFileSync(file, "utf8");
+  const pin = `gwasan/trio/.github/workflows/gate-reusable.yml@v${version}`;
+  if (!text.includes(`uses: ${pin}`)) {
+    return [`Fix: .github/workflows/gate.yml must use ${pin}. An app cannot replace or weaken the gate.`];
+  }
+  return [];
+}
+
+function checkApp(appRoot: string): number {
+  const trioRoot = trioRootFrom(import.meta.url);
+  const strict = checkStrict(appRoot);
+  if (strict.length > 0) {
+    for (const problem of strict) console.error(problem.message);
+    return 1;
+  }
+  console.log("strict: ok");
+
+  const tsc = packageBin("typescript", "tsc");
+  const projects = [
+    join(appRoot, "tsconfig.json"),
+    ...approvedTeams(appRoot).flatMap((team) => [
+      join(appRoot, "apis", team, "tsconfig.json"),
+      join(appRoot, "screens", team, "tsconfig.json"),
+    ]),
+  ];
+  for (const project of projects) {
+    console.log(`typecheck ${project.slice(appRoot.length + 1)}`);
+    const status = run(process.execPath, [tsc, "--noEmit", "-p", project], appRoot);
+    if (status !== 0) return status;
+  }
+  console.log("typecheck: every project passed");
+
+  const areas = ["apis", "screens"].filter((area) => existsSync(join(appRoot, area)));
+  if (areas.length > 0) {
+    const depcruise = packageBin("dependency-cruiser", "depcruise");
+    const status = run(
+      process.execPath,
+      [depcruise, "--config", join(trioRoot, "platform/lint/dependency-cruiser.cjs"), "--output-type", "err-long", ...areas],
+      appRoot,
+      { ...process.env, TRIO_CHECK_ROOT: appRoot },
+    );
+    if (status !== 0) return status;
+  }
+
+  const files = globSync(["apis/*/tests/*.test.ts", "screens/*/tests/*.test.ts"], { cwd: appRoot }).map((file) =>
+    join(appRoot, file),
+  );
+  if (files.length === 0) {
+    if (approvedTeams(appRoot).length > 0) {
+      console.error("Fix: the test runner found no test files.");
+      return 1;
+    }
+    console.log("tests 0");
+  } else {
+    const result = runNodeTests(files);
+    process.stdout.write(result.output);
+    if (result.status !== 0) return result.status;
+  }
+
+  if (configGate(trioRoot, appRoot) !== 0) return 1;
+
+  const ownership = checkOwnership(appRoot);
+  if (ownership.length > 0) {
+    for (const problem of ownership) console.error(problem);
+    return 1;
+  }
+  console.log("ownership: ok");
+
+  const imports = dynamicBypassProblems(appRoot, trioRoot);
+  if (imports.length > 0) {
+    for (const problem of imports) console.error(problem);
+    return 1;
+  }
+  console.log("imports: ok");
+
+  const duplicates = duplicateSpecProblems(appRoot);
+  if (duplicates.length > 0) {
+    for (const problem of duplicates) console.error(problem);
+    return 1;
+  }
+  try {
+    const evidence = evidenceProblems(appRoot, evidenceEnv(appRoot));
+    if (evidence.length > 0) {
+      for (const problem of evidence) console.error(problem);
+      return 1;
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "evidence check failed";
+    if (!message.includes("no main ref")) {
+      console.error(message);
+      return 1;
+    }
+  }
+  console.log("evidence: ok");
+
+  const links = portalLinkProblems(appRoot);
+  if (links.length > 0) {
+    for (const problem of links) console.error(problem);
+    return 1;
+  }
+  console.log("portal: ok");
+
+  const workflow = workflowProblems(appRoot);
+  if (workflow.length > 0) {
+    for (const problem of workflow) console.error(problem);
+    return 1;
+  }
+  console.log("workflow: ok");
+
+  const specs = globSync(["screens/*/tests/*.spec.ts"], { cwd: appRoot });
+  if (specs.length === 0) {
+    console.log("playwright: no screen specs");
+  } else if (!existsSync(join(appRoot, "playwright.config.ts"))) {
+    console.error("Fix: add playwright.config.ts. Screen specs must run under the gate reporter with retries 0.");
+    return 1;
+  } else {
+    const playwright = packageBin("@playwright/test", "playwright");
+    const status = run(process.execPath, [playwright, "test"], appRoot);
+    if (status !== 0) return status;
+  }
+
+  if (pullRequest() && gitWorkTree(appRoot)) {
+    const scope = runScopeCheck(appRoot, process.env);
+    if (scope.length > 0) {
+      for (const problem of scope) console.error(problem);
+      return 1;
+    }
+    console.log("scope: ok");
+  }
+  console.log("check: ok");
+  return 0;
+}
+
+function gitWorkTree(root: string): boolean {
+  const probe = spawnSync("git", ["rev-parse", "--is-inside-work-tree"], { cwd: root, encoding: "utf8" });
+  return probe.status === 0 && probe.stdout.trim() === "true";
+}
+
+function appPasswords(root: string): Record<string, string> {
+  const overlay = readYaml(join(root, "trio.config.yaml"));
+  const secrets = overlay.secrets;
+  if (typeof secrets !== "object" || secrets === null || Array.isArray(secrets)) return {};
+  const passwords = (secrets as Record<string, unknown>).team_passwords;
+  if (typeof passwords !== "object" || passwords === null || Array.isArray(passwords)) return {};
+  const values: Record<string, string> = {};
+  for (const [key, value] of Object.entries(passwords)) {
+    if (typeof value === "string") values[key] = value;
+  }
+  return values;
+}
+
+function evidenceEnv(root: string): NodeJS.ProcessEnv {
+  if (gitWorkTree(root)) return process.env;
+  const env = { ...process.env };
+  delete env.BASE_SHA;
+  delete env.HEAD_SHA;
+  return env;
+}
+
+function pullRequest(): boolean {
+  const value = process.env.PR_NUMBER;
+  return value !== undefined && /^[0-9]+$/.test(value);
+}
+
+function checkFramework(root: string): number {
+  for (const step of gateSteps) {
+    console.log(`step: ${step.name}`);
+    const status = run(step.command, step.args, root);
+    if (status !== 0) return status;
+  }
+  if (pullRequest()) {
+    const scope = runScopeCheck(root, process.env);
+    if (scope.length > 0) {
+      for (const problem of scope) console.error(problem);
+      return 1;
+    }
+    console.log("scope: ok");
+  }
+  console.log("check: ok");
+  return 0;
+}
+
+export function check(dir: string): number {
+  if (existsSync(join(dir, "trio.config.yaml")) && !existsSync(join(dir, "platform/gate/src/teams.ts"))) {
+    return checkApp(dir);
+  }
+  if (existsSync(join(dir, "platform/gate/src/teams.ts"))) return checkFramework(dir);
+  console.error("Fix: run trio check in an app created by create-trio, or in the trio repository.");
+  return 1;
+}
+
+export function printVersion(): void {
+  console.log(trioVersion(trioRootFrom(import.meta.url)));
+}
+
+if (isDirectRun(import.meta.url)) {
+  process.exit(check(repoRoot(import.meta.url)));
+}

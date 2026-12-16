@@ -1,9 +1,17 @@
 import { spawnSync } from "node:child_process";
+import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
-import { REQUIRED_TEAMS } from "./teams.ts";
+import { approvedTeams } from "./teams.ts";
+
+function configsIn(dir: string): string[] {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir)
+    .filter((name) => existsSync(join(dir, name, "tsconfig.json")))
+    .map((name) => join(dir, name, "tsconfig.json"));
+}
 
 export function typecheckProjects(root: string): number {
   const projects = [
@@ -11,10 +19,13 @@ export function typecheckProjects(root: string): number {
     join(root, "platform/agent-runtime/tsconfig.json"),
     join(root, "platform/gate/tsconfig.json"),
     join(root, "platform/portal/tsconfig.json"),
-    ...REQUIRED_TEAMS.flatMap((team) => [
+    join(root, "packages/cli/tsconfig.json"),
+    ...approvedTeams(root).flatMap((team) => [
       join(root, "apis", team, "tsconfig.json"),
       join(root, "screens", team, "tsconfig.json"),
     ]),
+    ...configsIn(join(root, "template/fixtures/demo/apis")),
+    ...configsIn(join(root, "template/fixtures/demo/screens")),
   ];
   for (const project of projects) {
     console.log(`typecheck ${project.slice(root.length + 1)}`);

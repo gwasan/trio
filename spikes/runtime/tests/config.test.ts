@@ -30,10 +30,10 @@ test("loads the spike configuration: Sydney, fake Bedrock, retry limit 2, per-ag
     false,
   );
   assert.equal(payments.agents.engineer.stepUpAfterFailures, 1);
-  assert.deepEqual(payments.routines, [{ name: "morning-check", everyMinutes: 1440 }]);
+  assert.deepEqual(payments.routines, [{ name: "morning-check", schedule: "0 3 * * *", says: "Morning check is due." }]);
 
   const orders = loadConfig(configDir, "orders");
-  assert.deepEqual(orders.routines, [{ name: "order-sweep", everyMinutes: 1440 }]);
+  assert.deepEqual(orders.routines, [{ name: "order-sweep", schedule: "0 3 * * *", says: "Order sweep is due." }]);
   assert.equal(orders.agents.engineer.modelLadder[0]?.name, payments.agents.engineer.modelLadder[0]?.name);
 });
 
@@ -101,7 +101,7 @@ agents:
   assert.throws(() => loadConfig(directory, "payments"), /cannot change endpoint/);
 });
 
-test("a routine whose interval overflows the timer is refused, and a month is kept", () => {
+test("a routine whose cron is out of range is refused, and a monthly schedule is kept", () => {
   const directory = mkdtempSync(path.join(tmpdir(), "trio-routine-"));
   writeFileSync(
     path.join(directory, "base.yaml"),
@@ -132,11 +132,11 @@ github: { webhook_secret: env:TRIO_GITHUB_WEBHOOK_SECRET }
   );
   const teamDir = path.join(directory, "teams", "payments");
   mkdirSync(teamDir, { recursive: true });
-  writeFileSync(path.join(teamDir, "team.yaml"), "team: payments\nroutines:\n  - { name: huge, every_minutes: 1e304 }\n");
-  assert.throws(() => loadConfig(directory, "payments"), /overflows the timer/);
+  writeFileSync(path.join(teamDir, "team.yaml"), "team: payments\nroutines:\n  - { name: huge, schedule: \"99 99 * * *\", says: \"Nope.\" }\n");
+  assert.throws(() => loadConfig(directory, "payments"), /Fix:/);
 
-  writeFileSync(path.join(teamDir, "team.yaml"), "team: payments\nroutines:\n  - { name: monthly, every_minutes: 43200 }\n");
-  assert.deepEqual(loadConfig(directory, "payments").routines, [{ name: "monthly", everyMinutes: 43200 }]);
+  writeFileSync(path.join(teamDir, "team.yaml"), "team: payments\nroutines:\n  - { name: monthly, schedule: \"0 0 1 * *\", says: \"Month is due.\" }\n");
+  assert.deepEqual(loadConfig(directory, "payments").routines, [{ name: "monthly", schedule: "0 0 1 * *", says: "Month is due." }]);
 });
 
 test("the spec gives every agent the approved ladder and allows the 480b id only as an overlay", () => {

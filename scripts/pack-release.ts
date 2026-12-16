@@ -1,0 +1,85 @@
+import { spawnSync } from "node:child_process";
+import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+
+const destination = resolve(process.argv[2] ?? "release");
+const root = process.cwd();
+const version = (JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version: string }).version;
+const runtimeUrl = `https://github.com/gwasan/trio/releases/download/v${version}/trio-runtime-${version}.tgz`;
+
+function run(command: string, args: readonly string[], cwd: string): void {
+  const result = spawnSync(command, args, { cwd, stdio: "inherit" });
+  if (result.status !== 0) process.exit(result.status ?? 1);
+}
+
+function writeJson(file: string, value: unknown): void {
+  writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`);
+}
+
+function stageRuntime(dir: string): void {
+  run("npm", ["ci"], join(root, "spikes/runtime"));
+  run("npx", ["tsc", "-p", "tsconfig.json"], join(root, "spikes/runtime"));
+  cpSync(join(root, "dist/platform/agent-runtime/src"), dir, { recursive: true });
+  cpSync(join(root, "spikes/runtime/dist/src"), join(dir, "agent"), { recursive: true });
+  cpSync(join(root, "deploy/aws"), join(dir, "deploy/aws"), {
+    recursive: true,
+    filter: (source) => !source.includes(`${join("deploy", "aws")}/.`) && !source.endsWith(".tfstate"),
+  });
+  const spike = JSON.parse(readFileSync(join(root, "spikes/runtime/package.json"), "utf8")) as {
+    dependencies?: Record<string, string>;
+  };
+  writeJson(join(dir, "package.json"), {
+    name: "@trio/runtime",
+    version,
+    license: "MIT",
+    type: "module",
+    exports: {
+      ".": "./index.js",
+      "./agent": "./agent/index.js",
+    },
+    dependencies: spike.dependencies ?? {},
+  });
+}
+
+function stageGate(dir: string): void {
+  const source = join(root, "dist/platform/gate/src");
+  const target = join(dir, "src");
+  cpSync(source, target, { recursive: true });
+  cpSync(join(root, "platform/gate/requirements.txt"), join(dir, "requirements.txt"));
+  for (const name of readdirSync(target)) {
+    const file = join(target, name);
+    if (!name.endsWith(".js")) continue;
+    const text = readFileSync(file, "utf8");
+    const next = text.replaceAll("../../agent-runtime/src/index.js", "@trio/runtime");
+    if (next !== text) writeFileSync(file, next);
+  }
+  writeJson(join(dir, "package.json"), {
+    name: "@trio/gate",
+    version,
+    license: "MIT",
+    type: "module",
+    exports: { ".": "./src/index.js" },
+    dependencies: {
+      "@trio/runtime": runtimeUrl,
+      yaml: "^2.8.1",
+    },
+  });
+}
+
+const built = spawnSync(process.execPath, ["scripts/build-dist.js"], { cwd: root, stdio: "inherit" });
+if (built.status !== 0) process.exit(built.status ?? 1);
+
+rmSync(destination, { recursive: true, force: true });
+mkdirSync(destination, { recursive: true });
+const stage = join(destination, ".stage");
+const runtime = join(stage, "runtime");
+const gate = join(stage, "gate");
+mkdirSync(runtime, { recursive: true });
+mkdirSync(gate, { recursive: true });
+stageGate(gate);
+stageRuntime(runtime);
+run("pnpm", ["pack", "--pack-destination", destination], root);
+run("pnpm", ["pack", "--pack-destination", destination], runtime);
+run("pnpm", ["pack", "--pack-destination", destination], gate);
+rmSync(stage, { recursive: true, force: true });
+console.log(`packed ${version} into ${destination}`);

@@ -18,7 +18,7 @@ export function initialize(data) {
 }
 
 export async function resolve(specifier, context, nextResolve) {
-  if (specifier === "@trio/agent-runtime") {
+  if (specifier === "@trio/runtime") {
     if (runtimeUrl === "") throw new Error("Fix: the runtime loader has no platform package URL.");
     return { url: runtimeUrl, shortCircuit: true };
   }

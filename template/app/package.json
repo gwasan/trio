@@ -1,0 +1,19 @@
+{
+  "name": "trio-app",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.33.4",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "dev": "trio dev",
+    "gate": "trio check"
+  },
+  "dependencies": {
+    "trio": "github:gwasan/trio#v__TRIO_VERSION__"
+  },
+  "devDependencies": {
+    "@types/node": "^22.19.0"
+  }
+}

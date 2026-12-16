@@ -4,7 +4,7 @@ export {
   startAgent,
   startContractServer,
   testerResult,
-} from "@trio/agent-runtime";
+} from "@trio/runtime";
 export type {
   ContractServer,
   EngineerResult,
@@ -12,4 +12,4 @@ export type {
   ReportingServer,
   TesterResult,
   TesterTask,
-} from "@trio/agent-runtime";
+} from "@trio/runtime";

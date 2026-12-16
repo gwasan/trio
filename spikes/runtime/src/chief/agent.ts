@@ -1,6 +1,6 @@
 import type { LlmAgent } from "@google/adk";
 
-import { createAdkChief, type DraftBox, type SpecDraft } from "@trio/agent-runtime";
+import { createAdkChief, type DraftBox, type SpecDraft } from "@trio/runtime";
 
 import type { TeamMemory } from "../memory.js";
 import { BedrockLlm } from "../model/bedrock-llm.js";
@@ -53,4 +53,4 @@ export function createChiefAgent(options: {
   }) as LlmAgent;
 }
 
-export { runChiefTurn } from "@trio/agent-runtime";
+export { runChiefTurn } from "@trio/runtime";

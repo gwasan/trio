@@ -1,15 +1,11 @@
 {
   "name": "@trio/portal",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "dependencies": {
-    "@trio/agent-runtime": "workspace:*",
-    "@trio/accounts-screen": "workspace:*",
-    "@trio/catalog-screen": "workspace:*",
-    "@trio/orders-screen": "workspace:*",
-    "@trio/payments-api": "workspace:*",
-    "@trio/payments-screen": "workspace:*",
-    "@trio/support-screen": "workspace:*"
+    "@trio/runtime": "workspace:*",
+    "yaml": "^2.8.1"
   },
   "devDependencies": {
     "@types/node": "^22.19.0"

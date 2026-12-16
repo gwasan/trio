@@ -13,7 +13,7 @@
     "sourceMap": false,
     "types": ["node"],
     "paths": {
-      "@trio/agent-runtime": ["../../platform/agent-runtime/index.d.ts"]
+      "@trio/runtime": ["../../platform/agent-runtime/index.d.ts"]
     }
   },
   "include": ["src/**/*.ts", "tests/**/*.ts"],

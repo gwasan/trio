@@ -73,7 +73,7 @@ export function missingTeamTestProblems(files: readonly string[], options: TeamC
     const path = normalise(file);
     const source = sourceFile.exec(path);
     const team = source?.[1];
-    if (team !== undefined && !deleted.has(path)) {
+    if (team !== undefined && !deleted.has(path) && !renameOnly.has(path)) {
       const list = sources.get(team) ?? [];
       list.push(path);
       sources.set(team, list);

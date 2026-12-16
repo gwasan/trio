@@ -1,3 +1,4 @@
+import { assertCron } from "@trio/runtime";
 import { parse } from "yaml";
 
 import { envValue, path, readAt, readFileSync, writeAt } from "./scheduler.js";
@@ -41,7 +42,8 @@ export type AgentRole = "chief_of_staff" | "engineer" | "tester";
 
 export interface RoutineSettings {
   name: string;
-  everyMinutes: number;
+  schedule: string;
+  says: string;
 }
 
 export interface RuntimeConfig {
@@ -62,6 +64,15 @@ export interface RuntimeConfig {
   repositoryUrl?: string;
   providers: Readonly<Record<string, ProviderConfig>>;
   configDir: string;
+}
+
+const AWS_REGION = /^[a-z]{2}(-[a-z0-9]+)+$/;
+
+function configuredRegion(value: unknown): string {
+  if (typeof value !== "string" || !AWS_REGION.test(value)) {
+    throw new Error("region must look like ap-southeast-2. The default is Sydney.");
+  }
+  return value;
 }
 
 const BASE_KEYS = new Set([
@@ -324,13 +335,10 @@ function routinesFrom(value: unknown): RoutineSettings[] {
     if (!isRecord(entry) || typeof entry.name !== "string" || !entry.name) {
       throw new Error("Each routine needs a name");
     }
-    if (typeof entry.every_minutes !== "number" || !Number.isInteger(entry.every_minutes) || entry.every_minutes < 1) {
-      throw new Error(`Routine ${entry.name} needs every_minutes >= 1`);
-    }
-    if (!Number.isFinite(entry.every_minutes * 60_000)) {
-      throw new Error(`Routine ${entry.name} interval overflows the timer`);
-    }
-    return { name: entry.name, everyMinutes: entry.every_minutes };
+    if (typeof entry.schedule !== "string") throw new Error(`Routine ${entry.name} needs a cron schedule`);
+    assertCron(entry.schedule);
+    if (typeof entry.says !== "string" || entry.says.trim() === "") throw new Error(`Routine ${entry.name} needs says`);
+    return { name: entry.name, schedule: entry.schedule, says: entry.says };
   });
 }
 
@@ -348,9 +356,7 @@ export function loadConfig(configDir: string, team: string): RuntimeConfig {
   if (bedrockExtra.length > 0) {
     throw new Error(`Unknown bedrock keys: ${bedrockExtra.join(", ")}`);
   }
-  if (base.bedrock.region !== "ap-southeast-2") {
-    throw new Error("This spike calls Bedrock in ap-southeast-2");
-  }
+  const region = configuredRegion(base.bedrock.region);
   const mode = bedrockMode(base.bedrock.mode);
   const providers = providersFrom(base.providers);
   const spendCap = base.bedrock.spend_cap_usd;
@@ -389,9 +395,7 @@ export function loadConfig(configDir: string, team: string): RuntimeConfig {
     tester: agentSettings(base.agents.tester),
   };
   if (!isRecord(base.memory) || base.memory.backend !== "sqlite") {
-    throw new Error(
-      "This spike stores memory in SQLite. Mem0 open source needs an LLM and an embedder; the defaults call OpenAI, and a local setup needs Ollama or LM Studio, which this environment does not have.",
-    );
+    throw new Error("Fix: memory.backend must be sqlite.");
   }
   if (!isRecord(base.state_machine)) throw new Error("state_machine is missing");
   const retryLimit = base.state_machine.retry_limit;
@@ -482,7 +486,7 @@ export function loadConfig(configDir: string, team: string): RuntimeConfig {
   return {
     version: 1,
     environment: String(base.environment),
-    region: "ap-southeast-2",
+    region,
     bedrockMode: mode,
     bedrockProfile: typeof base.bedrock.profile === "string" ? base.bedrock.profile : undefined,
     prices,

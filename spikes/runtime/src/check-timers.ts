@@ -55,7 +55,7 @@ const NODE_BUILTIN_ROOTS = new Set([
 
 /** Packages imported from spikes/runtime/src today. Node built-ins are not in this list. */
 export const ALLOWED_PACKAGES = [
-  "@trio/agent-runtime",
+  "@trio/runtime",
   "@a2a-js/sdk",
   "@a2a-js/sdk/server",
   "@a2a-js/sdk/server/express",

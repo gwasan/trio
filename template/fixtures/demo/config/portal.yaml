@@ -1,0 +1,16 @@
+links:
+  - team: accounts
+    path: /team/accounts
+    password_secret: secret://team-accounts-password
+  - team: catalog
+    path: /team/catalog
+    password_secret: secret://team-catalog-password
+  - team: orders
+    path: /team/orders
+    password_secret: secret://team-orders-password
+  - team: payments
+    path: /team/payments
+    password_secret: secret://team-payments-password
+  - team: support
+    path: /team/support
+    password_secret: secret://team-support-password

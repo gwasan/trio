@@ -13,3 +13,18 @@ export function requireOwnerYes(action: "send" | "delete", approval: ApprovalRec
     throw new Error(`Fix: ${action} needs the owner's yes before it runs.`);
   }
 }
+
+/** The send path. It does not deliver until the owner has approved send. */
+export function send(message: string, approval: ApprovalRecord | undefined): string {
+  requireOwnerYes("send", approval);
+  const text = message.trim();
+  if (text === "") throw new Error("Fix: the message is empty.");
+  return text;
+}
+
+/** The delete path. It does not remove anything until the owner has approved delete. */
+export function deleteRecord(id: string, approval: ApprovalRecord | undefined): string {
+  requireOwnerYes("delete", approval);
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(id)) throw new Error("Fix: the id is not allowed.");
+  return id;
+}

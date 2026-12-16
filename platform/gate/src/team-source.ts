@@ -1,7 +1,7 @@
 import { extname } from "node:path";
 import ts from "typescript";
 
-import { PROTOTYPE_ESCAPE_NAMES } from "../../../spikes/runtime/src/banned-identifiers.ts";
+import { PROTOTYPE_ESCAPE_NAMES } from "@trio/runtime";
 
 const bannedIdentifierStrings = new Set(["getBuiltinModule", "createRequire", "eval"]);
 

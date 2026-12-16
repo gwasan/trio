@@ -92,7 +92,14 @@ export async function runChiefTurn(agent: LlmAgent, team: string, text: string):
     userId: team,
     newMessage: { role: "user", parts: [{ text: `Team: ${team}\n\n${text}` }] },
   })) {
-    if (event.errorMessage) chunks.push(event.errorMessage);
+    if (event.errorMessage) {
+      if (event.errorMessage.includes("Spend cap exceeded")) {
+        const spent = new Error(event.errorMessage);
+        spent.name = "SpendCapError";
+        throw spent;
+      }
+      chunks.push(event.errorMessage);
+    }
     if (isFinalResponse(event)) {
       const textPart = event.content?.parts?.map((part) => part.text ?? "").join("") ?? "";
       if (textPart) chunks.push(textPart);
