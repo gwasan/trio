@@ -28,6 +28,8 @@
     "platform/gate/requirements.txt",
     "specs/platform",
     "deploy",
+    "!deploy/**/.tools",
+    "!deploy/**/.tools/**",
     "!deploy/aws/.tools",
     "!deploy/aws/.tools/**",
     "!deploy/aws/.terraform",

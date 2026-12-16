@@ -57,7 +57,7 @@ Or from the tag, after that tag exists:
 pnpm add github:gwasan/trio#v0.1.0
 ```
 
-Pushing the tag `v0.1.0` runs `.github/workflows/release.yml`. That job builds `dist/` and publishes three GitHub Release assets. It does not publish to npm. `dist/` is not committed.
+Pushing the tag `v0.1.0` runs `.github/workflows/release.yml`. That job runs `pnpm gate` before it builds `dist/` and publishes three GitHub Release assets. It does not publish to npm. `dist/` is not committed.
 
 Apps install the `trio` package for the CLI, the starter, and `deploy/aws`. The `trio` package does not include the agent runtime. The agent runtime is `@trio/runtime`, attached to the same release as `trio-runtime-0.1.0.tgz`, and it also contains the state machine. Install that tarball only when the app runs agents. `@trio/gate` is `trio-gate-0.1.0.tgz` on the same release.
 
@@ -116,7 +116,7 @@ Inside an application:
 trio add team billing
 ```
 
-That writes `apis/billing`, `screens/billing`, `specs/billing`, `config/teams/billing`, four CODEOWNERS lines, a portal link, and the secret reference.
+That writes `apis/<team>/`, `screens/<team>/`, `specs/<team>/`, and `config/teams/<team>/`, four CODEOWNERS lines, a portal link, and the secret reference.
 
 ## Licences
 

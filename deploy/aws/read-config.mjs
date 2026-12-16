@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 import { parse } from "yaml";
@@ -96,6 +96,10 @@ export function loadConfig(text) {
   if (autoStop !== "" && !/^(cron|rate)\([^)]+\)$/.test(autoStop)) {
     fail("aws.auto_stop must be empty or a cron(...) or rate(...) expression.");
   }
+  const budgetEmail = aws.budget_email === undefined ? "" : asString(aws.budget_email, "aws.budget_email");
+  if (budgetEmail !== "" && !/^[^\s@]+@[^\s@]+$/.test(budgetEmail)) {
+    fail("aws.budget_email must be empty or an email address. Do not commit an address.");
+  }
   const acme = asString(aws.acme_email, "aws.acme_email");
   if (acme !== "" && !/^[^\s@]+@[^\s@]+$/.test(acme)) fail("aws.acme_email must be empty or an email address.");
   return {
@@ -114,6 +118,7 @@ export function loadConfig(text) {
     budget_enabled: aws.budget_enabled,
     budget_usd: budgetUsd,
     auto_stop: autoStop,
+    budget_email: budgetEmail,
     acme_email: acme,
   };
 }
@@ -150,7 +155,13 @@ export function passwordTeams(text) {
 function isDirectRun() {
   const entry = process.argv[1];
   if (entry === undefined) return false;
-  return import.meta.url === pathToFileURL(entry).href;
+  let resolved = entry;
+  try {
+    resolved = realpathSync(entry);
+  } catch {
+    resolved = entry;
+  }
+  return import.meta.url === pathToFileURL(resolved).href;
 }
 
 if (isDirectRun()) {
@@ -159,8 +170,21 @@ if (isDirectRun()) {
     console.error("Fix: pass the path to trio.config.yaml.");
     process.exit(2);
   }
+  let text;
   try {
-    const config = loadConfig(readFileSync(file, "utf8"));
+    text = readFileSync(file, "utf8");
+  } catch (error) {
+    const code = error instanceof Error && "code" in error ? error.code : undefined;
+    if (code === "ENOENT") {
+      console.error(`Fix: ${file} does not exist. Pass the path to trio.config.yaml.`);
+    } else {
+      const message = error instanceof Error ? error.message : "could not be read";
+      console.error(message.startsWith("Fix:") ? message : `Fix: ${file} could not be read. ${message}`);
+    }
+    process.exit(1);
+  }
+  try {
+    const config = loadConfig(text);
     process.stdout.write(`${JSON.stringify(config, null, 2)}\n`);
   } catch (error) {
     console.error(error instanceof Error ? error.message : "Fix: trio.config.yaml could not be read.");

@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+
+import { parse, stringify } from "yaml";
 
 import { migrate } from "../../../migrations/0.1.0.ts";
 import { addTeam } from "../src/add-team.ts";
@@ -149,6 +151,15 @@ test("tag v0.1.0 publishes the trio, runtime, and gate tarballs", () => {
   assert.match(release, /test -f "release\/trio-gate-\$\{version\}\.tgz"/);
   assert.match(release, /gh release create "\$GITHUB_REF_NAME"/);
   assert.doesNotMatch(release, /npm publish/);
+  const steps = release.split(/\n {6}- name: /).slice(1);
+  const gateIndex = steps.findIndex((step) => /^\s*run: pnpm gate\s*$/m.test(step));
+  const packIndex = steps.findIndex((step) => step.includes("pack-release.ts"));
+  const publishIndex = steps.findIndex((step) => step.includes("gh release create"));
+  assert.ok(gateIndex >= 0, "release.yml must run pnpm gate");
+  assert.ok(packIndex >= 0 && publishIndex >= 0);
+  assert.ok(gateIndex < packIndex && gateIndex < publishIndex, "pnpm gate must run before pack and publish");
+  const scripts = JSON.parse(readFileSync(join(trio, "package.json"), "utf8")) as { scripts: { gate: string } };
+  assert.equal(scripts.scripts.gate, "node --experimental-strip-types packages/cli/src/check.ts");
   assert.match(readFileSync(join(trio, "template/app/package.json"), "utf8"), /github:gwasan\/trio#v__TRIO_VERSION__/);
   const version = (JSON.parse(readFileSync(join(trio, "package.json"), "utf8")) as { version: string }).version;
   assert.equal(version, "0.1.0");
@@ -170,23 +181,161 @@ test("tag v0.1.0 publishes the trio, runtime, and gate tarballs", () => {
 
 const tarballLimit = 2 * 1024 * 1024;
 
-test("the trio tarball excludes deploy tool binaries and stays under 2 MiB", () => {
+test("the release tarballs exclude deploy tool binaries and stay under 2 MiB", () => {
   const markerDir = join(trio, "deploy/aws/.tools");
   const marker = join(markerDir, "qa-marker");
   const destination = tempDir();
   mkdirSync(markerDir, { recursive: true });
   writeFileSync(marker, "packed-by-mistake\n");
   try {
-    execFileSync("pnpm", ["pack", "--pack-destination", destination], { cwd: trio, stdio: "pipe" });
-    const tarball = join(destination, "trio-0.1.0.tgz");
-    const listing = execFileSync("tar", ["-tzf", tarball], { encoding: "utf8" });
-    assert.doesNotMatch(listing, /\.tools/);
-    const bytes = statSync(tarball).size;
-    assert.ok(bytes < tarballLimit, `trio tarball is ${bytes} bytes`);
+    execFileSync(process.execPath, ["--experimental-strip-types", "scripts/pack-release.ts", destination], {
+      cwd: trio,
+      stdio: "pipe",
+    });
+    for (const name of ["trio-0.1.0.tgz", "trio-runtime-0.1.0.tgz", "trio-gate-0.1.0.tgz"]) {
+      const tarball = join(destination, name);
+      const listing = execFileSync("tar", ["-tzf", tarball], { encoding: "utf8" });
+      assert.doesNotMatch(listing, /\.tools/, name);
+      const bytes = statSync(tarball).size;
+      assert.ok(bytes < tarballLimit, `${name} is ${bytes} bytes`);
+    }
   } finally {
     rmSync(marker, { force: true });
     rmSync(destination, { recursive: true, force: true });
   }
+});
+
+const packedTeams = ["alpha", "bravo", "charlie", "delta", "echo"];
+
+function readPackedConfig(script: string, file: string): { status: number; stdout: string; stderr: string } {
+  const result = spawnSync(process.execPath, [script, file], { encoding: "utf8" });
+  return { status: result.status ?? 1, stdout: result.stdout, stderr: result.stderr };
+}
+
+test("packed create-trio and five teams load, and bad configs fail", () => {
+  const packed = tempDir();
+  const runner = tempDir();
+  const app = tempDir();
+  try {
+    execFileSync("pnpm", ["pack", "--pack-destination", packed], { cwd: trio, stdio: "pipe" });
+    const tarball = join(packed, "trio-0.1.0.tgz");
+    writeFileSync(join(runner, "package.json"), `${JSON.stringify({ name: "trio-runner", private: true })}\n`);
+    execFileSync("pnpm", ["add", tarball], { cwd: runner, stdio: "pipe" });
+    execFileSync("pnpm", ["exec", "create-trio", app], { cwd: runner, stdio: "pipe" });
+    for (const name of packedTeams) {
+      execFileSync("pnpm", ["exec", "trio", "add", "team", name, "--dir", app], { cwd: runner, stdio: "pipe" });
+    }
+    const script = join(runner, "node_modules/trio/deploy/aws/read-config.mjs");
+    const configFile = join(app, "trio.config.yaml");
+    const loaded = readPackedConfig(script, configFile);
+    assert.equal(loaded.status, 0, loaded.stderr);
+    const config = JSON.parse(loaded.stdout) as { teams: string[]; region: string };
+    assert.deepEqual(config.teams, packedTeams);
+    const edited = readFileSync(configFile, "utf8").replace("region: ap-southeast-2", "region: us-east-1");
+    assert.notEqual(edited, readFileSync(configFile, "utf8"));
+    const changedFile = join(app, "changed.yaml");
+    writeFileSync(changedFile, edited);
+    const changed = readPackedConfig(script, changedFile);
+    assert.equal(changed.status, 0, changed.stderr);
+    assert.notEqual(changed.stdout, loaded.stdout);
+    assert.match(changed.stdout, /us-east-1/);
+    const missing = readPackedConfig(script, join(app, "missing.yaml"));
+    assert.notEqual(missing.status, 0);
+    assert.match(missing.stderr, /Fix:/);
+    assert.doesNotMatch(missing.stderr, /ENOENT/);
+    const brokenFile = join(app, "broken.yaml");
+    writeFileSync(brokenFile, "teams: [\n");
+    const broken = readPackedConfig(script, brokenFile);
+    assert.notEqual(broken.status, 0);
+    assert.match(broken.stderr, /Fix:/);
+    const emptyFile = join(app, "empty.yaml");
+    writeFileSync(emptyFile, "");
+    const empty = readPackedConfig(script, emptyFile);
+    assert.notEqual(empty.status, 0);
+    assert.match(empty.stderr, /Fix:/);
+    const document = parse(readFileSync(configFile, "utf8")) as { teams: string[] };
+    document.teams = [];
+    const emptyTeams = join(app, "empty-teams.yaml");
+    writeFileSync(emptyTeams, stringify(document));
+    const noTeams = readPackedConfig(script, emptyTeams);
+    assert.notEqual(noTeams.status, 0);
+    assert.match(noTeams.stderr, /Fix:/);
+    assert.match(noTeams.stderr, /teams/);
+    const duplicateFile = join(app, "duplicate.yaml");
+    writeFileSync(duplicateFile, "region: ap-southeast-2\nregion: us-east-1\n");
+    const duplicate = readPackedConfig(script, duplicateFile);
+    assert.notEqual(duplicate.status, 0);
+    assert.match(duplicate.stderr, /Fix:/);
+    assert.match(duplicate.stderr, /unique/);
+  } finally {
+    rmSync(packed, { recursive: true, force: true });
+    rmSync(join(runner, "node_modules/trio"), { force: true });
+    rmSync(runner, { recursive: true, force: true });
+    rmSync(app, { recursive: true, force: true });
+  }
+});
+
+function readmePaths(readme: string): string[] {
+  const paths: string[] = [];
+  const pattern = /(?:^|[\s`"'(=])((?:[\w.-]+\/)+[\w*.-]*)/g;
+  for (const match of readme.matchAll(pattern)) {
+    const token = (match[1] ?? "").replace(/\/$/, "");
+    if (token === "" || token.endsWith(".tgz") || token.includes("<")) continue;
+    const start = match.index ?? 0;
+    const before = readme.slice(Math.max(0, start - 12), start);
+    if (before.includes("://")) continue;
+    paths.push(token);
+  }
+  return [...new Set(paths)];
+}
+
+function starExists(root: string, pattern: string): boolean {
+  const star = pattern.indexOf("*");
+  const prefix = pattern.slice(0, star).replace(/\/$/, "");
+  const dir = join(root, prefix);
+  if (!existsSync(dir)) return false;
+  const rest = pattern.slice(star);
+  const expression = new RegExp(`^${rest.replace(/[.+^${}()|[\]\\]/g, "\\$&").replaceAll("*", "[^/]*")}$`);
+  function walk(current: string, relative: string): boolean {
+    for (const name of readdirSync(current)) {
+      const next = join(current, name);
+      const rel = relative === "" ? name : `${relative}/${name}`;
+      if (expression.test(rel)) return true;
+      if (statSync(next).isDirectory() && walk(next, rel)) return true;
+    }
+    return false;
+  }
+  return walk(dir, "");
+}
+
+function isRepoPath(token: string): boolean {
+  if (token.includes("..")) return false;
+  const cleaned = token.replace(/^gwasan\/trio\//, "");
+  const first = cleaned.split("/")[0] ?? "";
+  if (first.startsWith(".")) return true;
+  return (
+    existsSync(join(trio, first)) ||
+    existsSync(join(trio, "template/app", first)) ||
+    existsSync(join(trio, "template/fixtures/demo", first))
+  );
+}
+
+function readmePathExists(token: string): boolean {
+  const cleaned = token.replace(/^gwasan\/trio\//, "");
+  for (const candidate of [cleaned, join("template/app", cleaned), join("template/fixtures/demo", cleaned)]) {
+    if (candidate.includes("*")) {
+      if (starExists(trio, candidate)) return true;
+      continue;
+    }
+    if (existsSync(join(trio, candidate))) return true;
+  }
+  return false;
+}
+
+test("every path the README names exists", () => {
+  const readme = readFileSync(join(trio, "README.md"), "utf8");
+  const missing = readmePaths(readme).filter((token) => isRepoPath(token) && !readmePathExists(token));
+  assert.deepEqual(missing, []);
 });
 
 test("apps install the agent runtime from the runtime package", () => {
