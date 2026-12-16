@@ -1050,29 +1050,37 @@ function envDeclarations(): number {
   return readFileSync(join(root, "spikes/runtime/src/scheduler.ts"), "utf8").split("export function envValue").length - 1;
 }
 
+let envFn: ((name: string) => string | undefined) | undefined;
+
+function loadEnvValue(): (name: string) => string | undefined {
+  if (envFn !== undefined) return envFn;
+  const source = readFileSync(join(root, "spikes/runtime/src/scheduler.ts"), "utf8");
+  const start = source.indexOf("export function envValue");
+  const end = source.indexOf("export function writeAt");
+  const slice = source.slice(start, end).replaceAll("export ", "");
+  const js = ts.transpileModule(slice, {
+    compilerOptions: { module: ts.ModuleKind.None, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  envFn = new Function(`${js}\nreturn envValue;`)() as (name: string) => string | undefined;
+  return envFn;
+}
+
 function envRoundTrip(token: string): boolean {
   const key = `TRIO_PROP_${token}`;
   const value = `v${token}`;
-  const href = pathToFileURL(join(root, "dist/spikes/runtime/src/scheduler.js")).href;
-  const result = spawnSync(
-    process.execPath,
-    [
-      "--input-type=module",
-      "-e",
-      `import { envValue } from ${JSON.stringify(href)};
-       const key = ${JSON.stringify(key)};
-       delete process.env[key];
-       const missing = envValue(key) === undefined;
-       process.env[key] = "";
-       const empty = envValue(key) === undefined;
-       process.env[key] = ${JSON.stringify(value)};
-       const kept = envValue(key) === ${JSON.stringify(value)};
-       delete process.env[key];
-       process.stdout.write(missing && empty && kept ? "true" : "false");`,
-    ],
-    { encoding: "utf8", timeout: 15000 },
-  );
-  return result.status === 0 && result.stdout === "true";
+  const envValue = loadEnvValue();
+  const previous = process.env[key];
+  try {
+    delete process.env[key];
+    if (envValue(key) !== undefined) return false;
+    process.env[key] = "";
+    if (envValue(key) !== undefined) return false;
+    process.env[key] = value;
+    return envValue(key) === value;
+  } finally {
+    if (previous === undefined) delete process.env[key];
+    else process.env[key] = previous;
+  }
 }
 
 function structuralUnknownKey(token: string): boolean {
@@ -1130,6 +1138,7 @@ export function withSpendMeter<T>(file: string, body: () => T): T {
     spendFileOverride = previousFile;
     spendDir = previousDir;
     spendLoadedFrom = previousLoaded;
+    spendExports = undefined;
   }
 }
 
@@ -1147,49 +1156,47 @@ function spendVerdict(cap: number, tokens: number): SpendVerdict {
   return outcome.spent >= outcome.before && outcome.spent <= cap && outcome.spent === tokens ? "holds" : "broken";
 }
 
+type SpendExports = {
+  SpendMeter: new (
+    inner: { converse: () => Promise<unknown> },
+    prices: Record<string, { inputPerMillion: number; outputPerMillion: number }>,
+    cap: number,
+  ) => { spentUsd(): number; add(model: string, inputTokens: number, outputTokens: number): void };
+  SpendCapError: abstract new (...args: never[]) => Error;
+};
+
+let spendExports: SpendExports | undefined;
+
+function loadSpend(file: string): SpendExports {
+  if (spendExports !== undefined && spendLoadedFrom === file) return spendExports;
+  const source = readFileSync(file, "utf8");
+  const js = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const module = { exports: {} as SpendExports };
+  const localRequire = (id: string): { readAt?: (record: Record<string, unknown>, key: string) => unknown } => {
+    if (id.endsWith("scheduler.js")) return { readAt: (record, key) => record[key] };
+    return {};
+  };
+  new Function("exports", "require", "module", js)(module.exports, localRequire, module);
+  spendExports = module.exports;
+  spendLoadedFrom = file;
+  return spendExports;
+}
+
 function runSpend(file: string, cap: number, tokens: number): { threw: boolean; name: string; spent: number; before: number } {
-  if (spendDir === undefined || spendLoadedFrom !== file) {
-    if (spendDir !== undefined) deleteTempDir(spendDir);
-    const dir = createTempDir("trio-spend-");
-    const source = readFileSync(file, "utf8")
-      .replaceAll('from "../scheduler.js"', 'from "./scheduler.mjs"')
-      .replaceAll('from "../config.js"', 'from "./config.mjs"')
-      .replaceAll('from "./types.js"', 'from "./types.mjs"');
-    writeFileSync(join(dir, "scheduler.mjs"), "export function readAt(record, key) { return record[key]; }\n");
-    writeFileSync(join(dir, "config.mjs"), "export {}\n");
-    writeFileSync(join(dir, "types.mjs"), "export {}\n");
-    writeFileSync(
-      join(dir, "spend.mjs"),
-      ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 } }).outputText,
-    );
-    spendDir = dir;
-    spendLoadedFrom = file;
-  }
-  const moduleUrl = pathToFileURL(join(spendDir, "spend.mjs")).href;
-  const result = spawnSync(
-    process.execPath,
-    [
-      "--input-type=module",
-      "-e",
-      `import { SpendMeter, SpendCapError } from ${JSON.stringify(moduleUrl)};
-       const meter = new SpendMeter({ async converse() { throw new Error("unused"); } }, { m: { inputPerMillion: 1000000, outputPerMillion: 0 } }, ${cap});
-       const before = meter.spentUsd();
-       try {
-         meter.add("m", ${tokens}, 0);
-         process.stdout.write(JSON.stringify({ threw: false, name: "", spent: meter.spentUsd(), before }));
-       } catch (error) {
-         process.stdout.write(JSON.stringify({
-           threw: true,
-           name: error instanceof SpendCapError || (error instanceof Error && error.name === "SpendCapError") ? "SpendCapError" : "other",
-           spent: meter.spentUsd(),
-           before,
-         }));
-       }`,
-    ],
-    { encoding: "utf8", timeout: 15000 },
+  const loaded = loadSpend(file);
+  const meter = new loaded.SpendMeter(
+    { async converse() { throw new Error("unused"); } },
+    { m: { inputPerMillion: 1000000, outputPerMillion: 0 } },
+    cap,
   );
-  if (result.status !== 0) {
-    throw new Error(`the spend meter from ${file} failed to load. ${result.stderr}`);
+  const before = meter.spentUsd();
+  try {
+    meter.add("m", tokens, 0);
+    return { threw: false, name: "", spent: meter.spentUsd(), before };
+  } catch (error) {
+    const name = error instanceof loaded.SpendCapError || (error instanceof Error && error.name === "SpendCapError") ? "SpendCapError" : "other";
+    return { threw: true, name, spent: meter.spentUsd(), before };
   }
-  return JSON.parse(result.stdout) as { threw: boolean; name: string; spent: number; before: number };
 }
