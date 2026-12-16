@@ -20,6 +20,19 @@ type ToolResult = {
 
 export type McpCall = (name: string, args: Record<string, unknown>) => Promise<string>;
 
+export class McpStepError extends Error {
+  readonly checkId: string;
+  readonly step: string;
+  readonly exitCode = 1;
+
+  constructor(checkId: string, step: string, cause: unknown) {
+    super(`Fix: ${checkId} failed at step ${step}.`, { cause });
+    this.name = "McpStepError";
+    this.checkId = checkId;
+    this.step = step;
+  }
+}
+
 function gitHead(root: string): string {
   const result = spawnSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" });
   if (result.status !== 0) {
@@ -143,6 +156,17 @@ async function unlock(context: BrowserContext, root: string, path: string): Prom
   await heading.waitFor({ state: "hidden", timeout: 5_000 });
 }
 
+function stepCall(checkId: string, call: McpCall): McpCall {
+  return async (name, args) => {
+    try {
+      return await call(name, args);
+    } catch (error) {
+      if (error instanceof McpStepError) throw error;
+      throw new McpStepError(checkId, name, error);
+    }
+  };
+}
+
 async function verify(call: McpCall, target: SeeTarget): Promise<void> {
   if (target.kind === "text") {
     await call("browser_verify_text_visible", { text: target.text });
@@ -164,16 +188,17 @@ async function runCheck(
   if (check.path === undefined) {
     throw new Error(`Fix: ${check.id} in ${check.spec} has no path. Set path to the screen URL.`);
   }
+  const stepped = stepCall(check.id, call);
   if (beginTrace !== undefined) await beginTrace();
-  await call("browser_navigate", { url: `${origin}${check.path}` });
+  await stepped("browser_navigate", { url: `${origin}${check.path}` });
   if (afterNavigate !== undefined) await afterNavigate();
-  for (const target of check.see ?? []) await verify(call, target);
+  for (const target of check.see ?? []) await verify(stepped, target);
   const snap = snapshotPath(root, sha, check.id);
   mkdirSync(dirname(snap), { recursive: true });
-  await call("browser_snapshot", { filename: snap });
+  await stepped("browser_snapshot", { filename: snap });
   const png = evidencePath(root, sha, check.id, "png");
   mkdirSync(dirname(png), { recursive: true });
-  await call("browser_take_screenshot", { filename: png, type: "png" });
+  await stepped("browser_take_screenshot", { filename: png, type: "png" });
   const zip = evidencePath(root, sha, check.id, "zip");
   if (saveTrace !== undefined) await saveTrace(zip);
 }
@@ -255,7 +280,7 @@ if (isDirectRun(import.meta.url)) {
     (error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);
       process.stderr.write(message.startsWith("Fix:") ? `${message}\n` : `Fix: ${message}\n`);
-      process.exit(1);
+      process.exit(error instanceof McpStepError ? error.exitCode : 1);
     },
   );
 }

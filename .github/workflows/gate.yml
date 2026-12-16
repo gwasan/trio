@@ -1,4 +1,4 @@
-# Branch protection: require the status check named gate.
+# Branch protection: require the status checks named gate and playwright-mcp.
 # This job is a normal job, so the reported check name is gate.
 # The adopt job calls the reusable workflow. That check is named adopt / gate.
 # Steps live in packages/cli/src/gate-steps.ts. pnpm gate and trio check both run that list.

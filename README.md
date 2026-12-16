@@ -76,7 +76,7 @@ pnpm dev
 
 `trio check` runs the same checks CI runs. `trio upgrade [version]` moves the pin and applies files in `migrations/`.
 
-Require the `gate` status check on `main`. On this repository the check name is `gate`. A generated app calls the reusable workflow, so GitHub reports that app's check as `gate / gate`. See `template/app/BRANCH_PROTECTION.md`.
+Require the `gate` and `playwright-mcp` status checks on `main`. On this repository those check names are `gate` and `playwright-mcp`. A generated app calls the reusable workflow and does not run the MCP job, so GitHub reports that app's check as `gate / gate`. See `template/app/BRANCH_PROTECTION.md`. Apply this repository's checks with `scripts/required-status-checks.sh`. The gate does not call that script.
 
 Team names come from `config/teams/*/team.yaml` or the `teams` list in `trio.config.yaml`. There is no hard-coded team list. `region` is configuration. The default is `ap-southeast-2` (Sydney).
 
