@@ -16,7 +16,8 @@
     "checks",
     "limits",
     "secrets",
-    "browser"
+    "browser",
+    "ui"
   ],
   "properties": {
     "version": { "const": 1 },
@@ -123,6 +124,16 @@
       "required": ["driver"],
       "properties": {
         "driver": { "enum": ["playwright", "playwright-mcp"] }
+      }
+    },
+    "ui": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["graphical_answers", "github_token", "github_repository"],
+      "properties": {
+        "graphical_answers": { "type": "boolean" },
+        "github_token": { "type": "string", "pattern": "^env:[A-Z][A-Z0-9_]{0,63}$" },
+        "github_repository": { "type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$" }
       }
     }
   },

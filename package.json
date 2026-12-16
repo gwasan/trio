@@ -54,6 +54,7 @@
     "boundaries": "depcruise --config platform/lint/dependency-cruiser.cjs --output-type err-long platform packages && node --experimental-strip-types platform/gate/src/check-dynamic.ts",
     "test": "node --experimental-strip-types platform/gate/src/run-tests.ts",
     "test:smoke": "node --experimental-strip-types platform/gate/src/run-playwright.ts",
+    "measure:graphical": "node --experimental-strip-types platform/graphical-answers/src/measure.ts",
     "test:smoke:mcp": "node --experimental-strip-types platform/gate/src/run-mcp.ts",
     "config:check": "node --experimental-strip-types platform/gate/src/check-config.ts",
     "openapi:check": "node --experimental-strip-types platform/gate/src/check-openapi.ts",
@@ -69,14 +70,23 @@
     "gate": "node --experimental-strip-types packages/cli/src/check.ts"
   },
   "dependencies": {
+    "@a2ui/react": "0.17.1",
+    "@a2ui/web_core": "0.18.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@playwright/mcp": "0.0.87",
     "@playwright/test": "^1.57.0",
     "@types/node": "^22.19.0",
+    "ajv": "8.20.0",
+    "chart.js": "4.6.3",
     "dependency-cruiser": "^16.10.4",
+    "esbuild": "0.28.2",
+    "mermaid": "12.4.1",
     "playwright": "1.66.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "typescript": "^5.9.3",
-    "yaml": "^2.8.1"
+    "yaml": "^2.8.1",
+    "zod": "3.25.76"
   },
   "devDependencies": {
     "fast-check": "4.11.0"

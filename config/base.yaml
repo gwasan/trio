@@ -77,6 +77,12 @@ secrets:
     catalog: secret://team-catalog-password
     accounts: secret://team-accounts-password
     support: secret://team-support-password
+# Graphical chat answers are off until a deployment turns the flag on.
+# github_token is an env:NAME reference. The value stays outside the repository.
+ui:
+  graphical_answers: false
+  github_token: env:GITHUB_TOKEN
+  github_repository: gwasan/trio
 # The browser evidence step reads this value.
 # playwright runs Playwright Test. playwright-mcp runs the same check through @playwright/mcp.
 browser:

@@ -6,7 +6,15 @@ function escapeHtml(value: string): string {
     .replaceAll('"', "&quot;");
 }
 
-export function renderPage(team: string, main: string, teams: readonly string[], reply = "", chat = true): string {
+export function renderPage(
+  team: string,
+  main: string,
+  teams: readonly string[],
+  reply = "",
+  chat = true,
+  graphical = false,
+): string {
+  if (graphical) return renderGraphicalPage(team, main, teams);
   const links = teams
     .map((name) => `<li><a href="/team/${escapeHtml(name)}">${escapeHtml(name)}</a></li>`)
     .join("");
@@ -47,6 +55,55 @@ export function renderPage(team: string, main: string, teams: readonly string[],
     <h2>Chief of staff</h2>
     ${panel}
   </aside>
+</body>
+</html>`;
+}
+
+function renderGraphicalPage(team: string, main: string, teams: readonly string[]): string {
+  const links = teams
+    .map((name) => `<li><a href="/team/${escapeHtml(name)}">${escapeHtml(name)}</a></li>`)
+    .join("");
+  const action = `/team/${escapeHtml(team)}/chat`;
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>${escapeHtml(team)}</title>
+  <style>
+    body { font-family: Georgia, serif; margin: 0; color: #1c1917; background: #faf7f2; }
+    header, main, aside { padding: 1.25rem 1.5rem; }
+    header { background: #1c1917; color: #faf7f2; }
+    header a { color: #faf7f2; }
+    nav ul { display: flex; gap: 1rem; padding: 0; list-style: none; }
+    table { border-collapse: collapse; width: 100%; background: white; }
+    th, td { text-align: left; padding: 0.5rem 0.75rem; border-bottom: 1px solid #e7e5e4; }
+    aside { border-top: 1px solid #d6d3d1; background: white; }
+    textarea { width: 100%; min-height: 4rem; }
+    button { font: inherit; }
+    .graphical-answer button { background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; }
+    .graphical-answer svg { max-width: 100%; height: auto; }
+    .graphical-answer canvas { max-width: 36rem; }
+    section[data-answer] { margin-top: 1rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <p>trio</p>
+    <nav aria-label="Teams"><ul>${links}</ul></nav>
+  </header>
+  <main>${main}</main>
+  <aside id="chat" aria-label="Chat with the chief of staff">
+    <h2>Chief of staff</h2>
+    <p>Ask for a list, a grouping, a chart, or a state diagram.</p>
+    <form id="graphical-form" data-team="${escapeHtml(team)}" data-action="${action}">
+      <label for="message">Message</label>
+      <textarea id="message" name="message"></textarea>
+      <button type="submit" disabled>Send</button>
+    </form>
+    <div id="graphical-log"></div>
+  </aside>
+  <script type="module" src="/graphical/chat.js"></script>
 </body>
 </html>`;
 }

@@ -10,6 +10,7 @@ const roots = [
   "packages/cli/src",
   "platform/gate/src",
   "platform/portal/src",
+  "platform/graphical-answers/src",
   "platform/agent-runtime/src",
   "migrations",
 ];
@@ -33,7 +34,7 @@ function filesIn(dir, found) {
       filesIn(path, found);
       continue;
     }
-    if (name.endsWith(".ts") && !name.endsWith(".test.ts")) found.push(path);
+    if (name.endsWith(".ts") && !name.endsWith(".d.ts") && !name.endsWith(".test.ts")) found.push(path);
   }
 }
 
