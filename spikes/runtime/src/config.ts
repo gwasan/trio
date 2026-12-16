@@ -1,6 +1,5 @@
-import { parse } from "yaml";
-
 import { path, readAt, readFileSync, writeAt } from "./scheduler.js";
+import { ConfigBoundaryError, mapChild, parseConfigText, unknownKeyErrors } from "./config-error.js";
 import { assertRetryLimit } from "./state-machine.js";
 
 export interface ModelRef {
@@ -66,7 +65,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export function assertNoSecretValue(key: string, value: string): void {
   if (value.startsWith("env:") || value.startsWith("secret://")) return;
   if (RAW_SECRET.test(value) || (SECRET_KEY.test(key) && value !== "")) {
-    throw new Error(`Refusing a raw secret in configuration at ${key}`);
+    throw new Error("Refusing a raw secret in configuration.");
   }
 }
 
@@ -108,17 +107,26 @@ function walkSecrets(value: unknown, key: string): void {
   }
 }
 
-function unknownKeys(value: Record<string, unknown>, allowed: Set<string>): string[] {
-  return Object.keys(value).filter((key) => !allowed.has(key));
+function readYaml(file: string): { value: Record<string, unknown>; text: string; node: NonNullable<ReturnType<typeof parseConfigText>["node"]> } {
+  const text = readFileSync(file, "utf8");
+  const parsed = parseConfigText(file, text);
+  if (parsed.errors.length > 0 || parsed.node === null || !isRecord(parsed.value)) {
+    throw new ConfigBoundaryError(parsed.errors.join("\n"));
+  }
+  walkSecrets(parsed.value, "");
+  return { value: parsed.value, text, node: parsed.node };
 }
 
-function readYaml(file: string): Record<string, unknown> {
-  const parsed: unknown = parse(readFileSync(file, "utf8"));
-  if (!isRecord(parsed)) {
-    throw new Error(`${file} must be a YAML mapping`);
-  }
-  walkSecrets(parsed, "");
-  return parsed;
+function rejectUnknown(
+  file: string,
+  text: string,
+  node: ReturnType<typeof parseConfigText>["node"],
+  allowed: ReadonlySet<string>,
+  parent: string,
+  rule: string,
+): void {
+  const errors = unknownKeyErrors(file, text, node, allowed, parent, rule);
+  if (errors.length > 0) throw new ConfigBoundaryError(errors.join("\n"));
 }
 
 function modelRef(value: unknown): ModelRef {
@@ -170,11 +178,10 @@ export function loadConfig(configDir: string, team: string): RuntimeConfig {
   if (!/^[a-z][a-z0-9-]{0,31}$/.test(team)) {
     throw new Error("Team name is not allowed.");
   }
-  const base = readYaml(path.join(configDir, "base.yaml"));
-  const extra = unknownKeys(base, BASE_KEYS);
-  if (extra.length > 0) {
-    throw new Error(`Unknown configuration keys: ${extra.join(", ")}`);
-  }
+  const baseFile = path.join(configDir, "base.yaml");
+  const baseDoc = readYaml(baseFile);
+  const base = baseDoc.value;
+  rejectUnknown(baseFile, baseDoc.text, baseDoc.node, BASE_KEYS, "the document", "unknown configuration key");
   if (!isRecord(base.bedrock)) throw new Error("bedrock settings are missing");
   const region = configuredRegion(base.bedrock.region);
   if (base.bedrock.mode !== "fake" && base.bedrock.mode !== "aws") {
@@ -203,29 +210,42 @@ export function loadConfig(configDir: string, team: string): RuntimeConfig {
   }
 
   const teamFile = path.join(configDir, "teams", team, "team.yaml");
-  const overlay = readYaml(teamFile);
-  const overlayExtra = unknownKeys(overlay, OVERLAY_KEYS);
-  if (overlayExtra.length > 0) {
-    throw new Error(
-      `Team overlay cannot change ${overlayExtra.join(", ")}. It may set model ladder, extra checks, tools, and routines.`,
-    );
-  }
+  const overlayDoc = readYaml(teamFile);
+  const overlay = overlayDoc.value;
+  rejectUnknown(
+    teamFile,
+    overlayDoc.text,
+    overlayDoc.node,
+    OVERLAY_KEYS,
+    "the document",
+    "a team overlay cannot change approval rules, the state machine, or platform checks",
+  );
   if (overlay.team !== undefined && overlay.team !== team) {
     throw new Error("Team overlay does not match its folder.");
   }
   if (overlay.agents !== undefined) {
     if (!isRecord(overlay.agents)) throw new Error("Overlay agents must be a mapping");
-    for (const [role, settings] of Object.entries(overlay.agents)) {
-      if (role !== "chief_of_staff" && role !== "engineer" && role !== "tester") {
-        throw new Error(`Unknown agent in overlay: ${role}`);
-      }
-      if (!isRecord(settings)) throw new Error(`Overlay for ${role} must be a mapping`);
-      const bad = unknownKeys(settings, OVERLAY_AGENT_KEYS);
-      if (bad.length > 0) {
-        throw new Error(`Team overlay cannot set ${role}.${bad.join(", ")}`);
-      }
+    const agentsNode = mapChild(overlayDoc.node, "agents");
+    rejectUnknown(teamFile, overlayDoc.text, agentsNode, new Set(["chief_of_staff", "engineer", "tester"]), "agents", "unknown agent");
+    for (const role of ["chief_of_staff", "engineer", "tester"] as const) {
+      const settings =
+        role === "chief_of_staff"
+          ? overlay.agents.chief_of_staff
+          : role === "engineer"
+            ? overlay.agents.engineer
+            : overlay.agents.tester;
+      if (settings === undefined) continue;
+      if (!isRecord(settings)) throw new Error("Overlay agent settings must be a mapping");
+      rejectUnknown(
+        teamFile,
+        overlayDoc.text,
+        mapChild(agentsNode, role),
+        OVERLAY_AGENT_KEYS,
+        `agents.${role}`,
+        "a team overlay cannot set this agent field",
+      );
       const current = readAt<AgentSettings>(agents, role);
-      if (!current) throw new Error(`Unknown agent in overlay: ${role}`);
+      if (!current) throw new Error("Unknown agent in overlay.");
       writeAt(
         agents,
         role,
@@ -248,11 +268,15 @@ export function loadConfig(configDir: string, team: string): RuntimeConfig {
   const routinesFile = path.join(configDir, "teams", team, "routines.yaml");
   try {
     const routineDoc = readYaml(routinesFile);
-    const routineExtra = unknownKeys(routineDoc, new Set(["routines"]));
-    if (routineExtra.length > 0) {
-      throw new Error(`routines.yaml cannot set ${routineExtra.join(", ")}`);
-    }
-    routines = [...routines, ...routinesFrom(routineDoc.routines)];
+    rejectUnknown(
+      routinesFile,
+      routineDoc.text,
+      routineDoc.node,
+      new Set(["routines"]),
+      "the document",
+      "routines.yaml cannot set an unknown key",
+    );
+    routines = [...routines, ...routinesFrom(routineDoc.value.routines)];
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code !== "ENOENT") throw error;

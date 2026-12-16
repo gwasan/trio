@@ -69,7 +69,10 @@ github: { webhook_secret: env:TRIO_GITHUB_WEBHOOK_SECRET }
   const teamDir = path.join(directory, "teams", "payments");
   mkdirSync(teamDir, { recursive: true });
   writeFileSync(path.join(teamDir, "team.yaml"), "team: payments\nstate_machine: { retry_limit: 0 }\n");
-  assert.throws(() => loadConfig(directory, "payments"), /cannot change state_machine/);
+  assert.throws(() => loadConfig(directory, "payments"), (error: unknown) => {
+    const message = error instanceof Error ? `${error.message}\n${error.stack ?? ""}` : String(error);
+    return /unknown key #\d+ under the document/.test(message) && !message.includes("state_machine");
+  });
 
   writeFileSync(path.join(teamDir, "team.yaml"), "team: payments\npassword: hunter2\n");
   assert.throws(() => loadConfig(directory, "payments"), /raw secret/);

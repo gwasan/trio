@@ -2,8 +2,16 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { parse } from "yaml";
-
+import {
+  asConfigMap,
+  formatConfigError,
+  keyPosition,
+  mapChild,
+  parseConfigText,
+  renderConfigFailure,
+  unknownKeyErrors,
+  type ParsedConfig,
+} from "../../../spikes/runtime/src/config-error.ts";
 import {
   defaultRetryLimit,
   mermaidEdges,
@@ -57,14 +65,34 @@ export type SchemaCheck = {
 };
 
 export function validateSchema(bin: string, schema: string, file: string): SchemaCheck {
+  const parsed = readConfig(file);
+  if (parsed.errors.length > 0) return { ok: false, message: parsed.errors.join("\n") };
+  const schemaNode = readSchema(schema);
+  const positional =
+    parsed.text === undefined
+      ? []
+      : schemaKeyProblems(file, parsed.text, parsed.node, schemaNode, schemaNode, "the document");
   const result = spawnSync(
     bin,
     ["--schemafile", schema, "--output-format", "json", "--color", "never", "--verbose", file],
     { encoding: "utf8" },
   );
-  if (result.status === 0) return { ok: true, message: "" };
-  const lines = schemaLines(file, readSchema(schema), result.stdout ?? "");
-  return { ok: false, message: lines.length > 0 ? lines.join("\n") : `Fix: ${file} does not match its schema.` };
+  if (result.status === 0 && positional.length === 0) return { ok: true, message: "" };
+  const lines = schemaLines(file, schemaNode, result.stdout ?? "").filter(
+    (line) => !line.includes("must not include an unknown key"),
+  );
+  const messages = [...positional, ...lines];
+  return { ok: false, message: messages.length > 0 ? messages.join("\n") : `Fix: ${file} does not match its schema.` };
+}
+
+function readConfig(file: string): ParsedConfig & { text?: string } {
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch (error) {
+    return { errors: [renderConfigFailure(error)], node: null, value: undefined };
+  }
+  return { ...parseConfigText(file, text), text };
 }
 
 type SchemaNode = Record<string, unknown>;
@@ -200,13 +228,7 @@ function ruleText(message: string, patterns: readonly string[]): string {
   if (message.includes("is not of type") || message.includes("is not valid under any of the given schemas")) {
     return "must match the schema type";
   }
-  const unexpected = /^Additional properties are not allowed \((.+) was unexpected\)$/.exec(message);
-  if (unexpected?.[1] !== undefined) {
-    const keys = [...unexpected[1].matchAll(/'([^']*)'/g)]
-      .map((match) => match[1])
-      .filter((key) => key !== undefined && /^[A-Za-z0-9_.:-]+$/.test(key));
-    if (keys.length > 0) return `must not include ${keys.join(", ")}`;
-  }
+  if (message.includes("Additional properties are not allowed")) return "must not include an unknown key";
   const required = /^'([^']*)' is a required property$/.exec(message);
   if (required?.[1] !== undefined && /^[A-Za-z0-9_.:-]+$/.test(required[1])) return `is missing ${required[1]}`;
   return "does not match its schema";
@@ -216,32 +238,86 @@ function isNode(value: unknown): value is SchemaNode {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export function secretProblems(file: string): string[] {
-  const problems: string[] = [];
-  const document = parse(readFileSync(file, "utf8")) as unknown;
-  findSecretValues(document, file, problems);
+function allowsAnyProperty(root: SchemaNode, node: SchemaNode): boolean {
+  const resolved = deref(root, node);
+  if (isNode(resolved.additionalProperties) || isNode(resolved.patternProperties)) return true;
+  return combinators(resolved).some((branch) => allowsAnyProperty(root, branch));
+}
+
+function propertyNames(root: SchemaNode, node: SchemaNode): Set<string> {
+  const names = new Set<string>();
+  const resolved = deref(root, node);
+  if (isNode(resolved.properties)) {
+    for (const key of Object.keys(resolved.properties)) names.add(key);
+  }
+  for (const branch of combinators(resolved)) {
+    for (const key of propertyNames(root, branch)) names.add(key);
+  }
+  return names;
+}
+
+function schemaKeyProblems(
+  file: string,
+  text: string,
+  node: ParsedConfig["node"],
+  root: SchemaNode,
+  schema: SchemaNode,
+  parent: string,
+): string[] {
+  if (node === null || allowsAnyProperty(root, schema)) return [];
+  const allowed = propertyNames(root, schema);
+  if (allowed.size === 0) return [];
+  const problems = unknownKeyErrors(file, text, node, allowed, parent, "must not include an unknown key");
+  const resolved = deref(root, schema);
+  for (const pair of node.items) {
+    const key = pair.key;
+    if (key === null || typeof key.value !== "string" || !allowed.has(key.value)) continue;
+    const child = asConfigMap(pair.value);
+    if (child === null) continue;
+    const children = childrenFor(resolved, key.value);
+    if (children.length === 0) continue;
+    const childParent = parent === "the document" ? key.value : `${parent}.${key.value}`;
+    problems.push(...schemaKeyProblems(file, text, child, root, { anyOf: children }, childParent));
+  }
   return problems;
 }
 
-export function overlayProblems(file: string): string[] {
-  const document = parse(readFileSync(file, "utf8")) as unknown;
-  if (typeof document !== "object" || document === null || Array.isArray(document)) {
-    return [`Fix: ${file} must be a mapping. A team overlay may only set team, model_ladders, extra_checks, and tools.`];
-  }
+export function secretProblems(file: string): string[] {
+  const parsed = readConfig(file);
+  if (parsed.errors.length > 0) return parsed.errors;
   const problems: string[] = [];
-  for (const key of Object.keys(document)) {
-    if (!overlayKeys.has(key)) {
-      problems.push(
-        `Fix: remove ${key} from ${file}. A team overlay may only set team, model_ladders, extra_checks, and tools. It cannot change approval rules, the state machine, or platform checks.`,
-      );
-    }
+  findSecretValues(parsed.value, file, problems);
+  return problems;
+}
+
+const overlayRule =
+  "a team overlay cannot change approval rules, the state machine, or platform checks";
+const knownAgents = new Set(["chief_of_staff", "engineer", "tester"]);
+
+export function overlayProblems(file: string): string[] {
+  const parsed = readConfig(file);
+  if (parsed.errors.length > 0 || parsed.node === null || parsed.text === undefined) return parsed.errors;
+  const document = parsed.value;
+  if (typeof document !== "object" || document === null || Array.isArray(document)) {
+    return [formatConfigError({ file, path: "$", line: 1, column: 1, rule: "must be a mapping" })];
   }
+  const problems = unknownKeyErrors(file, parsed.text, parsed.node, overlayKeys, "the document", overlayRule);
+  const laddersNode = mapChild(parsed.node, "model_ladders");
+  problems.push(...unknownKeyErrors(file, parsed.text, laddersNode, knownAgents, "model_ladders", overlayRule));
   if ("model_ladders" in document && typeof document.model_ladders === "object" && document.model_ladders !== null) {
-    for (const [agent, ladder] of Object.entries(document.model_ladders)) {
-      const names = ladderNames(ladder);
+    for (const agent of knownAgents) {
+      if (!(agent in document.model_ladders)) continue;
+      const names = ladderNames(document.model_ladders[agent as keyof typeof document.model_ladders]);
       if (names === null || names.join("|") !== defaultLadder.join("|")) {
+        const pos = keyPosition(parsed.text, laddersNode, agent);
         problems.push(
-          `Fix: ${file} model_ladders.${agent} must stay in the default order (${defaultLadder.join(", ")}). An overlay may not reorder the ladder.`,
+          formatConfigError({
+            file,
+            path: `model_ladders.${agent}`,
+            line: pos.line,
+            column: pos.column,
+            rule: "an overlay may not reorder the ladder",
+          }),
         );
       }
     }
@@ -266,14 +342,23 @@ function pairKey(from: string, to: string, when: string): string {
 export function transitionDrift(root: string): string[] {
   const problems: string[] = [];
   const yamlPath = join(root, "config/transitions.yaml");
-  const document = parse(readFileSync(yamlPath, "utf8")) as unknown;
+  const parsed = readConfig(yamlPath);
+  if (parsed.errors.length > 0) return parsed.errors.map((problem) => problem.replaceAll(yamlPath, "config/transitions.yaml"));
+  const document = parsed.value;
   if (typeof document !== "object" || document === null || !("transitions" in document)) {
     return ["Fix: config/transitions.yaml must list the same 24 moves as platform/agent-runtime/src/state-machine.ts."];
   }
   const retryLimit = "retry_limit" in document ? document.retry_limit : undefined;
   if (retryLimit !== defaultRetryLimit) {
+    const pos = keyPosition(parsed.text ?? "", parsed.node, "retry_limit");
     problems.push(
-      `Fix: config/transitions.yaml retry_limit is ${String(retryLimit)} and the code default is ${defaultRetryLimit}. Make them equal.`,
+      formatConfigError({
+        file: "config/transitions.yaml",
+        path: "retry_limit",
+        line: pos.line,
+        column: pos.column,
+        rule: "must match the state machine default",
+      }),
     );
   }
   const listed = document.transitions;
@@ -302,7 +387,12 @@ export function transitionDrift(root: string): string[] {
     }
   }
 
-  const base = parse(readFileSync(join(root, "config/base.yaml"), "utf8")) as unknown;
+  const basePath = join(root, "config/base.yaml");
+  const baseParsed = readConfig(basePath);
+  if (baseParsed.errors.length > 0) {
+    problems.push(...baseParsed.errors.map((problem) => problem.replaceAll(basePath, "config/base.yaml")));
+  }
+  const base = baseParsed.value;
   const baseLimit =
     typeof base === "object" && base !== null && "state_machine" in base &&
     typeof base.state_machine === "object" && base.state_machine !== null &&
@@ -357,7 +447,12 @@ export function teamFolderProblems(root: string): string[] {
   for (const team of approvedTeams(root)) {
     const teamFile = join(root, "config/teams", team, "team.yaml");
     if (!existsSync(teamFile)) continue;
-    const document = parse(readFileSync(teamFile, "utf8")) as unknown;
+    const parsed = readConfig(teamFile);
+    if (parsed.errors.length > 0) {
+      problems.push(...parsed.errors);
+      continue;
+    }
+    const document = parsed.value;
     const name =
       typeof document === "object" && document !== null && "team" in document ? document.team : undefined;
     if (name !== team) {
@@ -395,7 +490,9 @@ export function configProblems(root: string): string[] {
 }
 
 function passwordProblems(root: string): string[] {
-  const document = parse(readFileSync(join(root, "config/base.yaml"), "utf8")) as unknown;
+  const parsed = readConfig(join(root, "config/base.yaml"));
+  if (parsed.errors.length > 0) return parsed.errors;
+  const document = parsed.value;
   const passwords =
     typeof document === "object" && document !== null && "secrets" in document &&
     typeof document.secrets === "object" && document.secrets !== null &&
@@ -428,8 +525,7 @@ if (isDirectRun(import.meta.url)) {
       process.exit(1);
     }
   } catch (error) {
-    const message = error instanceof Error ? error.message : "config check failed";
-    console.error(message);
+    console.error(renderConfigFailure(error));
     process.exit(1);
   }
 }

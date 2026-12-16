@@ -565,7 +565,8 @@ export const bugCases: readonly BugCase[] = [
       withDir("trio-bug-overlay-", (dir) => {
         const file = join(dir, "team.yaml");
         writeFileSync(file, `team: payments\n${key}: no\n`);
-        return overlayProblems(file).some((problem) => problem.includes(key));
+        const problems = overlayProblems(file);
+        return problems.length > 0 && !problems.join("\n").includes(key);
       }),
     () => false,
   ),

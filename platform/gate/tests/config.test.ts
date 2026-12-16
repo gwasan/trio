@@ -36,7 +36,9 @@ test("an unknown key is rejected", () => {
   );
   assert.equal(result.ok, false);
   assert.match(result.message, /Fix:/);
-  assert.match(result.message, /gateway/);
+  assert.match(result.message, /unknown key #1 under the document/);
+  assert.equal(result.message.includes("gateway"), false);
+  assert.equal(result.message.includes("litellm"), false);
 });
 
 test("an overlay that changes approval rules is rejected", () => {
