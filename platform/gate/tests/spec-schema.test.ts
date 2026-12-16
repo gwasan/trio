@@ -204,7 +204,12 @@ evidence:
 
 Why: show the fare.
 `;
-  for (const kind of ["file", "screenshot", "test"]) {
+  const schema = JSON.parse(readFileSync(join(root, "config/schema/spec.schema.json"), "utf8")) as {
+    $defs: { evidence: { properties: { kind: { enum: string[] } } } };
+  };
+  const kinds = schema.$defs.evidence.properties.kind.enum;
+  for (const kind of ["file", "screenshot", "test", "trace"]) assert.ok(kinds.includes(kind));
+  for (const kind of kinds) {
     const listed = listedFor(kind);
     assert.deepEqual(problemsFor(listed, "payments", "pay-1.md", files), [], kind);
     const missingRef = listed.replace(
@@ -304,6 +309,45 @@ test("a planted bad spec fails trio check in a generated app", () => {
     const bad = runCheck();
     assert.notEqual(bad.status, 0);
     assert.match(`${bad.stdout}\n${bad.stderr}`, /Fix: specs\/payments\/pay-1\.md has no front matter\./);
+  } finally {
+    rmSync(link, { force: true });
+    rmSync(types, { force: true });
+    deleteTempDir(dir);
+  }
+});
+
+test("a missing trace ref fails trio check in a generated app", () => {
+  const dir = createTempDir("trio-spec-trace-");
+  const link = join(dir, "node_modules/trio");
+  const types = join(dir, "node_modules/@types/node");
+  const built = spawnSync(process.execPath, [join(root, "scripts/build-dist.js")], {
+    cwd: root,
+    encoding: "utf8",
+  });
+  assert.equal(built.status, 0, built.stderr);
+  const env = { ...process.env };
+  const schema = join(root, ".venv/bin/check-jsonschema");
+  if (existsSync(schema)) env.TRIO_JSONSCHEMA_BIN = schema;
+  const traceRef = "nope/missing.zip";
+  const spec = specFile("payments", "pay-1.md", validCheck).replace(
+    "---\n\nWhy:",
+    `evidence:\n  - { kind: trace, ref: ${traceRef} }\n---\n\nWhy:`,
+  );
+  try {
+    assert.equal(createApp(dir), 0);
+    mkdirSync(join(dir, "node_modules/@types"), { recursive: true });
+    symlinkSync(root, link, "dir");
+    symlinkSync(join(root, "node_modules/@types/node"), types, "dir");
+    assert.equal(addTeam("payments", dir), 0);
+    writeFileSync(join(dir, "specs/payments/pay-1.md"), spec);
+    const result = spawnSync(process.execPath, [join(root, "packages/cli/bin/trio.js"), "check", "--dir", dir], {
+      encoding: "utf8",
+      env,
+    });
+    const output = `${result.stdout}\n${result.stderr}`;
+    assert.notEqual(result.status, 0, output);
+    assert.match(output, /Fix: specs\/payments\/pay-1\.md evidence ref is not a file in the repo\./);
+    assert.equal(output.includes(traceRef), false);
   } finally {
     rmSync(link, { force: true });
     rmSync(types, { force: true });
