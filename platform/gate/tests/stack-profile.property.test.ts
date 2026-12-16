@@ -5,7 +5,7 @@ import fc from "fast-check";
 
 import { watchPropertyFile } from "./property-locks.ts";
 import { stackProfiles, type AreaRules, type StackProfile } from "../src/stack-profile.ts";
-import { teamSourceFindings } from "../src/team-source.ts";
+import { analyzeTeamFiles } from "../src/team-source.ts";
 
 watchPropertyFile();
 
@@ -70,21 +70,27 @@ test("stack profile accepts a path only when the profile lists it", () => {
     ),
     reflectImport: fc.boolean(),
   });
-  fc.assert(
-    fc.property(sample, (value) => {
-      const expected = profileAllows(plain, profiles.get(value.stack) ?? plain, value);
-      const fileRel = value.area === "screens" ? `screens/ledger/${value.relative}` : `apis/billing/${value.relative}`;
-      const actualFindings = teamSourceFindings(textFor(value), fileRel, [], [], () => value.stack);
-      const actual = actualFindings.length === 0;
-      if (expected !== actual) {
-        throw new Error(
-          `${value.stack} ${value.area} ${value.relative} ${value.use} reflect=${value.reflectImport} expected ${expected} got ${actual}: ${actualFindings.join(" | ")}`,
-        );
-      }
-      return true;
-    }),
-    { seed: SEED, numRuns: RUNS },
-  );
+  const drawn = fc.sample(sample, { seed: SEED, numRuns: RUNS });
+  assert.equal(drawn.length, RUNS);
+  const stackByFile = new Map<string, string>();
+  const files = drawn.map((value, index) => {
+    const fileRel = `${value.area}/c${index}/${value.relative}`;
+    stackByFile.set(fileRel, value.stack);
+    return { fileRel, text: textFor(value) };
+  });
+  const findings = analyzeTeamFiles(files, [], [], (fileRel) => stackByFile.get(fileRel) ?? plain.id);
+  for (const [index, value] of drawn.entries()) {
+    const fileRel = files[index]?.fileRel;
+    if (fileRel === undefined) throw new Error(`missing sample ${index}`);
+    const expected = profileAllows(plain, profiles.get(value.stack) ?? plain, value);
+    const actualFindings = findings.get(fileRel) ?? [];
+    const actual = actualFindings.length === 0;
+    assert.equal(
+      actual,
+      expected,
+      `${value.stack} ${value.area} ${value.relative} ${value.use} reflect=${value.reflectImport} expected ${expected} got ${actual}: ${actualFindings.join(" | ")}`,
+    );
+  }
 });
 
 function textFor(sample: Sample): string {
