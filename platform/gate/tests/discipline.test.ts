@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 
 import { dynamicBypassProblems } from "../src/check-dynamic.ts";
 import { gateStatus } from "../src/fail-on-skip-reporter.ts";
+import { playwrightRetryProblems, runPlaywright } from "../src/run-playwright.ts";
 import {
   configuredRetryProblems,
   repoTestManifestProblems,
@@ -64,10 +65,11 @@ test("test.only fails the gate even when it is the only test", () => {
 
 test("the test script uses the gate runner", () => {
   const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
-    scripts: { test: string; boundaries: string };
+    scripts: { test: string; boundaries: string; "test:smoke": string };
   };
   assert.match(pkg.scripts.test, /run-tests\.ts/);
   assert.match(pkg.scripts.boundaries, /check-dynamic\.ts/);
+  assert.match(pkg.scripts["test:smoke"], /run-playwright\.ts/);
 });
 
 test("the test manifest matches the files the gate runs", () => {
@@ -78,7 +80,9 @@ test("playwright does not retry in CI", () => {
   const config = readPlaywrightConfig(true);
   assert.equal(config.retries, 0);
   assert.equal(config.forbidOnly, true);
-  assert.match(JSON.stringify(config.reporter), /fail-on-skip-reporter/);
+  const reporter = JSON.stringify(config.reporter);
+  assert.match(reporter, /fail-on-skip-reporter/);
+  assert.match(reporter, /json/);
 });
 
 test("playwright forbids test.only when CI is unset", () => {
@@ -256,6 +260,35 @@ test("the dynamic ban says it applies to team folders only", () => {
   assert.match(problems, /not platform/);
 });
 
+test("a computed require is rejected", () => {
+  const problems = dynamicText();
+  assert.match(problems, /require-concat\.ts/);
+  assert.match(problems, /computed require/);
+  assert.match(problems, /Fix:/);
+});
+
+test("a plain string require is allowed", () => {
+  assert.doesNotMatch(dynamicText(), /plain-require\.cjs/);
+});
+
+test("process binding, dlopen, mainModule, module.constructor, and globalThis.require are rejected", () => {
+  const problems = dynamicText();
+  for (const file of [
+    "process-binding.ts",
+    "process-dlopen.ts",
+    "process-main.ts",
+    "module-constructor.ts",
+    "global-require.ts",
+  ]) {
+    assert.match(problems, new RegExp(file.replace(".", "\\.")));
+  }
+  assert.match(problems, /process\.binding/);
+  assert.match(problems, /process\.dlopen/);
+  assert.match(problems, /process\.mainModule/);
+  assert.match(problems, /module\.constructor/);
+  assert.match(problems, /globalThis\.require/);
+});
+
 test("describe.configure retries of 0 is allowed", () => {
   const file = join(nodeFixtures, "retries/zero.test.ts");
   assert.deepEqual(configuredRetryProblems(readFileSync(file, "utf8"), file), []);
@@ -301,6 +334,46 @@ test("a shorthand retries property is rejected", () => {
   const problems = configuredRetryProblems(readFileSync(file, "utf8"), file).join("\n");
   assert.match(problems, /Fix:/);
   assert.match(problems, /retries/);
+});
+
+test("a playwright report with retries above 0 fails", () => {
+  const project = playwrightRetryProblems({
+    config: { projects: [{ name: "chromium", retries: 1 }] },
+    suites: [],
+  }).join("\n");
+  assert.match(project, /Fix:/);
+  assert.match(project, /retries/);
+  const result = playwrightRetryProblems({
+    config: { projects: [{ name: "chromium", retries: 0 }] },
+    suites: [
+      {
+        specs: [{ file: "screens/payments/tests/payments.spec.ts", tests: [{ results: [{ retry: 1 }] }] }],
+        suites: [],
+      },
+    ],
+  }).join("\n");
+  assert.match(result, /Fix:/);
+  assert.match(result, /retry/);
+  assert.deepEqual(
+    playwrightRetryProblems({
+      config: { projects: [{ name: "chromium", retries: 0 }] },
+      suites: [{ specs: [{ file: "ok.spec.ts", tests: [{ results: [{ retry: 0 }] }] }], suites: [] }],
+    }),
+    [],
+  );
+});
+
+test("a spread, a computed key, and an alias cannot turn retries on", () => {
+  const result = runPlaywright([
+    "-c",
+    join(root, "platform/gate/fixtures/playwright/runtime-retries/playwright.config.ts"),
+  ]);
+  assert.notEqual(result.status, 0, result.output);
+  assert.match(result.output, /Fix:/);
+  assert.match(result.output, /retry/i);
+  assert.match(result.output, /spread\.spec\.ts/);
+  assert.match(result.output, /computed-key\.spec\.ts/);
+  assert.match(result.output, /alias\.spec\.ts/);
 });
 
 test("a manifest directory fails with a Fix message", () => {

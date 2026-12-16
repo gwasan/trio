@@ -16,6 +16,11 @@ const bannedModules = new Set([
   "child_process",
   "node:child_process",
 ]);
+const bannedMembers: Readonly<Record<string, readonly string[]>> = {
+  process: ["binding", "dlopen", "mainModule"],
+  module: ["constructor"],
+  globalThis: ["require"],
+};
 
 function scriptKind(file: string): ts.ScriptKind {
   if (file.endsWith(".tsx")) return ts.ScriptKind.TSX;
@@ -55,6 +60,25 @@ function callee(expression: ts.Expression): ts.Expression {
   return current;
 }
 
+function memberText(node: ts.PropertyAccessExpression | ts.ElementAccessExpression): string | undefined {
+  if (ts.isPropertyAccessExpression(node)) return node.name.text;
+  const argument = node.argumentExpression;
+  if (argument === undefined) return undefined;
+  if (ts.isStringLiteral(argument) || ts.isNoSubstitutionTemplateLiteral(argument)) return argument.text;
+  return undefined;
+}
+
+function bannedMember(node: ts.Node): string | undefined {
+  if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return undefined;
+  const object = callee(node.expression);
+  if (!ts.isIdentifier(object)) return undefined;
+  const members = bannedMembers[object.text];
+  if (members === undefined) return undefined;
+  const name = memberText(node);
+  if (name === undefined || !members.includes(name)) return undefined;
+  return `${object.text}.${name}`;
+}
+
 function collect(node: ts.Node, found: Set<string>): void {
   if (ts.isIdentifier(node) && bannedIdentifiers.has(node.text)) found.add(node.text);
   if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) && bannedIdentifiers.has(node.text)) {
@@ -63,6 +87,14 @@ function collect(node: ts.Node, found: Set<string>): void {
   if ((ts.isCallExpression(node) || ts.isNewExpression(node)) && node.expression !== undefined) {
     const called = callee(node.expression);
     if (ts.isIdentifier(called) && called.text === "Function") found.add("Function(");
+  }
+  if (ts.isCallExpression(node)) {
+    const called = callee(node.expression);
+    if (ts.isIdentifier(called) && called.text === "require") {
+      const argument = node.arguments[0];
+      const plain = node.arguments.length === 1 && argument !== undefined && ts.isStringLiteral(argument);
+      if (!plain) found.add("a computed require()");
+    }
   }
   if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
     const argument = node.arguments[0];
@@ -78,6 +110,8 @@ function collect(node: ts.Node, found: Set<string>): void {
     found.add("import.meta.resolve");
   }
   if (ts.isElementAccessExpression(node) && isMetaTarget(node.expression)) found.add("meta[");
+  const member = bannedMember(node);
+  if (member !== undefined) found.add(member);
   ts.forEachChild(node, (child) => collect(child, found));
 }
 
