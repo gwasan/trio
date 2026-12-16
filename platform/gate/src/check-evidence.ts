@@ -1,10 +1,10 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join, relative } from "node:path";
+import ts from "typescript";
 
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
-import { REQUIRED_TEAMS } from "./teams.ts";
 
 const sourceFile = /(?:^|\/)(?:apis|screens)\/([a-z0-9-]+)\/src\//;
 const testFile = /(?:^|\/)(?:apis|screens)\/([a-z0-9-]+)\/tests\/.+\.(?:test|spec)\.ts$/;
@@ -13,41 +13,138 @@ function normalise(file: string): string {
   return file.replaceAll("\\", "/").replace(/^\.\//, "");
 }
 
-export function missingTeamTestProblems(files: readonly string[]): string[] {
+function unwrap(expression: ts.Expression): ts.Expression {
+  let current = expression;
+  while (
+    ts.isParenthesizedExpression(current) ||
+    ts.isAsExpression(current) ||
+    ts.isTypeAssertionExpression(current) ||
+    ts.isSatisfiesExpression(current) ||
+    ts.isNonNullExpression(current)
+  ) {
+    current = current.expression;
+  }
+  return current;
+}
+
+function isRealTestCallee(expression: ts.Expression): boolean {
+  const node = unwrap(expression);
+  if (ts.isIdentifier(node)) return node.text === "test" || node.text === "it";
+  if (!ts.isPropertyAccessExpression(node)) return false;
+  const property = node.name.text;
+  if (property === "skip" || property === "todo") return false;
+  if (property !== "only") return false;
+  const object = unwrap(node.expression);
+  return ts.isIdentifier(object) && (object.text === "test" || object.text === "it");
+}
+
+/** True when the TypeScript syntax tree contains a test() or it() call. Comments are not calls. */
+export function hasRealTestCall(text: string): boolean {
+  const source = ts.createSourceFile("team-test.ts", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  let found = false;
+  const visit = (node: ts.Node): void => {
+    if (found) return;
+    if (ts.isCallExpression(node) && isRealTestCallee(node.expression)) {
+      found = true;
+      return;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return found;
+}
+
+export type TeamChangeOptions = {
+  /** Paths removed in this change. A deleted test does not count as a changed test. */
+  readonly deleted?: readonly string[];
+  /** Destinations of a content-preserving rename. A rename alone does not count as a changed test. */
+  readonly renameOnly?: readonly string[];
+  /** Reads the file at the change. When set, the file must contain a real test call. */
+  readonly read?: (path: string) => string | undefined;
+};
+
+export function missingTeamTestProblems(files: readonly string[], options: TeamChangeOptions = {}): string[] {
+  const deleted = new Set((options.deleted ?? []).map(normalise));
+  const renameOnly = new Set((options.renameOnly ?? []).map(normalise));
   const sources = new Map<string, string[]>();
+  const deletedTests = new Map<string, string[]>();
   const tested = new Set<string>();
   for (const file of files) {
     const path = normalise(file);
     const source = sourceFile.exec(path);
     const team = source?.[1];
-    if (team !== undefined) {
+    if (team !== undefined && !deleted.has(path)) {
       const list = sources.get(team) ?? [];
       list.push(path);
       sources.set(team, list);
     }
     const test = testFile.exec(path);
     const testedTeam = test?.[1];
-    if (testedTeam !== undefined) tested.add(testedTeam);
+    if (testedTeam === undefined) continue;
+    if (deleted.has(path)) {
+      const list = deletedTests.get(testedTeam) ?? [];
+      list.push(path);
+      deletedTests.set(testedTeam, list);
+      continue;
+    }
+    if (renameOnly.has(path)) continue;
+    if (options.read !== undefined) {
+      const text = options.read(path);
+      if (text === undefined || !hasRealTestCall(text)) continue;
+    }
+    tested.add(testedTeam);
   }
   const problems: string[] = [];
   for (const team of [...sources.keys()].sort()) {
     if (tested.has(team)) continue;
     const paths = sources.get(team) ?? [];
+    const removed = deletedTests.get(team) ?? [];
+    if (removed.length > 0) {
+      problems.push(
+        `Fix: ${paths.join(", ")} changes ${team} source and this change deletes ${removed.join(", ")} without adding or changing a test for ${team}. Add or change a file under apis/${team}/tests/ or screens/${team}/tests/ that calls test() or it(). A deleted file, a rename, or a file with no test call does not count.`,
+      );
+      continue;
+    }
     problems.push(
-      `Fix: ${paths.join(", ")} changes ${team} source and this change does not add or change a test for ${team}. Add or change a file under apis/${team}/tests/ or screens/${team}/tests/ whose name ends in .test.ts or .spec.ts.`,
+      `Fix: ${paths.join(", ")} changes ${team} source and this change does not add or change a test for ${team}. Add or change a file under apis/${team}/tests/ or screens/${team}/tests/ that calls test() or it(). A deleted file, a rename, or a file with no test call does not count.`,
     );
   }
   return problems;
 }
 
-function workItemId(text: string): string | undefined {
-  return /^identifier:\s*["']?([A-Za-z0-9-]+)["']?\s*$/m.exec(text)?.[1];
+export function parseNameStatus(text: string): { files: string[]; deleted: string[]; renameOnly: string[] } {
+  const files: string[] = [];
+  const deleted: string[] = [];
+  const renameOnly: string[] = [];
+  for (const line of text.split("\n")) {
+    if (line.trim() === "") continue;
+    const parts = line.split("\t");
+    const status = parts[0] ?? "";
+    if (status.startsWith("R") || status.startsWith("C")) {
+      const score = Number(status.slice(1));
+      const destination = normalise(parts[2] ?? "");
+      if (destination === "") continue;
+      files.push(destination);
+      if (score === 100) renameOnly.push(destination);
+      continue;
+    }
+    const path = normalise(parts[1] ?? "");
+    if (path === "") continue;
+    files.push(path);
+    if (status.startsWith("D")) deleted.push(path);
+  }
+  return { files, deleted, renameOnly };
 }
 
-// Work item specs are specs/<team>/<identifier>.md. specs/platform/model holds the
-// TLA+ machine from the work-item check. It is not a team spec, so a note there
-// does not count as a second copy of a work item id.
-const specFile = new RegExp(`(?:^|/)specs/(${REQUIRED_TEAMS.join("|")})/.+\\.md$`);
+function workItemId(text: string): string | undefined {
+  const visible = text.replace(/```[\s\S]*?```/g, "");
+  return /^identifier:\s*["']?([A-Za-z0-9-]+)["']?\s*$/m.exec(visible)?.[1];
+}
+
+function isSpecMarkdown(rel: string): boolean {
+  const path = rel.replaceAll("\\", "/");
+  return /(?:^|\/)specs\//.test(path) && path.toLowerCase().endsWith(".md");
+}
 
 function specFiles(dir: string, root: string, files: string[]): void {
   let names: string[];
@@ -65,7 +162,7 @@ function specFiles(dir: string, root: string, files: string[]): void {
       specFiles(path, root, files);
       continue;
     }
-    if (specFile.test(rel)) files.push(path);
+    if (isSpecMarkdown(rel)) files.push(path);
   }
 }
 
@@ -99,7 +196,7 @@ function git(root: string, args: readonly string[]): string {
   return result.stdout;
 }
 
-function changedFiles(root: string, env: NodeJS.ProcessEnv): string[] {
+function changedFiles(root: string, env: NodeJS.ProcessEnv): string {
   const head = env.HEAD_SHA && env.HEAD_SHA !== "" ? env.HEAD_SHA : "HEAD";
   let base = env.BASE_SHA && env.BASE_SHA !== "" ? env.BASE_SHA : "";
   if (base === "") {
@@ -112,14 +209,25 @@ function changedFiles(root: string, env: NodeJS.ProcessEnv): string[] {
     }
   }
   if (base === "") throw new Error("Fix: no main ref. The evidence check fails closed.");
-  return git(root, ["diff", "--name-only", `${base}...${head}`])
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line !== "");
+  return git(root, ["diff", "--name-status", "--find-renames", `${base}...${head}`]);
 }
 
 export function evidenceProblems(root: string, env: NodeJS.ProcessEnv = process.env): string[] {
-  return [...duplicateSpecProblems(root), ...missingTeamTestProblems(changedFiles(root, env))];
+  const changes = parseNameStatus(changedFiles(root, env));
+  return [
+    ...duplicateSpecProblems(root),
+    ...missingTeamTestProblems(changes.files, {
+      deleted: changes.deleted,
+      renameOnly: changes.renameOnly,
+      read: (path) => {
+        try {
+          return readFileSync(join(root, path), "utf8");
+        } catch {
+          return undefined;
+        }
+      },
+    }),
+  ];
 }
 
 if (isDirectRun(import.meta.url)) {

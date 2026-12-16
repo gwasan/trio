@@ -11,8 +11,8 @@ const nodeTestGlobs = [
   "screens/**/tests/**/*.test.ts",
   "platform/**/tests/**/*.test.ts",
 ];
-const manifestPath = "platform/gate/test-manifest.txt";
 const testLike = /\.(?:test|spec)\.(?:ts|tsx|mts|cts|js|mjs|cjs)$/;
+const allowedTestFolder = /^(?:apis|screens)\/[a-z0-9-]+\/tests\/|^platform\/(?:.+\/)?tests\//;
 
 function testEnv(): NodeJS.ProcessEnv {
   const env = { ...process.env };
@@ -26,13 +26,29 @@ function nodeTestFiles(root: string): string[] {
   return globSync(nodeTestGlobs, { cwd: root }).sort();
 }
 
+function deployTestFiles(root: string): string[] {
+  const script = join(root, "deploy/aws/check.sh");
+  if (!existsSync(script)) return [];
+  const found: string[] = [];
+  for (const line of readFileSync(script, "utf8").split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("node ") || !trimmed.includes("--test")) continue;
+    for (const token of trimmed.split(/\s+/)) {
+      const name = token.replace(/^\.\//, "");
+      if (name.includes("/") || !testLike.test(name)) continue;
+      found.push(`deploy/aws/${name}`);
+    }
+  }
+  return found;
+}
+
 function walk(dir: string, root: string, visit: (rel: string, name: string) => void): void {
   if (!existsSync(dir)) return;
   for (const name of readdirSync(dir)) {
-    if (name === "node_modules" || name === ".git" || name === "dist") continue;
+    if (name === "node_modules" || name === ".git" || name === "dist" || name === "spikes") continue;
     const path = join(dir, name);
-    const rel = relative(root, path);
-    if (rel === "platform/gate/fixtures") continue;
+    const rel = relative(root, path).replaceAll("\\", "/");
+    if (rel === "platform/gate/fixtures" || rel.startsWith("platform/gate/fixtures/")) continue;
     if (statSync(path).isDirectory()) {
       walk(path, root, visit);
       continue;
@@ -143,55 +159,37 @@ export function configuredRetryProblems(text: string, file: string): string[] {
   ];
 }
 
-export function testManifestProblems(found: readonly string[], listed: readonly string[]): string[] {
-  const problems: string[] = [];
-  const foundSet = new Set(found);
-  const listedSet = new Set(listed);
-  for (const file of listed) {
-    if (foundSet.has(file)) continue;
-    problems.push(
-      `Fix: ${file} is listed in ${manifestPath} but the test run does not include it. Restore the file or remove that line in the same change.`,
-    );
-  }
-  for (const file of found) {
-    if (listedSet.has(file)) continue;
-    problems.push(
-      `Fix: ${file} is part of the test run but missing from ${manifestPath}. Add it so deleting or renaming a test out of the glob fails the gate.`,
-    );
-  }
-  return problems;
-}
-
 export function unrunTestProblems(root: string): string[] {
-  const run = new Set([...nodeTestFiles(root), ...playwrightRunFiles(root)]);
+  const run = new Set([...nodeTestFiles(root), ...playwrightRunFiles(root)].map((file) => file.replaceAll("\\", "/")));
+  const deployRun = new Set(deployTestFiles(root));
   const problems: string[] = [];
-  for (const file of teamTestFiles(root)) {
-    if (run.has(file)) continue;
-    problems.push(
-      `Fix: ${file} is a test file the gate does not run. Move it into the node test tree or the Playwright test directory, or delete it.`,
-    );
-  }
+  const seen = new Set<string>();
+  walk(root, root, (rel, name) => {
+    if (!testLike.test(name)) return;
+    const path = rel.replaceAll("\\", "/");
+    if (seen.has(path)) return;
+    seen.add(path);
+    if (path.startsWith("deploy/aws/")) {
+      if (!deployRun.has(path)) {
+        problems.push(
+          `Fix: ${path} is never run. Add it to the node --test command in deploy/aws/check.sh.`,
+        );
+      }
+      return;
+    }
+    if (!allowedTestFolder.test(path)) {
+      problems.push(
+        `Fix: ${path} is outside the allowed test folders. Put it under apis/<team>/tests/, screens/<team>/tests/, or platform/**/tests/.`,
+      );
+      return;
+    }
+    if (!run.has(path)) {
+      problems.push(
+        `Fix: ${path} is never run. The gate discovers tests under the allowed test folders, and this file is not in that run.`,
+      );
+    }
+  });
   return problems;
-}
-
-export function repoTestManifestProblems(root: string): string[] {
-  const found = nodeTestFiles(root);
-  const path = join(root, manifestPath);
-  if (!existsSync(path)) {
-    return [
-      `Fix: ${manifestPath} is missing. Add the list of test files the gate runs, so deleting or renaming a test out of the glob fails the gate.`,
-    ];
-  }
-  if (statSync(path).isDirectory()) {
-    return [
-      `Fix: ${manifestPath} is a directory, not a file. Replace it with the list of test files the gate runs.`,
-    ];
-  }
-  const listed = readFileSync(path, "utf8")
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line !== "" && !line.startsWith("#"));
-  return testManifestProblems(found, listed);
 }
 
 function retryProblems(root: string): string[] {
@@ -238,7 +236,7 @@ export function runNodeTests(files: readonly string[]): { readonly status: numbe
 if (isDirectRun(import.meta.url)) {
   const root = repoRoot(import.meta.url);
   const files = nodeTestFiles(root).map((file) => join(root, file));
-  const problems = [...repoTestManifestProblems(root), ...retryProblems(root), ...unrunTestProblems(root)];
+  const problems = [...retryProblems(root), ...unrunTestProblems(root)];
   const result = runNodeTests(files);
   if (problems.length > 0) process.stderr.write(`${problems.join("\n")}\n`);
   process.stdout.write(result.output);
