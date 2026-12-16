@@ -81,6 +81,30 @@ export async function startEventServer(runtime: ChiefRuntime, secret: string): P
         send(response, result.error && !result.accepted ? 422 : 202, result);
         return;
       }
+      if (url.pathname === "/events/agent") {
+        const parsed = JSON.parse(body.toString("utf8")) as {
+          identifier?: string;
+          branch?: string;
+          pullRequest?: string;
+          commit?: string;
+          usage?: { inputTokens: number; outputTokens: number };
+        };
+        if (!parsed.identifier || !parsed.branch || !parsed.pullRequest || !parsed.commit) {
+          send(response, 400, { error: "engineer report needs identifier, branch, pullRequest, and commit" });
+          return;
+        }
+        runtime.completeEngineerReport(
+          {
+            branch: parsed.branch,
+            pullRequest: parsed.pullRequest,
+            commit: parsed.commit,
+            usage: parsed.usage,
+          },
+          parsed.identifier,
+        );
+        send(response, 202, { accepted: true });
+        return;
+      }
       send(response, 404, { error: "not found" });
     } catch (error) {
       send(response, 500, { error: error instanceof Error ? error.message : String(error) });
@@ -90,6 +114,7 @@ export async function startEventServer(runtime: ChiefRuntime, secret: string): P
     server.once("error", reject);
     server.listen(0, "127.0.0.1", () => {
       const address = server.address() as AddressInfo;
+      runtime.setReportBaseUrl(`http://127.0.0.1:${address.port}`);
       resolve({
         port: address.port,
         close: () =>

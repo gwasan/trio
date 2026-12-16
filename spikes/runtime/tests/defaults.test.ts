@@ -133,7 +133,7 @@ test("the default chief sleep waits through the capped timer", async () => {
   });
 });
 
-test("the default model sleep waits through the capped timer", async () => {
+test("the engineer handoff does not make a throwaway model call", async () => {
   await alone(async () => {
     const workRoot = mkdtempSync(path.join(tmpdir(), "trio-default-model-sleep-"));
     const memory = new SqliteTeamMemory(path.join(workRoot, "memory.db"));
@@ -144,21 +144,13 @@ test("the default model sleep waits through the capped timer", async () => {
       requests: [],
       handle: (input) => engineerResult(input, { n: 0 }, { team: "payments", repository: "gwasan/trio" }),
     });
-    let engineerCalls = 0;
-    const bedrock = new ScriptedBedrockClient((request: ConverseRequest) => {
-      if (request.system === "Role: engineer") {
-        engineerCalls += 1;
-        if (engineerCalls === 1) throw new Error("temporary");
-        return okResponse();
-      }
-      return chiefDraftResponse(request);
-    });
-    const clock = installClock((ms) => ms === 100 || ms === 200, true);
+    const bedrock = new ScriptedBedrockClient((request: ConverseRequest) => chiefDraftResponse(request));
     const runtime = new ChiefRuntime({
       config: loadConfig(configDir, "payments"),
       memory,
       bedrock,
       workRoot,
+      runGate: async () => ({ ok: true, log: "", defer: true }),
       engineerCardUrl: engineer.url,
       testerCardUrl: "http://127.0.0.1:9",
       now: () => new Date("2026-12-16T03:00:00Z"),
@@ -173,6 +165,7 @@ test("the default model sleep waits through the capped timer", async () => {
       });
       const item = runtime.currentItem();
       assert.ok(item);
+      const before = bedrock.calls.length;
       const approved = await runtime.accept({
         id: "yes-1",
         kind: "github",
@@ -181,9 +174,9 @@ test("the default model sleep waits through the capped timer", async () => {
         trigger: "owner_yes_spec",
       });
       assert.equal(approved.state, "GateChecks");
-      assert.ok(clock.delays.includes(100), clock.delays.join(","));
+      assert.equal(bedrock.calls.length, before);
+      assert.equal(bedrock.calls.filter((call) => call.system === "Role: engineer").length, 0);
     } finally {
-      clock.restore();
       await engineer.close();
     }
   });

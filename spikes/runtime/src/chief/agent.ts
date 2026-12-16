@@ -15,6 +15,27 @@ export interface DraftBox {
   drafts: SpecDraft[];
 }
 
+const requestName = /\b[A-Za-z][a-z0-9]*[A-Z][A-Za-z0-9]*\b/g;
+const requestLimit = /\bwhole number of cents\b|\b\d{1,3}(?:,\d{3})+\b|\b\d+(?:_\d+)+\b/g;
+
+function unique(matches: RegExpMatchArray | null): string[] {
+  return [...new Set(matches ?? [])];
+}
+
+/** Names and limits in the request, in order, each kept once. */
+export function requestConstraints(request: string): string[] {
+  return [...unique(request.match(requestName)), ...unique(request.match(requestLimit))];
+}
+
+/**
+ * Each name and limit from the request must appear, unchanged, in a check.
+ * A renamed identifier or a dropped limit fails the draft.
+ */
+export function lostRequestConstraints(request: string, checks: readonly Pick<AcceptanceCheck, "says">[]): string[] {
+  const said = checks.map((check) => check.says).join("\n");
+  return requestConstraints(request).filter((constraint) => !said.includes(constraint));
+}
+
 const checkSchema = z.object({
   number: z.number().int().describe("Acceptance check number, starting at 1."),
   says: z.string().describe("What the check says, in plain language."),
@@ -31,6 +52,7 @@ export function createChiefAgent(options: {
   memory: TeamMemory;
   drafts: DraftBox;
   sleep: (ms: number) => Promise<void>;
+  request?: string;
 }): LlmAgent {
   const { team, memory, drafts } = options;
   const writeWorkItem = new FunctionTool({
@@ -47,6 +69,12 @@ export function createChiefAgent(options: {
         test: check.test,
       }));
       validateChecks(parsed);
+      const lost = options.request ? lostRequestConstraints(options.request, parsed) : [];
+      if (lost.length > 0) {
+        throw new Error(
+          `Fix: the draft lost or renamed ${lost.join(", ")}. Keep the request's exact names and limits, and map each one to an acceptance check.`,
+        );
+      }
       drafts.drafts.push({ why, checks: parsed });
       const fact = await memory.remember(team, why);
       return { status: "written", memoryId: fact.id, checks: parsed.length };
@@ -81,7 +109,14 @@ export async function runChiefTurn(agent: LlmAgent, team: string, text: string):
     userId: team,
     newMessage: { role: "user", parts: [{ text: `Team: ${team}\n\n${text}` }] },
   })) {
-    if (event.errorMessage) chunks.push(event.errorMessage);
+    if (event.errorMessage) {
+      if (event.errorMessage.includes("Spend cap exceeded")) {
+        const spent = new Error(event.errorMessage);
+        spent.name = "SpendCapError";
+        throw spent;
+      }
+      chunks.push(event.errorMessage);
+    }
     if (isFinalResponse(event)) {
       const textPart = event.content?.parts?.map((part) => part.text ?? "").join("") ?? "";
       if (textPart) chunks.push(textPart);

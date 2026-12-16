@@ -76,14 +76,32 @@ function reviewsFromGitHub(repository: string, number: string): readonly Review[
   return reviewsFromPages(JSON.parse(result.stdout) as unknown);
 }
 
+function defaultRef(root: string): string {
+  for (const candidate of ["origin/main", "main"]) {
+    const found = spawnSync("git", ["rev-parse", "--verify", candidate], { cwd: root, encoding: "utf8" });
+    if (found.status === 0) return candidate;
+  }
+  throw new Error("Fix: no base ref. The scope check fails closed.");
+}
+
 export function runScopeCheck(root: string, env: NodeJS.ProcessEnv): string[] {
   const number = env.PR_NUMBER;
   if (number === undefined || number === "") {
     if (env.CI === "true") {
       return ["Fix: PR_NUMBER is missing in CI. The scope check fails closed."];
     }
-    console.log("scope: no pull request context. Fixture tests cover cross-team approval.");
-    return [];
+    const base = env.BASE_SHA && env.BASE_SHA !== "" ? env.BASE_SHA : defaultRef(root);
+    const head = env.HEAD_SHA && env.HEAD_SHA !== "" ? env.HEAD_SHA : "HEAD";
+    const files = changedFiles(root, base, head);
+    const authorLogin = env.PR_AUTHOR && env.PR_AUTHOR !== "" ? env.PR_AUTHOR : "local";
+    const approvals = env.APPROVALS_JSON !== undefined ? (JSON.parse(env.APPROVALS_JSON) as Identity[]) : [];
+    const result = checkScope({
+      files,
+      author: identityFromGithub(authorLogin, env.PR_AUTHOR_TYPE ?? "User"),
+      approvals,
+      identities: loadIdentities(root),
+    });
+    return result.ok ? [] : [result.message];
   }
   const authorLogin = env.PR_AUTHOR;
   const authorType = env.PR_AUTHOR_TYPE ?? "User";

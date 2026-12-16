@@ -1,13 +1,9 @@
 import { DatabaseSync, randomUUID } from "./scheduler.js";
 
 /**
- * Mem0's open-source client extracts facts with an LLM and searches with an
- * embedder. Its defaults call OpenAI. A fully local setup needs Ollama or
- * LM Studio with models loaded. This environment has neither, and no API key.
- * The spec's swap point is the three-call contract (remember, recall, forget),
- * so this store implements that contract in SQLite. Every statement is bound
- * with the team the caller is acting as. The team is never taken from the
- * text being stored.
+ * Team memory is SQLite. The three calls are remember, recall, and forget.
+ * Every statement is bound with the team the caller is acting as. The team
+ * is never taken from the text being stored.
  */
 
 export interface MemoryFact {

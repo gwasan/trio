@@ -49,16 +49,15 @@ Each row is a bug that was fixed on `main`. The property test generates many inp
 | Dropping a spike guard leaves the from/to diff empty | PR 16 | `bug: PR16 spike guard is compared` | Delete `"tester_fail", `. The from/to table is unchanged, and the guard on `testing -> building` becomes `missing`. |
 | Widening the spike retry bound leaves the diff empty | PR 16 | `bug: PR16 spike retry bound is compared` | `retryLimit > 4`. The pre-fix diff has no `retry-bound` line. |
 | A mutated tree still exits 0 | PR 16 QA | `bug: PR16 mutated tree exits 1` | Delete `"tester_fail", ` and run the work-item command. The pre-fix command prints `work-item: ok` and exits 0. |
+| Spend can fall, and nothing stops a call at the cap | PR 15 | `bug: PR15 spend never decreases` | Cap 1 and 1 token, with no meter file. A present meter that does not charge fails the property instead of reusing the old `missing` outcome. |
+| `envValue` is declared twice, so the scheduler module does not load | PR 15 merge | `bug: envValue is declared once and hides an empty value` | Token `a`. An empty environment value is returned as empty, and the source contains two `export function envValue` declarations. |
+| An unknown configuration key is printed back, including a secret-like value | PR 15 merge | `bug: unknown config key stays structural` | Token `a`. The pre-fix message is `Unknown keys: qqa` and contains the key. |
 
-45 properties above hold on this tree. Seed `20261216`. Each property runs 100 times. The slow property files run as separate test files so the runner executes them concurrently. The CODEOWNERS and work-item properties copy only the files those checks read.
+48 properties above hold on this tree. Seed `20261216`. Each property runs 100 times. The slow property files run as separate test files so the runner executes them concurrently. The CODEOWNERS and work-item properties copy only the files those checks read.
 
 ## Known counterexamples
 
-These properties state the behaviour we want. Each one fails on this tree. The test is not skipped: it locks the counterexample fast-check shrinks to, and it fails the gate if that input changes. When a fix makes the property hold, the same test fails and names the pull request that should require it.
-
-| Bug | Origin | Property test | Counterexample | Fix |
-| --- | --- | --- | --- | --- |
-| Spend can fall, and nothing stops a call at the cap | PR 15 | `bug: PR15 spend never decreases` | Outcome `missing`. There is no spend meter, so the property does not pretend a charge failed. A present meter that does not charge is a different failure. | [Pull request 15](https://github.com/gwasan/trio/pull/15). |
+No known counterexample remains on this tree. A property that fails here is locked the same way: the test is not skipped, it locks the counterexample fast-check shrinks to, and it fails the gate if that input changes. When a fix makes the property hold, that test fails and names the pull request that should require it.
 
 ## Pending
 

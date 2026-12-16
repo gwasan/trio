@@ -1,8 +1,11 @@
 import type { AgentSettings, RuntimeConfig } from "../config.js";
 import type { TeamMemory } from "../memory.js";
 import { ModelAdapter, isModelCallError } from "../model/adapter.js";
+import { createBedrockClient } from "../model/aws-client.js";
+import { RegistryClient, createProviderRegistry } from "../model/registry.js";
+import { SpendMeter, isSpendCapError } from "../model/spend.js";
 import type { BedrockConverseClient } from "../model/types.js";
-import { appendFileSync, DueScheduler, mkdirSync, nodeSchedule, path, readAt, type ScheduleFn } from "../scheduler.js";
+import { appendFileSync, DueScheduler, mkdirSync, nodeSchedule, path, readAt, runCommand, type ScheduleFn } from "../scheduler.js";
 import {
   IllegalMoveError,
   markStalled,
@@ -13,7 +16,7 @@ import {
   type WorkItem,
 } from "../state-machine.js";
 import { handOff, parseResult } from "../a2a/handoff.js";
-import type { EngineerResult, TesterResult } from "../a2a/stub-server.js";
+import type { EngineerResult, EngineerTask, TesterResult } from "../a2a/stub-server.js";
 import { reportTesterVerdict } from "../tester-status.js";
 import { specRelativePath, validateChecks, writeWorkItem, type AcceptanceCheck } from "../work-item.js";
 import { createChiefAgent, runChiefTurn, type DraftBox } from "./agent.js";
@@ -40,6 +43,8 @@ export interface ChiefRuntimeOptions {
   engineerCardUrl: string;
   testerCardUrl: string;
   repository?: string;
+  /** When set, the runtime uses this instead of spawning gate.command. */
+  runGate?: (item: WorkItem) => Promise<{ ok: boolean; log: string; defer?: boolean }>;
   now?: () => Date;
   sleep?: (ms: number) => Promise<void>;
   schedule?: ScheduleFn;
@@ -81,14 +86,52 @@ export class ChiefRuntime {
   readonly journal: string[] = [];
   private item: WorkItem | undefined;
   private sequence = 0;
+  private lastFailure = "";
+  private reportBaseUrl = "";
+  private pendingReport: { identifier: string; resolve: (result: EngineerResult) => void; result?: EngineerResult } | undefined;
   private readonly seen = new Set<string>();
   private readonly drafts: DraftBox = { drafts: [] };
   private readonly scheduler: DueScheduler;
+  private readonly bedrock: BedrockConverseClient;
+  private readonly meter?: SpendMeter;
   private tail: Promise<void> = Promise.resolve();
 
   constructor(private readonly options: ChiefRuntimeOptions) {
     this.team = options.config.team;
     this.scheduler = new DueScheduler(options.schedule ?? nodeSchedule);
+    const inner: BedrockConverseClient =
+      options.config.bedrockMode === "aws"
+        ? new RegistryClient(() =>
+            createProviderRegistry(options.config, {
+              configDir: options.config.configDir,
+              bedrock: () =>
+                createBedrockClient(
+                  { mode: "aws", region: options.config.region, profile: options.config.bedrockProfile },
+                  options.bedrock,
+                ),
+            }),
+          )
+        : options.bedrock;
+    if (options.config.spendCapUsd === undefined) {
+      this.bedrock = inner;
+    } else {
+      this.meter = new SpendMeter(inner, options.config.prices, options.config.spendCapUsd);
+      this.bedrock = this.meter;
+    }
+  }
+
+  setReportBaseUrl(url: string): void {
+    this.reportBaseUrl = url.replace(/\/$/, "");
+  }
+
+  /** The engineer posts this when its A2A accept returned before the work finished. */
+  completeEngineerReport(result: EngineerResult, identifier: string): void {
+    if (this.pendingReport?.identifier === identifier) {
+      this.pendingReport.result = result;
+      this.pendingReport.resolve(result);
+      return;
+    }
+    this.pendingReport = { identifier, resolve: () => undefined, result };
   }
 
   currentItem(): WorkItem | undefined {
@@ -110,7 +153,7 @@ export class ChiefRuntime {
     const settings = readAt<AgentSettings>(this.options.config.agents, role);
     if (!settings) throw new Error(`Unknown agent ${role}`);
     return new ModelAdapter(
-      this.options.bedrock,
+      this.bedrock,
       settings,
       this.options.config.region,
       failures,
@@ -191,7 +234,7 @@ export class ChiefRuntime {
       return await this.applyGithub(event.identifier, event.trigger);
     } catch (error) {
       this.seen.delete(event.id);
-      if (isModelCallError(error) || (error instanceof Error && error.name === "ModelCallError")) {
+      if (isModelCallError(error) || isSpendCapError(error) || (error instanceof Error && error.name === "ModelCallError")) {
         return this.stall();
       }
       throw error;
@@ -225,13 +268,14 @@ export class ChiefRuntime {
         adapter: this.adapterFor("chief_of_staff", failureCounts(item).chief_of_staff),
         memory: this.options.memory,
         drafts: this.drafts,
+        request: text,
         sleep: this.options.sleep ?? ((ms) => new Promise((resolve) => {
           nodeSchedule(() => resolve(), ms);
         })),
       });
       await runChiefTurn(agent, this.team, text);
     } catch (error) {
-      if (isModelCallError(error) || (error instanceof Error && /Model call failed/.test(error.message))) {
+      if (isModelCallError(error) || isSpendCapError(error) || (error instanceof Error && /Model call failed/.test(error.message))) {
         return this.stall();
       }
       throw error;
@@ -240,7 +284,7 @@ export class ChiefRuntime {
     if (!draft || this.drafts.drafts.length === before) {
       return this.stall();
     }
-    item = { ...item, why: draft.why, name: slug(draft.why), checks: draft.checks };
+    item = { ...item, why: draft.why, checks: draft.checks };
     item = await this.after(item, "draft_spec");
     item = await this.after(item, "submit_spec");
     this.item = item;
@@ -273,6 +317,8 @@ export class ChiefRuntime {
         next = await this.engageEngineer(moved);
       } else if (moved.state === "Testing" && trigger === "gate_pass") {
         next = await this.engageTester(moved);
+      } else if (trigger === "open_build_pr" && moved.state === "GateChecks") {
+        next = await this.runLocalGate(moved);
       }
       this.item = next;
       return next;
@@ -302,31 +348,51 @@ export class ChiefRuntime {
     item.checkFailures = counts;
   }
 
-  private async callModel(item: WorkItem, role: AgentRole, text: string): Promise<void> {
-    const adapter = this.adapterFor(role, readAt<number>(failureCounts(item), role) ?? 0);
-    await adapter.converseReliably(
-      {
-        system: `Role: ${role}`,
-        messages: [{ role: "user", content: [{ text }] }],
-      },
-      this.options.sleep ?? ((ms) => new Promise((resolve) => {
-        nodeSchedule(() => resolve(), ms);
-      })),
-    );
+  private async runLocalGate(item: WorkItem): Promise<WorkItem> {
+    const result = this.options.runGate
+      ? await this.options.runGate(item)
+      : await runCommand(this.options.config.gateCommand, { cwd: this.options.workRoot }).then((ran) => ({
+          ok: ran.code === 0,
+          log: ran.out,
+          defer: false,
+        }));
+    if (result.defer) return item;
+    this.lastFailure = result.ok ? "" : result.log.slice(-4000);
+    return this.after(item, result.ok ? "gate_pass" : "gate_fail");
+  }
+
+  private expectReport(identifier: string): Promise<EngineerResult> {
+    if (this.pendingReport?.identifier === identifier && this.pendingReport.result) {
+      return Promise.resolve(this.pendingReport.result);
+    }
+    return new Promise((resolve) => {
+      this.pendingReport = { identifier, resolve, result: undefined };
+    });
   }
 
   private async engageEngineer(item: WorkItem): Promise<WorkItem> {
-    const task = {
+    const task: EngineerTask = {
       taskFile: specRelativePath(item),
-      repository: this.options.repository ?? "gwasan/trio",
+      repository: this.options.repository ?? this.options.config.repositoryName,
       team: item.team,
       identifier: item.identifier,
+      model: this.modelId("engineer"),
+      lastFailure: this.lastFailure,
+      repositoryUrl: this.options.config.repositoryUrl,
       testsRequired:
         "When you change a file under apis/<team>/src or screens/<team>/src, add or change a test for that team. A source change with no test fails the gate.",
     };
-    await this.callModel(item, "engineer", JSON.stringify(task));
+    this.pendingReport = undefined;
+    if (this.reportBaseUrl !== "") task.reportUrl = `${this.reportBaseUrl}/events/agent`;
     const text = await handOff({ name: "engineer", cardUrl: this.options.engineerCardUrl, task });
-    const result = parseResult<EngineerResult>(text);
+    let result = parseResult<EngineerResult & { accepted?: boolean }>(text);
+    if (!result.branch) {
+      if (result.accepted !== true) throw new Error(`Engineer contract was not met: ${text}`);
+      result = await this.expectReport(item.identifier);
+    }
+    if (result.usage && this.meter) {
+      this.meter.add(task.model, result.usage.inputTokens, result.usage.outputTokens);
+    }
     const expectedBranch = `work/${item.team}/${item.identifier}`;
     if (result.branch !== expectedBranch || !result.pullRequest || !result.commit) {
       throw new Error(`Engineer contract was not met: ${text}`);
@@ -342,10 +408,9 @@ export class ChiefRuntime {
 
   private async engageTester(item: WorkItem): Promise<WorkItem> {
     if (!item.commit) throw new Error("Tester requires the engineer commit");
-    await this.callModel(item, "tester", item.commit);
     const task = {
       commit: item.commit,
-      repository: this.options.repository ?? "gwasan/trio",
+      repository: this.options.repository ?? this.options.config.repositoryName,
       checks: item.checks,
     };
     const text = await handOff({ name: "tester", cardUrl: this.options.testerCardUrl, task });

@@ -37,7 +37,7 @@ test("loads the spike configuration: Sydney, fake Bedrock, retry limit 2, per-ag
   assert.equal(orders.agents.engineer.modelLadder[0]?.name, payments.agents.engineer.modelLadder[0]?.name);
 });
 
-test("rejects an overlay that changes the state machine, and a raw secret", () => {
+test("rejects an overlay that changes the state machine, a raw secret, or an unknown key", () => {
   const directory = mkdtempSync(path.join(tmpdir(), "trio-config-"));
   writeFileSync(
     path.join(directory, "base.yaml"),
@@ -101,7 +101,14 @@ agents:
     path.join(teamDir, "team.yaml"),
     "team: payments\nendpoint: https://openrouter.ai/api/v1\n",
   );
-  assert.throws(() => loadConfig(directory, "payments"), /gateway|router/i);
+  assert.throws(() => loadConfig(directory, "payments"), (error: unknown) => {
+    const message = error instanceof Error ? error.message : String(error);
+    return (
+      /unknown key #\d+ under the document/.test(message) &&
+      !message.includes("endpoint") &&
+      !message.includes("openrouter")
+    );
+  });
 });
 
 test("a routine whose interval overflows the timer is refused, and a month is kept", () => {

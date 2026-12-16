@@ -6,9 +6,15 @@ bedrock:
   region: ap-southeast-2
   mode: fake
   profile: gday
+  spend_cap_usd: 5
+  prices:
+    "openai.gpt-oss-20b-1:0": { input_per_million: 0.0721, output_per_million: 0.309 }
+    "qwen.qwen3-coder-30b-a3b-v1:0": { input_per_million: 0.1545, output_per_million: 0.618 }
+    "openai.gpt-oss-120b-1:0": { input_per_million: 0.1545, output_per_million: 0.618 }
 agents:
   chief_of_staff:
     framework: google-adk
+    max_tokens: 2048
     model_ladder:
       - { provider: bedrock, name: openai.gpt-oss-20b-1:0 }
       - { provider: bedrock, name: qwen.qwen3-coder-30b-a3b-v1:0 }
@@ -16,6 +22,7 @@ agents:
     step_up_after_failures: 1
   engineer:
     framework: openhands
+    max_tokens: 8192
     model_ladder:
       - { provider: bedrock, name: openai.gpt-oss-20b-1:0 }
       - { provider: bedrock, name: qwen.qwen3-coder-30b-a3b-v1:0 }
@@ -23,6 +30,7 @@ agents:
     step_up_after_failures: 1
   tester:
     framework: playwright
+    max_tokens: 2048
     model_ladder:
       - { provider: bedrock, name: openai.gpt-oss-20b-1:0 }
       - { provider: bedrock, name: qwen.qwen3-coder-30b-a3b-v1:0 }
@@ -34,3 +42,8 @@ state_machine:
   retry_limit: 2
 github:
   webhook_secret: env:TRIO_GITHUB_WEBHOOK_SECRET
+gate:
+  command: trio check
+repository:
+  name: gwasan/trio
+  url: https://github.com/gwasan/trio

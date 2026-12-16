@@ -68,6 +68,7 @@ test("a new work item starts on rung 0 after an earlier item stepped up", { time
     memory,
     bedrock,
     workRoot,
+    runGate: async () => ({ ok: true, log: "", defer: true }),
     engineerCardUrl: engineer.url,
     testerCardUrl: tester.url,
     now: () => new Date("2026-12-16T03:00:00Z"),
@@ -90,7 +91,8 @@ test("a new work item starts on rung 0 after an earlier item stepped up", { time
       action: "closed",
       pull_request: { merged: true, head: { ref: `spec/payments/${first.identifier}` } },
     });
-    assert.equal(callsFor(bedrock, "engineer").at(-1)?.modelId, ladder[0]);
+    assert.equal(callsFor(bedrock, "engineer").length, 0);
+    assert.equal(runtime.modelId("engineer"), ladder[0]);
     await github("fail-a", {
       action: "completed",
       check_run: {
@@ -99,7 +101,7 @@ test("a new work item starts on rung 0 after an earlier item stepped up", { time
         pull_requests: [{ head: { ref: `work/payments/${first.identifier}` } }],
       },
     });
-    assert.equal(callsFor(bedrock, "engineer").at(-1)?.modelId, ladder[1]);
+    assert.equal(callsFor(bedrock, "engineer").length, 0);
     assert.equal(runtime.modelId("engineer"), ladder[1]);
     await github("cancel-a", {
       action: "submitted",
@@ -117,7 +119,8 @@ test("a new work item starts on rung 0 after an earlier item stepped up", { time
       pull_request: { merged: true, head: { ref: `spec/payments/${second.identifier}` } },
     });
     assert.equal(runtime.modelId("engineer"), ladder[0]);
-    assert.equal(callsFor(bedrock, "engineer").at(-1)?.modelId, ladder[0]);
+    assert.equal(callsFor(bedrock, "engineer").length, 0);
+    assert.equal(runtime.modelId("engineer"), ladder[0]);
   } finally {
     runtime.stop();
     await server.close();
@@ -153,6 +156,7 @@ test("a tester failure steps the engineer, and a pass does not", { timeout: 60_0
     memory,
     bedrock,
     workRoot,
+    runGate: async () => ({ ok: true, log: "", defer: true }),
     engineerCardUrl: engineer.url,
     testerCardUrl: tester.url,
     now: () => new Date("2026-12-16T03:00:00Z"),
@@ -177,20 +181,15 @@ test("a tester failure steps the engineer, and a pass does not", { timeout: 60_0
       action: "closed",
       pull_request: { merged: true, head: { ref: `spec/payments/${item.identifier}` } },
     });
-    assert.equal(callsFor(bedrock, "engineer").at(-1)?.modelId, ladder[0]);
+    assert.equal(callsFor(bedrock, "engineer").length, 0);
+    assert.equal(runtime.modelId("engineer"), ladder[0]);
     await github("pass-c", {
       action: "completed",
       check_run: { name: "gate", conclusion: "success", pull_requests: [{ head: { ref: workRef } }] },
     });
     assert.equal(runtime.currentItem()?.state, "GateChecks");
-    const testerCall = callsFor(bedrock, "tester").at(-1);
-    assert.ok(testerCall);
-    assert.equal(testerCall.system, "Role: tester");
-    assert.equal(testerCall.modelId, ladder[0]);
-    const testerText = testerCall.messages[0]?.content[0];
-    assert.ok(testerText && "text" in testerText);
-    assert.match(testerText.text, /^[0-9a-f]{12}$/);
-    assert.equal(callsFor(bedrock, "engineer").at(-1)?.modelId, ladder[1]);
+    assert.equal(callsFor(bedrock, "tester").length, 0);
+    assert.equal(callsFor(bedrock, "engineer").length, 0);
     assert.equal(runtime.modelId("engineer"), ladder[1]);
     assert.equal(runtime.modelId("tester"), ladder[1]);
 
@@ -206,7 +205,8 @@ test("a tester failure steps the engineer, and a pass does not", { timeout: 60_0
       review: { state: "changes_requested", body: "Please adjust the copy" },
       pull_request: { head: { ref: workRef } },
     });
-    assert.equal(callsFor(bedrock, "engineer").at(-1)?.modelId, ladder[1]);
+    assert.equal(callsFor(bedrock, "engineer").length, 0);
+    assert.equal(runtime.modelId("engineer"), ladder[1]);
   } finally {
     await stopStatuses();
     runtime.stop();
@@ -245,6 +245,7 @@ test("a tester verdict for a different commit does not advance, and the file mat
     memory,
     bedrock,
     workRoot,
+    runGate: async () => ({ ok: true, log: "", defer: true }),
     engineerCardUrl: engineer.url,
     testerCardUrl: tester.url,
     now: () => new Date("2026-12-16T03:00:00Z"),

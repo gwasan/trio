@@ -100,6 +100,108 @@ The payments, orders, catalog, accounts, and support trees are fixtures under `t
 
 With Docker installed, `make start` builds and starts the portal, the memory service, and the chief of staff, engineer, and tester. It waits until every `/health` endpoint succeeds. `make stop` shuts them down and removes the memory volume. The default provider is `fake`, so this does not call a paid model. The model id is the first rung in `config/base.yaml` unless you set `TRIO_MODEL`. Set `TRIO_PROVIDER` to `bedrock`, `openai-compatible`, `litellm`, or `portkey`. A shaped provider also needs `TRIO_BASE_URL` and `TRIO_API_KEY` (or `TRIO_API_KEY_ENV`). LiteLLM and Portkey are OpenAI-compatible endpoints. This repository does not install them. Image names are `TRIO_PORTAL_IMAGE`, `TRIO_MEMORY_IMAGE`, and `TRIO_RUNTIME_IMAGE`. `TRIO_RUNTIME_IMAGE` replaces the chief, engineer, and tester images together. The portal chat is still not connected to an agent.
 
+## Model providers
+
+The runtime does not depend on, bundle, or require a gateway. A ladder rung's `provider` selects an adapter. Built-ins are `bedrock` and `openai-compatible`. A module path in `providers.<name>.adapter` that exports `createProvider` is a third adapter, with no core change. `openai-compatible` is plain Chat Completions: `base_url`, an optional `path`, an `api_key` that is an `env:NAME` reference, and a `headers` map whose values can be env references. The model id is sent unchanged. `bedrock.mode: fake` stays on the scripted client. `aws` or `TRIO_BEDROCK_MODE=aws` uses the registry. Usage from every adapter is priced per million tokens and stopped at `bedrock.spend_cap_usd`.
+
+| Provider | Adapter | What you set |
+| --- | --- | --- |
+| Bedrock | `bedrock` | model id, `max_tokens`, prices |
+| OpenAI | `openai-compatible` | `base_url`, `api_key` |
+| Ollama | `openai-compatible` | `base_url` only |
+| LiteLLM proxy | `openai-compatible` | `base_url`, `path`, `api_key`, model id unchanged |
+| Portkey | `openai-compatible` | `base_url`, `headers` whose values are env refs |
+
+Bedrock:
+
+```yaml
+agents:
+  engineer:
+    model_ladder:
+      - provider: bedrock
+        name: openai.gpt-oss-20b-1:0
+        max_tokens: 8192
+        input_per_million: 0.0721
+        output_per_million: 0.309
+```
+
+OpenAI:
+
+```yaml
+providers:
+  openai:
+    adapter: openai-compatible
+    base_url: https://api.openai.com/v1
+    api_key: env:TRIO_OPENAI_API_KEY
+agents:
+  engineer:
+    model_ladder:
+      - provider: openai
+        name: gpt-4o-mini
+        max_tokens: 2048
+        input_per_million: 0.15
+        output_per_million: 0.60
+```
+
+Ollama:
+
+```yaml
+providers:
+  ollama:
+    adapter: openai-compatible
+    base_url: http://127.0.0.1:11434/v1
+agents:
+  engineer:
+    model_ladder:
+      - provider: ollama
+        name: llama3.2
+        max_tokens: 2048
+        input_per_million: 0
+        output_per_million: 0
+```
+
+LiteLLM proxy:
+
+```yaml
+providers:
+  litellm:
+    adapter: openai-compatible
+    base_url: http://127.0.0.1:4000
+    api_key: env:TRIO_LITELLM_API_KEY
+    path: /v1/chat/completions
+agents:
+  engineer:
+    model_ladder:
+      - provider: litellm
+        name: anthropic/claude-sonnet-4
+        max_tokens: 4096
+        input_per_million: 3
+        output_per_million: 15
+```
+
+Portkey:
+
+```yaml
+providers:
+  portkey:
+    adapter: openai-compatible
+    base_url: https://api.portkey.ai/v1
+    api_key: env:TRIO_PORTKEY_API_KEY
+    headers:
+      x-portkey-api-key: env:TRIO_PORTKEY_API_KEY
+      x-portkey-provider: anthropic
+agents:
+  engineer:
+    model_ladder:
+      - provider: portkey
+        name: claude-sonnet-4
+        max_tokens: 4096
+        input_per_million: 3
+        output_per_million: 15
+```
+
+`spikes/runtime/README.md` has the same table and the module-path adapter. Run the spike tests with `npm test` in `spikes/runtime`. They use local stub servers, not a live provider.
+
 ## Deploy to AWS
 
 `deploy/aws/` is an OpenTofu module for one app. The gate checks it and does not call AWS. Deploy and destroy run on your machine with your AWS CLI profile:

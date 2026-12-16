@@ -128,13 +128,12 @@ test("require and createRequire are rejected", () => {
 test("node built-ins outside the two allow-lists are rejected", () => {
   assert.deepEqual(
     [...SCHEDULER_BUILTINS],
-    ["node:crypto", "node:fs", "node:http", "node:net", "node:path", "node:sqlite", "node:url"],
+    ["node:child_process", "node:crypto", "node:fs", "node:http", "node:net", "node:path", "node:sqlite", "node:url"],
   );
   for (const spec of ALLOWED_PACKAGES) assert.equal(spec.startsWith("node:"), false);
   const blocked = [
     "node:vm",
     "node:worker_threads",
-    "node:child_process",
     "node:module",
     "node:timers",
     "node:process",
@@ -159,6 +158,10 @@ test("node built-ins outside the two allow-lists are rejected", () => {
   assert.ok(outside.includes("node:fs"), outside.join(", "));
   const inside = findTimerUses('import { readFileSync } from "node:fs";\n', ALLOWED_FILE).map((hit) => hit.text);
   assert.deepEqual(inside, []);
+  const outsideChild = findTimerUses('import { spawn } from "node:child_process";\n', "github.ts").map((hit) => hit.text);
+  assert.ok(outsideChild.includes("node:child_process"), outsideChild.join(", "));
+  const insideChild = findTimerUses('import { spawn } from "node:child_process";\n', ALLOWED_FILE).map((hit) => hit.text);
+  assert.deepEqual(insideChild, []);
 });
 
 test("a relative import that leaves src is rejected", () => {

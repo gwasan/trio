@@ -47,8 +47,8 @@ agents:
       - provider: bedrock
         name: openai.gpt-oss-120b-1:0
 memory:
-  backend: mem0
-  endpoint: http://memory:8000
+  backend: sqlite
+  file: memory.sqlite
 state_machine:
   retry_limit: 2
   transitions_file: config/transitions.yaml
