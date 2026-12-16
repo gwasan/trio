@@ -8,13 +8,7 @@ import { pathToFileURL } from "node:url";
 import { dynamicBypassProblems } from "../src/check-dynamic.ts";
 import { gateStatus } from "../src/fail-on-skip-reporter.ts";
 import { playwrightRetryProblems, runPlaywright } from "../src/run-playwright.ts";
-import {
-  configuredRetryProblems,
-  repoTestManifestProblems,
-  runNodeTests,
-  testManifestProblems,
-  unrunTestProblems,
-} from "../src/run-tests.ts";
+import { configuredRetryProblems, runNodeTests, unrunTestProblems } from "../src/run-tests.ts";
 import { repoRoot } from "../src/repo-root.ts";
 import { createTempDir, deleteTempDir, deleteTrackedTempDirs } from "../src/temp-dir.ts";
 
@@ -76,8 +70,9 @@ test("the test script uses the gate runner", () => {
   assert.match(pkg.scripts["test:smoke"], /run-playwright\.ts/);
 });
 
-test("the test manifest matches the files the gate runs", () => {
-  assert.deepEqual(repoTestManifestProblems(root), []);
+test("test files are discovered without a hand-edited manifest", () => {
+  assert.equal(existsSync(join(root, "platform/gate/test-manifest.txt")), false);
+  assert.deepEqual(unrunTestProblems(root), []);
 });
 
 test("the gate runs the runtime spike tests on Node 22", () => {
@@ -148,18 +143,32 @@ test("describe.configure cannot raise retries", () => {
   assert.match(problems.join("\n"), /retries/);
 });
 
-test("a test file that leaves the run is rejected", () => {
-  const problems = testManifestProblems(
-    ["apis/payments/tests/payments.test.ts"],
-    ["apis/payments/tests/payments.test.ts", "apis/payments/tests/gone.test.ts"],
-  );
-  assert.match(problems.join("\n"), /gone\.test\.ts/);
-  assert.match(problems.join("\n"), /Fix:/);
-  const extra = testManifestProblems(
-    ["apis/payments/tests/payments.test.ts", "apis/payments/tests/extra.test.ts"],
-    ["apis/payments/tests/payments.test.ts"],
-  );
-  assert.match(extra.join("\n"), /extra\.test\.ts/);
+test("a test file outside the allowed folders is rejected", () => {
+  const dir = createTempDir("trio-stray-test-");
+  try {
+    mkdirSync(join(dir, "notes"), { recursive: true });
+    writeFileSync(join(dir, "notes/stray.test.ts"), "import { test } from 'node:test';\ntest('x', () => {});\n");
+    const problems = unrunTestProblems(dir).join("\n");
+    assert.match(problems, /Fix:/);
+    assert.match(problems, /notes\/stray\.test\.ts/);
+    assert.match(problems, /outside the allowed test folders/);
+  } finally {
+    deleteTempDir(dir);
+  }
+});
+
+test("a test file in an allowed folder that the run misses is rejected", () => {
+  const dir = createTempDir("trio-unlisted-test-");
+  try {
+    mkdirSync(join(dir, "platform/extra/tests"), { recursive: true });
+    writeFileSync(join(dir, "platform/extra/tests/orphan.spec.ts"), "test('x', () => {});\n");
+    const problems = unrunTestProblems(dir).join("\n");
+    assert.match(problems, /Fix:/);
+    assert.match(problems, /platform\/extra\/tests\/orphan\.spec\.ts/);
+    assert.match(problems, /never run/);
+  } finally {
+    deleteTempDir(dir);
+  }
 });
 
 test("getBuiltinModule, a computed import, and import.meta.resolve are rejected in a team folder", () => {
@@ -514,42 +523,30 @@ test("a spread, a computed key, and an alias cannot turn retries on", () => {
   assert.match(result.output, /alias\.spec\.ts/);
 });
 
-test("a manifest directory fails with a Fix message", () => {
-  const dir = createTempDir("trio-manifest-dir-");
+test("a deploy test the check script does not name is rejected", () => {
+  const dir = createTempDir("trio-deploy-test-");
   try {
-    mkdirSync(join(dir, "platform/gate/test-manifest.txt"), { recursive: true });
-    const problems = repoTestManifestProblems(dir).join("\n");
+    mkdirSync(join(dir, "deploy/aws"), { recursive: true });
+    writeFileSync(join(dir, "deploy/aws/check.sh"), "node --test ./listed.test.mjs\n");
+    writeFileSync(join(dir, "deploy/aws/listed.test.mjs"), "import test from 'node:test';\ntest('ok', () => {});\n");
+    writeFileSync(join(dir, "deploy/aws/extra.test.mjs"), "import test from 'node:test';\ntest('ok', () => {});\n");
+    const problems = unrunTestProblems(dir).join("\n");
     assert.match(problems, /Fix:/);
-    assert.match(problems, /test-manifest/);
-    assert.doesNotMatch(problems, /EISDIR/);
+    assert.match(problems, /deploy\/aws\/extra\.test\.mjs/);
+    assert.match(problems, /never run/);
+    assert.doesNotMatch(problems, /listed\.test\.mjs/);
   } finally {
     deleteTempDir(dir);
   }
 });
 
-test("a missing manifest fails with a Fix message", () => {
-  const dir = createTempDir("trio-manifest-");
-  try {
-    mkdirSync(join(dir, "apis/payments/tests"), { recursive: true });
-    writeFileSync(join(dir, "apis/payments/tests/pay.test.ts"), "import { test } from 'node:test';\ntest('ok', () => {});\n");
-    const problems = repoTestManifestProblems(dir).join("\n");
-    assert.match(problems, /Fix:/);
-    assert.match(problems, /test-manifest/);
-    assert.doesNotMatch(problems, /ENOENT/);
-  } finally {
-    deleteTempDir(dir);
-  }
-});
-
-test("a nested test file is part of the run", () => {
+test("a nested test file is part of the run without a manifest", () => {
   const dir = createTempDir("trio-nested-");
   try {
     const rel = "apis/payments/tests/nested/more.test.ts";
     mkdirSync(join(dir, "apis/payments/tests/nested"), { recursive: true });
-    mkdirSync(join(dir, "platform/gate"), { recursive: true });
     writeFileSync(join(dir, rel), "import { test } from 'node:test';\ntest('ok', () => {});\n");
-    writeFileSync(join(dir, "platform/gate/test-manifest.txt"), `${rel}\n`);
-    assert.deepEqual(repoTestManifestProblems(dir), []);
+    assert.deepEqual(unrunTestProblems(dir), []);
   } finally {
     deleteTempDir(dir);
   }
@@ -614,7 +611,7 @@ test("deleting or gutting one test is a code-owner review", () => {
   );
 });
 
-test("the test runner main checks the manifest and retries", () => {
+test("the test runner main rejects a raised retry and does not need a manifest", () => {
   const dir = createTempDir("trio-main-");
   try {
     mkdirSync(join(dir, "platform/gate/src"), { recursive: true });
@@ -640,8 +637,8 @@ test("the test runner main checks the manifest and retries", () => {
     const output = `${result.stdout}\n${result.stderr}`;
     assert.notEqual(result.status, 0, output);
     assert.match(output, /Fix:/);
-    assert.match(output, /test-manifest/);
     assert.match(output, /retries/);
+    assert.doesNotMatch(output, /test-manifest/);
     assert.doesNotMatch(output, /ENOENT/);
   } finally {
     deleteTempDir(dir);
@@ -658,10 +655,8 @@ test("the test runner main rejects a spec it does not run", () => {
     writeFileSync(join(dir, "pnpm-workspace.yaml"), "packages: []\n");
     symlinkSync(join(root, "node_modules"), join(dir, "node_modules"), "dir");
     mkdirSync(join(dir, "apis/payments/tests"), { recursive: true });
-    mkdirSync(join(dir, "platform/gate"), { recursive: true });
     const testFile = "apis/payments/tests/ok.test.ts";
     writeFileSync(join(dir, testFile), "import { test } from 'node:test';\ntest('ok', () => {});\n");
-    writeFileSync(join(dir, "platform/gate/test-manifest.txt"), `${testFile}\n`);
     writeFileSync(join(dir, "playwright.config.ts"), "export default { retries: 0 };\n");
     writeFileSync(join(dir, "apis/payments/tests/flow.spec.ts"), "test('nope', () => {});\n");
     const result = spawnSync(

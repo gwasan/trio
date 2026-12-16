@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { duplicateSpecProblems, missingTeamTestProblems } from "../src/check-evidence.ts";
+import { duplicateSpecProblems, hasRealTestCall, missingTeamTestProblems, parseNameStatus } from "../src/check-evidence.ts";
 import { repoRoot } from "../src/repo-root.ts";
 
 const root = repoRoot(import.meta.url);
@@ -63,7 +63,96 @@ test("the platform model is not a work-item spec", () => {
   assert.match(spec, /specs\/platform\/model\/WorkItem\.tla/);
   readFileSync(join(root, "specs/platform/model/WorkItem.tla"), "utf8");
   readFileSync(join(root, "specs/platform/model/WorkItem.cfg"), "utf8");
-  assert.deepEqual(duplicateSpecProblems(join(root, "platform/gate/fixtures/model-not-a-spec")), []);
+  const problems = duplicateSpecProblems(join(root, "platform/gate/fixtures/model-not-a-spec")).join("\n");
+  assert.match(problems, /Fix:/);
+  assert.match(problems, /payments-20261217-01/);
+  assert.match(problems, /specs\/platform\/model\/note\.md/);
+  assert.match(problems, /specs\/payments\/payments-20261217-01\.md/);
+});
+
+const realTest = "import { test } from 'node:test';\ntest('the fare is shown', () => {});\n";
+const commentOnly = "// test('the fare is shown', () => {})\n/* it('hidden', () => {}) */\nconst sample = \"test('nope', () => {})\";\n";
+
+test("a deleted test does not count as a changed test", () => {
+  const problems = missingTeamTestProblems(
+    ["apis/payments/src/index.ts", "apis/payments/tests/fare.test.ts"],
+    { deleted: ["apis/payments/tests/fare.test.ts"], read: () => realTest },
+  ).join("\n");
+  assert.match(problems, /Fix:/);
+  assert.match(problems, /apis\/payments\/src\/index\.ts/);
+  assert.match(problems, /deletes/);
+  assert.match(problems, /apis\/payments\/tests\/fare\.test\.ts/);
+});
+
+test("a deleted test plus a real new test passes", () => {
+  assert.deepEqual(
+    missingTeamTestProblems(
+      ["apis/payments/src/index.ts", "apis/payments/tests/fare.test.ts", "apis/payments/tests/fare-next.test.ts"],
+      {
+        deleted: ["apis/payments/tests/fare.test.ts"],
+        read: (path) => (path.endsWith("fare-next.test.ts") ? realTest : undefined),
+      },
+    ),
+    [],
+  );
+});
+
+test("an empty or comment-only test file does not count", () => {
+  assert.equal(hasRealTestCall(commentOnly), false);
+  assert.equal(hasRealTestCall(""), false);
+  assert.equal(hasRealTestCall(realTest), true);
+  const problems = missingTeamTestProblems(
+    ["screens/payments/src/index.ts", "screens/payments/tests/empty.test.ts"],
+    { read: () => commentOnly },
+  ).join("\n");
+  assert.match(problems, /Fix:/);
+  assert.match(problems, /screens\/payments\/src\/index\.ts/);
+});
+
+test("a file with a real test call counts", () => {
+  assert.deepEqual(
+    missingTeamTestProblems(["apis/payments/src/index.ts", "apis/payments/tests/fare.test.ts"], { read: () => realTest }),
+    [],
+  );
+});
+
+test("a rename-only test change does not count", () => {
+  const problems = missingTeamTestProblems(["apis/payments/src/index.ts", "apis/payments/tests/fare.test.ts"], {
+    renameOnly: ["apis/payments/tests/fare.test.ts"],
+    read: () => realTest,
+  }).join("\n");
+  assert.match(problems, /Fix:/);
+  assert.match(problems, /apis\/payments\/src\/index\.ts/);
+});
+
+test("name status records a deletion and a pure rename", () => {
+  const parsed = parseNameStatus(
+    [
+      "M\tapis/payments/src/index.ts",
+      "D\tapis/payments/tests/old.test.ts",
+      "R100\tapis/payments/tests/a.test.ts\tapis/payments/tests/b.test.ts",
+      "R80\tapis/payments/tests/c.test.ts\tapis/payments/tests/d.test.ts",
+    ].join("\n"),
+  );
+  assert.deepEqual(parsed.deleted, ["apis/payments/tests/old.test.ts"]);
+  assert.deepEqual(parsed.renameOnly, ["apis/payments/tests/b.test.ts"]);
+  assert.ok(parsed.files.includes("apis/payments/tests/d.test.ts"));
+  assert.equal(parsed.renameOnly.includes("apis/payments/tests/d.test.ts"), false);
+});
+
+test("a capital MD spec is a duplicate", () => {
+  const problems = duplicateSpecProblems(join(root, "platform/gate/fixtures/case-specs")).join("\n");
+  assert.match(problems, /Fix:/);
+  assert.match(problems, /payments-20261217-09/);
+  assert.match(problems, /payments-20261217-09\.MD/);
+});
+
+test("specs directly under specs/platform count", () => {
+  const problems = duplicateSpecProblems(join(root, "platform/gate/fixtures/platform-specs")).join("\n");
+  assert.match(problems, /Fix:/);
+  assert.match(problems, /payments-20261217-08/);
+  assert.match(problems, /specs\/platform\/payments-20261217-08\.md/);
+  assert.match(problems, /specs\/platform\/copy\.MD/);
 });
 
 test("the engineer brief requires a test when team source changes", () => {
