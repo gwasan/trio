@@ -7,7 +7,14 @@ import { repoRoot } from "./repo-root.ts";
 
 const areas = ["apis", "screens", "config/teams"];
 const extensions = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs"]);
-const bannedIdentifiers = new Set(["getBuiltinModule", "createRequire", "eval"]);
+const bannedIdentifierStrings = new Set(["getBuiltinModule", "createRequire", "eval"]);
+const bannedIdentifiers = new Set([
+  ...bannedIdentifierStrings,
+  "Function",
+  "process",
+  "globalThis",
+  "global",
+]);
 const bannedModules = new Set([
   "vm",
   "node:vm",
@@ -29,10 +36,28 @@ function scriptKind(file: string): ts.ScriptKind {
   return ts.ScriptKind.TS;
 }
 
+function unwrap(expression: ts.Expression): ts.Expression {
+  let current = expression;
+  for (;;) {
+    if (
+      ts.isParenthesizedExpression(current) ||
+      ts.isAsExpression(current) ||
+      ts.isSatisfiesExpression(current) ||
+      ts.isTypeAssertionExpression(current) ||
+      ts.isNonNullExpression(current)
+    ) {
+      current = current.expression;
+      continue;
+    }
+    return current;
+  }
+}
+
 function isMetaTarget(expression: ts.Expression): boolean {
-  if (expression.kind === ts.SyntaxKind.MetaProperty) return true;
-  if (ts.isIdentifier(expression)) return expression.text === "meta";
-  return ts.isPropertyAccessExpression(expression) && expression.name.text === "meta";
+  const target = unwrap(expression);
+  if (target.kind === ts.SyntaxKind.MetaProperty) return true;
+  if (ts.isIdentifier(target)) return target.text === "meta";
+  return ts.isPropertyAccessExpression(target) && target.name.text === "meta";
 }
 
 function moduleSpecifier(node: ts.Node): string | undefined {
@@ -47,17 +72,14 @@ function moduleSpecifier(node: ts.Node): string | undefined {
     const expression = node.moduleReference.expression;
     if (ts.isStringLiteral(expression)) return expression.text;
   }
-  if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "require") {
-    const argument = node.arguments[0];
-    if (argument !== undefined && ts.isStringLiteral(argument)) return argument.text;
+  if (ts.isCallExpression(node)) {
+    const called = unwrap(node.expression);
+    if (ts.isIdentifier(called) && called.text === "require") {
+      const argument = node.arguments[0];
+      if (node.arguments.length === 1 && argument !== undefined && ts.isStringLiteral(argument)) return argument.text;
+    }
   }
   return undefined;
-}
-
-function callee(expression: ts.Expression): ts.Expression {
-  let current = expression;
-  while (ts.isParenthesizedExpression(current)) current = current.expression;
-  return current;
 }
 
 function memberText(node: ts.PropertyAccessExpression | ts.ElementAccessExpression): string | undefined {
@@ -70,7 +92,7 @@ function memberText(node: ts.PropertyAccessExpression | ts.ElementAccessExpressi
 
 function bannedMember(node: ts.Node): string | undefined {
   if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return undefined;
-  const object = callee(node.expression);
+  const object = unwrap(node.expression);
   if (!ts.isIdentifier(object)) return undefined;
   const members = bannedMembers[object.text];
   if (members === undefined) return undefined;
@@ -81,15 +103,15 @@ function bannedMember(node: ts.Node): string | undefined {
 
 function collect(node: ts.Node, found: Set<string>): void {
   if (ts.isIdentifier(node) && bannedIdentifiers.has(node.text)) found.add(node.text);
-  if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) && bannedIdentifiers.has(node.text)) {
+  if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) && bannedIdentifierStrings.has(node.text)) {
     found.add(node.text);
   }
   if ((ts.isCallExpression(node) || ts.isNewExpression(node)) && node.expression !== undefined) {
-    const called = callee(node.expression);
+    const called = unwrap(node.expression);
     if (ts.isIdentifier(called) && called.text === "Function") found.add("Function(");
   }
   if (ts.isCallExpression(node)) {
-    const called = callee(node.expression);
+    const called = unwrap(node.expression);
     if (ts.isIdentifier(called) && called.text === "require") {
       const argument = node.arguments[0];
       const plain = node.arguments.length === 1 && argument !== undefined && ts.isStringLiteral(argument);

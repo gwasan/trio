@@ -271,6 +271,34 @@ test("a plain string require is allowed", () => {
   assert.doesNotMatch(dynamicText(), /plain-require\.cjs/);
 });
 
+test("a plain node:fs require is allowed", () => {
+  assert.doesNotMatch(dynamicText(), /plain-node-fs\.cjs/);
+});
+
+test("a type assertion does not hide process, globalThis, or module.constructor", () => {
+  const problems = dynamicText();
+  for (const file of [
+    "cast-binding.ts",
+    "cast-main.ts",
+    "cast-dlopen.ts",
+    "cast-global-require.ts",
+    "cast-non-null.ts",
+    "cast-module.ts",
+  ]) {
+    assert.match(problems, new RegExp(file.replace(".", "\\.")));
+  }
+  assert.match(problems, /cast-binding\.ts uses process\.binding/);
+  assert.match(problems, /cast-main\.ts uses process\.mainModule/);
+  assert.match(problems, /cast-dlopen\.ts uses process\.dlopen/);
+  assert.match(problems, /cast-global-require\.ts uses globalThis\.require/);
+  assert.match(problems, /cast-non-null\.ts uses process\.binding/);
+  assert.match(problems, /cast-module\.ts uses module\.constructor/);
+  assert.match(problems, /env-process\.ts uses process/);
+  assert.match(problems, /escape-process\.ts uses process/);
+  assert.match(problems, /ident-global\.ts uses global/);
+  assert.match(problems, /Fix:/);
+});
+
 test("process binding, dlopen, mainModule, module.constructor, and globalThis.require are rejected", () => {
   const problems = dynamicText();
   for (const file of [
