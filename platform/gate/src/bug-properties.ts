@@ -109,9 +109,11 @@ const spikeHits = new Map<string, readonly string[]>();
 
 function buildSpikeScanner(): void {
   if (spikeBuilt) return;
-  // The timers gate step compiles this package, then scanConstructorSources reads each team file.
+  // scanConstructorSources is check-timers.ts plus the two modules it imports.
+  // Those compile without the spike's third-party packages. The timers step
+  // still compiles the whole package after that install.
   const tsc = join(root, "node_modules/typescript/bin/tsc");
-  const result = spawnSync(process.execPath, [tsc, "-p", "tsconfig.json"], {
+  const result = spawnSync(process.execPath, [tsc, "-p", "tsconfig.scanner.json"], {
     cwd: spikeDir,
     encoding: "utf8",
     timeout: 120000,
