@@ -36,6 +36,12 @@
       "type": "array",
       "minItems": 1,
       "items": { "$ref": "#/$defs/check" }
+    },
+    "evidence": {
+      "description": "Items the tester returns. Each item is { kind, ref }.",
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/evidence" }
     }
   },
   "$defs": {
@@ -64,6 +70,15 @@
           "then": { "required": ["path", "see"] }
         }
       ]
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "ref"],
+      "properties": {
+        "kind": { "enum": ["test", "screenshot", "trace", "file"] },
+        "ref": { "type": "string", "minLength": 1 }
+      }
     },
     "see": {
       "type": "object",

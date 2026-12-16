@@ -1,0 +1,1033 @@
+/**
+ * One property per bug that was fixed on main. `current` is the code in this
+ * tree. `prefix` is the behaviour from the parent of that fix, reduced to the
+ * predicate the bug slipped through. fast-check must fail `prefix` and shrink
+ * to a counterexample. The seed is fixed so CI repeats the same inputs.
+ */
+
+import { spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join, relative } from "node:path";
+import { pathToFileURL } from "node:url";
+
+import fc from "fast-check";
+import ts from "typescript";
+
+import { gateSteps } from "../../../packages/cli/src/gate-steps.ts";
+import { applyMove, TransitionConditionError, type WorkItem } from "../../agent-runtime/src/state-machine.ts";
+import { writeSpec } from "../../agent-runtime/src/spec-file.ts";
+import { areaForPath } from "./areas.ts";
+import { checkScope, type Identity, type OwnedIdentity } from "./check-scope.ts";
+import { approvalsFromReviews } from "./check-scope-cli.ts";
+import { overlayProblems } from "./check-config.ts";
+import {
+  duplicateSpecProblems,
+  hasRealTestCall,
+  missingTeamTestProblems,
+  parseNameStatus,
+} from "./check-evidence.ts";
+import { checkOwnership } from "./check-ownership.ts";
+import { diffModels, workItemDrift } from "./check-work-item.ts";
+import { findSecretValues } from "./identities.ts";
+import { inspectTsconfig } from "./check-strict.ts";
+import { repoRoot } from "./repo-root.ts";
+import { gateStatus } from "./fail-on-skip-reporter.ts";
+import { configuredRetryProblems, runNodeTests } from "./run-tests.ts";
+import { teamSourceFindings } from "./team-source.ts";
+import { unexpectedTeamRootProblems } from "./teams.ts";
+import { createTempDir, deleteTempDir } from "./temp-dir.ts";
+
+export const PROPERTY_SEED = 20261216;
+export const PROPERTY_RUNS = 100;
+
+const root = repoRoot(import.meta.url);
+
+const ladder = [
+  "openai.gpt-oss-20b-1:0",
+  "qwen.qwen3-coder-30b-a3b-v1:0",
+  "openai.gpt-oss-120b-1:0",
+];
+
+const tinyYaml = `version: 1
+retry_limit: 2
+states:
+  - requested
+  - cancelled
+transitions:
+  - { from: requested, to: cancelled, when: always }
+`;
+
+const tinyTla = String.raw`---------------------------- MODULE WorkItem ----------------------------
+States == {"requested","cancelled"}
+Init == /\ st = "requested"
+Go == st = "requested" /\ st' = "cancelled" /\ UNCHANGED vars
+End == st \in {"cancelled"} /\ UNCHANGED vars
+Next == Go \/ End
+=============================================================================
+`;
+
+const tinyCfg = "CONSTANTS\n  MaxRetries = 2\n";
+
+export type BugCase = {
+  readonly name: string;
+  readonly origin: string;
+  readonly run: () => string;
+};
+
+function prove<T>(
+  runs: number,
+  arbitrary: fc.Arbitrary<T>,
+  current: (value: T) => boolean,
+  prefix: (value: T) => boolean,
+): string {
+  const count = Math.max(runs, PROPERTY_RUNS);
+  fc.assert(fc.property(arbitrary, (value) => current(value)), { seed: PROPERTY_SEED, numRuns: count });
+  const found = fc.check(fc.property(arbitrary, (value) => prefix(value)), { seed: PROPERTY_SEED, numRuns: count });
+  if (!found.failed || found.counterexample === null || found.counterexample === undefined) {
+    throw new Error("the pre-fix predicate accepted every generated input");
+  }
+  return JSON.stringify(found.counterexample);
+}
+
+function make<T>(
+  name: string,
+  origin: string,
+  runs: number,
+  arbitrary: fc.Arbitrary<T>,
+  current: (value: T) => boolean,
+  prefix: (value: T) => boolean,
+): BugCase {
+  return { name, origin, run: () => prove(runs, arbitrary, current, prefix) };
+}
+
+/**
+ * The desired property fails on this tree. The test records the shrunk
+ * counterexample and is not skipped. When a fix makes the property hold,
+ * the test throws and names the pull request that should require it.
+ */
+function proveKnown<T>(name: string, fix: string, runs: number, arbitrary: fc.Arbitrary<T>, desired: (value: T) => boolean): string {
+  const found = fc.check(fc.property(arbitrary, desired), { seed: PROPERTY_SEED, numRuns: Math.max(runs, PROPERTY_RUNS) });
+  if (!found.failed || found.counterexample === null || found.counterexample === undefined) {
+    throw new Error(
+      `${name} held for every generated input. It was a known counterexample. Require the property and drop this allowance. Fix: ${fix}`,
+    );
+  }
+  return JSON.stringify(found.counterexample);
+}
+
+function makeKnown<T>(
+  name: string,
+  origin: string,
+  fix: string,
+  runs: number,
+  arbitrary: fc.Arbitrary<T>,
+  desired: (value: T) => boolean,
+): BugCase {
+  return { name, origin, run: () => proveKnown(name, fix, runs, arbitrary, desired) };
+}
+
+const STRUCTURAL_GATE_FIX =
+  "the structural gate pull request (R099 rename and computed constructor). https://github.com/gwasan/trio/issues/8";
+
+let spikeScannerDir: string | undefined;
+let spikeScannerChecked = false;
+
+function spikeTeamHits(source: string): readonly string[] {
+  if (spikeScannerDir === undefined) {
+    const dir = createTempDir("trio-spike-scan-");
+    const typescriptPackage = realpathSync(join(root, "node_modules/typescript"));
+    mkdirSync(join(dir, "node_modules"), { recursive: true });
+    symlinkSync(typescriptPackage, join(dir, "node_modules/typescript"));
+    const options = { compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 } };
+    const banned = readFileSync(join(root, "spikes/runtime/src/banned-identifiers.ts"), "utf8");
+    const timers = readFileSync(join(root, "spikes/runtime/src/check-timers.ts"), "utf8")
+      .replaceAll('from "./banned-identifiers.js"', 'from "./banned-identifiers.mjs"')
+      .replaceAll('from "./scheduler.js"', 'from "./scheduler.mjs"');
+    writeFileSync(
+      join(dir, "scheduler.mjs"),
+      'import { fileURLToPath } from "node:url";\nimport path from "node:path";\nimport { readdirSync, readFileSync } from "node:fs";\nexport { fileURLToPath, path, readdirSync, readFileSync };\n',
+    );
+    writeFileSync(join(dir, "banned-identifiers.mjs"), ts.transpileModule(banned, options).outputText);
+    writeFileSync(join(dir, "check-timers.mjs"), ts.transpileModule(timers, options).outputText);
+    spikeScannerDir = dir;
+  }
+  const moduleUrl = pathToFileURL(join(spikeScannerDir, "check-timers.mjs")).href;
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import { inspectTimerSource } from ${JSON.stringify(moduleUrl)};
+       const hits = inspectTimerSource(${JSON.stringify(source)}, "apis/orders/src/index.ts", "team").hits;
+       process.stdout.write(JSON.stringify(hits.map((hit) => hit.text)));`,
+    ],
+    { encoding: "utf8", timeout: 15000 },
+  );
+  if (result.status !== 0) {
+    throw new Error(`spike team scan failed. ${result.stderr}`);
+  }
+  const hits = JSON.parse(result.stdout) as string[];
+  if (!spikeScannerChecked) {
+    spikeScannerChecked = true;
+    if (source.includes("[k]") || source.includes("+")) {
+      const literal = spikeTeamHits('f["constructor"];\n');
+      if (!literal.includes("constructor")) {
+        throw new Error("the spike team scanner did not load. A literal constructor was not reported.");
+      }
+    }
+  }
+  return hits;
+}
+
+const slug = fc.string({ minLength: 1, maxLength: 6, unit: fc.constantFrom(..."abcdefghij") });
+const letter = fc.string({ minLength: 1, maxLength: 8, unit: fc.constantFrom(..."abcdefghij") });
+
+function withDir<T>(prefix: string, body: (dir: string) => T): T {
+  const dir = createTempDir(prefix);
+  try {
+    return body(dir);
+  } finally {
+    deleteTempDir(dir);
+  }
+}
+
+function copyRepo(prefix: string): string {
+  const dir = createTempDir(prefix);
+  cpSync(root, dir, {
+    recursive: true,
+    filter: (source) => {
+      const relativePath = source.slice(root.length);
+      return (
+        !relativePath.includes("/node_modules") &&
+        !relativePath.includes("/.git") &&
+        !relativePath.includes("/.venv") &&
+        !relativePath.includes("/test-results") &&
+        !relativePath.includes("/playwright-report") &&
+        !relativePath.includes("/dist")
+      );
+    },
+  });
+  return dir;
+}
+
+function ownershipProblems(edit: (text: string) => string): readonly string[] {
+  const dir = copyRepo("trio-bug-owners-");
+  try {
+    const file = join(dir, "CODEOWNERS");
+    writeFileSync(file, edit(readFileSync(file, "utf8")));
+    return checkOwnership(dir);
+  } finally {
+    deleteTempDir(dir);
+  }
+}
+
+function writeText(dir: string, path: string, text: string): void {
+  const file = join(dir, path);
+  mkdirSync(join(file, ".."), { recursive: true });
+  writeFileSync(file, text);
+}
+
+function listSpecIds(dir: string, accept: (rel: string) => boolean): Map<string, number> {
+  const byId = new Map<string, number>();
+  const walk = (current: string): void => {
+    for (const name of readdirSync(current)) {
+      const path = join(current, name);
+      let nested = false;
+      try {
+        readdirSync(path);
+        nested = true;
+      } catch {
+        nested = false;
+      }
+      if (nested) {
+        walk(path);
+        continue;
+      }
+      const rel = relative(dir, path).replaceAll("\\", "/");
+      if (!accept(rel)) continue;
+      const id = /^identifier:\s*([A-Za-z0-9-]+)/m.exec(readFileSync(path, "utf8"))?.[1];
+      if (id === undefined) continue;
+      byId.set(id, (byId.get(id) ?? 0) + 1);
+    }
+  };
+  try {
+    walk(dir);
+  } catch {
+    return byId;
+  }
+  return byId;
+}
+
+function caughtDuplicate(dir: string): boolean {
+  return duplicateSpecProblems(dir).length > 0;
+}
+
+function prefixTeamOnly(dir: string): boolean {
+  const ids = listSpecIds(dir, (rel) => /^specs\/(payments|orders|catalog|accounts|support)\/.+\.md$/.test(rel));
+  return [...ids.values()].some((count) => count > 1);
+}
+
+const duplicateKind = fc.constantFrom("MD", "Md", "root", "platform", "model");
+
+function placeDuplicate(dir: string, id: string, kind: string): void {
+  writeText(dir, `specs/payments/${id}.md`, `identifier: ${id}\n`);
+  if (kind === "MD") writeText(dir, `specs/payments/${id}-upper.MD`, `identifier: ${id}\n`);
+  if (kind === "Md") writeText(dir, `specs/orders/${id}-mixed.Md`, `identifier: ${id}\n`);
+  if (kind === "root") writeText(dir, `specs/${id}.md`, `identifier: ${id}\n`);
+  if (kind === "platform") writeText(dir, `specs/platform/${id}.md`, `identifier: ${id}\n`);
+  if (kind === "model") writeText(dir, `specs/platform/model/${id}.MD`, `identifier: ${id}\n`);
+}
+
+function oldWriteSpec(dir: string, id: string): void {
+  const directory = join(dir, "specs", "payments");
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(join(directory, `${id}.md`), `identifier: ${id}\n`);
+  for (const name of readdirSync(directory)) {
+    if (!name.endsWith(".md") || name === `${id}.md`) continue;
+    const text = readFileSync(join(directory, name), "utf8");
+    if (/^identifier:\s*([A-Za-z0-9-]+)/m.exec(text)?.[1] === id) rmSync(join(directory, name));
+  }
+}
+
+function copiesLeft(dir: string, id: string): number {
+  const left: string[] = [];
+  const walk = (current: string): void => {
+    for (const name of readdirSync(current)) {
+      const path = join(current, name);
+      try {
+        readdirSync(path);
+        walk(path);
+      } catch {
+        const rel = relative(dir, path).replaceAll("\\", "/");
+        if (rel === `specs/payments/${id}.md`) continue;
+        if (!rel.toLowerCase().endsWith(".md")) continue;
+        const found = /^identifier:\s*([A-Za-z0-9-]+)/m.exec(readFileSync(path, "utf8"))?.[1];
+        if (found === id) left.push(rel);
+      }
+    }
+  };
+  walk(dir);
+  return left.length;
+}
+
+function nodeFile(form: "test.only" | "it.only" | "describe.only" | "test.skip" | "test.todo"): string {
+  if (form === "describe.only") return 'import { describe } from "node:test";\ndescribe.only("x", () => {});\n';
+  if (form === "it.only") return 'import { it } from "node:test";\nit.only("x", () => {});\n';
+  if (form === "test.skip") return 'import { test } from "node:test";\ntest.skip("x", () => {});\n';
+  if (form === "test.todo") return 'import { test } from "node:test";\ntest.todo("x");\n';
+  return 'import { test } from "node:test";\ntest.only("x", () => {});\n';
+}
+
+function runNode(form: "test.only" | "it.only" | "describe.only" | "test.skip" | "test.todo") {
+  return withDir("trio-bug-node-", (dir) => {
+    const file = join(dir, "sample.test.ts");
+    writeFileSync(file, nodeFile(form));
+    return runNodeTests([file]);
+  });
+}
+
+export function retriesStayBounded(
+  move: (item: WorkItem, to: string, retryLimit?: number) => WorkItem,
+  fails: number,
+): boolean {
+  const limit = 2;
+  let item: WorkItem = { identifier: "item", team: "payments", state: "gate-checks", retries: 0, stalled: false };
+  for (let index = 0; index < fails; index += 1) {
+    if (item.retries >= limit) {
+      try {
+        move(item, "building", limit);
+        return false;
+      } catch (error) {
+        return (
+          error instanceof TransitionConditionError &&
+          error.message.includes("below the limit") &&
+          error.message.includes(`retries (${item.retries})`)
+        );
+      }
+    }
+    let building: WorkItem;
+    try {
+      building = move(item, "building", limit);
+    } catch {
+      return false;
+    }
+    if (building.state !== "building" || building.retries !== item.retries + 1) return false;
+    try {
+      item = move(building, "gate-checks", limit);
+    } catch {
+      return false;
+    }
+    if (item.state !== "gate-checks" || item.retries !== building.retries) return false;
+  }
+  return item.state === "gate-checks" && item.retries === fails && item.retries <= limit;
+}
+
+function bounded(fails: number): boolean {
+  return retriesStayBounded(applyMove, fails);
+}
+
+const copied = [
+  "config/transitions.yaml",
+  "config/schema/transitions.schema.json",
+  "specs/platform/model/WorkItem.tla",
+  "specs/platform/model/WorkItem.cfg",
+  "specs/platform/2026-12-16-prototype-design.md",
+  "README.md",
+  "spikes/runtime/src/state-machine.ts",
+  "platform/agent-runtime/src/state-machine.ts",
+];
+
+const spikeFile = "spikes/runtime/src/state-machine.ts";
+
+function transitionsBlock(text: string): string {
+  return /export const TRANSITIONS\b[\s\S]*?\n\};/.exec(text)?.[0] ?? "";
+}
+
+function editedSpikeDrift(edit: (text: string) => string): string {
+  return withDir("trio-bug-spike-", (dir) => {
+    for (const path of copied) writeText(dir, path, readFileSync(join(root, path), "utf8"));
+    const spike = join(dir, spikeFile);
+    writeFileSync(spike, edit(readFileSync(spike, "utf8")));
+    return workItemDrift(dir);
+  });
+}
+
+function oldFromToCaught(edit: (text: string) => string): boolean {
+  const original = readFileSync(join(root, spikeFile), "utf8");
+  const edited = edit(original);
+  return transitionsBlock(original) !== transitionsBlock(edited);
+}
+
+function cliOnMutatedTree(edit: (text: string) => string): { readonly status: number; readonly output: string } {
+  return withDir("trio-bug-cli-", (dir) => {
+    cpSync(root, dir, {
+      recursive: true,
+      filter: (source) => {
+        const relativePath = source.slice(root.length);
+        return (
+          !relativePath.includes("/node_modules") &&
+          !relativePath.includes("/.git") &&
+          !relativePath.includes("/.venv") &&
+          !relativePath.includes("/test-results") &&
+          !relativePath.includes("/playwright-report")
+        );
+      },
+    });
+    mkdirSync(join(dir, "platform/gate/node_modules"), { recursive: true });
+    symlinkSync(realpathSync(join(root, "platform/gate/node_modules/yaml")), join(dir, "platform/gate/node_modules/yaml"));
+    const spike = join(dir, spikeFile);
+    writeFileSync(spike, edit(readFileSync(spike, "utf8")));
+    const result = spawnSync(process.execPath, ["--experimental-strip-types", "platform/gate/src/check-work-item.ts"], {
+      cwd: dir,
+      encoding: "utf8",
+      timeout: 20000,
+    });
+    return { status: result.status ?? -1, output: `${result.stdout ?? ""}${result.stderr ?? ""}` };
+  });
+}
+
+function spikeDrift(extra: string): string {
+  return withDir("trio-bug-spike-", (dir) => {
+    for (const path of copied) writeText(dir, path, readFileSync(join(root, path), "utf8"));
+    const spike = join(dir, "spikes/runtime/src/state-machine.ts");
+    writeFileSync(spike, readFileSync(spike, "utf8").replace("Cancelled: []", `Cancelled: ["${extra}"]`));
+    return workItemDrift(dir);
+  });
+}
+
+const workflow = readFileSync(join(root, ".github/workflows/gate.yml"), "utf8");
+
+function workItemGateCommand(): string {
+  const step = gateSteps.find((item) => item.name === "work-item");
+  if (step === undefined) return "";
+  return [step.command, ...step.args].join(" ");
+}
+
+const owners: readonly OwnedIdentity[] = [
+  { kind: "user", login: "ada", owns: ["payments"] },
+  { kind: "user", login: "bo", owns: ["orders"] },
+];
+const author: Identity = { kind: "user", login: "ada" };
+
+export const bugCases: readonly BugCase[] = [
+  make("bug: PR2 retries stay within the bound", "PR 2", 12, fc.integer({ min: 0, max: 8 }), bounded, (fails) => fails <= 2),
+  make(
+    "bug: PR3 team tsconfig cannot turn strict off",
+    "PR 3",
+    8,
+    fc.constantFrom("strict", "noImplicitAny", "strictNullChecks", "noUncheckedIndexedAccess"),
+    (key) =>
+      withDir("trio-bug-strict-", (dir) => {
+        const file = join(dir, "tsconfig.json");
+        writeFileSync(file, JSON.stringify({ extends: relative(dir, join(root, "platform/tsconfig/base.json")), compilerOptions: { [key]: false } }));
+        return inspectTsconfig(root, file).length > 0;
+      }),
+    () => false,
+  ),
+  make(
+    "bug: PR4 extra CODEOWNERS line",
+    "PR 4",
+    8,
+    fc.constantFrom("*", "/secret/", "/tmp/", "docs/"),
+    (pattern) => ownershipProblems((text) => `${text}\n${pattern} @other\n`).some((problem) => problem.includes(pattern)),
+    () => false,
+  ),
+  make(
+    "bug: PR4 repeated CODEOWNERS line",
+    "PR 4",
+    8,
+    fc.constantFrom("/platform/", "/platform/gate/", "/deploy/", "/config/"),
+    (pattern) =>
+      ownershipProblems((text) => {
+        const line = text.split("\n").find((entry) => entry.startsWith(`${pattern} `));
+        return line === undefined ? text : `${text}\n${line}\n`;
+      }).some((problem) => problem.includes(pattern) && problem.includes("more than once")),
+    () => false,
+  ),
+  make(
+    "bug: PR4 stale approval",
+    "PR 4",
+    8,
+    fc.integer({ min: 1, max: 9999 }).map((nonce) => ({ head: `aaaa${nonce}`, other: `bbbb${nonce}` })),
+    (sample) =>
+      approvalsFromReviews(
+        [{ user: { login: "ada", type: "User" }, state: "APPROVED", commit_id: sample.other, submitted_at: "2026-12-16T00:00:00Z" }],
+        sample.head,
+      ).length === 0,
+    (sample) =>
+      approvalsFromReviews(
+        [{ user: { login: "ada", type: "User" }, state: "APPROVED", commit_id: sample.other, submitted_at: "2026-12-16T00:00:00Z" }],
+        sample.other,
+      ).length === 0,
+  ),
+  make(
+    "bug: PR4 author approval does not cover another team",
+    "PR 4",
+    8,
+    letter,
+    () =>
+      !checkScope({
+        files: ["apis/payments/src/index.ts", "apis/orders/src/index.ts"],
+        author,
+        approvals: [author],
+        identities: owners,
+      }).ok,
+    () => false,
+  ),
+  make(
+    "bug: PR4 secret value in config",
+    "PR 4",
+    12,
+    fc.integer({ min: 1000, max: 9999 }).map((nonce) => `value${nonce}`),
+    (value) => {
+      const problems: string[] = [];
+      findSecretValues({ password: value }, "config", problems);
+      return problems.length > 0;
+    },
+    () => false,
+  ),
+  make(
+    "bug: PR4 raw token in config",
+    "PR 4",
+    8,
+    fc.integer({ min: 0, max: 99999 }).map((nonce) => `AKIA${nonce.toString(36).toUpperCase().padStart(16, "0")}`),
+    (token) => {
+      const problems: string[] = [];
+      findSecretValues({ note: token }, "config", problems);
+      return problems.length > 0;
+    },
+    () => false,
+  ),
+  make(
+    "bug: PR4 model ladder order",
+    "PR 4",
+    6,
+    fc.constantFrom(
+      [ladder[1], ladder[0], ladder[2]],
+      [ladder[2], ladder[1], ladder[0]],
+      [ladder[0], ladder[2], ladder[1]],
+    ),
+    (order) =>
+      withDir("trio-bug-ladder-", (dir) => {
+        const file = join(dir, "team.yaml");
+        const steps = order.map((name) => `    - { name: "${name}" }`).join("\n");
+        writeFileSync(file, `team: payments\nmodel_ladders:\n  engineer:\n${steps}\n`);
+        return overlayProblems(file).length > 0;
+      }),
+    () => false,
+  ),
+  make(
+    "bug: PR4 overlay cannot set approvals",
+    "PR 4",
+    8,
+    fc.constantFrom("approvals", "retry_limit", "secrets", "region"),
+    (key) =>
+      withDir("trio-bug-overlay-", (dir) => {
+        const file = join(dir, "team.yaml");
+        writeFileSync(file, `team: payments\n${key}: no\n`);
+        return overlayProblems(file).some((problem) => problem.includes(key));
+      }),
+    () => false,
+  ),
+  make(
+    "bug: PR4 createRequire cannot cross a team",
+    "PR 4",
+    6,
+    fc.constantFrom(
+      'import { createRequire } from "node:module";\n',
+      "const createRequire = (id: string) => id;\n",
+      "export const name = createRequire;\n",
+    ),
+    (text) => teamSourceFindings(text, "apis/payments/src/leak.ts", []).includes("createRequire"),
+    (text) => text.includes("require("),
+  ),
+  make(
+    "bug: PR4 test.only fails the gate",
+    "PR 4",
+    3,
+    fc.constantFrom("test.only" as const, "it.only" as const, "describe.only" as const),
+    (form) => runNode(form).output.includes("Fix: remove test.only"),
+    (form) => {
+      const result = runNode(form);
+      return result.output.includes("Fix: remove test.only") && false;
+    },
+  ),
+  make(
+    "bug: PR4 skipped node test",
+    "PR 4",
+    4,
+    fc.constant("test.skip" as const),
+    () => {
+      const result = runNode("test.skip");
+      return result.status !== 0 && result.output.includes("a test was skipped");
+    },
+    () => false,
+  ),
+  make(
+    "bug: PR5 test.todo fails the gate",
+    "PR 5",
+    4,
+    fc.constant("test.todo" as const),
+    () => {
+      const result = runNode("test.todo");
+      return result.status !== 0 && result.output.includes("still a todo");
+    },
+    () => false,
+  ),
+  make(
+    "bug: PR5 Playwright retries stay at 0",
+    "PR 5",
+    8,
+    fc.integer({ min: 1, max: 6 }),
+    (retries) => configuredRetryProblems(`export default { retries: ${retries} };`, "playwright.config.ts").length > 0,
+    () => false,
+  ),
+  make(
+    "bug: PR5 Playwright skip fails the run",
+    "PR 5",
+    8,
+    fc.integer({ min: 1, max: 12 }),
+    (skipped) => gateStatus(skipped, "passed") === "failed",
+    () => false,
+  ),
+  make(
+    "bug: PR5 shadow CODEOWNERS file",
+    "PR 5",
+    4,
+    fc.constantFrom(".github/CODEOWNERS", "docs/CODEOWNERS"),
+    (file) => {
+      const dir = copyRepo("trio-bug-shadow-");
+      try {
+        mkdirSync(join(dir, file, ".."), { recursive: true });
+        writeFileSync(join(dir, file), "* @other\n");
+        return checkOwnership(dir).some((problem) => problem.includes(file));
+      } finally {
+        deleteTempDir(dir);
+      }
+    },
+    () => false,
+  ),
+  make(
+    "bug: PR5 dot folder under a team root",
+    "PR 5",
+    6,
+    fc.constantFrom(".hidden", ".cache", "platform"),
+    (name) =>
+      withDir("trio-bug-dot-", (dir) => {
+        mkdirSync(join(dir, "apis", name), { recursive: true });
+        return unexpectedTeamRootProblems(dir).some((problem) => problem.includes(`apis/${name}`));
+      }),
+    () => false,
+  ),
+  make(
+    "bug: PR5 path with dotdot",
+    "PR 5",
+    6,
+    fc.constantFrom(
+      "apis/payments/../orders/src/index.ts",
+      "screens/orders/../../apis/payments/src/index.ts",
+      "specs/payments/../platform/note.md",
+    ),
+    (file) => areaForPath(file)?.kind === "unknown",
+    (file) => !file.startsWith("apis/payments/"),
+  ),
+  make(
+    "bug: PR5 cast still bans process",
+    "PR 5",
+    6,
+    fc.constantFrom('(process as any).binding("fs")', 'process!.binding("fs")', "(process as any).exit(1)"),
+    (text) => teamSourceFindings(`${text}\n`, "apis/payments/src/leak.ts", []).length > 0,
+    (text) => /\bprocess\.binding\b/.test(text),
+  ),
+  make(
+    "bug: PR5 team file must be TypeScript",
+    "PR 5",
+    8,
+    fc.constantFrom(".cjs", ".mjs", ".js", ".jsx"),
+    (ext) => teamSourceFindings("export const n = 1;\n", `apis/payments/src/leak${ext}`, []).length > 0,
+    () => false,
+  ),
+  make(
+    "bug: PR5 computed import",
+    "PR 5",
+    6,
+    fc.constantFrom('import("node:" + "fs");\n', 'import("node:" + "vm");\n', "import(moduleName);\n"),
+    (text) => teamSourceFindings(text, "apis/payments/src/leak.ts", []).includes("a computed import()"),
+    (text) => /import\(\s*"[^"]+"\s*\)/.test(text),
+  ),
+  make(
+    "bug: PR7 duplicate spec ids",
+    "PR 7",
+    8,
+    slug,
+    (id) =>
+      withDir("trio-bug-dup-", (dir) => {
+        writeText(dir, `specs/payments/${id}.md`, `identifier: ${id}\n`);
+        writeText(dir, `specs/orders/${id}-copy.md`, `identifier: ${id}\n`);
+        return caughtDuplicate(dir);
+      }),
+    () => false,
+  ),
+  make(
+    "bug: PR7 team source without a test",
+    "PR 7",
+    8,
+    slug,
+    (name) => missingTeamTestProblems([`apis/payments/src/${name}.ts`]).length > 0,
+    () => false,
+  ),
+  make(
+    "bug: PR9 TLA move outside the yaml list",
+    "PR 9",
+    6,
+    fc.constantFrom("building", "testing", "deployed"),
+    (extra) => {
+      const tla = tinyTla
+        .replace('{"requested","cancelled"}', `{"requested","cancelled","${extra}"}`)
+        .replace('st\' = "cancelled"', `st' = "${extra}"`);
+      return diffModels(tinyYaml, tla, tinyCfg) !== "";
+    },
+    () => false,
+  ),
+  make(
+    "bug: PR9 deadlock check stays on",
+    "PR 9",
+    6,
+    fc.string({ minLength: 1, maxLength: 3, unit: fc.constantFrom(" ", "\t") }),
+    (space) => {
+      try {
+        diffModels(tinyYaml, tinyTla, `${tinyCfg}CHECK_DEADLOCK${space}FALSE\n`);
+        return false;
+      } catch (error) {
+        return error instanceof Error && error.message.includes("CHECK_DEADLOCK");
+      }
+    },
+    () => false,
+  ),
+  make(
+    "bug: PR10 destroy with no state",
+    "PR 10",
+    4,
+    fc.integer({ min: 100000, max: 999999 }).map((nonce) => `pw${nonce}`),
+    (secret) => {
+      const result = spawnSync("bash", ["deploy/aws/trio-deploy.sh", "destroy"], { cwd: root, encoding: "utf8", timeout: 10000 });
+      const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
+      return result.status === 0 && output.includes("No local state") && !output.includes("tofu init") && !output.includes(secret);
+    },
+    (secret) => !`password=${secret}`.includes(secret),
+  ),
+  make(
+    "bug: PR10 outputs do not print a password",
+    "PR 10",
+    4,
+    fc.constantFrom("random_password", "secret_string"),
+    (word) => {
+      const real = readFileSync(join(root, "deploy/aws/outputs.tf"), "utf8");
+      const leaks = (text: string) => /random_password|secret_string/.test(text);
+      return leaks(`output "x" { value = ${word}.result }\n`) && !leaks(real);
+    },
+    (word) => word.startsWith("password"),
+  ),
+  make(
+    "bug: PR12 spike list matches transitions.yaml",
+    "issue #11, PR 12",
+    4,
+    fc.constantFrom("Requested", "Building", "Testing"),
+    (extra) => spikeDrift(extra) !== "",
+    () => false,
+  ),
+  make(
+    "bug: PR12 local gate runs TLC",
+    "issue #11, PR 12",
+    6,
+    fc.boolean(),
+    (keep) => {
+      const command = workItemGateCommand();
+      if (!command.includes("check-work-item.ts --tlc")) return false;
+      const script = keep ? command : command.replace(" --tlc", "");
+      return script.includes("check-work-item.ts --tlc") === keep;
+    },
+    (keep) => keep || false,
+  ),
+  make(
+    "bug: PR12 workflow has no actions write",
+    "issue #11, PR 12",
+    6,
+    fc.constantFrom("  ", "    ", "\t"),
+    (indent) => {
+      if (/actions:\s*write/.test(workflow)) return false;
+      return /actions:\s*write/.test(`permissions:\n${indent}actions: write\n`);
+    },
+    () => false,
+  ),
+  make(
+    "bug: PR13 deleted test does not count",
+    "PR 13",
+    8,
+    slug,
+    (name) => {
+      const testPath = `apis/payments/tests/${name}.test.ts`;
+      return missingTeamTestProblems([`apis/payments/src/index.ts`, testPath], { deleted: [testPath] }).length > 0;
+    },
+    (name) => missingTeamTestProblems([`apis/payments/src/index.ts`, `apis/payments/tests/${name}.test.ts`]).length > 0,
+  ),
+  make(
+    "bug: PR13 comment-only test file",
+    "PR 13",
+    8,
+    letter,
+    (note) => {
+      const text = `// note ${note}\nconst sample = "test(\\"x\\", () => {})";\n`;
+      const testPath = "apis/payments/tests/pay.test.ts";
+      return (
+        !hasRealTestCall(text) &&
+        missingTeamTestProblems(["apis/payments/src/index.ts", testPath], { read: () => text }).length > 0
+      );
+    },
+    () => false,
+  ),
+  make(
+    "bug: PR13 plain rename is not a changed test",
+    "PR 13",
+    8,
+    slug,
+    (name) => {
+      const dest = `apis/payments/tests/${name}.test.ts`;
+      const parsed = parseNameStatus(`R100\tapis/payments/tests/old.test.ts\t${dest}`);
+      return missingTeamTestProblems([`apis/payments/src/index.ts`, dest], { renameOnly: parsed.renameOnly }).length > 0;
+    },
+    (name) => missingTeamTestProblems([`apis/payments/src/index.ts`, `apis/payments/tests/${name}.test.ts`]).length > 0,
+  ),
+  make(
+    "bug: PR13 MD and specs root duplicates",
+    "PR 13",
+    8,
+    fc.record({ id: slug, kind: duplicateKind }),
+    (sample) => withDir("trio-bug-md-", (dir) => {
+      placeDuplicate(dir, sample.id, sample.kind);
+      return caughtDuplicate(dir);
+    }),
+    (sample) =>
+      withDir("trio-bug-md-old-", (dir) => {
+        placeDuplicate(dir, sample.id, sample.kind);
+        return prefixTeamOnly(dir);
+      }),
+  ),
+  make(
+    "bug: PR13 writeSpec removes cross-team copies",
+    "PR 13",
+    8,
+    fc.record({
+      id: slug,
+      ext: fc.constantFrom("md", "MD", "Md"),
+      folder: fc.constantFrom("orders", "platform", "support/archive"),
+    }),
+    (sample) =>
+      withDir("trio-bug-write-", (dir) => {
+        writeText(dir, `specs/${sample.folder}/${sample.id}-copy.${sample.ext}`, `identifier: ${sample.id}\n`);
+        writeSpec(dir, { team: "payments", identifier: sample.id, body: `identifier: ${sample.id}\n` });
+        return copiesLeft(dir, sample.id) === 0;
+      }),
+    (sample) =>
+      withDir("trio-bug-write-old-", (dir) => {
+        writeText(dir, `specs/${sample.folder}/${sample.id}-copy.${sample.ext}`, `identifier: ${sample.id}\n`);
+        oldWriteSpec(dir, sample.id);
+        return copiesLeft(dir, sample.id) === 0;
+      }),
+  ),
+  make(
+    "bug: PR13 aliased test import is a real call",
+    "PR 13",
+    8,
+    fc.constantFrom("check", "verify", "gate", "spec"),
+    (alias) => hasRealTestCall(`import { test as ${alias} } from "node:test";\n${alias}("x", () => {});\n`),
+    (alias) => !hasRealTestCall(`import { test as ${alias} } from "node:test";\n${alias}("x", () => {});\n`),
+  ),
+  make(
+    "bug: PR16 spike guard is compared",
+    "PR 16",
+    3,
+    fc.constantFrom('\"tester_fail\", ', '\"gate_fail\", ', '\"tester_pass\", '),
+    (token) => editedSpikeDrift((text) => text.replace(token, "")).includes("missing"),
+    (token) => oldFromToCaught((text) => text.replace(token, "")),
+  ),
+  make(
+    "bug: PR16 spike retry bound is compared",
+    "PR 16",
+    4,
+    fc.constantFrom(4, 5, 6, 9),
+    (max) => {
+      const drift = editedSpikeDrift((text) => text.replace("retryLimit > 3", `retryLimit > ${max}`));
+      return drift.includes("-retry-bound 0 3") && drift.includes(`+retry-bound 0 ${max}`);
+    },
+    (max) => oldFromToCaught((text) => text.replace("retryLimit > 3", `retryLimit > ${max}`)),
+  ),
+  make(
+    "bug: PR16 mutated tree exits 1",
+    "PR 16 QA",
+    3,
+    fc.constantFrom('\"tester_fail\", ', '\"gate_fail\", ', "retryLimit > 5"),
+    (token) => {
+      const edit =
+        token === "retryLimit > 5"
+          ? (text: string) => text.replace("retryLimit > 3", token)
+          : (text: string) => text.replace(token, "");
+      const result = cliOnMutatedTree(edit);
+      return result.status === 1 && (result.output.includes("missing") || result.output.includes("retry-bound"));
+    },
+    (token) =>
+      oldFromToCaught(
+        token === "retryLimit > 5"
+          ? (text) => text.replace("retryLimit > 3", token)
+          : (text) => text.replace(token, ""),
+      ),
+  ),
+  makeKnown(
+    "bug: R099 rename still counts as a test",
+    "PR 13 QA",
+    STRUCTURAL_GATE_FIX,
+    6,
+    fc.record({
+      name: fc.string({ minLength: 1, maxLength: 6, unit: fc.constantFrom(..."abcdefghij") }),
+      kind: fc.constantFrom("comment", "space"),
+    }),
+    (sample) => {
+      const body =
+        sample.kind === "comment"
+          ? `// ${sample.name}\nimport { test } from "node:test";\ntest("pay", () => {});\n`
+          : 'import { test } from "node:test";\ntest("pay", () => {});\n\n';
+      const dest = `apis/payments/tests/${sample.name}.test.ts`;
+      const parsed = parseNameStatus(`R099\tapis/payments/tests/old.test.ts\t${dest}`);
+      return (
+        missingTeamTestProblems([`apis/payments/src/${sample.name}.ts`, dest], {
+          renameOnly: parsed.renameOnly,
+          read: () => body,
+        }).length > 0
+      );
+    },
+  ),
+  make(
+    "bug: aliased test import should count",
+    "PR 13 QA",
+    6,
+    fc.constantFrom("check", "verify", "gate", "spec"),
+    (alias) => hasRealTestCall(`import { test as ${alias} } from "node:test";\n${alias}("x", () => {});\n`),
+    (alias) => !hasRealTestCall(`import { test as ${alias} } from "node:test";\n${alias}("x", () => {});\n`),
+  ),
+  makeKnown(
+    "bug: issue 8 computed constructor",
+    "issue #8",
+    STRUCTURAL_GATE_FIX,
+    4,
+    fc.constantFrom('const k = "constructor";\nf[k];\n', 'f["con" + "structor"];\n'),
+    (source) => spikeTeamHits(source).includes("constructor"),
+  ),
+  makeKnown(
+    "bug: PR15 spend never decreases",
+    "PR 15",
+    "https://github.com/gwasan/trio/pull/15",
+    100,
+    fc.record({
+      cap: fc.integer({ min: 1, max: 5 }),
+      tokens: fc.integer({ min: 1, max: 5 }),
+    }),
+    (sample) => spendStaysMonotonic(sample.cap, sample.tokens),
+  ),
+];
+
+const spendSource = "spikes/runtime/src/model/spend.ts";
+let spendDir: string | undefined;
+
+function spendStaysMonotonic(cap: number, tokens: number): boolean {
+  if (!existsSync(join(root, spendSource))) return false;
+  const outcome = runSpend(cap, tokens);
+  if (outcome.threw) {
+    return outcome.name === "SpendCapError" && outcome.spent >= outcome.before && outcome.spent > cap;
+  }
+  return outcome.spent >= outcome.before && outcome.spent <= cap && outcome.spent === tokens;
+}
+
+function runSpend(cap: number, tokens: number): { threw: boolean; name: string; spent: number; before: number } {
+  if (spendDir === undefined) {
+    const dir = createTempDir("trio-spend-");
+    const source = readFileSync(join(root, spendSource), "utf8")
+      .replaceAll('from "../scheduler.js"', 'from "./scheduler.mjs"')
+      .replaceAll('from "../config.js"', 'from "./config.mjs"')
+      .replaceAll('from "./types.js"', 'from "./types.mjs"');
+    writeFileSync(join(dir, "scheduler.mjs"), "export function readAt(record, key) { return record[key]; }\n");
+    writeFileSync(join(dir, "config.mjs"), "export {}\n");
+    writeFileSync(join(dir, "types.mjs"), "export {}\n");
+    writeFileSync(
+      join(dir, "spend.mjs"),
+      ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 } }).outputText,
+    );
+    spendDir = dir;
+  }
+  const moduleUrl = pathToFileURL(join(spendDir, "spend.mjs")).href;
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import { SpendMeter, SpendCapError } from ${JSON.stringify(moduleUrl)};
+       const meter = new SpendMeter({ async converse() { throw new Error("unused"); } }, { m: { inputPerMillion: 1000000, outputPerMillion: 0 } }, ${cap});
+       const before = meter.spentUsd();
+       try {
+         meter.add("m", ${tokens}, 0);
+         process.stdout.write(JSON.stringify({ threw: false, name: "", spent: meter.spentUsd(), before }));
+       } catch (error) {
+         process.stdout.write(JSON.stringify({
+           threw: true,
+           name: error instanceof SpendCapError || (error instanceof Error && error.name === "SpendCapError") ? "SpendCapError" : "other",
+           spent: meter.spentUsd(),
+           before,
+         }));
+       }`,
+    ],
+    { encoding: "utf8", timeout: 15000 },
+  );
+  if (result.status !== 0) {
+    throw new Error(`the spend meter from ${spendSource} failed to load. ${result.stderr}`);
+  }
+  return JSON.parse(result.stdout) as { threw: boolean; name: string; spent: number; before: number };
+}

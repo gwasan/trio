@@ -127,6 +127,20 @@ Why: show the fare.
   assert.deepEqual(problemsFor(present), []);
 });
 
+test("an evidence list is kind and ref, and an unknown kind fails", () => {
+  const listed = `${specFile("payments", "pay-1.md", validCheck).replace("---\n\nWhy:", `evidence:
+  - { kind: test, ref: screens/payments/tests/fare.spec.ts }
+---
+
+Why:`)}`;
+  assert.deepEqual(problemsFor(listed), []);
+  const unknown = listed.replace("kind: test", "kind: note");
+  const problems = problemsFor(unknown);
+  assert.equal(problems.length, 1);
+  assert.match(problems[0] ?? "", /^Fix: specs\/payments\/pay-1\.md /);
+  assert.match(problems[0] ?? "", /note/);
+});
+
 test("demo fixture specs pass", () => {
   const demoRel = "template/fixtures/demo/specs/payments/payments-20261217-02.md";
   const demo = readFileSync(join(root, demoRel), "utf8");
