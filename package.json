@@ -58,6 +58,9 @@
     "config:check": "node --experimental-strip-types platform/gate/src/check-config.ts",
     "ownership": "node --experimental-strip-types platform/gate/src/check-ownership.ts",
     "evidence": "node --experimental-strip-types platform/gate/src/check-evidence.ts",
+    "acceptance": "node --experimental-strip-types platform/gate/src/check-acceptance.ts",
+    "evidence:named": "node --experimental-strip-types platform/gate/src/check-named-evidence.ts",
+    "secrets": "node --experimental-strip-types platform/gate/src/check-secrets.ts",
     "gate:scope": "node --experimental-strip-types platform/gate/src/check-scope-cli.ts",
     "test:spike": "npm ci --prefix spikes/runtime && npm test --prefix spikes/runtime",
     "test:timers": "npm ci --prefix spikes/runtime && npm run timers --prefix spikes/runtime",
@@ -73,5 +76,8 @@
     "playwright": "1.66.0",
     "typescript": "^5.9.3",
     "yaml": "^2.8.1"
+  },
+  "devDependencies": {
+    "fast-check": "^4.11.0"
   }
 }

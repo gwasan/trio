@@ -1,6 +1,8 @@
-# Branch protection: require the status check named gate.
+# Branch protection: require the status checks named gate and playwright-mcp.
 # This job is a normal job, so the reported check name is gate.
 # The adopt job calls the reusable workflow. That check is named adopt / gate.
+# tester is a commit status the tester posts with the runtime token.
+# This workflow does not post it and does not grant statuses: write.
 # Steps live in packages/cli/src/gate-steps.ts. pnpm gate and trio check both run that list.
 name: gate
 
@@ -14,10 +16,10 @@ on:
 
 # The scope check reads the diff and reviews. The gate job uploads
 # test-results with the Actions runtime token. Neither job grants actions write.
-# The TLA+ jar is restored from ~/.cache/trio when the cache hits, and the
-# work-item check downloads it otherwise and refuses a file whose SHA-256
-# is not the pinned digest. A cache save the token cannot perform warns
-# and does not fail the job.
+# The TLA+ jar and the gitleaks archive are restored from ~/.cache/trio when
+# the cache hits. Each check downloads its pin otherwise and refuses a file
+# whose SHA-256 is not the pinned digest. A cache save the token cannot
+# perform warns and does not fail the job.
 permissions:
   contents: read
   pull-requests: read
@@ -78,6 +80,7 @@ jobs:
           PR_AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REF: ${{ github.head_ref }}
           REPOSITORY: ${{ github.repository }}
         run: pnpm gate
 
