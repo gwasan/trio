@@ -201,12 +201,16 @@ function evidenceProblem(
 ): string | undefined {
   const named = namedEvidence(files, id, extension);
   const matching = named.filter((file) => file.head === head && file.bytes > 0);
-  const good = matching.filter((file) => file.magic === undefined || file.magic === extension);
+  const good = matching.filter((file) => file.magic === extension);
   if (good.length > 0) return undefined;
   const fake = matching.find((file) => file.magic !== undefined && file.magic !== extension);
   if (fake !== undefined) {
     const kind = extension === "png" ? "PNG" : "zip";
     return `Fix: ${id} ${label} ${fake.name} is not a ${kind} file.`;
+  }
+  const unread = matching.find((file) => file.magic === undefined);
+  if (unread !== undefined) {
+    return `Fix: ${id} ${label} ${unread.name} has no magic bytes. Read the file header.`;
   }
   const other = named.find((file) => file.bytes > 0 && file.head !== head);
   if (other !== undefined) {
