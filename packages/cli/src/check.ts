@@ -24,6 +24,7 @@ import { isDirectRun } from "../../../platform/gate/src/is-main.ts";
 import { runNodeTests } from "../../../platform/gate/src/run-tests.ts";
 import { runScopeCheck } from "../../../platform/gate/src/check-scope-cli.ts";
 import { repoRoot } from "../../../platform/gate/src/repo-root.ts";
+import { areaRules, readTeamStack, teamStackProblems } from "../../../platform/gate/src/stack-profile.ts";
 import { approvedTeams } from "../../../platform/gate/src/teams.ts";
 import { portalLinkProblems } from "../../../platform/portal/src/links.ts";
 
@@ -254,6 +255,7 @@ function configGate(trioRoot: string, appRoot: string): number {
       if (!routinesResult.ok) problems.push(routinesResult.message);
       problems.push(...secretProblems(teamFile), ...overlayProblems(teamFile), ...secretProblems(routinesFile));
     }
+    problems.push(...teamStackProblems(appRoot));
     for (const relative of ["deploy/helm/values.yaml", "deploy/compose.yaml", "trio.config.yaml", "config/portal.yaml"]) {
       const file = join(appRoot, relative);
       if (existsSync(file)) problems.push(...secretProblems(file));
@@ -327,9 +329,9 @@ function checkApp(appRoot: string): number {
     if (status !== 0) return status;
   }
 
-  const files = globSync(["apis/*/tests/*.test.ts", "screens/*/tests/*.test.ts"], { cwd: appRoot }).map((file) =>
-    join(appRoot, file),
-  );
+  const discovered = appTestFiles(appRoot);
+  if (discovered.status !== 0) return discovered.status;
+  const files = discovered.files;
   if (files.length === 0) {
     if (approvedTeams(appRoot).length > 0) {
       console.error("Fix: the test runner found no test files.");
@@ -414,6 +416,27 @@ function checkApp(appRoot: string): number {
   }
   console.log("check: ok");
   return 0;
+}
+
+function appTestFiles(appRoot: string): { readonly files: string[]; readonly status: number } {
+  const files = new Set<string>();
+  for (const team of approvedTeams(appRoot)) {
+    const stack = readTeamStack(appRoot, team);
+    for (const area of ["apis", "screens"] as const) {
+      const rules = areaRules(stack, area);
+      const dir = join(appRoot, area, team);
+      if (!existsSync(dir)) continue;
+      if (rules.test.command === "node" && rules.test.args.includes("--test")) {
+        for (const pattern of rules.test.globs) {
+          for (const file of globSync(pattern, { cwd: dir })) files.add(join(dir, file));
+        }
+        continue;
+      }
+      const status = run(rules.test.command, rules.test.args, dir);
+      if (status !== 0) return { files: [...files], status };
+    }
+  }
+  return { files: [...files].sort(), status: 0 };
 }
 
 function gitWorkTree(root: string): boolean {

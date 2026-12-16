@@ -1,0 +1,21 @@
+id: plain
+area: both
+source_extensions: [".ts", ".tsx"]
+data_extensions: [".json", ".yaml"]
+asset_extensions: []
+root_extensions: []
+entries:
+  required: ["src/index.ts"]
+  one_of_directories: []
+imports:
+  exact: []
+  prefixes: []
+builtins: []
+compiler_options: []
+test:
+  command: node
+  args: ["--experimental-strip-types", "--test"]
+  globs: ["tests/*.test.ts"]
+build:
+  command: tsc
+  args: ["--noEmit", "-p", "tsconfig.json"]

@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
+import { areaRules, readTeamStack } from "./stack-profile.ts";
 
 const allowedChildOptions = new Set(["rootDir", "outDir", "types", "lib", "noEmit"]);
 
@@ -51,6 +52,16 @@ function walk(dir: string, found: string[]): void {
   }
 }
 
+function stackCompilerOptions(root: string, file: string): ReadonlyMap<string, readonly (string | boolean)[]> {
+  const rel = relative(root, file).replaceAll("\\", "/");
+  const match = /^(?:template\/fixtures\/demo\/)?(apis|screens)\/([^/]+)\/tsconfig\.json$/.exec(rel);
+  const area = match?.[1];
+  const team = match?.[2];
+  if ((area !== "apis" && area !== "screens") || team === undefined) return new Map();
+  const rules = areaRules(readTeamStack(root, team), area);
+  return new Map(rules.compilerOptions.map((option) => [option.name, option.values]));
+}
+
 function readJson(path: string): Tsconfig {
   return JSON.parse(readFileSync(path, "utf8")) as Tsconfig;
 }
@@ -78,11 +89,23 @@ export function inspectTsconfig(root: string, file: string): readonly StrictProb
     });
   }
   const options = parsed.compilerOptions ?? {};
+  const extras = stackCompilerOptions(root, file);
   for (const key of Object.keys(options)) {
-    if (!allowedChildOptions.has(key)) {
+    if (allowedChildOptions.has(key)) continue;
+    const allowedValues = extras.get(key);
+    if (allowedValues === undefined) {
       problems.push({
         file: display,
         message: `Fix: delete compilerOptions.${key} from ${display}. Strict settings, including strict and noUncheckedIndexedAccess, come from platform/tsconfig/base.json and a team cannot restate or turn them off.`,
+      });
+      continue;
+    }
+    const value = options[key];
+    const listed = typeof value === "string" || typeof value === "boolean";
+    if (!listed || !allowedValues.some((item) => item === value)) {
+      problems.push({
+        file: display,
+        message: `Fix: compilerOptions.${key} in ${display} must be ${allowedValues.map(String).join(" or ")}. The stack profile lists the allowed values.`,
       });
     }
   }

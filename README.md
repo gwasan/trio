@@ -6,9 +6,9 @@ Open-source framework for a team of agents: chief of staff, engineer, and tester
 
 An organisation that adopts trio accepts the conditions below. Each one is marked **hard limit** (fixed by the code or the gate), **default you can change** (set in configuration), or **not built yet** (a gap).
 
-- **Language: TypeScript only. Hard limit.** Team folders (`apis/`, `screens/` and `config/teams/`) may hold only `.ts` and `.tsx` source files, plus `.json` and `.yaml` data files. Any other kind of file fails the gate. The gate type-checks TypeScript, checks team boundaries with dependency-cruiser, and runs `node:test` and Playwright. The engineer is configured to use OpenHands, but code in another language, such as Java, cannot pass the gate. Configurable per-language gate commands are not built yet ([issue 51](https://github.com/gwasan/trio/issues/51)).
-- **Screens. Hard limit.** Each team must have a `screens/` folder with a TypeScript entry file. The demo screens are plain TypeScript that returns HTML. No screen framework is required.
-- **Repository: one repository per app. Hard limit.** Each app is one repository made with `create-trio`. Teams are folders inside it: `apis/<team>/`, `screens/<team>/`, `specs/<team>/` and `config/teams/<team>/`. Teams in separate repositories are not supported ([issue 52](https://github.com/gwasan/trio/issues/52)).
+- **Language: TypeScript, with a stack profile. Hard limit.** The default stack is `plain`. Team folders (`apis/`, `screens/` and `config/teams/`) then hold only `.ts` and `.tsx` source files, plus `.json` and `.yaml` data files. A team sets `stack` in `config/teams/<team>/team.yaml` to a profile under `config/stacks`. `nextjs` applies to screens and also allows `.js` and `.mjs` at the screen root, plus `.css`, `.module.css`, `.svg`, `.png`, `.ico` and `.woff2`. `nestjs` applies to APIs and adds no extensions. An extension the profile does not list still fails the gate. The gate type-checks TypeScript, checks team boundaries with dependency-cruiser, and runs that profile's test command (`node:test` for the profiles shipped here) and Playwright. The engineer is configured to use OpenHands, but code in another language, such as Java, cannot pass the gate. Configurable per-language gate commands are not built yet ([issue 51](https://github.com/gwasan/trio/issues/51)).
+- **Screens. Hard limit.** Each team must have a `screens/` folder whose public entry is `screens/<team>/src/index.ts`. The `plain` stack is TypeScript that returns HTML. The `nextjs` stack also needs an app or pages directory (the shipped screen is `config/stacks/nextjs/app`). Another team still reaches this team only through that entry file.
+- **Repository: one repository per app. Hard limit.** Each app is one repository made with `create-trio`. Teams are folders inside it: `apis/<team>/`, `screens/<team>/`, `specs/<team>/` and `config/teams/<team>/`. `stack` is a field in that same repository, not a second repository. Teams in separate repositories are not supported ([issue 52](https://github.com/gwasan/trio/issues/52)).
 - **GitHub and GitHub Actions. Hard limit.** The gate runs as a GitHub Actions workflow that the app cannot replace. The cross-team check reads pull request reviews through the GitHub command line tool. Branch protection on `main` should require the `gate` check.
 - **Operating system and tools.** Use Node.js 22.18 or newer and pnpm 10.33.4. The gate also needs Python 3 for check-jsonschema. The GitHub checks run on Ubuntu Linux. The framework gate also needs Java 21 for TLC (the TLA+ model checker) and Docker with Compose, and its secrets scan runs only on Linux x64.
 - **Workflow and approvals are fixed. Hard limit.** `config/transitions.yaml` is the only list of states and moves: eleven states and twenty-four moves, with a retry limit of 2. An app cannot ship its own copy or change approvals, the state machine, the checks or the model ladder. Approving a spec, a deploy, a cross-team change and spending is always done by an owner.
@@ -16,7 +16,7 @@ An organisation that adopts trio accepts the conditions below. Each one is marke
 - **Owners. Default you can change.** Owners are listed under `identities` in configuration. `@gwasan` is only a placeholder owner. A pull request that touches another team's folders needs an approval from an owner of that team, and the author's own review does not count.
 - **Specs are files. Hard limit.** Each work item's spec is a Markdown file in `specs/<team>/` with front matter (the settings block at the top) that must match `config/schema/spec.schema.json`. Every acceptance check must name a test that the gate runs. A build pull request cannot change the acceptance checks of an existing spec.
 - **Evidence at merge. Hard limit.** A change to a team's source must add or change a test for that team. Evidence named in a spec must exist as a file for the head commit. A screen-facing acceptance check needs a passing result plus a screenshot, a trace and a snapshot for that commit.
-- **APIs are OpenAPI files. Hard limit.** Each team must have `apis/<team>/openapi.yaml`. The gate lints it with Spectral and fails on a breaking change found by oasdiff. Any backend that serves that contract fits, as long as the code in the team's folders is TypeScript.
+- **APIs are OpenAPI files. Hard limit.** Each team must have `apis/<team>/openapi.yaml`. The gate lints it with Spectral and fails on a breaking change found by oasdiff. Any backend that serves that contract fits. The `plain` stack keeps `apis/<team>/src/index.ts` as the public contract. The `nestjs` stack also requires `apis/<team>/src/main.ts` (`config/stacks/nestjs/src/main.ts` is the shipped file) and still exposes that public entry to other teams.
 - **Secrets by reference only. Hard limit.** Team passwords are `secret://` references, and Model Context Protocol server settings use `env:NAME` references. The gitleaks scan checks the pull request diff for leaked secrets.
 - **Models.** The configured model ladder uses Amazon Bedrock, with three default model ids. At run time `TRIO_PROVIDER` can select `bedrock`, or an OpenAI-compatible endpoint such as LiteLLM or Portkey. An app cannot change the model ladder in configuration.
 - **Deploy. Default you can change.** Deploy to AWS with the OpenTofu module, or to your own Kubernetes with the Helm chart.
@@ -249,9 +249,21 @@ Inside an application:
 
 ```sh
 trio add team billing
+trio add team ledger --stack nextjs
+trio add-team billing --stack nestjs
 ```
 
-That writes `apis/<team>/`, `screens/<team>/`, `specs/<team>/`, and `config/teams/<team>/`, four CODEOWNERS lines, a portal link, and the secret reference.
+`trio add team <name>` and `trio add-team <name>` write `apis/<team>/`, `screens/<team>/`, `specs/<team>/`, and `config/teams/<team>/`, four CODEOWNERS lines, a portal link, and the secret reference. `--stack` defaults to `plain`. `nextjs` copies `config/stacks/nextjs` onto the screen. `nestjs` copies `config/stacks/nestjs` onto the API. The other area stays the plain scaffold.
+
+## Add a stack
+
+A new stack is one YAML file, `config/stacks/<id>.yaml`, validated by `config/schema/stack.schema.json`. The gate loads every file in `config/stacks`. No TypeScript edit is required for a profile whose rules fit that schema. Set `stack: <id>` on the team, or pass `--stack <id>` to `trio add team`.
+
+The file names the area (`apis`, `screens`, or `both`), source, data, asset, and root extensions, required entry files, import prefixes, built-ins and the files that may use them, extra TypeScript compiler options, a test command, and a build command. `config/stacks/plain.yaml` is today's rules. `config/stacks/nextjs.yaml` and `config/stacks/nestjs.yaml` are the other shipped profiles. `process.env` is allowed only in the boundary file the profile lists (`config/stacks/nextjs/src/env.ts` for the Next.js screen). `Reflect` metadata is allowed only where the profile lists it, and only in a file that imports `reflect-metadata`.
+
+`trio add team <name> --stack <id>` copies `config/stacks/<id>` onto the area the profile names when that directory exists. The copy is a starting point. The structural checks still apply: cross-team imports, dynamic import, constructor escapes, dependency-cruiser, secrets, evidence, and one OpenAPI file per team. Another team imports only `apis/<team>/src/index.ts` or `screens/<team>/src/index.ts`.
+
+Add an adapter only when a rule cannot be data. Register one adapter in `platform/gate/src/stack-adapters.ts` and set `adapter` in the YAML. The shipped profiles do not set it. The gate fails if the YAML names an adapter that is not registered.
 
 ## Branch protection
 
@@ -260,6 +272,8 @@ The gate workflow's job is named `gate` (`.github/workflows/gate.yml`). Branch p
 ## Licences
 
 Runtime and gate dependencies are open source: Node.js, TypeScript (Apache-2.0), pnpm (MIT), dependency-cruiser (MIT), Playwright (Apache-2.0), the `yaml` package (ISC), fast-check 4.11.0 (MIT), `@types/node` (MIT), check-jsonschema (Apache-2.0), Spectral 6.15.0 (Apache-2.0), oasdiff 1.45.0 (Apache-2.0), `@playwright/mcp` 0.0.87 (Apache-2.0), `@modelcontextprotocol/sdk` (MIT), `@opentelemetry/api`, `@opentelemetry/sdk-trace` and `@opentelemetry/exporter-trace-otlp-http` (Apache-2.0), the OpenTelemetry collector 0.167.0 (Apache-2.0), OpenTofu 1.13.11 (MPL-2.0), tflint 0.66.0 (MPL-2.0), tflint-ruleset-aws 0.50.0 (MPL-2.0), the AWS provider 6.75.0 (MPL-2.0), the random provider 3.9.1 (MPL-2.0), Caddy 2.11.9 (Apache-2.0), Docker Compose 5.8.1 (Apache-2.0), and Helm 3.19.4 (Apache-2.0). This repository is MIT. The AWS module check downloads OpenTofu and tflint. The OpenAPI check downloads oasdiff. The Helm check downloads Helm. None of these checks call a paid service or install a cluster.
+
+The `nextjs` scaffold declares Next.js 16.5.2, React 19.3.1, and react-dom 19.3.1 (MIT), plus `@types/react` 19.3.4 and `@types/react-dom` 19.3.0 (MIT). The `nestjs` scaffold declares `@nestjs/common`, `@nestjs/core`, `@nestjs/platform-express` 12.7.2 and `@nestjs/cli` 12.0.15 (MIT), reflect-metadata 0.2.2 (Apache-2.0), and rxjs 7.8.2 (Apache-2.0). Direct dependencies of those packages are MIT, Apache-2.0, ISC, BSD, BlueOak-1.0.0, or CC-BY-4.0. None are AGPL or closed source. The framework does not install them. The gate type-checks the scaffold with small declaration shims so a team can pass before it installs those packages.
 
 These are not open-source libraries, and this repository does not call them:
 

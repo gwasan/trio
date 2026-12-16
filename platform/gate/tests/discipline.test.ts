@@ -363,11 +363,11 @@ test("deleting or gutting one test is a code-owner review", () => {
   );
   assert.match(
     spec,
-    /Team folders accept only \.ts and \.tsx source\. Data files may use \.json or \.yaml\. Any other extension is rejected\./,
+    /The plain stack accepts only \.ts and \.tsx source\. Data files may use \.json or \.yaml\. A stack profile in config\/stacks may add extensions, and an extension it does not list is rejected\. The profile id is the stack field on the team file\. Omitted, the stack is plain\./,
   );
   assert.match(
     spec,
-    /The only way to bring code into a team folder is a static import or export with a string literal specifier\. The gate resolves timer and I\/O bindings with the TypeScript compiler, so a rename, an alias, whitespace, or a comment cannot hide them\. Dynamic import\(\), require\(\), and import\.meta\.resolve are rejected\. process, globalThis, global, module, exports, eval, and Function are rejected, including through an alias\. Reading the constructor property is rejected, including a key that folds to constructor, a binding that destructures constructor, and a let that is assigned constructor\. The imports check and the timer scan use that one constructor scan\. A computed element access whose key does not fold is rejected because the property cannot be resolved\. A copied test file that only adds a comment does not count as a new test\./,
+    /The only way to bring code into a team folder is a static import or export with a string literal specifier\. The gate resolves timer and I\/O bindings with the TypeScript compiler, so a rename, an alias, whitespace, or a comment cannot hide them\. Dynamic import\(\), require\(\), and import\.meta\.resolve are rejected\. process, globalThis, global, module, exports, eval, and Function are rejected, including through an alias, unless the team's stack profile lists that binding and the file is one the profile allows\. Reading the constructor property is rejected, including a key that folds to constructor, a binding that destructures constructor, and a let that is assigned constructor\. The imports check and the timer scan use that one constructor scan\. A computed element access whose key does not fold is rejected because the property cannot be resolved\. A copied test file that only adds a comment does not count as a new test\./,
   );
 });
 

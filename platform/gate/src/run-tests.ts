@@ -60,6 +60,8 @@ function walk(dir: string, root: string, visit: (rel: string, name: string) => v
     const path = join(dir, name);
     const rel = relative(root, path).replaceAll("\\", "/");
     if (rel === "platform/gate/fixtures" || rel.startsWith("platform/gate/fixtures/")) continue;
+    // Stack scaffolds are copied into a team. They are not tests of this repository.
+    if (rel === "config/stacks" || rel.startsWith("config/stacks/")) continue;
     if (statSync(path).isDirectory()) {
       walk(path, root, visit);
       continue;

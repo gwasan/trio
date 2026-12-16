@@ -1,8 +1,9 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { parse, stringify } from "yaml";
 
+import { stackProfiles, stacksDirectory } from "../../../platform/gate/src/stack-profile.ts";
 import { TEAM_NAME } from "../../../platform/gate/src/teams.ts";
 
 const reserved = new Set(["platform", "fixtures", "node_modules", "dist"]);
@@ -27,7 +28,7 @@ function ownerLogin(root: string): string {
   return "gwasan";
 }
 
-function teamFiles(name: string): ReadonlyArray<readonly [string, string]> {
+function teamFiles(name: string, stack: string): ReadonlyArray<readonly [string, string]> {
   const title = name;
   return [
     [
@@ -80,7 +81,10 @@ function teamFiles(name: string): ReadonlyArray<readonly [string, string]> {
       `import assert from "node:assert/strict";\nimport { test } from "node:test";\n\nimport { renderScreen, team } from "../src/index.ts";\n\ntest("the screen names the team", () => {\n  assert.equal(team, "${name}");\n  assert.match(renderScreen(), /No screen in this step/);\n});\n`,
     ],
     [`specs/${name}/.gitkeep`, ""],
-    [`config/teams/${name}/team.yaml`, `team: ${name}\nextra_checks: []\ntools: []\n`],
+    [
+      `config/teams/${name}/team.yaml`,
+      stack === "plain" ? `team: ${name}\nextra_checks: []\ntools: []\n` : `team: ${name}\nstack: ${stack}\nextra_checks: []\ntools: []\n`,
+    ],
     [`config/teams/${name}/routines.yaml`, `team: ${name}\nroutines: []\n`],
   ];
 }
@@ -156,9 +160,18 @@ function addHelm(root: string, name: string): void {
   writeFileSync(file, stringify(document));
 }
 
-export function addTeam(name: string | undefined, root: string): number {
+export function addTeam(name: string | undefined, root: string, stack = "plain"): number {
   if (name === undefined || !TEAM_NAME.test(name) || reserved.has(name)) {
     console.error("Fix: team name must match [a-z][a-z0-9-]{0,31} and must not be platform, fixtures, node_modules, or dist.");
+    return 1;
+  }
+  if (!stackProfiles().has(stack)) {
+    console.error(`Fix: stack ${stack} is not a profile. Profiles: ${[...stackProfiles().keys()].sort().join(", ")}.`);
+    return 1;
+  }
+  const scaffold = join(stacksDirectory(), stack);
+  if (stack !== "plain" && !existsSync(scaffold)) {
+    console.error(`Fix: config/stacks/${stack}/ scaffold is missing. The profile is valid. Add that directory, or scaffold the team by hand.`);
     return 1;
   }
   if (!existsSync(join(root, "trio.config.yaml"))) {
@@ -169,11 +182,13 @@ export function addTeam(name: string | undefined, root: string): number {
     console.error(`Fix: team ${name} already exists.`);
     return 1;
   }
-  for (const [relative, contents] of teamFiles(name)) {
+  for (const [relative, contents] of teamFiles(name, stack)) {
     const path = join(root, relative);
     mkdirSync(join(path, ".."), { recursive: true });
     writeFileSync(path, contents);
   }
+  const profile = stackProfiles().get(stack);
+  if (profile !== undefined && profile.area !== "both") copyScaffold(scaffold, join(root, profile.area, name), name);
   const login = ownerLogin(root);
   addCodeowners(root, name, login);
   addPassword(root, name);
@@ -181,4 +196,21 @@ export function addTeam(name: string | undefined, root: string): number {
   addHelm(root, name);
   console.log(`added team ${name}; password reference secret://team-${name}-password (AWS Secrets Manager at deploy, not git)`);
   return 0;
+}
+
+function copyScaffold(from: string, to: string, team: string): void {
+  mkdirSync(to, { recursive: true });
+  for (const entry of readdirSync(from, { withFileTypes: true })) {
+    const source = join(from, entry.name);
+    const destination = join(to, entry.name);
+    if (entry.isDirectory()) {
+      copyScaffold(source, destination, team);
+      continue;
+    }
+    if (/\.(?:png|ico|woff2)$/.test(entry.name)) {
+      copyFileSync(source, destination);
+      continue;
+    }
+    writeFileSync(destination, readFileSync(source, "utf8").replaceAll("{{team}}", team));
+  }
 }

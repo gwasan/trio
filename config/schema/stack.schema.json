@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Stack profile",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "area",
+    "source_extensions",
+    "data_extensions",
+    "asset_extensions",
+    "root_extensions",
+    "entries",
+    "imports",
+    "builtins",
+    "compiler_options",
+    "test",
+    "build"
+  ],
+  "properties": {
+    "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$" },
+    "area": { "enum": ["apis", "screens", "both"] },
+    "adapter": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$" },
+    "source_extensions": { "$ref": "#/$defs/extensions" },
+    "data_extensions": { "$ref": "#/$defs/extensions" },
+    "asset_extensions": { "$ref": "#/$defs/extensions" },
+    "root_extensions": {
+      "description": "Allowed only for a file directly in the team area root, such as next.config.mjs.",
+      "$ref": "#/$defs/extensions"
+    },
+    "entries": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["required", "one_of_directories"],
+      "properties": {
+        "required": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^[a-zA-Z0-9_./-]+$" }
+        },
+        "one_of_directories": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^[a-z0-9_-]+$" }
+        }
+      }
+    },
+    "imports": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["exact", "prefixes"],
+      "properties": {
+        "exact": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "prefixes": {
+          "description": "A prefix without a trailing slash matches that name and that name plus a slash. react matches react and react/jsx-runtime. It does not match react-dom.",
+          "type": "array",
+          "items": { "type": "string", "pattern": "^@?[a-zA-Z0-9][a-zA-Z0-9._@/-]*$" }
+        }
+      }
+    },
+    "builtins": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/builtin" }
+    },
+    "compiler_options": {
+      "description": "Extra tsconfig compilerOptions keys a team on this stack may set, and the only values allowed.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "values"],
+        "properties": {
+          "name": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]*$" },
+          "values": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": ["string", "boolean"] }
+          }
+        }
+      }
+    },
+    "test": { "$ref": "#/$defs/command" },
+    "build": { "$ref": "#/$defs/command" }
+  },
+  "$defs": {
+    "extensions": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^\\.[a-z0-9.]+$" }
+    },
+    "builtin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["binding"],
+      "properties": {
+        "binding": { "type": "string", "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$" },
+        "member": { "type": "string", "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$" },
+        "members": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$" }
+        },
+        "files": {
+          "description": "Area-relative paths. Empty means every file in the area.",
+          "type": "array",
+          "items": { "type": "string", "pattern": "^[a-zA-Z0-9_./-]+$" }
+        },
+        "when_imports": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "command": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command", "args"],
+      "properties": {
+        "command": { "type": "string", "pattern": "^[a-zA-Z0-9._/-]+$" },
+        "args": { "type": "array", "items": { "type": "string" } },
+        "globs": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    }
+  }
+}

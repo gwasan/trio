@@ -1,0 +1,40 @@
+id: nestjs
+area: apis
+source_extensions: [".ts", ".tsx"]
+data_extensions: [".json", ".yaml"]
+asset_extensions: []
+root_extensions: []
+entries:
+  required: ["src/index.ts", "src/main.ts"]
+  one_of_directories: []
+imports:
+  exact: []
+  prefixes: ["@nestjs/", "reflect-metadata", "rxjs"]
+builtins:
+  - binding: process
+    member: env
+    files: ["src/env.ts"]
+  - binding: Reflect
+    members:
+      - metadata
+      - decorate
+      - getMetadata
+      - defineMetadata
+      - getOwnMetadata
+      - defineOwnMetadata
+      - hasMetadata
+      - hasOwnMetadata
+      - deleteMetadata
+    when_imports: ["reflect-metadata"]
+compiler_options:
+  - name: experimentalDecorators
+    values: [true]
+  - name: emitDecoratorMetadata
+    values: [true]
+test:
+  command: node
+  args: ["--experimental-strip-types", "--test"]
+  globs: ["tests/*.test.ts"]
+build:
+  command: nest
+  args: ["build"]

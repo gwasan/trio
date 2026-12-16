@@ -20,6 +20,7 @@
     "template/app",
     "migrations",
     "config/allowed-imports.txt",
+    "config/stacks",
     "config/base.yaml",
     "config/schema",
     "config/transitions.yaml",
