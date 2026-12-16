@@ -327,7 +327,7 @@ function checkApp(appRoot: string): number {
     return 1;
   }
   try {
-    const evidence = evidenceProblems(appRoot);
+    const evidence = evidenceProblems(appRoot, evidenceEnv(appRoot));
     if (evidence.length > 0) {
       for (const problem of evidence) console.error(problem);
       return 1;
@@ -377,6 +377,15 @@ function checkApp(appRoot: string): number {
   }
   console.log("check: ok");
   return 0;
+}
+
+function evidenceEnv(root: string): NodeJS.ProcessEnv {
+  const probe = spawnSync("git", ["rev-parse", "--is-inside-work-tree"], { cwd: root, encoding: "utf8" });
+  if (probe.status === 0 && probe.stdout.trim() === "true") return process.env;
+  const env = { ...process.env };
+  delete env.BASE_SHA;
+  delete env.HEAD_SHA;
+  return env;
 }
 
 function pullRequest(): boolean {

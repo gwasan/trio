@@ -13,6 +13,9 @@ const roots = [
   "migrations",
 ];
 
+// team-source.ts imports this file. The packed CLI resolves it under dist/.
+const extraFiles = ["spikes/runtime/src/banned-identifiers.ts"];
+
 function filesIn(dir, found) {
   for (const name of readdirSync(dir)) {
     if (name === "node_modules" || name === "tests" || name === "fixtures") continue;
@@ -92,7 +95,7 @@ function compile(file) {
 export function buildDist(outDir = join(repo, "dist")) {
   const staging = `${outDir}.next`;
   rmSync(staging, { recursive: true, force: true });
-  const files = [];
+  const files = extraFiles.map((file) => join(repo, file));
   for (const root of roots) filesIn(join(repo, root), files);
   for (const file of files) {
     const target = join(staging, relative(repo, file).replace(/\.ts$/, ".js"));
