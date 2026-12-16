@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { breakingProblems, openApiProblems, spectralProblems } from "../src/check-openapi.ts";
 import { repoRoot } from "../src/repo-root.ts";
+import { createTempDir, deleteTempDir } from "../src/temp-dir.ts";
 
 const root = repoRoot(import.meta.url);
 
@@ -43,7 +43,7 @@ function removed(version: string): string {
 }
 
 function withFile(text: string): { dir: string; file: string } {
-  const dir = mkdtempSync(join(tmpdir(), "trio-openapi-"));
+  const dir = createTempDir("trio-openapi-");
   const file = join(dir, "openapi.yaml");
   writeFileSync(file, text);
   return { dir, file };
@@ -71,7 +71,7 @@ paths:
     assert.match(problems.join("\n"), /Fix:/);
     assert.match(problems.join("\n"), /oas3-schema/);
   } finally {
-    rmSync(written.dir, { recursive: true, force: true });
+    deleteTempDir(written.dir);
   }
 });
 
@@ -84,8 +84,8 @@ test("a removed response field without a major version bump fails oasdiff", () =
     assert.match(problems.join("\n"), /Fix:/);
     assert.match(problems.join("\n"), /versioning policy: violated/);
   } finally {
-    rmSync(base.dir, { recursive: true, force: true });
-    rmSync(revision.dir, { recursive: true, force: true });
+    deleteTempDir(base.dir);
+    deleteTempDir(revision.dir);
   }
 });
 
@@ -95,8 +95,8 @@ test("a removed response field is allowed when the major version increases", () 
   try {
     assert.deepEqual(breakingProblems(base.file, revision.file), []);
   } finally {
-    rmSync(base.dir, { recursive: true, force: true });
-    rmSync(revision.dir, { recursive: true, force: true });
+    deleteTempDir(base.dir);
+    deleteTempDir(revision.dir);
   }
 });
 
