@@ -4,9 +4,11 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 
 import { checkOwnership } from "../src/check-ownership.ts";
+import { layoutProblems } from "../src/layout.ts";
 import { repoRoot } from "../src/repo-root.ts";
-import { REQUIRED_TEAMS } from "../src/teams.ts";
+import { approvedTeams } from "../src/teams.ts";
 import { createTempDir, deleteTempDir, deleteTrackedTempDirs } from "../src/temp-dir.ts";
+import { portalTeamNames } from "../../portal/src/links.ts";
 
 after(() => {
   deleteTrackedTempDirs();
@@ -76,9 +78,16 @@ test("a repeated CODEOWNERS pattern is rejected", () => {
   const dir = copyRepo();
   try {
     const file = join(dir, "CODEOWNERS");
-    writeFileSync(file, `${readFileSync(file, "utf8")}\n/apis/payments/ @other\n`, "utf8");
+    writeFileSync(file, `${readFileSync(file, "utf8")}\n/platform/ @other\n`, "utf8");
+    mkdirSync(join(dir, "config/teams/payments"), { recursive: true });
+    writeFileSync(
+      join(dir, "config/teams/payments/team.yaml"),
+      "team: payments\nextra_checks: []\ntools: []\n",
+    );
+    writeFileSync(file, `${readFileSync(file, "utf8")}\n/apis/payments/ @gwasan\n/apis/payments/ @other\n`, "utf8");
     const problems = checkOwnership(dir).join("\n");
     assert.match(problems, /Fix:/);
+    assert.match(problems, /\/platform\//);
     assert.match(problems, /\/apis\/payments\//);
     assert.match(problems, /more than once/);
   } finally {
@@ -89,7 +98,7 @@ test("a repeated CODEOWNERS pattern is rejected", () => {
 test("a new team folder with no CODEOWNERS line is rejected", () => {
   const dir = copyRepo();
   try {
-    mkdirSync(join(dir, "config/teams/billing"));
+    mkdirSync(join(dir, "config/teams/billing"), { recursive: true });
     const problems = checkOwnership(dir).join("\n");
     assert.match(problems, /billing is not an approved team/);
   } finally {
@@ -100,7 +109,7 @@ test("a new team folder with no CODEOWNERS line is rejected", () => {
 test("a new api folder with no CODEOWNERS line is rejected", () => {
   const dir = copyRepo();
   try {
-    mkdirSync(join(dir, "apis/billing"));
+    mkdirSync(join(dir, "apis/billing"), { recursive: true });
     const problems = checkOwnership(dir).join("\n");
     assert.match(problems, /billing is not an approved team/);
   } finally {
@@ -126,8 +135,8 @@ test("an alternate CODEOWNERS file is rejected", () => {
 test("a platform or dot folder under a team root is rejected", () => {
   const dir = copyRepo();
   try {
-    mkdirSync(join(dir, "screens/platform"));
-    mkdirSync(join(dir, "apis/.hidden"));
+    mkdirSync(join(dir, "screens/platform"), { recursive: true });
+    mkdirSync(join(dir, "apis/.hidden"), { recursive: true });
     const problems = checkOwnership(dir).join("\n");
     assert.match(problems, /screens\/platform/);
     assert.match(problems, /apis\/\.hidden/);
@@ -138,8 +147,9 @@ test("a platform or dot folder under a team root is rejected", () => {
 });
 
 test("the portal lists the same teams in the same order", () => {
-  const source = readFileSync(join(root, "platform/portal/src/teams.ts"), "utf8");
-  const match = source.match(/TEAMS = \[([^\]]+)\]/);
-  const listed = match?.[1]?.match(/"([^"]+)"/g)?.map((token) => token.slice(1, -1));
-  assert.deepEqual(listed, [...REQUIRED_TEAMS]);
+  assert.deepEqual([...portalTeamNames(root)], approvedTeams(root));
+  const demo = join(root, "template/fixtures/demo");
+  assert.deepEqual(layoutProblems(demo), []);
+  assert.deepEqual([...portalTeamNames(demo)], approvedTeams(demo));
+  assert.deepEqual(approvedTeams(demo), ["accounts", "catalog", "orders", "payments", "support"]);
 });

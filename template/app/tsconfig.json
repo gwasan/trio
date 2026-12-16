@@ -1,0 +1,7 @@
+{
+  "extends": "./node_modules/trio/platform/tsconfig/base.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "files": []
+}

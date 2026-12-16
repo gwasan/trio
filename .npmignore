@@ -1,0 +1,15 @@
+node_modules
+.venv
+.git
+test-results
+playwright-report
+blob-report
+platform/gate/tests
+platform/gate/fixtures
+platform/portal/tests
+platform/agent-runtime/tests
+platform/lint/fixtures
+packages/cli/tests
+template/fixtures
+**/*.test.ts
+**/*.spec.ts

@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { parse } from "yaml";
@@ -12,13 +12,13 @@ import {
   retryLimitMin,
   stateFromMermaidName,
   states,
-} from "@trio/agent-runtime";
+} from "../../agent-runtime/src/index.ts";
 
 import { findSecretValues } from "./identities.ts";
 import { unreachableTransitions } from "./transition-graph.ts";
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
-import { REQUIRED_TEAMS } from "./teams.ts";
+import { approvedTeams } from "./teams.ts";
 
 const overlayKeys = new Set(["team", "extra_checks", "tools", "model_ladders"]);
 
@@ -202,11 +202,7 @@ export function transitionDrift(root: string): string[] {
 
 export function teamFolderProblems(root: string): string[] {
   const problems: string[] = [];
-  const overlays = readdirSync(join(root, "config/teams"));
-  for (const team of REQUIRED_TEAMS) {
-    if (!overlays.includes(team)) {
-      problems.push(`Fix: add config/teams/${team}/team.yaml by copying config/teams/orders and setting team.`);
-    }
+  for (const team of approvedTeams(root)) {
     const teamFile = join(root, "config/teams", team, "team.yaml");
     if (!existsSync(teamFile)) continue;
     const document = parse(readFileSync(teamFile, "utf8")) as unknown;
@@ -227,7 +223,7 @@ export function configProblems(root: string): string[] {
     { schema: "config/schema/base.schema.json", file: "config/base.yaml" },
     { schema: "config/schema/transitions.schema.json", file: "config/transitions.yaml" },
   ];
-  for (const team of REQUIRED_TEAMS) {
+  for (const team of approvedTeams(root)) {
     files.push(
       { schema: "config/schema/team.schema.json", file: `config/teams/${team}/team.yaml` },
       { schema: "config/schema/routines.schema.json", file: `config/teams/${team}/routines.yaml` },
@@ -256,7 +252,7 @@ function passwordProblems(root: string): string[] {
       ? document.secrets.team_passwords
       : {};
   const problems: string[] = [];
-  for (const team of REQUIRED_TEAMS) {
+  for (const team of approvedTeams(root)) {
     const expected = `secret://team-${team}-password`;
     const value = team in passwords ? passwords[team as keyof typeof passwords] : undefined;
     if (value !== expected) {
