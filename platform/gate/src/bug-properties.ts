@@ -1103,6 +1103,14 @@ export const bugCases: readonly BugCase[] = [
     () => !readFileSync(join(root, "deploy/compose-check.sh"), "utf8").includes("429 Too Many Requests"),
   ),
   make(
+    "bug: an image digest is not an email",
+    "PR 19 CI",
+    100,
+    fc.string({ minLength: 1, maxLength: 6, unit: fc.constantFrom(..."abcdef") }),
+    (token) => token.length > 0 && digestIsNotAnEmail(token),
+    () => !readFileSync(join(root, "deploy/compose.yaml"), "utf8").includes("@"),
+  ),
+  make(
     "bug: the constructor scanner is not deleted with dist",
     "PR 19 CI",
     100,
@@ -1161,6 +1169,17 @@ const stackDockerfiles = [
   "deploy/aws/memory.Dockerfile",
   "template/app/deploy/Dockerfile",
 ];
+
+function digestIsNotAnEmail(token: string): boolean {
+  const source = readFileSync(join(root, "deploy/helm/assert.mjs"), "utf8");
+  const compose = readFileSync(join(root, "deploy/compose.yaml"), "utf8");
+  const stripped = (text: string) => text.replace(/@sha256:[a-f0-9]{64}/g, "");
+  return source.includes("export function containsEmail")
+    && source.includes("@sha256:[a-f0-9]{64}")
+    && !stripped(`collector:0.167.0@sha256:${"ab".repeat(32)}`).includes("@")
+    && stripped(`${token}@example.com`).includes("@")
+    && !stripped(compose).includes("@");
+}
 
 function composeRetriesRateLimit(): boolean {
   const script = readFileSync(join(root, "deploy/compose-check.sh"), "utf8");

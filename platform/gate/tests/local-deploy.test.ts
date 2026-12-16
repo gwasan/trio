@@ -17,6 +17,26 @@ test("tflint plugin install uses the gate token", () => {
   assert.ok(forward > 0 && init > forward);
 });
 
+test("a digest pin is not an email address", () => {
+  const probe = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import { containsEmail } from "./deploy/helm/assert.mjs";
+       const digest = "ab".repeat(32);
+       if (containsEmail("collector:0.167.0@sha256:" + digest)) process.exit(2);
+       if (!containsEmail("ops@example.com")) process.exit(3);
+       if (!containsEmail("collector:0.167.0@sha256:abcd")) process.exit(4);`,
+    ],
+    { cwd: root, encoding: "utf8" },
+  );
+  assert.equal(probe.status, 0, `${probe.stdout}\n${probe.stderr}`);
+  const result = spawnSync(process.execPath, ["deploy/helm/assert.mjs", "static"], { cwd: root, encoding: "utf8" });
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  assert.match(result.stdout, /helm static ok/);
+});
+
 test("helm and the local stack are gate steps", () => {
   const commands = gateSteps.map((step) => [step.command, ...step.args].join(" ")).join("\n");
   assert.match(commands, /^bash deploy\/helm\/check\.sh$/m);

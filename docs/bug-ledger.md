@@ -59,8 +59,9 @@ Each row is a bug that was fixed on `main`. The property test generates many inp
 | `bin/trio.mjs` runs a shorter step list than `trio check` | issue #56 | `bug: the unused trio bin is not a second step list` | Token `a`. The old file is still in the tree. |
 | Docker Hub HTTP 429 fails the local stack on the first try | PR 19 CI | `bug: a registry rate limit is retried` | Token `a`. The check did not mention `429 Too Many Requests`, and the images were `FROM node:22-bookworm-slim`. |
 | Rebuilding dist deletes the constructor scanner mid-import | PR 19 CI | `bug: the constructor scanner is not deleted with dist` | Token `a`. The scanner path still sits under `dist/spikes`. |
+| A pinned image digest is rejected as an email address | PR 19 CI | `bug: an image digest is not an email` | Token `a`. `deploy/compose.yaml` contains `@` because the collector image is pinned `@sha256:`. |
 
-55 properties above hold on this tree. Seed `20261216`. Each property runs 100 times. The slow property files run as separate test files so the runner executes them concurrently. The CODEOWNERS and work-item properties copy only the files those checks read.
+56 properties above hold on this tree. Seed `20261216`. Each property runs 100 times. The slow property files run as separate test files so the runner executes them concurrently. The CODEOWNERS and work-item properties copy only the files those checks read.
 
 ## Known counterexamples
 
