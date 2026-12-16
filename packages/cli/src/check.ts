@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { parse, stringify } from "yaml";
 
 import { overlayProblems, secretProblems, validateSchema } from "../../../platform/gate/src/check-config.ts";
+import { specFrontMatterProblems } from "../../../platform/gate/src/check-spec.ts";
 import { dynamicBypassProblems } from "../../../platform/gate/src/check-dynamic.ts";
 import { duplicateSpecProblems, evidenceProblems } from "../../../platform/gate/src/check-evidence.ts";
 import { checkOwnership } from "../../../platform/gate/src/check-ownership.ts";
@@ -257,6 +258,13 @@ function workflowProblems(appRoot: string): string[] {
 
 function checkApp(appRoot: string): number {
   const trioRoot = trioRootFrom(import.meta.url);
+  const specProblems = specFrontMatterProblems(appRoot, trioRoot);
+  if (specProblems.length > 0) {
+    for (const problem of specProblems) console.error(problem);
+    return 1;
+  }
+  console.log("specs: ok");
+
   const strict = checkStrict(appRoot);
   if (strict.length > 0) {
     for (const problem of strict) console.error(problem.message);
