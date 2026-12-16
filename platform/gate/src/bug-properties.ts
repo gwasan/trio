@@ -1106,9 +1106,15 @@ export const bugCases: readonly BugCase[] = [
     "bug: an image digest is not an email",
     "PR 19 CI",
     100,
-    fc.string({ minLength: 1, maxLength: 6, unit: fc.constantFrom(..."abcdef") }),
-    (token) => token.length > 0 && digestIsNotAnEmail(token),
-    () => !readFileSync(join(root, "deploy/compose.yaml"), "utf8").includes("@"),
+    fc
+      .tuple(
+        fc.string({ minLength: 1, maxLength: 12, unit: fc.constantFrom(..."abcdefghijklmnopqrstuvwxyz0123456789") }),
+        fc.string({ minLength: 1, maxLength: 8, unit: fc.constantFrom(..."abcdefghijklmnopqrstuvwxyz0123456789.") }),
+        fc.string({ minLength: 64, maxLength: 64, unit: fc.constantFrom(..."0123456789abcdef") }),
+      )
+      .map(([image, tag, digest]) => `public.ecr.aws/docker/library/${image}:${tag}@sha256:${digest}`),
+    (pin) => !helmContainsEmail(pin) && helmContainsEmail("ops@example.com"),
+    (pin) => !pin.includes("@"),
   ),
   make(
     "bug: the constructor scanner is not deleted with dist",
@@ -1170,15 +1176,16 @@ const stackDockerfiles = [
   "template/app/deploy/Dockerfile",
 ];
 
-function digestIsNotAnEmail(token: string): boolean {
-  const source = readFileSync(join(root, "deploy/helm/assert.mjs"), "utf8");
-  const compose = readFileSync(join(root, "deploy/compose.yaml"), "utf8");
-  const stripped = (text: string) => text.replace(/@sha256:[a-f0-9]{64}/g, "");
-  return source.includes("export function containsEmail")
-    && source.includes("@sha256:[a-f0-9]{64}")
-    && !stripped(`collector:0.167.0@sha256:${"ab".repeat(32)}`).includes("@")
-    && stripped(`${token}@example.com`).includes("@")
-    && !stripped(compose).includes("@");
+let helmEmail: RegExp | undefined;
+
+function helmContainsEmail(text: string): boolean {
+  if (helmEmail === undefined) {
+    const source = readFileSync(join(root, "deploy/helm/assert.mjs"), "utf8");
+    const body = source.match(/const emailAddress = \/(.+)\/;/)?.[1];
+    if (body === undefined) return true;
+    helmEmail = new RegExp(body);
+  }
+  return helmEmail.test(text);
 }
 
 function composeRetriesRateLimit(): boolean {

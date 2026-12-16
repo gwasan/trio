@@ -60,7 +60,7 @@ export const counterexamples: Record<string, string> = {
   "bug: a credential header must be an env reference": '["a"]',
   "bug: the unused trio bin is not a second step list": '["a"]',
   "bug: a registry rate limit is retried": '["a"]',
-  "bug: an image digest is not an email": '["a"]',
+  "bug: an image digest is not an email": '["public.ecr.aws/docker/library/a:a@sha256:0000000000000000000000000000000000000000000000000000000000000000"]',
   "bug: the constructor scanner is not deleted with dist": '["a"]',
 };
 

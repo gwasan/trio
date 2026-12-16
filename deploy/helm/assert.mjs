@@ -12,9 +12,10 @@ function fail(message) {
   process.exit(1);
 }
 
-/** An image digest is name@sha256:<64 hex>. Any other @ is an email address. */
+const emailAddress = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z]{2,}/;
+
 export function containsEmail(text) {
-  return text.replace(/@sha256:[a-f0-9]{64}/g, "").includes("@");
+  return emailAddress.test(text);
 }
 
 function listUnder(text, key) {

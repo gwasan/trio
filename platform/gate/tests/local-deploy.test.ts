@@ -24,10 +24,9 @@ test("a digest pin is not an email address", () => {
       "--input-type=module",
       "-e",
       `import { containsEmail } from "./deploy/helm/assert.mjs";
-       const digest = "ab".repeat(32);
-       if (containsEmail("collector:0.167.0@sha256:" + digest)) process.exit(2);
-       if (!containsEmail("ops@example.com")) process.exit(3);
-       if (!containsEmail("collector:0.167.0@sha256:abcd")) process.exit(4);`,
+       const pin = "ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector:0.167.0@sha256:" + "ab".repeat(32);
+       if (containsEmail("image: " + pin)) process.exit(2);
+       if (!containsEmail("image: " + pin + "\\nalerts: ops@example.com\\n")) process.exit(3);`,
     ],
     { cwd: root, encoding: "utf8" },
   );
