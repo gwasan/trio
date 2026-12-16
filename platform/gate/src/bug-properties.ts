@@ -1159,7 +1159,7 @@ function composeRetriesRateLimit(): boolean {
   const mirror = "public.ecr.aws/docker/library/node:22-bookworm-slim";
   const images = stackDockerfiles.every((file) => {
     const text = readFileSync(join(root, file), "utf8");
-    return text.startsWith(`FROM ${mirror}`) && !text.includes("FROM node:");
+    return text.startsWith(`FROM ${mirror}@sha256:`) && !text.includes("FROM node:");
   });
   return (
     images &&
