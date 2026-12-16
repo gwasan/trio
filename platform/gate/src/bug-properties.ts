@@ -28,7 +28,7 @@ import {
   missingTeamTestProblems,
   parseNameStatus,
 } from "./check-evidence.ts";
-import { constructorHitNames } from "./constructor-scan.ts";
+import { buildConstructorScanner, constructorHitNames } from "./constructor-scan.ts";
 import { checkOwnership } from "./check-ownership.ts";
 import { diffModels, workItemDrift } from "./check-work-item.ts";
 import { findSecretValues } from "./identities.ts";
@@ -1101,6 +1101,14 @@ export const bugCases: readonly BugCase[] = [
     fc.string({ minLength: 1, maxLength: 6, unit: fc.constantFrom(..."abcdef") }),
     (token) => token.length > 0 && composeRetriesRateLimit(),
     () => !readFileSync(join(root, "deploy/compose-check.sh"), "utf8").includes("429 Too Many Requests"),
+  ),
+  make(
+    "bug: the constructor scanner is not deleted with dist",
+    "PR 19 CI",
+    100,
+    fc.string({ minLength: 1, maxLength: 6, unit: fc.constantFrom(..."abcdef") }),
+    (token) => token.length > 0 && !buildConstructorScanner().includes(`${join("dist", "spikes")}`),
+    () => buildConstructorScanner().includes(`${join("dist", "spikes")}`),
   ),
 ];
 

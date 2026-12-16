@@ -60,6 +60,7 @@ export const counterexamples: Record<string, string> = {
   "bug: a credential header must be an env reference": '["a"]',
   "bug: the unused trio bin is not a second step list": '["a"]',
   "bug: a registry rate limit is retried": '["a"]',
+  "bug: the constructor scanner is not deleted with dist": '["a"]',
 };
 
 export const parallelPropertyFiles: Record<string, readonly string[]> = {

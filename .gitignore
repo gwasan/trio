@@ -1,6 +1,7 @@
 node_modules/
 evidence/round-*.json
 dist/
+.scanner/
 .venv/
 *.tsbuildinfo
 test-results/

@@ -1,14 +1,38 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { createTempDir, deleteTempDir } from "./temp-dir.ts";
 
 const scannableName = /\.(?:ts|tsx|js|jsx|cjs|mjs|mts|cts)$/;
+const scannerFiles = ["check-timers.js", "banned-identifiers.js", "scheduler.js", "check-timers-cli.js"];
 
 let scannerModule: string | undefined;
 const hitCache = new Map<string, ReadonlyMap<string, readonly string[]>>();
+
+function repoFromGateSrc(here: string): string {
+  const normalized = here.replaceAll("\\", "/");
+  if (normalized.endsWith("/dist/platform/gate/src")) return join(here, "../../../../..");
+  return join(here, "../../..");
+}
+
+/** Copy the compiled scanner out of dist. A test rebuild deletes dist while a scan is starting. */
+function snapshotScanner(sourceDir: string): string {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const stable = join(repoFromGateSrc(here), ".scanner");
+  mkdirSync(stable, { recursive: true });
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    try {
+      for (const name of scannerFiles) copyFileSync(join(sourceDir, name), join(stable, name));
+      return join(stable, "check-timers.js");
+    } catch {
+      // dist was replaced between the exists check and the copy. Wait for the rebuild to land.
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
+  throw new Error("constructor scan needs dist/spikes/runtime/src/check-timers.js. Run pnpm install.");
+}
 
 /**
  * The scanner compiled into dist by scripts/build-dist.js.
@@ -24,8 +48,8 @@ export function buildConstructorScanner(): string {
   ];
   for (const candidate of candidates) {
     if (!existsSync(candidate)) continue;
-    scannerModule = candidate;
-    return candidate;
+    scannerModule = snapshotScanner(dirname(candidate));
+    return scannerModule;
   }
   throw new Error("constructor scan needs dist/spikes/runtime/src/check-timers.js. Run pnpm install.");
 }
