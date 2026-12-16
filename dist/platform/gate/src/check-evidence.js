@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join, relative } from "node:path";
+import ts from "typescript";
 import { isDirectRun } from "./is-main.js";
 import { repoRoot } from "./repo-root.js";
 const sourceFile = /(?:^|\/)(?:apis|screens)\/([a-z0-9-]+)\/src\//;
@@ -8,39 +9,131 @@ const testFile = /(?:^|\/)(?:apis|screens)\/([a-z0-9-]+)\/tests\/.+\.(?:test|spe
 function normalise(file) {
     return file.replaceAll("\\", "/").replace(/^\.\//, "");
 }
-export function missingTeamTestProblems(files) {
+function unwrap(expression) {
+    let current = expression;
+    while (ts.isParenthesizedExpression(current) ||
+        ts.isAsExpression(current) ||
+        ts.isTypeAssertionExpression(current) ||
+        ts.isSatisfiesExpression(current) ||
+        ts.isNonNullExpression(current)) {
+        current = current.expression;
+    }
+    return current;
+}
+function isRealTestCallee(expression) {
+    const node = unwrap(expression);
+    if (ts.isIdentifier(node))
+        return node.text === "test" || node.text === "it";
+    if (!ts.isPropertyAccessExpression(node))
+        return false;
+    const property = node.name.text;
+    if (property === "skip" || property === "todo")
+        return false;
+    if (property !== "only")
+        return false;
+    const object = unwrap(node.expression);
+    return ts.isIdentifier(object) && (object.text === "test" || object.text === "it");
+}
+/** True when the TypeScript syntax tree contains a test() or it() call. Comments are not calls. */
+export function hasRealTestCall(text) {
+    const source = ts.createSourceFile("team-test.ts", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    let found = false;
+    const visit = (node) => {
+        if (found)
+            return;
+        if (ts.isCallExpression(node) && isRealTestCallee(node.expression)) {
+            found = true;
+            return;
+        }
+        ts.forEachChild(node, visit);
+    };
+    visit(source);
+    return found;
+}
+export function missingTeamTestProblems(files, options = {}) {
+    const deleted = new Set((options.deleted ?? []).map(normalise));
+    const renameOnly = new Set((options.renameOnly ?? []).map(normalise));
     const sources = new Map();
+    const deletedTests = new Map();
     const tested = new Set();
     for (const file of files) {
         const path = normalise(file);
         const source = sourceFile.exec(path);
         const team = source?.[1];
-        if (team !== undefined) {
+        if (team !== undefined && !deleted.has(path)) {
             const list = sources.get(team) ?? [];
             list.push(path);
             sources.set(team, list);
         }
         const test = testFile.exec(path);
         const testedTeam = test?.[1];
-        if (testedTeam !== undefined)
-            tested.add(testedTeam);
+        if (testedTeam === undefined)
+            continue;
+        if (deleted.has(path)) {
+            const list = deletedTests.get(testedTeam) ?? [];
+            list.push(path);
+            deletedTests.set(testedTeam, list);
+            continue;
+        }
+        if (renameOnly.has(path))
+            continue;
+        if (options.read !== undefined) {
+            const text = options.read(path);
+            if (text === undefined || !hasRealTestCall(text))
+                continue;
+        }
+        tested.add(testedTeam);
     }
     const problems = [];
     for (const team of [...sources.keys()].sort()) {
         if (tested.has(team))
             continue;
         const paths = sources.get(team) ?? [];
-        problems.push(`Fix: ${paths.join(", ")} changes ${team} source and this change does not add or change a test for ${team}. Add or change a file under apis/${team}/tests/ or screens/${team}/tests/ whose name ends in .test.ts or .spec.ts.`);
+        const removed = deletedTests.get(team) ?? [];
+        if (removed.length > 0) {
+            problems.push(`Fix: ${paths.join(", ")} changes ${team} source and this change deletes ${removed.join(", ")} without adding or changing a test for ${team}. Add or change a file under apis/${team}/tests/ or screens/${team}/tests/ that calls test() or it(). A deleted file, a rename, or a file with no test call does not count.`);
+            continue;
+        }
+        problems.push(`Fix: ${paths.join(", ")} changes ${team} source and this change does not add or change a test for ${team}. Add or change a file under apis/${team}/tests/ or screens/${team}/tests/ that calls test() or it(). A deleted file, a rename, or a file with no test call does not count.`);
     }
     return problems;
 }
-function workItemId(text) {
-    return /^identifier:\s*["']?([A-Za-z0-9-]+)["']?\s*$/m.exec(text)?.[1];
+export function parseNameStatus(text) {
+    const files = [];
+    const deleted = [];
+    const renameOnly = [];
+    for (const line of text.split("\n")) {
+        if (line.trim() === "")
+            continue;
+        const parts = line.split("\t");
+        const status = parts[0] ?? "";
+        if (status.startsWith("R") || status.startsWith("C")) {
+            const score = Number(status.slice(1));
+            const destination = normalise(parts[2] ?? "");
+            if (destination === "")
+                continue;
+            files.push(destination);
+            if (score === 100)
+                renameOnly.push(destination);
+            continue;
+        }
+        const path = normalise(parts[1] ?? "");
+        if (path === "")
+            continue;
+        files.push(path);
+        if (status.startsWith("D"))
+            deleted.push(path);
+    }
+    return { files, deleted, renameOnly };
 }
-// Work item specs are specs/<team>/<identifier>.md. specs/platform/model holds the
-// TLA+ machine from the work-item check. It is not a team spec, so a note there
-// does not count as a second copy of a work item id.
-const specFile = /(?:^|\/)specs\/(?!platform\/)[a-z][a-z0-9-]{0,31}\/.+\.md$/;
+function workItemId(text) {
+    const visible = text.replace(/```[\s\S]*?```/g, "");
+    return /^identifier:\s*["']?([A-Za-z0-9-]+)["']?\s*$/m.exec(visible)?.[1];
+}
+function isSpecMarkdown(rel) {
+    const path = rel.replaceAll("\\", "/");
+    return /(?:^|\/)specs\//.test(path) && path.toLowerCase().endsWith(".md");
+}
 function specFiles(dir, root, files) {
     let names;
     try {
@@ -60,7 +153,7 @@ function specFiles(dir, root, files) {
             specFiles(path, root, files);
             continue;
         }
-        if (specFile.test(rel))
+        if (isSpecMarkdown(rel))
             files.push(path);
     }
 }
@@ -106,13 +199,25 @@ function changedFiles(root, env) {
     }
     if (base === "")
         throw new Error("Fix: no main ref. The evidence check fails closed.");
-    return git(root, ["diff", "--name-only", `${base}...${head}`])
-        .split("\n")
-        .map((line) => line.trim())
-        .filter((line) => line !== "");
+    return git(root, ["diff", "--name-status", "--find-renames", `${base}...${head}`]);
 }
 export function evidenceProblems(root, env = process.env) {
-    return [...duplicateSpecProblems(root), ...missingTeamTestProblems(changedFiles(root, env))];
+    const changes = parseNameStatus(changedFiles(root, env));
+    return [
+        ...duplicateSpecProblems(root),
+        ...missingTeamTestProblems(changes.files, {
+            deleted: changes.deleted,
+            renameOnly: changes.renameOnly,
+            read: (path) => {
+                try {
+                    return readFileSync(join(root, path), "utf8");
+                }
+                catch {
+                    return undefined;
+                }
+            },
+        }),
+    ];
 }
 if (isDirectRun(import.meta.url)) {
     try {

@@ -1,7 +1,8 @@
 /**
  * config/transitions.yaml is the work-item list. This check generates the
  * statechart from it and diffs that list against the TLA+ Next actions and
- * both runtime state machines. A mismatch prints a diff and fails.
+ * both runtime state machines, including each spike guard and the retry bound.
+ * A mismatch prints a diff and fails.
  * --tlc also runs TLC.
  */
 import { spawnSync } from "node:child_process";
@@ -20,6 +21,7 @@ const TLA_PATH = "specs/platform/model/WorkItem.tla";
 const CFG_PATH = "specs/platform/model/WorkItem.cfg";
 const SPIKE_PATH = "spikes/runtime/src/state-machine.ts";
 const RUNTIME_PATH = "platform/agent-runtime/src/state-machine.ts";
+const SCHEMA_PATH = "config/schema/transitions.schema.json";
 const TLA_VERSION = "1.8.0";
 const TLA_URL = `https://github.com/tlaplus/tlaplus/releases/download/v${TLA_VERSION}/tla2tools.jar`;
 /** GitHub release asset digest for tlaplus v1.8.0, confirmed 16 December 2026. */
@@ -82,22 +84,169 @@ function listedFromMoves(states, transitions, retry) {
         fail("a state machine needs a start state. The first state is where a work item begins.");
     return { retry, init: start, states, stutter: terminals(states, transitions), transitions };
 }
-function parseSpikeMachine(text) {
-    const states = quoted(bodyAfter(text, /export const STATES\s*=/, "[", SPIKE_PATH, "STATES")).map(kebabState);
-    const body = bodyAfter(text, /export const TRANSITIONS\b/, "{", SPIKE_PATH, "TRANSITIONS");
+function namedList(body) {
+    const lists = new Map();
     const entries = [...body.matchAll(/([A-Za-z][A-Za-z0-9]*)\s*:\s*\[([^\]]*)\]/g)];
     if (entries.length === 0)
-        fail(`${SPIKE_PATH} TRANSITIONS has no entries.`);
-    const transitions = [];
+        fail(`${SPIKE_PATH} is missing a state list.`);
     for (const entry of entries) {
-        const from = entry[1];
+        const name = entry[1];
         const list = entry[2];
-        if (from === undefined || list === undefined)
+        if (name === undefined || list === undefined)
             continue;
-        for (const to of quoted(list))
-            transitions.push({ from: kebabState(from), to: kebabState(to), when: "" });
+        lists.set(kebabState(name), quoted(list));
     }
-    return listedFromMoves(states, transitions, 0);
+    return lists;
+}
+function caseGroups(switchBody) {
+    const marks = [...switchBody.matchAll(/\bcase\s+"([^"]+)"\s*:/g)];
+    if (marks.length === 0)
+        fail(`${SPIKE_PATH} move must switch on case "trigger" labels.`);
+    const groups = [];
+    let index = 0;
+    while (index < marks.length) {
+        const triggers = [];
+        let labelEnd = 0;
+        while (index < marks.length) {
+            const mark = marks[index];
+            const trigger = mark?.[1];
+            if (mark === undefined || mark.index === undefined || trigger === undefined)
+                break;
+            if (triggers.length > 0 && switchBody.slice(labelEnd, mark.index).trim() !== "")
+                break;
+            triggers.push(trigger);
+            labelEnd = mark.index + mark[0].length;
+            index += 1;
+        }
+        const next = marks[index];
+        groups.push({ triggers, body: switchBody.slice(labelEnd, next?.index ?? switchBody.length) });
+    }
+    return groups;
+}
+function classifyMove(body, triggers) {
+    const compact = body.replace(/\s+/g, " ").trim();
+    const guarded = /if \(item\.retryCount >= retryLimit\) \{ to = "([^"]+)"; \} else \{ to = "([^"]+)"; retryCount = item\.retryCount \+ 1; \}/.exec(compact);
+    const limited = guarded?.[1];
+    const under = guarded?.[2];
+    if (limited !== undefined && under !== undefined) {
+        return [
+            { to: kebabState(under), when: "retries-left" },
+            { to: kebabState(limited), when: "retry-limit-reached" },
+        ];
+    }
+    const reset = /to = "([^"]+)"; retryCount = 0;/.exec(compact);
+    const resetTo = reset?.[1];
+    if (resetTo !== undefined)
+        return [{ to: kebabState(resetTo), when: "reset-retries" }];
+    const plain = /to = "([^"]+)";/.exec(compact);
+    const plainTo = plain?.[1];
+    if (plainTo !== undefined && !compact.includes("retryCount")) {
+        const to = kebabState(plainTo);
+        // owner_no_deploy and owner_yes_spec are both plain moves to Building.
+        // The trigger name is the owner-no guard; other plain moves are unconditional.
+        if (to === "building" && triggers.some((trigger) => trigger.includes("no_")))
+            return [{ to, when: "owner-no" }];
+        if (to === "escalated")
+            return [{ to, when: "production-fail" }];
+        return [{ to, when: "always" }];
+    }
+    fail(`${SPIKE_PATH} has a move branch the check cannot classify: ${compact}`);
+}
+function guardMoves(text) {
+    const triggersFrom = namedList(bodyAfter(text, /const TRIGGERS_FROM\b/, "{", SPIKE_PATH, "TRIGGERS_FROM"));
+    const switchBody = bodyAfter(text, /switch\s*\(\s*trigger\s*\)/, "{", SPIKE_PATH, "switch (trigger)");
+    const byTrigger = new Map();
+    for (const group of caseGroups(switchBody)) {
+        const moves = classifyMove(group.body, group.triggers);
+        for (const trigger of group.triggers)
+            byTrigger.set(trigger, moves);
+    }
+    const moves = [];
+    for (const [from, triggers] of triggersFrom) {
+        for (const trigger of triggers) {
+            const outcomes = byTrigger.get(trigger);
+            if (outcomes === undefined) {
+                moves.push({ from, to: trigger, when: "no-case" });
+                continue;
+            }
+            for (const outcome of outcomes)
+                moves.push({ from, to: outcome.to, when: outcome.when });
+        }
+    }
+    return moves;
+}
+function withGuards(table, guards) {
+    const whens = new Map();
+    for (const move of guards) {
+        const key = `${move.from}\0${move.to}`;
+        const list = whens.get(key) ?? [];
+        list.push(move.when);
+        whens.set(key, list);
+    }
+    const seen = new Set();
+    const moves = [];
+    for (const move of table) {
+        const key = `${move.from}\0${move.to}`;
+        seen.add(key);
+        const distinct = [...new Set(whens.get(key) ?? [])];
+        const when = distinct.length === 1 ? distinct[0] : distinct.length === 0 ? "missing" : "conflict";
+        if (when === undefined)
+            continue;
+        moves.push({ from: move.from, to: move.to, when });
+    }
+    for (const move of guards) {
+        const key = `${move.from}\0${move.to}`;
+        if (seen.has(key))
+            continue;
+        seen.add(key);
+        moves.push(move);
+    }
+    return moves;
+}
+function parseSpikeMachine(text) {
+    const states = quoted(bodyAfter(text, /export const STATES\s*=/, "[", SPIKE_PATH, "STATES")).map(kebabState);
+    const table = namedList(bodyAfter(text, /export const TRANSITIONS\b/, "{", SPIKE_PATH, "TRANSITIONS"));
+    const transitions = [];
+    for (const [from, targets] of table) {
+        for (const to of targets)
+            transitions.push({ from, to: kebabState(to), when: "" });
+    }
+    return listedFromMoves(states, withGuards(transitions, guardMoves(text)), 0);
+}
+function retryBoundFromSchema(text) {
+    let document;
+    try {
+        document = JSON.parse(text);
+    }
+    catch {
+        fail(`${SCHEMA_PATH} is not valid JSON.`);
+    }
+    if (typeof document !== "object" || document === null || !("properties" in document)) {
+        fail(`${SCHEMA_PATH} must declare properties.retry_limit.`);
+    }
+    const properties = document.properties;
+    if (typeof properties !== "object" || properties === null || !("retry_limit" in properties)) {
+        fail(`${SCHEMA_PATH} must declare properties.retry_limit.`);
+    }
+    const retry = properties.retry_limit;
+    if (typeof retry !== "object" || retry === null || !("minimum" in retry) || !("maximum" in retry)) {
+        fail(`${SCHEMA_PATH} retry_limit must set minimum and maximum.`);
+    }
+    const min = retry.minimum;
+    const max = retry.maximum;
+    if (typeof min !== "number" || typeof max !== "number" || !Number.isInteger(min) || !Number.isInteger(max)) {
+        fail(`${SCHEMA_PATH} retry_limit minimum and maximum must be integers.`);
+    }
+    return { min, max };
+}
+function retryBoundFromSpike(text) {
+    const match = /retryLimit\s*<\s*(-?\d+)\s*\|\|\s*retryLimit\s*>\s*(-?\d+)/.exec(text);
+    const min = match?.[1];
+    const max = match?.[2];
+    if (min === undefined || max === undefined) {
+        fail(`${SPIKE_PATH} must bound retryLimit with retryLimit < min || retryLimit > max.`);
+    }
+    return { min: Number(min), max: Number(max) };
 }
 function parseRuntimeMachine(text) {
     const states = quoted(bodyAfter(text, /export const states\s*=/, "[", RUNTIME_PATH, "states"));
@@ -119,16 +268,19 @@ function parseRuntimeMachine(text) {
         fail(`${RUNTIME_PATH} moveRules has no moves.`);
     return listedFromMoves(states, transitions, Number(raw));
 }
-function graphText(model, withWhen) {
+function graphText(model, withWhen, bound) {
     const moves = model.transitions.map((move) => withWhen ? `transition ${move.from} -> ${move.to} ${move.when}` : `transition ${move.from} -> ${move.to}`);
     const lines = [
-        ...(withWhen ? [`retry ${model.retry}`] : []),
+        ...(bound !== undefined ? [`retry-bound ${bound.min} ${bound.max}`] : withWhen ? [`retry ${model.retry}`] : []),
         `init ${model.init}`,
         ...[...model.states].sort().map((state) => `state ${state}`),
         ...[...new Set(model.stutter)].sort().map((state) => `stutter ${state}`),
         ...moves.sort(),
     ];
     return `${lines.join("\n")}\n`;
+}
+export function tlaJarMatchLine() {
+    return `tla2tools.jar sha256 ${TLA_SHA256} matched`;
 }
 function readYamlText(text) {
     const document = parse(text);
@@ -381,7 +533,7 @@ export function workItemDrift(root) {
             diffModels(yamlText, readRequired(root, TLA_PATH), readRequired(root, CFG_PATH)),
             unifiedDiff("generated from config/transitions.yaml", diagram, SPEC_PATH, mermaidFence(readRequired(root, SPEC_PATH), SPEC_PATH)),
             unifiedDiff("generated from config/transitions.yaml", diagram, README_PATH, mermaidFence(readRequired(root, README_PATH), README_PATH)),
-            unifiedDiff(YAML_PATH, graphText(yamlModel, false), SPIKE_PATH, graphText(parseSpikeMachine(readRequired(root, SPIKE_PATH)), false)),
+            unifiedDiff(YAML_PATH, graphText(yamlModel, true, retryBoundFromSchema(readRequired(root, SCHEMA_PATH))), SPIKE_PATH, graphText(parseSpikeMachine(readRequired(root, SPIKE_PATH)), true, retryBoundFromSpike(readRequired(root, SPIKE_PATH)))),
             unifiedDiff(YAML_PATH, graphText(yamlModel, true), RUNTIME_PATH, graphText(parseRuntimeMachine(readRequired(root, RUNTIME_PATH)), true)),
         ];
         return parts.filter((part) => part !== "").join("\n");
@@ -535,6 +687,7 @@ if (isDirectRun(import.meta.url)) {
             process.exit(0);
         }
         const result = runTlc(root);
+        console.log(tlaJarMatchLine());
         process.stdout.write(result.output.endsWith("\n") ? result.output : `${result.output}\n`);
         if (result.problem !== undefined) {
             console.error(result.problem);
