@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Validates the OpenTofu module. Does not apply or destroy anything.
+set -euo pipefail
+cd "$(dirname "$0")"
+ROOT="$(cd ../.. && pwd)"
+
+if [[ "${1:-}" == "apply" || "${1:-}" == "destroy" || "${1:-}" == "deploy" ]]; then
+  echo "Fix: check.sh does not change AWS. Use trio-deploy.sh deploy or trio-deploy.sh destroy." >&2
+  exit 2
+fi
+
+INSTALL_TFLINT=1
+# shellcheck disable=SC1091
+source ./install-tools.sh
+install_aws_tools
+
+export AWS_EC2_METADATA_DISABLED=true
+export CHECKPOINT_DISABLE=1
+unset AWS_PROFILE AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN \
+  AWS_WEB_IDENTITY_TOKEN_FILE AWS_CONTAINER_CREDENTIALS_RELATIVE_URI AWS_ROLE_ARN || true
+
+echo "node"
+node --test ./read-config.test.mjs ./memory.test.mjs
+
+echo "static"
+if grep -nE 'key_name|from_port[[:space:]]*=[[:space:]]*22|to_port[[:space:]]*=[[:space:]]*22' ./*.tf; then
+  echo "Fix: do not set an SSH key or open port 22." >&2
+  exit 1
+fi
+if grep -nE 'random_password|secret_string' ./outputs.tf; then
+  echo "Fix: outputs must not include generated passwords." >&2
+  exit 1
+fi
+if grep -nE '(^|[^0-9A-Fa-f])[0-9]{12}([^0-9A-Fa-f]|$)' ./*.tf ./user-data.sh.tftpl "$ROOT/trio.config.yaml"; then
+  echo "Fix: do not commit an account id." >&2
+  exit 1
+fi
+if ! grep -q 'docker", "compose"' ./user-data.sh.tftpl; then
+  echo "Fix: user-data must run docker compose." >&2
+  exit 1
+fi
+nothing_line="$(grep -n 'Nothing to destroy' ./trio-deploy.sh | head -1 | cut -d: -f1)"
+install_line="$(grep -n 'install_aws_tools' ./trio-deploy.sh | head -1 | cut -d: -f1)"
+init_line="$(grep -n 'init -input=false' ./trio-deploy.sh | head -1 | cut -d: -f1)"
+if [[ -z "$nothing_line" || -z "$install_line" || -z "$init_line" || "$nothing_line" -ge "$install_line" || "$nothing_line" -ge "$init_line" ]]; then
+  echo "Fix: a destroy with no state must exit before installing tools or running tofu init." >&2
+  exit 1
+fi
+if grep -nE 'setInterval|setTimeout|bedrock|openai\.com' ./agent.mjs ./memory.mjs; then
+  echo "Fix: the agent and memory processes must not poll or call a model host." >&2
+  exit 1
+fi
+
+echo "fmt"
+"$TOFU" fmt -check -recursive -diff .
+
+echo "init"
+"$TOFU" init -backend=false -input=false -no-color
+
+echo "validate"
+"$TOFU" validate -no-color
+
+echo "tflint"
+"$TFLINT" --init
+"$TFLINT" --chdir "$PWD"
+
+echo "plan"
+"$TOFU" test -no-color

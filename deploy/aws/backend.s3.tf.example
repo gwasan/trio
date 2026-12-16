@@ -1,0 +1,20 @@
+# Optional remote state. Copy this file to backend.s3.tf (that name is
+# gitignored) and run: tofu init -migrate-state
+#
+# Create the bucket yourself first. This module does not create it, so a
+# destroyed app does not leave a state bucket behind. Do not put an account
+# id in the copy. OpenTofu locks the state with a file in the bucket, so no
+# DynamoDB table is required.
+#
+# terraform {
+#   backend "s3" {
+#     bucket       = "REPLACE_WITH_YOUR_STATE_BUCKET"
+#     key          = "REPLACE_WITH_APP_NAME/terraform.tfstate"
+#     region       = "ap-southeast-2"
+#     encrypt      = true
+#     use_lockfile = true
+#   }
+# }
+#
+# The block above is commented out so `tofu validate` does not try to configure
+# a backend from the example. Uncomment it in backend.s3.tf.

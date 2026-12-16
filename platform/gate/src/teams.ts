@@ -30,6 +30,7 @@ export const PLATFORM_FILES = [
   ".gitignore",
   ".npmrc",
   ".dockerignore",
+  "trio.config.yaml",
 ] as const;
 
 /** Names that sit next to team folders and are not teams. specs/platform is one. */
