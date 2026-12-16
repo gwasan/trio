@@ -7,7 +7,6 @@
 
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { Worker } from "node:worker_threads";
 import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -102,88 +101,49 @@ function make<T>(
   return { name, origin, known: false, run: () => prove(runs, arbitrary, current, prefix) };
 }
 
-const scanBufferBytes = 65536;
-let spikeScanner: Worker | undefined;
-let spikeScanMeta: Int32Array | undefined;
-let spikeScanBytes: Uint8Array | undefined;
+const spikeDir = join(root, "spikes/runtime");
+const spikeModule = join(spikeDir, "dist/src/check-timers.js");
+let spikeBuilt = false;
 let spikeScannerChecked = false;
+const spikeHits = new Map<string, readonly string[]>();
 
-function spikeScannerWorker(): { readonly meta: Int32Array; readonly bytes: Uint8Array } {
-  if (spikeScanner !== undefined && spikeScanMeta !== undefined && spikeScanBytes !== undefined) {
-    return { meta: spikeScanMeta, bytes: spikeScanBytes };
-  }
-  const dir = createTempDir("trio-spike-scan-");
-  const typescriptPackage = realpathSync(join(root, "node_modules/typescript"));
-  mkdirSync(join(dir, "node_modules"), { recursive: true });
-  symlinkSync(typescriptPackage, join(dir, "node_modules/typescript"));
-  const options = { compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 } };
-  const banned = readFileSync(join(root, "spikes/runtime/src/banned-identifiers.ts"), "utf8");
-  const timers = readFileSync(join(root, "spikes/runtime/src/check-timers.ts"), "utf8")
-    .replaceAll('from "./banned-identifiers.js"', 'from "./banned-identifiers.mjs"')
-    .replaceAll('from "./scheduler.js"', 'from "./scheduler.mjs"');
-  writeFileSync(
-    join(dir, "scheduler.mjs"),
-    'import { fileURLToPath } from "node:url";\nimport path from "node:path";\nimport { readdirSync, readFileSync } from "node:fs";\nexport { fileURLToPath, path, readdirSync, readFileSync };\n',
-  );
-  writeFileSync(join(dir, "banned-identifiers.mjs"), ts.transpileModule(banned, options).outputText);
-  writeFileSync(join(dir, "check-timers.mjs"), ts.transpileModule(timers, options).outputText);
-  const shared = new SharedArrayBuffer(16 + scanBufferBytes * 2);
-  const meta = new Int32Array(shared, 0, 4);
-  const bytes = new Uint8Array(shared);
-  writeFileSync(
-    join(dir, "scan-worker.mjs"),
-    `import { workerData } from "node:worker_threads";
-import { inspectTimerSource } from ${JSON.stringify(pathToFileURL(join(dir, "check-timers.mjs")).href)};
-const meta = new Int32Array(workerData.shared, 0, 4);
-const bytes = new Uint8Array(workerData.shared);
-const limit = ${scanBufferBytes};
-let seen = 0;
-for (;;) {
-  Atomics.wait(meta, 0, seen);
-  seen = Atomics.load(meta, 0);
-  const length = Atomics.load(meta, 2);
-  const source = JSON.parse(Buffer.from(bytes.subarray(16, 16 + length)).toString("utf8"));
-  let payload;
-  try {
-    const hits = inspectTimerSource(source, "apis/orders/src/index.ts", "team").hits.map((hit) => hit.text);
-    payload = JSON.stringify({ hits });
-  } catch (error) {
-    payload = JSON.stringify({ error: String(error) });
-  }
-  const encoded = Buffer.from(payload);
-  if (encoded.length > limit) throw new Error("spike scan result does not fit");
-  bytes.set(encoded, 16 + limit);
-  Atomics.store(meta, 3, encoded.length);
-  Atomics.store(meta, 1, seen);
-  Atomics.notify(meta, 1);
+function buildSpikeScanner(): void {
+  if (spikeBuilt) return;
+  // The timers gate step compiles this package, then scanConstructorSources reads each team file.
+  const tsc = join(root, "node_modules/typescript/bin/tsc");
+  const result = spawnSync(process.execPath, [tsc, "-p", "tsconfig.json"], {
+    cwd: spikeDir,
+    encoding: "utf8",
+    timeout: 120000,
+  });
+  if (result.status !== 0) throw new Error(`spike build failed. ${result.stdout ?? ""}${result.stderr ?? ""}`);
+  spikeBuilt = true;
 }
-`,
+
+function scanSpikeTeam(source: string): readonly string[] {
+  buildSpikeScanner();
+  const dir = createTempDir("trio-spike-scan-");
+  writeText(dir, "orders/src/index.ts", source);
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import { scanConstructorSources } from ${JSON.stringify(pathToFileURL(spikeModule).href)};
+       const hits = scanConstructorSources(process.env.SPIKE_ROOT);
+       process.stdout.write(JSON.stringify(hits.map((hit) => hit.text)));`,
+    ],
+    { encoding: "utf8", timeout: 20000, env: { ...process.env, SPIKE_ROOT: dir } },
   );
-  const worker = new Worker(pathToFileURL(join(dir, "scan-worker.mjs")), { workerData: { shared } });
-  worker.unref();
-  spikeScanner = worker;
-  spikeScanMeta = meta;
-  spikeScanBytes = bytes;
-  return { meta, bytes };
+  deleteTempDir(dir);
+  if (result.status !== 0) throw new Error(`spike team scan failed. ${result.stderr ?? ""}`);
+  return JSON.parse(result.stdout) as string[];
 }
 
 function spikeTeamHits(source: string): readonly string[] {
-  const { meta, bytes } = spikeScannerWorker();
-  const encoded = Buffer.from(JSON.stringify(source));
-  if (encoded.length > scanBufferBytes) throw new Error("spike sample does not fit");
-  bytes.set(encoded, 16);
-  Atomics.store(meta, 2, encoded.length);
-  const ticket = Atomics.add(meta, 0, 1) + 1;
-  Atomics.notify(meta, 0);
-  const status = Atomics.wait(meta, 1, ticket - 1, 15000);
-  if (status !== "ok" || Atomics.load(meta, 1) !== ticket) throw new Error("spike team scan failed");
-  const length = Atomics.load(meta, 3);
-  const parsed = JSON.parse(Buffer.from(bytes.subarray(16 + scanBufferBytes, 16 + scanBufferBytes + length)).toString("utf8")) as {
-    hits?: string[];
-    error?: string;
-  };
-  if (parsed.error !== undefined) throw new Error(`spike team scan failed. ${parsed.error}`);
-  const hits = parsed.hits ?? [];
+  const seen = spikeHits.get(source);
+  if (seen !== undefined) return seen;
+  const hits = scanSpikeTeam(source);
   if (!spikeScannerChecked) {
     spikeScannerChecked = true;
     if (source.includes("[k]") || source.includes("+")) {
@@ -193,6 +153,7 @@ function spikeTeamHits(source: string): readonly string[] {
       }
     }
   }
+  spikeHits.set(source, hits);
   return hits;
 }
 

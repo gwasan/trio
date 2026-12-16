@@ -63,8 +63,8 @@ export const parallelPropertyFiles: Record<string, readonly string[]> = {
   ],
 };
 
-// Measured 4.6s for bug-properties.test.ts with seed 20261216 and 100 runs.
-// 30s is six times that measurement and stays under 60s. The same budget
+// Measured 7.8s for bug-properties.test.ts with seed 20261216 and 100 runs.
+// 30s is about four times that measurement and stays under 60s. The same budget
 // covers the property files that run beside it.
 export const PROPERTY_FILE_BUDGET_MS = 30_000;
 
