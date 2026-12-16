@@ -7,7 +7,7 @@ start:
 	docker compose -f deploy/compose.yaml up --build --wait
 
 stop:
-	docker compose -f deploy/compose.yaml down
+	docker compose -f deploy/compose.yaml down -v
 
 gate:
 	pnpm gate

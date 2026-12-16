@@ -29,7 +29,9 @@ test("trio.config.yaml matches the platform config and the deploy defaults", () 
   assert.equal(config.hostname, "");
   assert.equal(config.budget_enabled, true);
   assert.equal(config.budget_usd, 50);
-  assert.equal(config.auto_stop, "");
+  assert.equal(config.auto_stop, "cron(0 13 * * ? *)");
+  assert.equal(config.budget_email, "");
+  assert.equal(configText.includes("@"), false);
   assert.equal(config.subnet_id, "");
   assert.equal(config.acme_email, "");
   assert.deepEqual(config.model_ids, ladder);
@@ -69,6 +71,18 @@ test("a missing config file names the fix", () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("an empty auto_stop disables the nightly stop", () => {
+  const off = replaceConfig('auto_stop: "cron(0 13 * * ? *)"', 'auto_stop: ""');
+  assert.equal(loadConfig(off).auto_stop, "");
+});
+
+test("a budget email comes from config and a non-address is rejected", () => {
+  const address = ["budget-alert", "example.com"].join("@");
+  const withEmail = replaceConfig('budget_email: ""', `budget_email: "${address}"`);
+  assert.equal(loadConfig(withEmail).budget_email, address);
+  assert.throws(() => loadConfig(replaceConfig('budget_email: ""', "budget_email: not-an-email")), /Fix:/);
 });
 
 test("dns without a hostname is rejected", () => {

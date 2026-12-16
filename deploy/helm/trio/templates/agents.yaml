@@ -1,0 +1,91 @@
+{{- range $team := .Values.teams }}
+{{- range $role := $.Values.roles }}
+{{- $port := index $.Values.ports $role }}
+{{- if not $port }}{{ fail (printf "Fix: no port for %s" $role) }}{{ end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $.Release.Name }}-{{ $team }}-{{ $role }}
+  labels:
+    app.kubernetes.io/name: trio
+    app.kubernetes.io/instance: {{ $.Release.Name }}
+    app.kubernetes.io/component: agent
+    trio.io/team: {{ $team }}
+    trio.io/role: {{ $role }}
+    trio.io/environment: {{ $.Values.environment }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: trio
+      app.kubernetes.io/instance: {{ $.Release.Name }}
+      trio.io/team: {{ $team }}
+      trio.io/role: {{ $role }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: trio
+        app.kubernetes.io/instance: {{ $.Release.Name }}
+        app.kubernetes.io/component: agent
+        trio.io/team: {{ $team }}
+        trio.io/role: {{ $role }}
+        trio.io/environment: {{ $.Values.environment }}
+    spec:
+      containers:
+        - name: {{ $role }}
+          image: {{ $.Values.images.runtime | quote }}
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: {{ $port }}
+          env:
+            - name: PORT
+              value: {{ $port | quote }}
+            - name: TRIO_ROLE
+              value: {{ $role | quote }}
+            - name: TRIO_TEAM
+              value: {{ $team | quote }}
+            - name: TRIO_ENVIRONMENT
+              value: {{ $.Values.environment | quote }}
+            - name: TRIO_PROVIDER
+              value: {{ $.Values.provider.id | quote }}
+            - name: TRIO_MODEL
+              value: {{ $.Values.provider.model | quote }}
+            - name: TRIO_BASE_URL
+              value: {{ $.Values.provider.baseUrl | quote }}
+            - name: TRIO_API_KEY_ENV
+              value: {{ $.Values.provider.apiKeyEnv | quote }}
+            - name: TRIO_PROVIDER_PATH
+              value: {{ $.Values.provider.path | quote }}
+            - name: TRIO_PROVIDER_HEADERS
+              value: {{ $.Values.provider.headers | quote }}
+            - name: AWS_REGION
+              value: {{ $.Values.provider.region | quote }}
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $.Release.Name }}-{{ $team }}-{{ $role }}
+  labels:
+    app.kubernetes.io/name: trio
+    app.kubernetes.io/instance: {{ $.Release.Name }}
+    app.kubernetes.io/component: agent
+    trio.io/team: {{ $team }}
+    trio.io/role: {{ $role }}
+spec:
+  selector:
+    app.kubernetes.io/name: trio
+    app.kubernetes.io/instance: {{ $.Release.Name }}
+    trio.io/team: {{ $team }}
+    trio.io/role: {{ $role }}
+  ports:
+    - name: http
+      port: {{ $port }}
+      targetPort: http
+{{- end }}
+{{- end }}
