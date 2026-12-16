@@ -15,7 +15,7 @@ const roots = [
 ];
 
 // team-source.ts imports this file. The packed CLI resolves it under dist/.
-const extraFiles = ["spikes/runtime/src/banned-identifiers.ts"];
+const extraFiles = ["spikes/runtime/src/banned-identifiers.ts", "spikes/runtime/src/config-error.ts"];
 
 function filesIn(dir, found) {
   for (const name of readdirSync(dir)) {

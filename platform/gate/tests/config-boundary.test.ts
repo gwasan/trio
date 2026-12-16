@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 import fc from "fast-check";
+import ts from "typescript";
 
 import { trioConfigProblems } from "../../../packages/cli/src/check.ts";
 import { checkJsonschemaBin, overlayProblems, transitionDrift, validateSchema } from "../src/check-config.ts";
@@ -63,15 +63,23 @@ function stageSpike(dir: string, base: string, team: string, routines = "routine
   writeFileSync(join(dir, "teams", "payments", "routines.yaml"), routines);
 }
 
+function transpileSpike(dir: string): void {
+  mkdirSync(dir, { recursive: true });
+  for (const name of ["scheduler.ts", "state-machine.ts", "config-error.ts", "config.ts"]) {
+    const file = join(root, "spikes/runtime/src", name);
+    const result = ts.transpileModule(readFileSync(file, "utf8"), {
+      fileName: file,
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, verbatimModuleSyntax: true },
+    });
+    writeFileSync(join(dir, name.replace(/\.ts$/, ".js")), result.outputText);
+  }
+}
+
 test("config errors never print a planted key, value, or parser line", async () => {
-  const compiled = spawnSync("pnpm", ["exec", "tsc", "-p", "spikes/runtime/tsconfig.json"], {
-    cwd: root,
-    encoding: "utf8",
-  });
-  assert.equal(compiled.status, 0, `${compiled.stdout}\n${compiled.stderr}`);
-  const imported = (await import(pathToFileURL(join(root, "spikes/runtime/dist/src/config.js")).href)) as {
-    loadConfig: LoadConfig;
-  };
+  const compiled = join(root, "spikes/runtime/.boundary");
+  transpileSpike(compiled);
+  try {
+  const imported = (await import(pathToFileURL(join(compiled, "config.js")).href)) as { loadConfig: LoadConfig };
   const loadConfig = imported.loadConfig;
 
   fc.assert(
@@ -164,4 +172,7 @@ test("config errors never print a planted key, value, or parser line", async () 
     }),
     { seed: 20261216, numRuns: 100 },
   );
+  } finally {
+    rmSync(compiled, { recursive: true, force: true });
+  }
 });
