@@ -14,9 +14,8 @@
 # --dry-run writes the evidence file and labels every step dry-run. It does not call AWS, Docker, or the CLIs.
 #
 # create-trio, trio add team, and trio check are the packaged commands.
-# deploy/aws/read-config.mjs cannot parse a generated app's identities list.
-# The deploy step runs that parser and fails until the packaging fix lands.
-# It does not skip the step.
+# deploy/aws/read-config.mjs reads the generated trio.config.yaml, including its team list.
+# A failed deploy script is recorded as fail. It does not skip the step.
 
 set -euo pipefail
 
