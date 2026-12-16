@@ -9,6 +9,7 @@
   },
   "files": ["src", "requirements.txt"],
   "dependencies": {
+    "@stoplight/spectral-cli": "6.15.0",
     "@trio/runtime": "workspace:*",
     "yaml": "^2.8.1"
   },

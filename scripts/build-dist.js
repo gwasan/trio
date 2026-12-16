@@ -15,7 +15,7 @@ const roots = [
 ];
 
 // team-source.ts imports this file. The packed CLI resolves it under dist/.
-const extraFiles = ["spikes/runtime/src/banned-identifiers.ts"];
+const extraFiles = ["spikes/runtime/src/banned-identifiers.ts", "spikes/runtime/src/config-error.ts"];
 // The schema worker spawns this script beside the compiled thread.
 const copiedFiles = ["platform/gate/src/spec-schema-worker.py"];
 

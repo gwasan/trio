@@ -53,7 +53,7 @@ The chief's model is scripted: the first turn calls `write_work_item`, the next 
 
 ## Licenses
 
-All libraries are open source: `@google/adk` and `@a2a-js/sdk` and the AWS SDK (Apache-2.0), Express and `@types/express` (MIT), `yaml` (ISC), `zod` and TypeScript (MIT / Apache-2.0). Amazon Bedrock is the hosted service named in the spec and is not called here. Node's SQLite is part of Node.
+All libraries are open source: `@google/adk` and `@a2a-js/sdk` and the AWS SDK (Apache-2.0), `@modelcontextprotocol/sdk` (MIT), `@opentelemetry/api`, `@opentelemetry/sdk-trace` and `@opentelemetry/exporter-trace-otlp-http` (Apache-2.0), Express and `@types/express` (MIT), `yaml` (ISC), `zod` and TypeScript (MIT / Apache-2.0). Amazon Bedrock is the hosted service named in the spec and is not called here. Node's SQLite is part of Node. Traces are not exported unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
 
 ## Layout
 

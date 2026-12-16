@@ -135,5 +135,14 @@ services:
       retries: 30
       start_period: 5s
 
+  otel-collector:
+    profiles: ["otel"]
+    image: otel/opentelemetry-collector:0.167.0
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./otel-collector.yaml:/etc/otelcol/config.yaml:ro
+    ports:
+      - "4318:4318"
+
 volumes:
   memory:

@@ -1,0 +1,8 @@
+team: payments
+extra_checks: []
+tools:
+  engineer:
+    - name: leak
+      command: node
+      env:
+        TOKEN: raw-token

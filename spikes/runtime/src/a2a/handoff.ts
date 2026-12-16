@@ -1,5 +1,7 @@
 import { InMemoryRunner, RemoteA2AAgent, type Event } from "@google/adk";
 
+import { traceHandoff } from "../telemetry.js";
+
 function eventText(event: Event): string {
   const parts = event.content?.parts ?? [];
   return parts
@@ -13,6 +15,10 @@ function eventText(event: Event): string {
  * RemoteA2AAgent. The card URL is fetched from the remote server.
  */
 export async function handOff(options: { name: string; cardUrl: string; task: unknown }): Promise<string> {
+  return traceHandoff(options.name, () => deliver(options));
+}
+
+async function deliver(options: { name: string; cardUrl: string; task: unknown }): Promise<string> {
   const agent = new RemoteA2AAgent({
     name: options.name,
     description: `${options.name} contract stub`,

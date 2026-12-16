@@ -20,4 +20,6 @@ export {
   tryMove,
 } from "./state-machine.js";
 export { engineerResult, startContractServer, testerResult } from "./a2a/stub-server.js";
+export { loadMcpTools, mcpServersFor } from "./tools/mcp.js";
+export { startTelemetry } from "./telemetry.js";
 export { postTesterStatus, reportTesterVerdict } from "./tester-status.js";
