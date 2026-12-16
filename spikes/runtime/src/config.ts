@@ -1,7 +1,6 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { parse } from "yaml";
 
+import { path, readFileSync } from "./scheduler.js";
 import { assertRetryLimit } from "./state-machine.js";
 
 export interface ModelRef {

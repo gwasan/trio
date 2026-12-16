@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { ALLOWED_FILE, findTimerUses, scanTimerSources } from "../src/check-timers.js";
+import { ALLOWED_FILE, ALLOWED_PACKAGES, SCHEDULER_BUILTINS, findTimerUses, scanTimerSources } from "../src/check-timers.js";
 
 const fixtureDir = fileURLToPath(new URL("../../tests/fixtures/timers/", import.meta.url));
 const srcDir = fileURLToPath(new URL("../../src/", import.meta.url));
@@ -84,6 +84,89 @@ test("an alias of globalThis is rejected", () => {
 test("a cast process bracket is rejected", () => {
   const found = texts("cast-process.ts");
   assert.ok(found.includes("process"), found.join(", "));
+});
+
+test("importing node:process is rejected", () => {
+  const found = texts("import-proc.ts");
+  assert.ok(found.includes("node:process"), found.join(", "));
+  const inScheduler = findTimerUses(fixture("import-proc.ts"), ALLOWED_FILE).map((hit) => hit.text);
+  assert.ok(inScheduler.includes("node:process"), inScheduler.join(", "));
+  const equals = findTimerUses('import proc = require("node:process");\n', "github.ts").map((hit) => hit.text);
+  assert.ok(equals.includes("node:process"), equals.join(", "));
+});
+
+test("a namespace import of process is rejected", () => {
+  const found = texts("import-process-ns.ts");
+  assert.ok(found.includes("process"), found.join(", "));
+});
+
+test("require of node:process is rejected", () => {
+  const found = texts("require-proc.ts");
+  assert.ok(found.includes("require"), found.join(", "));
+  assert.ok(found.includes("node:process"), found.join(", "));
+});
+
+test("re-exporting from node:process is rejected", () => {
+  const found = texts("export-next-tick.ts");
+  assert.ok(found.includes("node:process"), found.join(", "));
+});
+
+test("a package that src does not use is rejected", () => {
+  const found = texts("import-unlisted.ts");
+  assert.ok(found.includes("not-a-runtime-package"), found.join(", "));
+});
+
+test("require and createRequire are rejected", () => {
+  const called = findTimerUses('require("typescript");\n', "github.ts").map((hit) => hit.text);
+  assert.ok(called.includes("require"), called.join(", "));
+  const loaded = findTimerUses('import { createRequire } from "node:module";\n', ALLOWED_FILE).map((hit) => hit.text);
+  assert.ok(loaded.includes("createRequire"), loaded.join(", "));
+  assert.ok(loaded.includes("node:module"), loaded.join(", "));
+});
+
+test("node built-ins outside the two allow-lists are rejected", () => {
+  assert.deepEqual(
+    [...SCHEDULER_BUILTINS],
+    ["node:crypto", "node:fs", "node:http", "node:net", "node:path", "node:sqlite", "node:url"],
+  );
+  for (const spec of ALLOWED_PACKAGES) assert.equal(spec.startsWith("node:"), false);
+  const blocked = [
+    "node:vm",
+    "node:worker_threads",
+    "node:child_process",
+    "node:module",
+    "node:timers",
+    "node:process",
+    "node:fs/promises",
+    "fs",
+    "vm",
+    "worker_threads",
+    "child_process",
+    "module",
+    "timers",
+    "process",
+  ];
+  for (const spec of blocked) {
+    assert.equal((ALLOWED_PACKAGES as readonly string[]).includes(spec), false);
+    assert.equal((SCHEDULER_BUILTINS as readonly string[]).includes(spec), false);
+    for (const fileName of ["github.ts", ALLOWED_FILE]) {
+      const found = findTimerUses(`import builtin from ${JSON.stringify(spec)};\n`, fileName).map((hit) => hit.text);
+      assert.ok(found.includes(spec), `${fileName} ${spec} ${found.join(", ")}`);
+    }
+  }
+  const outside = findTimerUses('import { readFileSync } from "node:fs";\n', "github.ts").map((hit) => hit.text);
+  assert.ok(outside.includes("node:fs"), outside.join(", "));
+  const inside = findTimerUses('import { readFileSync } from "node:fs";\n', ALLOWED_FILE).map((hit) => hit.text);
+  assert.deepEqual(inside, []);
+});
+
+test("a relative import that leaves src is rejected", () => {
+  const escape = findTimerUses('import outside from "../outside.js";\n', "github.ts").map((hit) => hit.text);
+  assert.ok(escape.includes("../outside.js"), escape.join(", "));
+  const nested = findTimerUses('import outside from "../../outside.js";\n', "chief/runtime.ts").map((hit) => hit.text);
+  assert.ok(nested.includes("../../outside.js"), nested.join(", "));
+  const local = findTimerUses('import { Trigger } from "./state-machine.js";\n', "github.ts").map((hit) => hit.text);
+  assert.deepEqual(local, []);
 });
 
 test("a second file referencing globalThis is rejected", () => {

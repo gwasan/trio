@@ -2,7 +2,33 @@
  * Wakes a team when a routine is due.
  * Arms one timer for the soonest due time, then arms the one after that.
  * It does not poll and it does not call a model.
+ * Node built-ins enter the runtime only through this file.
  */
+import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
+
+export {
+  appendFileSync,
+  createHash,
+  createHmac,
+  createServer,
+  DatabaseSync,
+  fileURLToPath,
+  mkdirSync,
+  path,
+  randomUUID,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  timingSafeEqual,
+  writeFileSync,
+};
+export type { AddressInfo, IncomingMessage, Server, ServerResponse };
 
 export interface ScheduledRoutine {
   name: string;

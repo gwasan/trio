@@ -1,5 +1,4 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
-
+import { createHmac, timingSafeEqual } from "./scheduler.js";
 import type { Trigger } from "./state-machine.js";
 
 export interface GithubEffect {

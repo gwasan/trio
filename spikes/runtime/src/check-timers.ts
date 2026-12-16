@@ -1,11 +1,85 @@
-import { readdirSync, readFileSync } from "node:fs";
-import path from "node:path";
-
 import ts from "typescript";
 
+import { path, readdirSync, readFileSync } from "./scheduler.js";
+
 const TIMER_NAMES = new Set(["setTimeout", "setInterval", "setImmediate", "queueMicrotask"]);
-const TIMER_MODULES = new Set(["node:timers", "timers", "node:timers/promises", "timers/promises"]);
 const BANNED_GLOBALS = new Set(["globalThis", "global", "process", "window", "self", "eval", "Function"]);
+const BLOCKED_BINDINGS = new Set(["require", "createRequire"]);
+const NODE_BUILTIN_ROOTS = new Set([
+  "assert",
+  "async_hooks",
+  "buffer",
+  "child_process",
+  "cluster",
+  "console",
+  "constants",
+  "crypto",
+  "dgram",
+  "diagnostics_channel",
+  "dns",
+  "domain",
+  "events",
+  "fs",
+  "http",
+  "http2",
+  "https",
+  "inspector",
+  "module",
+  "net",
+  "os",
+  "path",
+  "perf_hooks",
+  "process",
+  "punycode",
+  "querystring",
+  "readline",
+  "repl",
+  "sqlite",
+  "stream",
+  "string_decoder",
+  "sys",
+  "test",
+  "timers",
+  "tls",
+  "trace_events",
+  "tty",
+  "url",
+  "util",
+  "v8",
+  "vm",
+  "wasi",
+  "worker_threads",
+  "zlib",
+]);
+
+/** Packages imported from spikes/runtime/src today. Node built-ins are not in this list. */
+export const ALLOWED_PACKAGES = [
+  "@a2a-js/sdk",
+  "@a2a-js/sdk/server",
+  "@a2a-js/sdk/server/express",
+  "@aws-sdk/client-bedrock-runtime",
+  "@aws-sdk/credential-providers",
+  "@google/adk",
+  "express",
+  "typescript",
+  "yaml",
+  "zod",
+] as const;
+
+/** Node built-ins scheduler.ts imports, and the only built-ins that file may import. */
+export const SCHEDULER_BUILTINS = [
+  "node:crypto",
+  "node:fs",
+  "node:http",
+  "node:net",
+  "node:path",
+  "node:sqlite",
+  "node:url",
+] as const;
+
+const ALLOWED_PACKAGE_SET = new Set<string>(ALLOWED_PACKAGES);
+const SCHEDULER_BUILTIN_SET = new Set<string>(SCHEDULER_BUILTINS);
+
 /** The one file allowed to name a global. Timer checks still apply inside it. */
 export const ALLOWED_FILE = "scheduler.ts";
 const ALLOWED_FUNCTION = "nodeSchedule";
@@ -32,10 +106,41 @@ function isTimerName(name: string): boolean {
   return TIMER_NAMES.has(name) || name === "nextTick";
 }
 
+function isPlainSpecifier(node: ts.Node | undefined): node is ts.StringLiteral | ts.NoSubstitutionTemplateLiteral {
+  return !!node && (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node));
+}
+
+function staysInSrc(fileName: string, specifier: string): boolean {
+  const normalised = specifier.replaceAll("\\", "/");
+  if (!normalised.startsWith("./") && !normalised.startsWith("../")) return false;
+  const parts = fileName.replaceAll("\\", "/").split("/");
+  parts.pop();
+  for (const segment of normalised.split("/")) {
+    if (segment === "" || segment === ".") continue;
+    if (segment === "..") {
+      if (parts.length === 0) return false;
+      parts.pop();
+      continue;
+    }
+    parts.push(segment);
+  }
+  return true;
+}
+
+function isNodeBuiltin(specifier: string): boolean {
+  const bare = specifier.startsWith("node:") ? specifier.slice("node:".length) : specifier;
+  if (specifier.startsWith("node:")) return bare.length > 0;
+  const root = bare.split("/")[0];
+  return NODE_BUILTIN_ROOTS.has(root);
+}
+
 /**
  * Reads one TypeScript file as text and walks its syntax tree.
  * It does not import the file and it does not execute it.
  * Timer names are allowed only inside `nodeSchedule` in `scheduler.ts`.
+ * Every module specifier must be a plain string: a relative path that stays
+ * inside this tree, or a package in ALLOWED_PACKAGES. A Node built-in is
+ * allowed only in scheduler.ts, and only when SCHEDULER_BUILTINS names it.
  */
 export function inspectTimerSource(sourceText: string, fileName: string): Inspection {
   const source = ts.createSourceFile(fileName, sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
@@ -55,35 +160,43 @@ export function inspectTimerSource(sourceText: string, fileName: string): Inspec
       allowed = true;
     }
 
-    if (!allowed && (ts.isImportDeclaration(node) || ts.isExportDeclaration(node))) {
-      const specifierNode = node.moduleSpecifier;
-      const specifier = literalText(specifierNode);
-      if (specifierNode && specifier && TIMER_MODULES.has(specifier)) record(specifierNode, specifier);
+    const noteSpecifier = (specifierNode: ts.Node | undefined): void => {
+      if (!isPlainSpecifier(specifierNode)) {
+        if (specifierNode) record(specifierNode, "non-literal");
+        return;
+      }
+      const specifier = specifierNode.text;
+      if (isNodeBuiltin(specifier)) {
+        if (allowedFile && SCHEDULER_BUILTIN_SET.has(specifier)) return;
+        record(specifierNode, specifier);
+        return;
+      }
+      if (staysInSrc(fileName, specifier)) return;
+      if (ALLOWED_PACKAGE_SET.has(specifier)) return;
+      record(specifierNode, specifier);
+    };
+
+    if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier) {
+      noteSpecifier(node.moduleSpecifier);
     }
 
-    if (!allowed && ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
-      const specifier = literalText(node.moduleReference.expression);
-      if (specifier && TIMER_MODULES.has(specifier)) record(node.moduleReference.expression, specifier);
+    if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
+      noteSpecifier(node.moduleReference.expression);
     }
 
-    if (!allowed && ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
-      const specifier = literalText(node.arguments[0]);
-      if (specifier && TIMER_MODULES.has(specifier)) record(node.arguments[0]!, specifier);
+    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+      noteSpecifier(node.arguments[0]);
     }
 
-    if (
-      !allowed &&
-      ts.isCallExpression(node) &&
-      ts.isIdentifier(node.expression) &&
-      node.expression.text === "require"
-    ) {
-      const specifier = literalText(node.arguments[0]);
-      if (specifier && TIMER_MODULES.has(specifier)) record(node.arguments[0]!, specifier);
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "require") {
+      noteSpecifier(node.arguments[0]);
     }
 
     if (ts.isIdentifier(node)) {
       const name = node.text;
-      if (BANNED_GLOBALS.has(name)) {
+      if (BLOCKED_BINDINGS.has(name)) {
+        record(node, name);
+      } else if (BANNED_GLOBALS.has(name)) {
         if (!allowedFile) record(node, name);
       } else if (!allowed && isTimerName(name)) {
         record(node, name);

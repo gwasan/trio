@@ -1,5 +1,4 @@
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
+import { createServer, type AddressInfo, type IncomingMessage, type ServerResponse } from "./scheduler.js";
 
 import type { ChiefRuntime, WakeEvent } from "./chief/runtime.js";
 import { parseGithubWebhook, verifyGithubSignature } from "./github.js";

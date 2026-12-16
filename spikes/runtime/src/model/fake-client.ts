@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync } from "../scheduler.js";
 
 import type { AcceptanceCheck } from "../state-machine.js";
 import type { BedrockConverseClient, ConverseRequest, ConverseResponse } from "./types.js";

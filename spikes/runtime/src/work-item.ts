@@ -1,5 +1,4 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import path from "node:path";
+import { mkdirSync, path, readFileSync, renameSync, writeFileSync } from "./scheduler.js";
 
 import {
   isWorkState,

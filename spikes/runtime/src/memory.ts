@@ -1,5 +1,4 @@
-import { randomUUID } from "node:crypto";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, randomUUID } from "./scheduler.js";
 
 /**
  * Mem0's open-source client extracts facts with an LLM and searches with an

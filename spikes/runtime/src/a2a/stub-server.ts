@@ -1,6 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
-import type { AddressInfo } from "node:net";
-import type { Server } from "node:http";
+import { createHash, randomUUID, type AddressInfo, type Server } from "../scheduler.js";
 
 import {
   AGENT_CARD_PATH,
