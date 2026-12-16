@@ -4,6 +4,43 @@ Each team gets an always-on trio of agents: chief of staff, engineer and tester.
 
 This repository is the platform foundation. Agents are not connected yet. The payments team has one small API and one screen, seeded with fake fares. The other four teams are valid empty placeholders.
 
+## How work moves
+
+A work item starts in the first state in `config/transitions.yaml` and stops in a state with no way out. That file is the only list of states and moves. This chart is generated from it. The TLA+ model in `specs/platform/model/` lists the same states and moves. The gate prints a diff when they disagree, then runs TLC. TLC fails the gate on an invariant violation or a deadlock the model has not declared.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Requested
+    Requested --> SpecDrafted: always
+    Requested --> Cancelled: always
+    SpecDrafted --> WaitingOwnerYes: always
+    SpecDrafted --> Cancelled: always
+    WaitingOwnerYes --> Building: always
+    WaitingOwnerYes --> SpecDrafted: always
+    WaitingOwnerYes --> Cancelled: always
+    Building --> GateChecks: always
+    Building --> Cancelled: always
+    GateChecks --> Testing: always
+    GateChecks --> Building: retries-left
+    GateChecks --> Escalated: retry-limit-reached
+    GateChecks --> Cancelled: always
+    Testing --> WaitingDeployYes: always
+    Testing --> Building: retries-left
+    Testing --> Escalated: retry-limit-reached
+    Testing --> Cancelled: always
+    WaitingDeployYes --> Deployed: always
+    WaitingDeployYes --> Building: owner-no
+    WaitingDeployYes --> Cancelled: always
+    Deployed --> Verified: always
+    Deployed --> Escalated: production-fail
+    Escalated --> Building: reset-retries
+    Escalated --> Cancelled: always
+    Verified --> [*]
+    Cancelled --> [*]
+```
+
+There are eleven states and twenty-four moves. The retry limit is 2. A failed gate or test sends the item back to building until that limit, then to escalated. The owner can cancel before deployed. Verified and cancelled are finished.
+
 ## Run
 
 Install dependencies, then start the portal:
@@ -51,5 +88,6 @@ Runtime and gate dependencies are open source: Node.js, TypeScript (Apache-2.0),
 
 These are not open-source dependencies of the running app, and this pull request does not call them:
 
-- GitHub Actions, the hosted service that runs `.github/workflows/gate.yml`, is not open source. The spec names it as the gate. `actions/checkout`, `actions/setup-node`, and `pnpm/action-setup` are MIT. The Actions runner is MIT.
+- GitHub Actions, the hosted service that runs `.github/workflows/gate.yml`, is not open source. The spec names it as the gate. `actions/checkout`, `actions/setup-node`, `actions/setup-java`, `actions/cache`, and `pnpm/action-setup` are MIT. The Actions runner is MIT.
+- The gate downloads TLA+ tools (`tla2tools.jar`, MIT) at the pinned release v1.8.0 and runs TLC on Eclipse Temurin (GPLv2 with the Classpath Exception). Those are check tools, not runtime dependencies.
 - Amazon Bedrock is named in configuration as the later model host. It is a hosted service. The model ids are data. No model call is made here.

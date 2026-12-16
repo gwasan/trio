@@ -8,8 +8,10 @@ platform/gate/tests/boundaries.test.ts
 platform/gate/tests/config.test.ts
 platform/gate/tests/discipline.test.ts
 platform/gate/tests/ownership.test.ts
+platform/gate/tests/platform-paths.test.ts
 platform/gate/tests/scope.test.ts
 platform/gate/tests/strict.test.ts
+platform/gate/tests/work-item-model.test.ts
 platform/portal/tests/server.test.ts
 screens/accounts/tests/entry.test.ts
 screens/catalog/tests/entry.test.ts
