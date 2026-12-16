@@ -126,9 +126,6 @@ function makeKnown<T>(
   return { name, origin, run: () => proveKnown(name, fix, runs, arbitrary, desired) };
 }
 
-const STRUCTURAL_GATE_FIX =
-  "the structural gate pull request (R099 rename and computed constructor). https://github.com/gwasan/trio/issues/8";
-
 let spikeScannerDir: string | undefined;
 let spikeScannerChecked = false;
 
@@ -578,7 +575,12 @@ export const bugCases: readonly BugCase[] = [
       "const createRequire = (id: string) => id;\n",
       "export const name = createRequire;\n",
     ),
-    (text) => teamSourceFindings(text, "apis/payments/src/leak.ts", []).includes("createRequire"),
+    (text) => {
+      const flagged = teamSourceFindings(text, "apis/payments/src/leak.ts", []).includes("createRequire");
+      // A local function of this name is not the node:module binding.
+      if (text.startsWith("const createRequire")) return !flagged;
+      return flagged;
+    },
     (text) => text.includes("require("),
   ),
   make(
@@ -922,23 +924,36 @@ export const bugCases: readonly BugCase[] = [
           : (text) => text.replace(token, ""),
       ),
   ),
-  makeKnown(
+  make(
     "bug: R099 rename still counts as a test",
     "PR 13 QA",
-    STRUCTURAL_GATE_FIX,
     6,
     fc.record({
       name: fc.string({ minLength: 1, maxLength: 6, unit: fc.constantFrom(..."abcdefghij") }),
       kind: fc.constantFrom("comment", "space"),
     }),
     (sample) => {
-      const body =
-        sample.kind === "comment"
-          ? `// ${sample.name}\nimport { test } from "node:test";\ntest("pay", () => {});\n`
-          : 'import { test } from "node:test";\ntest("pay", () => {});\n\n';
+      const original = 'import { test } from "node:test";\ntest("pay", () => {});\n';
+      const body = sample.kind === "comment" ? `// ${sample.name}\n${original}` : `${original}\n`;
       const dest = `apis/payments/tests/${sample.name}.test.ts`;
       const parsed = parseNameStatus(`R099\tapis/payments/tests/old.test.ts\t${dest}`);
       return (
+        missingTeamTestProblems([`apis/payments/src/${sample.name}.ts`, dest], {
+          renameOnly: parsed.renameOnly,
+          read: () => body,
+          readBase: () => original,
+          previous: () => original,
+        }).length > 0
+      );
+    },
+    (sample) => {
+      const original = 'import { test } from "node:test";\ntest("pay", () => {});\n';
+      const body = sample.kind === "comment" ? `// ${sample.name}\n${original}` : `${original}\n`;
+      const dest = `apis/payments/tests/${sample.name}.test.ts`;
+      const parsed = parseNameStatus(`R099\tapis/payments/tests/old.test.ts\t${dest}`);
+      // Before the assertion check, an R099 file with a test() call counted as the new test.
+      return (
+        parsed.renameOnly.includes(dest) ||
         missingTeamTestProblems([`apis/payments/src/${sample.name}.ts`, dest], {
           renameOnly: parsed.renameOnly,
           read: () => body,
@@ -954,13 +969,13 @@ export const bugCases: readonly BugCase[] = [
     (alias) => hasRealTestCall(`import { test as ${alias} } from "node:test";\n${alias}("x", () => {});\n`),
     (alias) => !hasRealTestCall(`import { test as ${alias} } from "node:test";\n${alias}("x", () => {});\n`),
   ),
-  makeKnown(
+  make(
     "bug: issue 8 computed constructor",
     "issue #8",
-    STRUCTURAL_GATE_FIX,
     4,
     fc.constantFrom('const k = "constructor";\nf[k];\n', 'f["con" + "structor"];\n'),
     (source) => spikeTeamHits(source).includes("constructor"),
+    (source) => source.includes(".constructor") || source.includes('["constructor"]') || source.includes("['constructor']"),
   ),
   makeKnown(
     "bug: PR15 spend never decreases",
