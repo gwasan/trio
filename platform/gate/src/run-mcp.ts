@@ -1,6 +1,5 @@
-import { spawn, type ChildProcess } from "node:child_process";
-import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -8,10 +7,9 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createConnection } from "@playwright/mcp";
 import { chromium, type Browser, type BrowserContext } from "playwright";
 
-import { evidenceMagic, screenChecksIn, type ScreenCheck } from "./check-browser.ts";
+import { evidenceMagic, repoScreenChecks, type ScreenCheck, type SeeTarget } from "./check-browser.ts";
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
-import { REQUIRED_TEAMS } from "./teams.ts";
 
 const port = "8091";
 
@@ -19,6 +17,8 @@ type ToolResult = {
   readonly isError?: boolean;
   readonly content?: readonly { readonly text?: string }[];
 };
+
+export type McpCall = (name: string, args: Record<string, unknown>) => Promise<string>;
 
 function gitHead(root: string): string {
   const result = spawnSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" });
@@ -28,22 +28,12 @@ function gitHead(root: string): string {
   return result.stdout.trim();
 }
 
-function screenChecks(root: string): ScreenCheck[] {
-  const checks: ScreenCheck[] = [];
-  for (const team of REQUIRED_TEAMS) {
-    const dir = join(root, "specs", team);
-    if (!existsSync(dir)) continue;
-    for (const name of readdirSync(dir)) {
-      if (!name.toLowerCase().endsWith(".md")) continue;
-      const spec = `specs/${team}/${name}`;
-      checks.push(...screenChecksIn(readFileSync(join(dir, name), "utf8"), spec).checks);
-    }
-  }
-  return checks;
+function evidencePath(root: string, sha: string, id: string, extension: string): string {
+  return join(root, "test-results", sha, `${id}-${sha}.${extension}`);
 }
 
-function evidencePath(root: string, sha: string, id: string, extension: "png" | "zip"): string {
-  return join(root, "test-results", sha, `${id}-${sha}.${extension}`);
+function snapshotPath(root: string, sha: string, id: string): string {
+  return join(root, "test-results", sha, "mcp", `${id}-${sha}.snapshot.md`);
 }
 
 function writeReport(root: string, ids: readonly string[], passed: boolean): void {
@@ -71,7 +61,17 @@ function startPortal(root: string): { readonly url: string; readonly ready: Prom
   const child: ChildProcess = spawn(
     process.execPath,
     ["--experimental-strip-types", join(root, "platform/portal/src/server.ts")],
-    { cwd: root, env: { ...process.env, PORT: port }, stdio: ["ignore", "ignore", "pipe"] },
+    {
+      cwd: root,
+      env: {
+        ...process.env,
+        PORT: port,
+        TRIO_APP_ROOT: join(root, "template/fixtures/demo"),
+        TRIO_DEV_SECRETS: "1",
+        TRIO_SECRETS_FILE: join(root, "test-results/portal.secret"),
+      },
+      stdio: ["ignore", "ignore", "pipe"],
+    },
   );
   let stderr = "";
   child.stderr?.setEncoding("utf8");
@@ -81,9 +81,7 @@ function startPortal(root: string): { readonly url: string; readonly ready: Prom
   const ready = (async () => {
     const deadline = Date.now() + 20_000;
     while (Date.now() < deadline) {
-      if (child.exitCode !== null) {
-        throw new Error(`Fix: the portal exited before it was ready.\n${stderr}`);
-      }
+      if (child.exitCode !== null) throw new Error(`Fix: the portal exited before it was ready.\n${stderr}`);
       try {
         const response = await fetch(`${url}/health`);
         if (response.ok) return;
@@ -103,12 +101,13 @@ function startPortal(root: string): { readonly url: string; readonly ready: Prom
   };
 }
 
-async function callTool(client: Client, name: string, args: Record<string, unknown>): Promise<void> {
+async function callTool(client: Client, name: string, args: Record<string, unknown>): Promise<string> {
   const result = (await client.callTool({ name, arguments: args }, undefined, { timeout: 20_000 })) as ToolResult;
   const text = (result.content ?? []).map((part) => part.text ?? "").join("\n");
   if (result.isError === true || text.includes("### Error")) {
     throw new Error(`Fix: ${name} failed.\n${text}`);
   }
+  return text;
 }
 
 function assertFile(path: string, kind: "png" | "zip"): void {
@@ -118,13 +117,83 @@ function assertFile(path: string, kind: "png" | "zip"): void {
   }
 }
 
-export async function runMcpAcceptance(root: string): Promise<void> {
-  const checks = screenChecks(root);
-  const ids = checks.map((check) => check.id);
-  if (checks.length === 0) {
-    throw new Error("Fix: playwright-mcp found no screen-facing acceptance check.");
+function teamOf(path: string): string | undefined {
+  return /^\/team\/([a-z0-9-]+)/.exec(path)?.[1];
+}
+
+function passwordFor(root: string, team: string): string {
+  const file = join(root, "test-results/portal.secret");
+  const text = existsSync(file) ? readFileSync(file, "utf8") : "";
+  const line = text.split("\n").find((entry) => entry.startsWith(`team-${team}-password=`));
+  const value = line?.slice(`team-${team}-password=`.length);
+  if (value === undefined || value === "") {
+    throw new Error(`Fix: test-results/portal.secret is missing team-${team}-password.`);
   }
+  return value;
+}
+
+async function unlock(context: BrowserContext, root: string, path: string): Promise<void> {
+  const page = context.pages().at(-1);
+  const team = teamOf(path);
+  if (page === undefined || team === undefined) return;
+  const heading = page.getByRole("heading", { name: "Password" });
+  if (!(await heading.isVisible().catch(() => false))) return;
+  await page.getByLabel("Password").fill(passwordFor(root, team));
+  await page.getByRole("button", { name: "Open" }).click();
+  await heading.waitFor({ state: "hidden", timeout: 5_000 });
+}
+
+async function verify(call: McpCall, target: SeeTarget): Promise<void> {
+  if (target.kind === "text") {
+    await call("browser_verify_text_visible", { text: target.text });
+    return;
+  }
+  await call("browser_verify_element_visible", { role: target.role, accessibleName: target.name });
+}
+
+async function runCheck(
+  root: string,
+  sha: string,
+  origin: string,
+  check: ScreenCheck,
+  call: McpCall,
+  beginTrace?: () => Promise<void>,
+  afterNavigate?: () => Promise<void>,
+  saveTrace?: (zip: string) => Promise<void>,
+): Promise<void> {
+  if (check.path === undefined) {
+    throw new Error(`Fix: ${check.id} in ${check.spec} has no path. Set path to the screen URL.`);
+  }
+  if (beginTrace !== undefined) await beginTrace();
+  await call("browser_navigate", { url: `${origin}${check.path}` });
+  if (afterNavigate !== undefined) await afterNavigate();
+  for (const target of check.see ?? []) await verify(call, target);
+  const snap = snapshotPath(root, sha, check.id);
+  mkdirSync(dirname(snap), { recursive: true });
+  await call("browser_snapshot", { filename: snap });
+  const png = evidencePath(root, sha, check.id, "png");
+  mkdirSync(dirname(png), { recursive: true });
+  await call("browser_take_screenshot", { filename: png, type: "png" });
+  const zip = evidencePath(root, sha, check.id, "zip");
+  if (saveTrace !== undefined) await saveTrace(zip);
+}
+
+export async function runMcpAcceptance(root: string, call?: McpCall): Promise<void> {
+  const { checks, problems } = repoScreenChecks(root);
+  if (problems.length > 0) throw new Error(problems.join("\n"));
+  const ids = checks.map((check) => check.id);
+  if (checks.length === 0) throw new Error("Fix: playwright-mcp found no screen-facing acceptance check.");
   const sha = gitHead(root);
+  if (call !== undefined) {
+    try {
+      for (const check of checks) await runCheck(root, sha, "http://127.0.0.1", check, call);
+      writeReport(root, ids, true);
+    } catch (error) {
+      writeReport(root, ids, false);
+      throw error;
+    }
+    return;
+  }
   const portal = startPortal(root);
   let browser: Browser | undefined;
   let context: BrowserContext | undefined;
@@ -147,31 +216,26 @@ export async function runMcpAcceptance(root: string): Promise<void> {
     client = new Client({ name: "trio-gate", version: "1.0.0" });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     await Promise.all([client.connect(clientTransport), server.connect(serverTransport)]);
-    await callTool(client, "browser_start_tracing", {});
-    await callTool(client, "browser_navigate", { url: `${portal.url}/team/payments` });
-    await callTool(client, "browser_verify_element_visible", { role: "heading", accessibleName: "Payments" });
-    await callTool(client, "browser_verify_element_visible", { role: "cell", accessibleName: "pay_test_1001" });
-    await callTool(client, "browser_verify_text_visible", { text: "Test fare, harbour ferry" });
-    await callTool(client, "browser_verify_text_visible", { text: "AUD 25.00" });
-    await callTool(client, "browser_verify_element_visible", {
-      role: "complementary",
-      accessibleName: "Chat with the chief of staff",
-    });
-    await callTool(client, "browser_verify_text_visible", { text: "No agent is connected in this step." });
-    const first = checks[0];
-    if (first === undefined) throw new Error("Fix: playwright-mcp found no screen-facing acceptance check.");
-    const png = evidencePath(root, sha, first.id, "png");
-    const zip = evidencePath(root, sha, first.id, "zip");
-    mkdirSync(dirname(png), { recursive: true });
-    await callTool(client, "browser_take_screenshot", { filename: png, type: "png" });
-    // browser_stop_tracing calls tracing.stop() with no path, which discards the recording.
-    await session.tracing.stop({ path: zip });
-    for (const check of checks.slice(1)) {
-      copyFileSync(png, evidencePath(root, sha, check.id, "png"));
-      copyFileSync(zip, evidencePath(root, sha, check.id, "zip"));
+    const realCall: McpCall = (name, args) => callTool(client as Client, name, args);
+    for (const check of checks) {
+      await runCheck(
+        root,
+        sha,
+        portal.url,
+        check,
+        realCall,
+        async () => {
+          await session.tracing.start({ screenshots: true, snapshots: true });
+        },
+        () => unlock(session, root, check.path ?? ""),
+        async (zip) => {
+          // browser_stop_tracing calls tracing.stop() with no path, which discards the recording.
+          await session.tracing.stop({ path: zip });
+        },
+      );
+      assertFile(evidencePath(root, sha, check.id, "png"), "png");
+      assertFile(evidencePath(root, sha, check.id, "zip"), "zip");
     }
-    assertFile(png, "png");
-    assertFile(zip, "zip");
     writeReport(root, ids, true);
   } catch (error) {
     writeReport(root, ids, false);

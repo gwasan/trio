@@ -1,0 +1,10 @@
+replicaCount: 1
+image:
+  repository: trio-app
+  tag: local
+service:
+  port: 8080
+secrets:
+  backend: aws-secrets-manager
+  region: ap-southeast-2
+  teamPasswords: {}

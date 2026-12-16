@@ -125,6 +125,25 @@ test("a file with a real test call counts", () => {
   );
 });
 
+test("a pure rename of source and its test does not demand a new test", () => {
+  assert.deepEqual(
+    missingTeamTestProblems(
+      [
+        "template/fixtures/demo/apis/accounts/src/index.ts",
+        "template/fixtures/demo/apis/accounts/tests/entry.test.ts",
+      ],
+      {
+        renameOnly: [
+          "template/fixtures/demo/apis/accounts/src/index.ts",
+          "template/fixtures/demo/apis/accounts/tests/entry.test.ts",
+        ],
+        read: () => realTest,
+      },
+    ),
+    [],
+  );
+});
+
 test("a rename-only test change does not count", () => {
   const problems = missingTeamTestProblems(["apis/payments/src/index.ts", "apis/payments/tests/fare.test.ts"], {
     renameOnly: ["apis/payments/tests/fare.test.ts"],

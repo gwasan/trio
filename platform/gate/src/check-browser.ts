@@ -2,9 +2,21 @@ import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, s
 import { spawnSync } from "node:child_process";
 import { join, relative } from "node:path";
 
-import { REQUIRED_TEAMS } from "./teams.ts";
+import { parse } from "yaml";
 
-export type ScreenCheck = { readonly id: string; readonly spec: string };
+import { isDirectRun } from "./is-main.ts";
+import { repoRoot } from "./repo-root.ts";
+
+export type SeeTarget =
+  | { readonly kind: "text"; readonly text: string }
+  | { readonly kind: "role"; readonly role: string; readonly name: string };
+
+export type ScreenCheck = {
+  readonly id: string;
+  readonly spec: string;
+  readonly path?: string;
+  readonly see?: readonly SeeTarget[];
+};
 
 export type EvidenceMagic = "png" | "zip" | "other";
 
@@ -22,25 +34,80 @@ export type BrowserEvidence = {
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+const recordedExtensions = new Set(["png", "zip"]);
+
+function seeTargets(value: unknown): SeeTarget[] {
+  if (!Array.isArray(value)) return [];
+  const targets: SeeTarget[] = [];
+  for (const item of value) {
+    if (typeof item === "string" && item !== "") {
+      targets.push({ kind: "text", text: item });
+      continue;
+    }
+    if (!isRecord(item)) continue;
+    if (typeof item.text === "string" && item.text !== "") {
+      targets.push({ kind: "text", text: item.text });
+      continue;
+    }
+    if (typeof item.role === "string" && typeof item.name === "string" && item.role !== "" && item.name !== "") {
+      targets.push({ kind: "role", role: item.role, name: item.name });
+    }
+  }
+  return targets;
+}
+
+function checkFromRecord(item: unknown, spec: string, problems: string[]): ScreenCheck | undefined {
+  if (!isRecord(item) || item.screen !== true) return undefined;
+  const number = item.number;
+  if (typeof number !== "number" || !Number.isInteger(number)) {
+    problems.push(`Fix: ${spec} has a screen-facing check with no number. Name the Playwright test AC<number>.`);
+    return undefined;
+  }
+  const see = seeTargets(item.see);
+  return {
+    id: `AC${number}`,
+    spec,
+    ...(typeof item.path === "string" && item.path !== "" ? { path: item.path } : {}),
+    ...(see.length > 0 ? { see } : {}),
+  };
+}
+
+function frontMatterChecks(text: string, spec: string, problems: string[]): ScreenCheck[] {
+  if (!text.startsWith("---\n")) return [];
+  const end = text.indexOf("\n---", 4);
+  if (end < 0) return [];
+  const document = parse(text.slice(4, end)) as unknown;
+  if (!isRecord(document) || !Array.isArray(document.checks)) return [];
+  const checks: ScreenCheck[] = [];
+  for (const item of document.checks) {
+    const check = checkFromRecord(item, spec, problems);
+    if (check !== undefined) checks.push(check);
+  }
+  return checks;
 }
 
 export function screenChecksIn(text: string, spec: string): { checks: ScreenCheck[]; problems: string[] } {
-  const visible = text.replace(/```[\s\S]*?```/g, "");
-  const checks: ScreenCheck[] = [];
   const problems: string[] = [];
+  const checks = frontMatterChecks(text, spec, problems);
+  const seen = new Set(checks.map((check) => check.id));
+  const body = text.startsWith("---\n") ? text.slice(text.indexOf("\n---", 4) + 4) : text;
+  const visible = body.replace(/```[\s\S]*?```/g, "");
   for (const match of visible.matchAll(/-\s*\{([^{}]*)\}/g)) {
-    const body = match[1] ?? "";
-    if (!/\bscreen:\s*true\b/.test(body)) continue;
-    const number = /\bnumber:\s*(\d+)\b/.exec(body);
+    const entry = match[1] ?? "";
+    if (!/\bscreen:\s*true\b/.test(entry)) continue;
+    const number = /\bnumber:\s*(\d+)\b/.exec(entry);
     const value = number?.[1];
     if (value === undefined) {
-      problems.push(
-        `Fix: ${spec} has a screen-facing check with no number. Name the Playwright test AC<number>.`,
-      );
+      problems.push(`Fix: ${spec} has a screen-facing check with no number. Name the Playwright test AC<number>.`);
       continue;
     }
-    checks.push({ id: `AC${value}`, spec });
+    const id = `AC${value}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    checks.push({ id, spec });
   }
   return { checks, problems };
 }
@@ -148,6 +215,21 @@ function evidenceProblem(
   return `Fix: ${id} has no ${label} for commit ${head}. Save ${id}-${head}.${extension}.`;
 }
 
+function unrecordedProblem(files: readonly EvidenceFile[], id: string): string | undefined {
+  const pattern = new RegExp(`(?:^|/)${id}-[0-9a-f]{40}\\.([a-z0-9]+)$`);
+  for (const file of files) {
+    if (file.bytes <= 0) continue;
+    const path = file.path.replaceAll("\\", "/");
+    const match = pattern.exec(path);
+    const extension = match?.[1];
+    if (extension === undefined || recordedExtensions.has(extension)) continue;
+    const slash = path.lastIndexOf("/");
+    const name = slash === -1 ? path : path.slice(slash + 1);
+    return `Fix: ${id} evidence ${name} is not a recorded file type. Save a png screenshot and a zip trace.`;
+  }
+  return undefined;
+}
+
 export function browserEvidenceProblems(input: BrowserEvidence): string[] {
   const problems: string[] = [];
   if (input.checks.length === 0) return problems;
@@ -161,6 +243,8 @@ export function browserEvidenceProblems(input: BrowserEvidence): string[] {
         `Fix: ${check.id} in ${check.spec} has no passing Playwright test. Name the test ${check.id}.`,
       );
     }
+    const unrecorded = unrecordedProblem(input.files, check.id);
+    if (unrecorded !== undefined) problems.push(unrecorded);
     const screenshot = evidenceProblem(input.files, check.id, input.head, "png", "screenshot");
     if (screenshot !== undefined) problems.push(screenshot);
     const trace = evidenceProblem(input.files, check.id, input.head, "zip", "trace");
@@ -205,20 +289,37 @@ function walkEvidence(root: string, dir: string, found: EvidenceFile[]): void {
   }
 }
 
-export function repoBrowserEvidenceProblems(root: string): string[] {
-  const checks: ScreenCheck[] = [];
-  const problems: string[] = [];
-  for (const team of REQUIRED_TEAMS) {
-    const dir = join(root, "specs", team);
+export function specDirectories(root: string): { readonly dir: string; readonly prefix: string }[] {
+  const found: { dir: string; prefix: string }[] = [];
+  for (const prefix of ["specs", "template/fixtures/demo/specs"]) {
+    const dir = join(root, prefix);
     if (!existsSync(dir)) continue;
     for (const name of readdirSync(dir)) {
+      const teamDir = join(dir, name);
+      if (!statSync(teamDir).isDirectory()) continue;
+      found.push({ dir: teamDir, prefix: `${prefix}/${name}` });
+    }
+  }
+  return found;
+}
+
+export function repoScreenChecks(root: string): { readonly checks: ScreenCheck[]; readonly problems: string[] } {
+  const checks: ScreenCheck[] = [];
+  const problems: string[] = [];
+  for (const team of specDirectories(root)) {
+    for (const name of readdirSync(team.dir)) {
       if (!name.toLowerCase().endsWith(".md")) continue;
-      const spec = `specs/${team}/${name}`;
-      const parsed = screenChecksIn(readFileSync(join(dir, name), "utf8"), spec);
+      const spec = `${team.prefix}/${name}`;
+      const parsed = screenChecksIn(readFileSync(join(team.dir, name), "utf8"), spec);
       checks.push(...parsed.checks);
       problems.push(...parsed.problems);
     }
   }
+  return { checks, problems };
+}
+
+export function repoBrowserEvidenceProblems(root: string): string[] {
+  const { checks, problems } = repoScreenChecks(root);
   const reportPath = join(root, "test-results", "playwright.json");
   let report: unknown = null;
   if (existsSync(reportPath)) {
@@ -232,4 +333,20 @@ export function repoBrowserEvidenceProblems(root: string): string[] {
   const files: EvidenceFile[] = [];
   walkEvidence(root, join(root, "test-results"), files);
   return [...problems, ...browserEvidenceProblems({ head: gitHead(root), checks, report, files })];
+}
+
+if (isDirectRun(import.meta.url)) {
+  let problems: string[] = [];
+  try {
+    problems = repoBrowserEvidenceProblems(repoRoot(import.meta.url));
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "browser evidence check failed";
+    problems = [message.startsWith("Fix:") ? message : `Fix: ${message}`];
+  }
+  if (problems.length === 0) {
+    console.log("browser-evidence: ok");
+  } else {
+    for (const problem of problems) console.error(problem);
+    process.exit(1);
+  }
 }

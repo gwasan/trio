@@ -4,6 +4,7 @@
 # added here when it exists. Do not create the app in this step.
 version: 1
 environment: free-box
+# Default is Sydney. Any AWS region name is accepted.
 region: ap-southeast-2
 portal:
   chat: in-portal

@@ -11,6 +11,8 @@ import {
   screenChecksIn,
   type EvidenceFile,
 } from "../src/check-browser.ts";
+import { mcpSnapshotProblems } from "../src/check-mcp-snapshot.ts";
+import { runMcpAcceptance } from "../src/run-mcp.ts";
 import { browserDriverArgs, browserDriverFromYaml, runBrowserEvidence } from "../src/run-playwright.ts";
 import { repoRoot } from "../src/repo-root.ts";
 import { createTempDir } from "../src/temp-dir.ts";
@@ -102,10 +104,24 @@ test("a fenced example is not a screen-facing check", () => {
 });
 
 test("the payments spec marks AC1 screen-facing", () => {
-  const spec = "specs/payments/payments-20261217-02.md";
+  const spec = "template/fixtures/demo/specs/payments/payments-20261217-02.md";
   const parsed = screenChecksIn(readFileSync(join(root, spec), "utf8"), spec);
   assert.deepEqual(parsed.problems, []);
-  assert.deepEqual(parsed.checks, [{ id: "AC1", spec }]);
+  assert.deepEqual(parsed.checks, [
+    {
+      id: "AC1",
+      spec,
+      path: "/team/payments",
+      see: [
+        { kind: "role", role: "heading", name: "Payments" },
+        { kind: "role", role: "cell", name: "pay_test_1001" },
+        { kind: "text", text: "Test fare, harbour ferry" },
+        { kind: "text", text: "AUD 25.00" },
+        { kind: "role", role: "complementary", name: "Chat with the chief of staff" },
+        { kind: "text", text: "No agent is connected in this step." },
+      ],
+    },
+  ]);
 });
 
 test("playwright keeps screenshots and traces for the commit", () => {
@@ -120,6 +136,10 @@ test("playwright keeps screenshots and traces for the commit", () => {
   assert.doesNotMatch(workflow, /contents:\s*write/);
   assert.match(workflow, /upload-artifact@v4/);
   assert.match(workflow, /path:\s*test-results\//);
+  assert.match(workflow, /playwright-mcp:/);
+  assert.match(workflow, /pnpm test:smoke:mcp/);
+  assert.match(workflow, /Check mcp snapshot/);
+  assert.match(workflow, /check-mcp-snapshot\.ts/);
 });
 
 test("png and zip magic bytes reject a text file", () => {
@@ -184,7 +204,15 @@ test("browser.driver changes which driver runs", () => {
   const source = readFileSync(join(root, "platform/gate/src/run-mcp.ts"), "utf8");
   assert.match(source, /from "@playwright\/mcp"/);
   assert.match(source, /browser_take_screenshot/);
-  assert.match(source, /browser_start_tracing/);
+  assert.match(source, /browser_snapshot/);
+  assert.doesNotMatch(source, /copyFileSync/);
+  assert.doesNotMatch(source, /pay_test_1001/);
+  const steps = readFileSync(join(root, "packages/cli/src/gate-steps.ts"), "utf8");
+  assert.match(steps, /name: "smoke"[\s\S]*name: "browser-evidence"/);
+  const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
+    dependencies: { "@playwright/mcp": string };
+  };
+  assert.equal(pkg.dependencies["@playwright/mcp"], "0.0.87");
   assert.throws(
     () => browserDriverFromYaml("browser:\n  driver: other\n"),
     /Fix: browser.driver must be playwright or playwright-mcp/,
@@ -207,6 +235,7 @@ function evidenceOnDisk(options: {
   readonly zip?: Buffer | "omit";
   readonly nameSha?: string;
   readonly commitAgain?: boolean;
+  readonly extra?: { readonly extension: string; readonly body: Buffer };
 }): { readonly problems: string; readonly head: string; readonly named: string } {
   const dir = createTempDir("trio-browser-files-");
   git(dir, ["init", "-b", "main"]);
@@ -231,6 +260,9 @@ function evidenceOnDisk(options: {
   mkdirSync(folder, { recursive: true });
   if (options.png !== "omit") writeFileSync(join(folder, `AC1-${sha}.png`), options.png ?? pngBytes);
   if (options.zip !== "omit") writeFileSync(join(folder, `AC1-${sha}.zip`), options.zip ?? zipBytes);
+  if (options.extra !== undefined) {
+    writeFileSync(join(folder, `AC1-${sha}.${options.extra.extension}`), options.extra.body);
+  }
   if (options.status !== "missing") {
     const status = options.status ?? "passed";
     writeFileSync(
@@ -321,4 +353,92 @@ test("stale evidence after a new commit fails", () => {
   assert.notEqual(result.named, result.head);
   assert.match(result.problems, /Fix:/);
   assert.match(result.problems, new RegExp(`names commit ${result.named}, not ${result.head}`));
+});
+
+test("an unrecorded evidence file type is rejected", () => {
+  const result = evidenceOnDisk({ extra: { extension: "txt", body: Buffer.from("notes\n") } });
+  assert.match(result.problems, /Fix:/);
+  assert.match(result.problems, /is not a recorded file type/);
+  assert.match(result.problems, /\.txt/);
+});
+
+function mcpRepo(spec: string): string {
+  const dir = createTempDir("trio-mcp-");
+  git(dir, ["init", "-b", "main"]);
+  git(dir, ["config", "user.email", "dev@example.com"]);
+  git(dir, ["config", "user.name", "Dev"]);
+  mkdirSync(join(dir, "specs/payments"), { recursive: true });
+  writeFileSync(join(dir, "specs/payments/payments-20261217-02.md"), spec);
+  git(dir, ["add", "."]);
+  git(dir, ["commit", "-m", "spec"]);
+  return dir;
+}
+
+test("a planted break in the playwright-mcp branch is caught", async () => {
+  const dir = mcpRepo(`---
+identifier: payments-20261217-02
+team: payments
+checks:
+  - { number: 1, says: shown, screen: true, path: /team/payments, see: [{ text: broken }] }
+---
+`);
+  await assert.rejects(
+    () =>
+      runMcpAcceptance(dir, async (name, args) => {
+        if (name === "browser_verify_text_visible" && args.text === "broken") {
+          throw new Error("Fix: planted break. Text not found.");
+        }
+        return "ok";
+      }),
+    /planted break/,
+  );
+  const report = JSON.parse(readFileSync(join(dir, "test-results/playwright.json"), "utf8")) as {
+    suites: { specs: { tests: { results: { status: string }[] }[] }[] }[];
+  };
+  assert.equal(report.suites[0]?.specs[0]?.tests[0]?.results[0]?.status, "failed");
+});
+
+test("mcp assertions come from the acceptance spec", async () => {
+  const dir = mcpRepo(`---
+identifier: payments-20261217-02
+team: payments
+checks:
+  - { number: 1, says: one, screen: true, path: /team/payments, see: [{ text: fare }] }
+  - { number: 2, says: two, screen: true, path: /team/orders, see: [{ text: order }] }
+---
+`);
+  const shots: string[] = [];
+  const snaps: string[] = [];
+  const texts: string[] = [];
+  await runMcpAcceptance(dir, async (name, args) => {
+    if (name === "browser_take_screenshot") shots.push(String(args.filename));
+    if (name === "browser_snapshot") snaps.push(String(args.filename));
+    if (name === "browser_verify_text_visible") texts.push(String(args.text));
+    return "ok";
+  });
+  assert.deepEqual(texts, ["fare", "order"]);
+  assert.equal(shots.length, 2);
+  assert.equal(snaps.length, 2);
+  assert.notEqual(shots[0], shots[1]);
+  assert.match(shots[0] ?? "", /AC1-/);
+  assert.match(shots[1] ?? "", /AC2-/);
+  assert.match(snaps[0] ?? "", /\/mcp\/AC1-/);
+  assert.match(snaps[1] ?? "", /\/mcp\/AC2-/);
+});
+
+test("a planted omission in the mcp snapshot is caught", () => {
+  const dir = mcpRepo(`---
+identifier: payments-20261217-02
+team: payments
+checks:
+  - { number: 1, says: shown, screen: true, path: /team/payments, see: [{ text: fare }] }
+---
+`);
+  const sha = git(dir, ["rev-parse", "HEAD"]);
+  const folder = join(dir, "test-results", sha, "mcp");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, `AC1-${sha}.snapshot.md`), "the page is blank\n");
+  const problems = mcpSnapshotProblems(dir).join("\n");
+  assert.match(problems, /Fix:/);
+  assert.match(problems, /does not show fare/);
 });
