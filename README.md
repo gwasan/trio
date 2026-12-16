@@ -58,7 +58,7 @@ Open <http://127.0.0.1:8080/team/payments>. The page lists the seeded payments a
 pnpm exec playwright install chromium
 ```
 
-`browser.driver` in `config/base.yaml` is `playwright` by default. `playwright-mcp` is only for an agent exploring the screen and drafting a test. Scripted Playwright Test is the only source of a verdict. A screen-facing acceptance check fails the gate without a passing test named with its id, plus `<id>-<sha>.png` and a trace zip for that same commit. The GitHub gate uploads `test-results/`.
+`browser.driver` in `config/base.yaml` is `playwright` by default. The browser evidence step reads that setting. `playwright` runs Playwright Test. `playwright-mcp` runs the same acceptance check through `@playwright/mcp` (Apache-2.0) and still writes `<id>-<sha>.png` and a trace zip. A screen-facing acceptance check fails the gate without a passing result named with its id, plus those files for the head commit. The GitHub gate uploads `test-results/`.
 
 With Docker installed, `make start` builds and starts the same portal with Compose and waits until `/health` succeeds. `make stop` shuts it down. Nothing in this step calls a paid service.
 

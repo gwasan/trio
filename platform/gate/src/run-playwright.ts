@@ -2,10 +2,31 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { parse } from "yaml";
+
 import { repoBrowserEvidenceProblems } from "./check-browser.ts";
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
 import { createTempDir, deleteTempDir } from "./temp-dir.ts";
+
+export type BrowserDriverName = "playwright" | "playwright-mcp";
+
+export type BrowserRun = (root: string) => { readonly status: number; readonly output: string };
+
+export function browserDriverFromYaml(text: string): BrowserDriverName {
+  const document = parse(text) as { browser?: { driver?: unknown } } | null;
+  const driver = document !== null && typeof document === "object" ? document.browser?.driver : undefined;
+  if (driver !== "playwright" && driver !== "playwright-mcp") {
+    throw new Error(`Fix: browser.driver must be playwright or playwright-mcp. Got ${String(driver)}.`);
+  }
+  return driver;
+}
+
+export function browserDriverArgs(driver: BrowserDriverName, root: string): readonly string[] {
+  if (driver === "playwright") return ["pnpm", "exec", "playwright", "test"];
+  const script = join(repoRoot(import.meta.url), "platform/gate/src/run-mcp.ts");
+  return [process.execPath, "--experimental-strip-types", script, root];
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -82,9 +103,29 @@ export function runPlaywright(
   }
 }
 
+export function runPlaywrightMcp(root: string): { readonly status: number; readonly output: string } {
+  const [command, ...args] = browserDriverArgs("playwright-mcp", root);
+  if (command === undefined) {
+    return { status: 1, output: "Fix: the playwright-mcp driver command is empty.\n" };
+  }
+  const result = spawnSync(command, args, { cwd: root, encoding: "utf8" });
+  return { status: result.status ?? 1, output: `${result.stdout ?? ""}\n${result.stderr ?? ""}` };
+}
+
+export function runBrowserEvidence(
+  root: string,
+  runners: Record<BrowserDriverName, BrowserRun> = {
+    playwright: (dir) => runPlaywright([], dir, true),
+    "playwright-mcp": runPlaywrightMcp,
+  },
+): { readonly status: number; readonly output: string } {
+  const driver = browserDriverFromYaml(readFileSync(join(root, "config/base.yaml"), "utf8"));
+  return runners[driver](root);
+}
+
 if (isDirectRun(import.meta.url)) {
   const root = repoRoot(import.meta.url);
-  const result = runPlaywright([], root, true);
+  const result = runBrowserEvidence(root);
   process.stdout.write(result.output);
   let evidence: string[] = [];
   try {

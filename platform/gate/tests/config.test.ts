@@ -121,3 +121,14 @@ test("browser.driver is playwright or playwright-mcp", () => {
   assert.equal(rejected.ok, false);
   assert.match(rejected.message, /Fix:/);
 });
+
+test("config:check rejects browser.driver other", () => {
+  const text = readFileSync(join(root, "config/base.yaml"), "utf8");
+  const dir = createTempDir("trio-driver-other-");
+  const file = join(dir, "other.yaml");
+  writeFileSync(file, text.replace("driver: playwright", "driver: other"));
+  const rejected = validateSchema(bin, join(root, "config/schema/base.schema.json"), file);
+  assert.equal(rejected.ok, false);
+  assert.match(rejected.message, /Fix:/);
+  assert.match(rejected.message, /other/);
+});

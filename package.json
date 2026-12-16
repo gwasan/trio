@@ -23,9 +23,12 @@
     "gate": "pnpm lint && node --experimental-strip-types platform/gate/src/check-dynamic.ts && pnpm typecheck && pnpm boundaries && pnpm test && pnpm config:check && pnpm ownership && pnpm evidence && pnpm test:timers && pnpm test:spike && pnpm test:smoke && node --experimental-strip-types platform/gate/src/check-work-item.ts --tlc"
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@playwright/mcp": "^0.0.87",
     "@playwright/test": "^1.57.0",
     "@types/node": "^22.19.0",
     "dependency-cruiser": "^16.10.4",
+    "playwright": "1.66.0",
     "typescript": "^5.9.3"
   }
 }

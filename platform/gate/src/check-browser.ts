@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join, relative } from "node:path";
 
@@ -6,7 +6,13 @@ import { REQUIRED_TEAMS } from "./teams.ts";
 
 export type ScreenCheck = { readonly id: string; readonly spec: string };
 
-export type EvidenceFile = { readonly path: string; readonly bytes: number };
+export type EvidenceMagic = "png" | "zip" | "other";
+
+export type EvidenceFile = {
+  readonly path: string;
+  readonly bytes: number;
+  readonly magic?: EvidenceMagic;
+};
 
 export type BrowserEvidence = {
   readonly head: string;
@@ -69,20 +75,52 @@ export function passedCheckIds(report: unknown): Set<string> {
   return ids;
 }
 
+export function evidenceMagic(header: Buffer): EvidenceMagic {
+  if (
+    header.length >= 8 &&
+    header[0] === 0x89 &&
+    header[1] === 0x50 &&
+    header[2] === 0x4e &&
+    header[3] === 0x47 &&
+    header[4] === 0x0d &&
+    header[5] === 0x0a &&
+    header[6] === 0x1a &&
+    header[7] === 0x0a
+  ) {
+    return "png";
+  }
+  if (
+    header.length >= 4 &&
+    header[0] === 0x50 &&
+    header[1] === 0x4b &&
+    ((header[2] === 0x03 && header[3] === 0x04) ||
+      (header[2] === 0x05 && header[3] === 0x06) ||
+      (header[2] === 0x07 && header[3] === 0x08))
+  ) {
+    return "zip";
+  }
+  return "other";
+}
+
 function namedEvidence(
   files: readonly EvidenceFile[],
   id: string,
   extension: "png" | "zip",
-): { head: string; name: string; bytes: number }[] {
+): { head: string; name: string; bytes: number; magic?: EvidenceMagic }[] {
   const pattern = new RegExp(`(?:^|/)${id}-([0-9a-f]{40})\\.${extension}$`);
-  const found: { head: string; name: string; bytes: number }[] = [];
+  const found: { head: string; name: string; bytes: number; magic?: EvidenceMagic }[] = [];
   for (const file of files) {
     const path = file.path.replaceAll("\\", "/");
     const match = pattern.exec(path);
     const head = match?.[1];
     if (head === undefined) continue;
     const slash = path.lastIndexOf("/");
-    found.push({ head, name: slash === -1 ? path : path.slice(slash + 1), bytes: file.bytes });
+    found.push({
+      head,
+      name: slash === -1 ? path : path.slice(slash + 1),
+      bytes: file.bytes,
+      ...(file.magic !== undefined ? { magic: file.magic } : {}),
+    });
   }
   return found;
 }
@@ -94,9 +132,16 @@ function evidenceProblem(
   extension: "png" | "zip",
   label: string,
 ): string | undefined {
-  const present = namedEvidence(files, id, extension).filter((file) => file.bytes > 0);
-  if (present.some((file) => file.head === head)) return undefined;
-  const other = present.find((file) => file.head !== head);
+  const named = namedEvidence(files, id, extension);
+  const matching = named.filter((file) => file.head === head && file.bytes > 0);
+  const good = matching.filter((file) => file.magic === undefined || file.magic === extension);
+  if (good.length > 0) return undefined;
+  const fake = matching.find((file) => file.magic !== undefined && file.magic !== extension);
+  if (fake !== undefined) {
+    const kind = extension === "png" ? "PNG" : "zip";
+    return `Fix: ${id} ${label} ${fake.name} is not a ${kind} file.`;
+  }
+  const other = named.find((file) => file.bytes > 0 && file.head !== head);
   if (other !== undefined) {
     return `Fix: ${id} ${label} ${other.name} names commit ${other.head}, not ${head}.`;
   }
@@ -132,6 +177,17 @@ function gitHead(root: string): string {
   return result.stdout.trim();
 }
 
+function fileMagic(path: string): EvidenceMagic {
+  const fd = openSync(path, "r");
+  try {
+    const header = Buffer.alloc(8);
+    const read = readSync(fd, header, 0, header.length, 0);
+    return evidenceMagic(header.subarray(0, read));
+  } finally {
+    closeSync(fd);
+  }
+}
+
 function walkEvidence(root: string, dir: string, found: EvidenceFile[]): void {
   if (!existsSync(dir)) return;
   for (const name of readdirSync(dir)) {
@@ -141,7 +197,11 @@ function walkEvidence(root: string, dir: string, found: EvidenceFile[]): void {
       walkEvidence(root, path, found);
       continue;
     }
-    found.push({ path: relative(root, path).replaceAll("\\", "/"), bytes: stat.size });
+    found.push({
+      path: relative(root, path).replaceAll("\\", "/"),
+      bytes: stat.size,
+      magic: fileMagic(path),
+    });
   }
 }
 
