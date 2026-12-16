@@ -61,6 +61,24 @@ test("the repository scan roots include the demo fixtures", () => {
   assert.doesNotMatch(scan, /@google\/adk/);
 });
 
+test("adding a scan root catches a constructor planted under that root", () => {
+  const repo = createTempDir("trio-scan-add-");
+  try {
+    mkdirSync(join(repo, "config"), { recursive: true });
+    writeFileSync(join(repo, "config/scan-roots.txt"), "custom/screens\n");
+    const planted = join(repo, "custom/apis/orders/src/escape.ts");
+    mkdirSync(join(planted, ".."), { recursive: true });
+    writeFileSync(planted, "(function () {}).constructor;\n");
+    mkdirSync(join(repo, "custom/screens/orders/src"), { recursive: true });
+    writeFileSync(join(repo, "custom/screens/orders/src/ok.ts"), "export const ok = 1;\n");
+    assert.doesNotMatch(dynamicBypassProblems(repo).join("\n"), /escape\.ts uses constructor/);
+    writeFileSync(join(repo, "config/scan-roots.txt"), "custom/screens\ncustom/apis\n");
+    assert.match(dynamicBypassProblems(repo).join("\n"), /custom\/apis\/orders\/src\/escape\.ts uses constructor/);
+  } finally {
+    deleteTempDir(repo);
+  }
+});
+
 test("the imports check and the timer CLI scan a configured root and miss one that was removed", () => {
   const repo = createTempDir("trio-scan-roots-");
   try {
