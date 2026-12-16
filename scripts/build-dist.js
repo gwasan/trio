@@ -21,6 +21,8 @@ const extraFiles = [
   "spikes/runtime/src/check-timers.ts",
   "spikes/runtime/src/check-timers-cli.ts",
 ];
+// The schema worker spawns this script beside the compiled thread.
+const copiedFiles = ["platform/gate/src/spec-schema-worker.py"];
 
 function filesIn(dir, found) {
   for (const name of readdirSync(dir)) {
@@ -118,6 +120,11 @@ export function buildDist(outDir = join(repo, "dist")) {
       const target = join(staging, relative(repo, file).replace(/\.ts$/, ".js"));
       mkdirSync(dirname(target), { recursive: true });
       writeFileSync(target, compile(file));
+    }
+    for (const file of copiedFiles) {
+      const target = join(staging, file);
+      mkdirSync(dirname(target), { recursive: true });
+      cpSync(join(repo, file), target);
     }
     rmSync(outDir, { recursive: true, force: true });
     moveIntoPlace(staging, outDir);
