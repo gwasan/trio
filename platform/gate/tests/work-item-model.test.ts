@@ -287,11 +287,15 @@ test("the local gate prints the matched TLC jar digest", () => {
 
 test("the local gate runs TLC the same way CI does", () => {
   const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { scripts: { gate: string } };
-  const workflow = readFileSync(join(root, ".github/workflows/gate.yml"), "utf8");
+  const caller = readFileSync(join(root, ".github/workflows/gate.yml"), "utf8");
+  const workflow = readFileSync(join(root, ".github/workflows/gate-reusable.yml"), "utf8");
   assert.match(pkg.scripts.gate, /check-work-item\.ts --tlc/);
+  assert.match(caller, /uses: \.\/\.github\/workflows\/gate-reusable\.yml/);
   assert.match(workflow, /check-work-item\.ts --tlc/);
-  const permissions = workflow.match(/permissions:\n(?:[ \t]+.+\n)+/)?.[0] ?? "";
-  assert.doesNotMatch(permissions, /actions:\s*write/);
+  for (const text of [caller, workflow]) {
+    const permissions = text.match(/permissions:\n(?:[ \t]+.+\n)+/)?.[0] ?? "";
+    assert.doesNotMatch(permissions, /actions:\s*write/);
+  }
 });
 
 test("an undeclared deadlock fails and a named one does not", () => {

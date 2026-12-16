@@ -3,10 +3,13 @@ name: gate
 on:
   workflow_call:
 
+# Same token as the caller. The scope check reads the diff and reviews.
+# This job does not cancel workflow runs or upload artifacts, so it does
+# not grant actions write. A cache save the token cannot perform warns
+# and does not fail the job.
 permissions:
   contents: read
   pull-requests: read
-  actions: write
 
 jobs:
   gate:

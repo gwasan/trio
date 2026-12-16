@@ -320,6 +320,7 @@ function checkFramework(root: string): number {
     ["pnpm", ["test:timers"]],
     ["pnpm", ["test:spike"]],
     ["pnpm", ["test:smoke"]],
+    ["node", ["--experimental-strip-types", "platform/gate/src/check-work-item.ts", "--tlc"]],
   ];
   for (const [command, args] of steps) {
     const status = run(command, args, root);
