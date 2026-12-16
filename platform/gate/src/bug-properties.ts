@@ -1078,6 +1078,22 @@ export const bugCases: readonly BugCase[] = [
     (token) => chatPanelMatches(token),
     (token) => "<p>No agent is connected in this step.</p>".includes(`Message the chief of staff for p${token}.`),
   ),
+  make(
+    "bug: a credential header must be an env reference",
+    "issue 56",
+    100,
+    fc.string({ minLength: 1, maxLength: 6, unit: fc.constantFrom(..."abcdef") }),
+    (token) => credentialHeaderHolds(token),
+    (token) => `qa${token}secret`.startsWith("env:"),
+  ),
+  make(
+    "bug: the unused trio bin is not a second step list",
+    "issue 56",
+    100,
+    fc.string({ minLength: 1, maxLength: 6, unit: fc.constantFrom(..."abcdef") }),
+    (token) => token.length > 0 && !existsSync(join(root, "bin/trio.mjs")) && existsSync(join(root, "packages/cli/bin/trio.js")),
+    () => existsSync(join(root, "bin/trio.mjs")),
+  ),
 ];
 
 function envDeclarations(): number {
@@ -1121,6 +1137,33 @@ const paymentsScreenSpec = readFileSync(
   join(root, "template/fixtures/demo/specs/payments/payments-20261217-02.md"),
   "utf8",
 );
+
+function credentialHeaderCheck(): (name: string, value: string) => boolean {
+  const source = readFileSync(join(root, "spikes/runtime/src/config.ts"), "utf8");
+  const start = source.indexOf("export function credentialHeaderNeedsEnv");
+  const end = source.indexOf("function stringMap");
+  if (start < 0 || end <= start) throw new Error("credentialHeaderNeedsEnv is missing");
+  const slice = source.slice(start, end).replace("export ", "");
+  const js = ts.transpileModule(slice, {
+    compilerOptions: { module: ts.ModuleKind.None, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  return new Function(`${js}\nreturn credentialHeaderNeedsEnv;`)() as (name: string, value: string) => boolean;
+}
+
+let credentialHeaderNeedsEnv: ((name: string, value: string) => boolean) | undefined;
+
+function credentialHeaderHolds(token: string): boolean {
+  credentialHeaderNeedsEnv ??= credentialHeaderCheck();
+  const needsEnv = credentialHeaderNeedsEnv;
+  const secret = `qa${token}secret`;
+  return (
+    needsEnv("x-api-key", secret) &&
+    needsEnv("x-route", secret) &&
+    needsEnv("authorization", `plain${token}`) &&
+    !needsEnv("x-portkey-provider", "anthropic") &&
+    !needsEnv("x-api-key", "env:TRIO_ROUTE_API_KEY")
+  );
+}
 
 function chatPanelMatches(token: string): boolean {
   const team = `p${token}`;

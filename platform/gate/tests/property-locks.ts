@@ -57,6 +57,8 @@ export const counterexamples: Record<string, string> = {
   "bug: a routine error does not repeat the entry": '["a"]',
   "bug: the packed spike compile can see the runtime package": '["a"]',
   "bug: the payments screen check matches the chat panel": '["a"]',
+  "bug: a credential header must be an env reference": '["a"]',
+  "bug: the unused trio bin is not a second step list": '["a"]',
 };
 
 export const parallelPropertyFiles: Record<string, readonly string[]> = {

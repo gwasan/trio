@@ -26,7 +26,7 @@ export interface ProviderConfig {
   baseUrl?: string;
   /** An `env:NAME` reference. Never a raw key. */
   apiKey?: string;
-  /** Header name to a literal or an `env:NAME` reference. */
+  /** Header name to a literal routing value, or an `env:NAME` reference when the header carries a credential. */
   headers: Record<string, string>;
   /** Path after `base_url`. The OpenAI-compatible default is `/chat/completions`. */
   path?: string;
@@ -248,6 +248,17 @@ export function providerDefinition(
   );
 }
 
+/**
+ * A credential header, or a literal that itself looks like a credential, must be `env:NAME`.
+ * A routing value such as `anthropic` stays a literal. The result does not repeat the value.
+ */
+export function credentialHeaderNeedsEnv(name: string, value: string): boolean {
+  const credential = /(authorization|api[-_]?key|secret|token|password|credential)/i;
+  const raw = /^(sk-|AKIA|ASIA|xox[baprs]-|ghp_|github_pat_|-----BEGIN )/;
+  if (/^env:[A-Za-z_][A-Za-z0-9_]*$/.test(value)) return false;
+  return credential.test(name) || credential.test(value) || raw.test(value);
+}
+
 function stringMap(value: unknown, label: string): Record<string, string> {
   if (value === undefined) return {};
   if (!isRecord(value)) throw new Error(`${label} must be a mapping`);
@@ -255,6 +266,9 @@ function stringMap(value: unknown, label: string): Record<string, string> {
   for (const [name, header] of Object.entries(value)) {
     if (name.trim() === "" || typeof header !== "string") {
       throw new Error(`${label}.${name} must be a string`);
+    }
+    if (credentialHeaderNeedsEnv(name, header)) {
+      throw new Error(`${label}.${name} must be an env:NAME reference`);
     }
     writeAt(headers, name, header);
   }

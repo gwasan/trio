@@ -55,8 +55,10 @@ Each row is a bug that was fixed on `main`. The property test generates many inp
 | A routine error repeats the routine name | PR 19 merge | `bug: a routine error does not repeat the entry` | Token `a`. The pre-fix message is `Routine a needs a cron schedule`. |
 | The packed spike compile cannot see the runtime package | PR 19 merge | `bug: the packed spike compile can see the runtime package` | Token `a`. The scratch kept the spike's `../../platform/agent-runtime` path. |
 | The payments screen check still looks for the disconnected-agent sentence | PR 19 merge | `bug: the payments screen check matches the chat panel` | Token `a`. The old panel says `No agent is connected in this step.` |
+| A provider header can store a credential as a literal | issue #56 | `bug: a credential header must be an env reference` | Token `a`. The value `qaasecret` is not an `env:` reference. |
+| `bin/trio.mjs` runs a shorter step list than `trio check` | issue #56 | `bug: the unused trio bin is not a second step list` | Token `a`. The old file is still in the tree. |
 
-51 properties above hold on this tree. Seed `20261216`. Each property runs 100 times. The slow property files run as separate test files so the runner executes them concurrently. The CODEOWNERS and work-item properties copy only the files those checks read.
+53 properties above hold on this tree. Seed `20261216`. Each property runs 100 times. The slow property files run as separate test files so the runner executes them concurrently. The CODEOWNERS and work-item properties copy only the files those checks read.
 
 ## Known counterexamples
 
