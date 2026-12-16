@@ -1,0 +1,17 @@
+{
+  "stopReason": "tool_use",
+  "output": {
+    "message": {
+      "role": "assistant",
+      "content": [
+        {
+          "toolUse": {
+            "toolUseId": "call-1",
+            "name": "render",
+            "input": "{"
+          }
+        }
+      ]
+    }
+  }
+}

@@ -37,15 +37,21 @@ test("a trio component is a catalog entry plus a renderer, not an agent edit", (
     "src/bind.ts",
     "src/schema.ts",
     "src/model.ts",
+    "src/provider.ts",
+    "src/telemetry.ts",
     "src/tools.ts",
     "../portal/src/server.ts",
     "../portal/src/page.ts",
   ].map((file) => readFileSync(join(root, file), "utf8"));
   const trio = catalog.components.filter((component) => component.kind === "trio");
   assert.ok(trio.some((component) => component.id === "Stat"));
+  assert.ok(catalog.components.some((component) => component.id === "Text"));
+  assert.ok(catalog.components.length > trio.length);
+  for (const component of catalog.components) {
+    for (const source of sources) assert.equal(namesComponent(source, component.id), false, component.id);
+  }
   for (const component of trio) {
     assert.equal(existsSync(join(root, "src/renderers", `${component.id}.ts`)), true);
-    for (const source of sources) assert.equal(source.includes(component.id), false, component.id);
   }
   const renderers = readdirSync(join(root, "src/renderers")).filter((name) => name.endsWith(".ts") && name !== "load.ts");
   assert.deepEqual(renderers.map((name) => name.slice(0, -3)).sort(), trio.map((component) => component.id).sort());
@@ -65,3 +71,7 @@ test("holdout phrasings are not written into the catalog or the agent", () => {
   ].join("\n");
   for (const request of holdouts) assert.equal(blob.includes(request.text), false, request.id);
 });
+
+function namesComponent(source: string, id: string): boolean {
+  return new RegExp(`(^|[^A-Za-z0-9])${id}([^A-Za-z0-9]|$)`).test(source);
+}

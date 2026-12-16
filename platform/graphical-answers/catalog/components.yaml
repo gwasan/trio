@@ -254,5 +254,5 @@ components:
       label: { $ref: "#/$defs/text" }
       value: { $ref: "#/$defs/text" }
     bind:
-      label: { from: title }
+      label: { enum_cue: ["specs", "features", "pull requests", "work items"], default: Count }
       value: { count: true }

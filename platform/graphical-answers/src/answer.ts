@@ -4,6 +4,7 @@ import { rootComponent } from "./messages.ts";
 import type { ModelClient } from "./model.ts";
 import { catalogFile } from "./paths.ts";
 import { validateCatalog } from "./schema.ts";
+import { GRAPHICAL_FAILURE, recordGraphicalFailure } from "./telemetry.ts";
 import { runTool, type ToolContext } from "./tools.ts";
 
 export type AnswerRequest = {
@@ -38,15 +39,19 @@ async function turn(request: AnswerRequest): Promise<ChatResult> {
   if (parsed === undefined) return reject(400, "The message was not a catalog request.");
   const context = toolContext(request, catalog);
   if (request.model !== undefined) {
-    const drafted = await request.model.compose({
-      catalog,
-      text: parsed.kind === "text" ? parsed.text : `${parsed.name} ${JSON.stringify(parsed.context)}`,
-      callTool: (name) => callTool(catalog, context, name),
-    });
+    let drafted: unknown;
+    try {
+      drafted = await request.model.compose({
+        catalog,
+        text: parsed.kind === "text" ? parsed.text : `${parsed.name} ${JSON.stringify(parsed.context)}`,
+        callTool: (name) => callTool(catalog, context, name),
+      });
+    } catch {
+      drafted = undefined;
+    }
     if (Array.isArray(drafted) && validateCatalog(drafted)) return deliver(rootComponent(drafted), drafted, false);
-    const nearest = await composeFixture(catalog, { kind: "text", text: "" }, context);
-    if (!validateCatalog(nearest.messages)) return reject(422, "The answer did not match the catalog.");
-    return deliver(rootComponent(nearest.messages), nearest.messages, true);
+    recordGraphicalFailure();
+    return { status: 200, body: { error: GRAPHICAL_FAILURE, failed: true, fallback: false, text: GRAPHICAL_FAILURE } };
   }
   const composed = await composeFixture(catalog, parsed, context);
   if (!validateCatalog(composed.messages)) return reject(422, "The answer did not match the catalog.");

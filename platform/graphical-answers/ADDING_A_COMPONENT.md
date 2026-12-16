@@ -5,7 +5,7 @@ The catalog file is the only place a component is declared. The agent (`src/answ
 1. Add an entry to `catalog/components.yaml`.
    - `id` is the component name.
    - `kind` is `trio` for a component this repository draws, or `basic` for a component already implemented by the A2UI basic catalog. A basic entry needs no renderer.
-   - `description` is what the model reads.
+   - `description` is what the model reads. The live render tool's input schema is generated from these entries, so a new component does not require a model-client edit.
    - `cues` are short phrases the fixture composer uses when no model is configured. Do not paste evaluation sentences into cues.
    - `required` and `properties` are the JSON Schema for the component props. The validator builds its schema from these properties. String props should use the shared `text`, `longText`, or `id` refs.
    - `bind` tells the fixture composer how to fill props from a tool result. Ops already implemented: `literal`, `from` (`title`, `tool`, `diagram`, `states`), `keys`, `records`, `fields`, `count`, `by` plus `label`, `enum_cue`, and `series`.

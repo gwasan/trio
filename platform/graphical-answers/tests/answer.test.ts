@@ -9,6 +9,7 @@ import { test } from "node:test";
 import { repoRoot } from "../../gate/src/repo-root.ts";
 import { start } from "../../portal/src/server.ts";
 import { answerTurn, type ChatResult } from "../src/answer.ts";
+import { GRAPHICAL_FAILURE } from "../src/telemetry.ts";
 import { componentNames } from "../src/messages.ts";
 import { inWindow } from "../src/features.ts";
 import { mergedPullRequests } from "../src/github.ts";
@@ -87,9 +88,33 @@ test("the three catalog requests build validated answers from fixtures", async (
   const stat = await ask({ text: "how many specs are there" });
   assert.equal(stat.body.component, "Stat");
   assert.match(JSON.stringify(stat.body.messages), /"4"/);
+  const card = (stat.body.messages as { updateComponents?: { components?: { label?: string }[] } }[])[1]?.updateComponents?.components?.[0];
+  assert.equal(card?.label, "specs");
+  assert.notEqual(card?.label, "Features");
   const form = await ask({ text: "ask me for a word to filter features" });
   assert.equal(form.body.component, "Column");
   assert.ok(componentNames(form.body.messages).includes("TextField"));
+});
+
+test("a failed model reply is plain text and is not the fixture view", async () => {
+  const reply = await answerTurn({
+    team: "payments",
+    body: { text: "how many specs are there" },
+    appRoot: root,
+    transitionsFile: transitions,
+    fixtures: true,
+    now,
+    token: "",
+    tokenEnv: "GITHUB_TOKEN",
+    repository: "gwasan/trio",
+    model: { async compose() { return { not: "catalog" }; } },
+  });
+  assert.equal(reply.status, 200);
+  assert.equal(reply.body.failed, true);
+  assert.equal(reply.body.fallback, false);
+  assert.equal(reply.body.error, GRAPHICAL_FAILURE);
+  assert.equal(reply.body.messages, undefined);
+  assert.equal(JSON.stringify(reply.body).includes("Record the fare"), false);
 });
 
 test("state changes outside the last 7 days stay out of the diagram", () => {

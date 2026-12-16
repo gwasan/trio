@@ -9,6 +9,7 @@ import { answerTurn } from "./answer.ts";
 import { componentNames } from "./messages.ts";
 import { liveModel, type ModelClient } from "./model.ts";
 import { evalFile } from "./paths.ts";
+import { validateCatalog } from "./schema.ts";
 
 export type EvalRequest = {
   readonly id: string;
@@ -35,6 +36,10 @@ export type Measurement = {
   readonly requests: number;
   readonly correct: number;
   readonly rate: number;
+  readonly holdouts: number;
+  readonly holdoutsCorrect: number;
+  readonly elapsedMs: number;
+  readonly costUsd: number;
   readonly byRequest: Readonly<Record<string, RequestScore>>;
 };
 
@@ -62,19 +67,26 @@ export async function runMeasurement(input: {
   readonly reason: string;
   readonly now: Date;
 }): Promise<Measurement> {
+  const started = Date.now();
   const byRequest: Record<string, RequestScore> = {};
   let correct = 0;
   let requests = 0;
+  let holdouts = 0;
+  let holdoutsCorrect = 0;
   for (const item of input.requests) {
     const seen: string[] = [];
     let hits = 0;
     for (let index = 0; index < input.repeats; index += 1) {
       requests += 1;
-      const names = await componentsFor(item.text, input.model, input.now);
-      if (seen.length === 0) seen.push(...names);
-      if (sameSet(names, item.expect)) hits += 1;
+      const scored = await scoreOne(item.text, item.expect, input.model, input.now);
+      if (seen.length === 0) seen.push(...scored.names);
+      if (scored.correct) hits += 1;
     }
     correct += hits;
+    if (item.holdout) {
+      holdouts += input.repeats;
+      holdoutsCorrect += hits;
+    }
     byRequest[item.id] = { correct: hits, requests: input.repeats, components: seen };
   }
   return {
@@ -84,11 +96,26 @@ export async function runMeasurement(input: {
     requests,
     correct,
     rate: requests === 0 ? 0 : correct / requests,
+    holdouts,
+    holdoutsCorrect,
+    elapsedMs: Date.now() - started,
+    costUsd: input.model?.costUsd?.() ?? 0,
     byRequest,
   };
 }
 
-async function componentsFor(text: string, model: ModelClient | undefined, now: Date): Promise<string[]> {
+export function replyCountedCorrect(expect: readonly string[], body: { failed?: unknown; messages?: unknown }): boolean {
+  if (body.failed === true) return false;
+  if (!validateCatalog(body.messages)) return false;
+  return sameSet(componentNames(body.messages), expect);
+}
+
+async function scoreOne(
+  text: string,
+  expect: readonly string[],
+  model: ModelClient | undefined,
+  now: Date,
+): Promise<{ names: string[]; correct: boolean }> {
   const root = repoRoot(import.meta.url);
   const reply = await answerTurn({
     team: "payments",
@@ -102,7 +129,7 @@ async function componentsFor(text: string, model: ModelClient | undefined, now: 
     repository: "gwasan/trio",
     ...(model === undefined ? {} : { model }),
   });
-  return componentNames(reply.body.messages);
+  return { names: componentNames(reply.body.messages), correct: replyCountedCorrect(expect, reply.body) };
 }
 
 function sameSet(left: readonly string[], right: readonly string[]): boolean {
@@ -118,19 +145,14 @@ function readRequest(value: unknown): EvalRequest {
   return { id: request.id, text: request.text, expect: request.expect as string[], holdout: request.holdout === true };
 }
 
-function awsPresent(): boolean {
-  for (const name of ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_BEARER_TOKEN_BEDROCK", "AWS_PROFILE"]) {
-    const value = process.env[name];
-    if (value !== undefined && value !== "") return true;
-  }
-  return false;
+function fixtureReason(): string {
+  return "Live measurement was not run. Set TRIO_PROVIDER=bedrock and TRIO_BEDROCK_MODE=aws to call the provider registry in the configured region. A shaped provider needs TRIO_BASE_URL and TRIO_API_KEY_ENV (an env:NAME reference, not a raw key). This run used the deterministic catalog fixture.";
 }
 
-function fixtureReason(): string {
-  const aws = awsPresent()
-    ? " AWS environment variables are present, and this script does not call Bedrock."
-    : "";
-  return `Live measurement was not run. TRIO_BASE_URL and a model key (TRIO_API_KEY or TRIO_API_KEY_ENV) are not both set, so the script used the deterministic catalog fixture.${aws}`;
+function liveReason(): string {
+  const model = process.env.TRIO_MODEL;
+  const name = model !== undefined && /^[A-Za-z0-9._:-]{1,128}$/.test(model) ? ` Model ${model}.` : "";
+  return `The provider adapter registry was called. Spend is metered with a 1 USD cap for this process.${name}`;
 }
 
 function isDirectRun(): boolean {
@@ -151,7 +173,7 @@ async function main(): Promise<void> {
     repeats: evaluation.repeats,
     model: live,
     live: live !== undefined,
-    reason: live === undefined ? fixtureReason() : "The configured OpenAI-compatible endpoint was called.",
+    reason: live === undefined ? fixtureReason() : liveReason(),
     now: new Date("2026-12-16T00:00:00Z"),
   });
   process.stdout.write(`${JSON.stringify(measurement, null, 2)}\n`);

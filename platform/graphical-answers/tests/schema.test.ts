@@ -3,11 +3,15 @@ import { test } from "node:test";
 
 import fc from "fast-check";
 
+import { repoRoot } from "../../gate/src/repo-root.ts";
+import { answerTurn } from "../src/answer.ts";
 import { loadCatalog } from "../src/catalog.ts";
+import { replyCountedCorrect } from "../src/measure.ts";
 import { surface } from "../src/messages.ts";
 import { catalogFile } from "../src/paths.ts";
 import { acceptForRender } from "../src/schema-core.ts";
-import { buildSchema, catalogSchema, validateCatalog } from "../src/schema.ts";
+import { acceptRenderInput, buildSchema, catalogSchema, renderToolSchema, validateCatalog } from "../src/schema.ts";
+import { GRAPHICAL_FAILURE } from "../src/telemetry.ts";
 
 const catalog = loadCatalog(catalogFile());
 
@@ -53,6 +57,52 @@ test("a catalog table is accepted and a hostile copy is not rendered", () => {
     false,
   );
   assert.equal(rendered, 0);
+});
+
+test("the render tool schema is generated from every catalog component", () => {
+  const blob = JSON.stringify(renderToolSchema());
+  for (const component of catalog.components) assert.equal(blob.includes(`"${component.id}"`), true, component.id);
+  const stat = acceptRenderInput({
+    title: "specs",
+    components: [{ id: "root", component: "Stat", label: "specs", value: "4" }],
+  });
+  assert.equal(validateCatalog(stat), true);
+  assert.equal(acceptRenderInput({ title: "specs", components: [{ id: "root", component: "Stat", label: "<script>", value: "4" }] }), undefined);
+  assert.equal(acceptRenderInput({ messages: ["not", "a", "surface"] }), undefined);
+});
+
+test("any model output that fails the schema never renders and is counted as a failure", async () => {
+  const schema = catalogSchema();
+  const root = repoRoot(import.meta.url);
+  await fc.assert(
+    fc.asyncProperty(fc.jsonValue(), async (value) => {
+      if (validateCatalog(value)) return true;
+      const seen = { rendered: false };
+      acceptForRender(schema, value, () => {
+        seen.rendered = true;
+      });
+      const reply = await answerTurn({
+        team: "payments",
+        body: { text: "how many specs are there" },
+        appRoot: root,
+        transitionsFile: `${root}/config/transitions.yaml`,
+        fixtures: true,
+        now: new Date("2026-12-16T00:00:00Z"),
+        token: "",
+        tokenEnv: "GITHUB_TOKEN",
+        repository: "gwasan/trio",
+        model: { async compose() { return value; } },
+      });
+      return (
+        seen.rendered === false &&
+        reply.body.failed === true &&
+        reply.body.error === GRAPHICAL_FAILURE &&
+        !Array.isArray(reply.body.messages) &&
+        replyCountedCorrect(["Stat"], reply.body) === false
+      );
+    }),
+    { seed: 20261216, numRuns: 100 },
+  );
 });
 
 test("agent output that fails the catalog schema is rejected and never rendered", () => {

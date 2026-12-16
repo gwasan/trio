@@ -22,6 +22,9 @@ test("the fixture evaluation scores the configured requests", async () => {
   });
   assert.equal(measurement.mode, "fixture");
   assert.equal(measurement.live, false);
+  assert.equal(measurement.costUsd, 0);
+  assert.equal(typeof measurement.elapsedMs, "number");
+  assert.equal(measurement.holdouts, evaluation.requests.filter((request) => request.holdout).length);
   assert.equal(measurement.requests, evaluation.requests.length * evaluation.repeats);
   assert.ok(measurement.requests >= 20);
   assert.equal(measurement.correct / measurement.requests, measurement.rate);
@@ -46,11 +49,27 @@ test("a model that always returns one component is not counted as correct for th
   assert.ok(measurement.correct < measurement.requests);
 });
 
-test("the measurement script reports the fixture mode when no model key is set", () => {
+test("a model reply that fails the schema is incorrect for every request", async () => {
+  const broken: ModelClient = { async compose() { return { not: "catalog" }; } };
+  const measurement = await runMeasurement({
+    requests: evaluation.requests,
+    repeats: 1,
+    model: broken,
+    live: true,
+    reason: "recorded",
+    now,
+  });
+  assert.equal(measurement.correct, 0);
+  assert.equal(measurement.holdoutsCorrect, 0);
+  assert.equal(measurement.byRequest["spec-count"]?.correct, 0);
+  assert.equal(measurement.byRequest["holdout-count"]?.correct, 0);
+});
+
+test("the measurement script reports the fixture mode when no provider is set", () => {
   const env = { ...process.env };
-  delete env.TRIO_API_KEY;
-  delete env.TRIO_API_KEY_ENV;
-  delete env.TRIO_BASE_URL;
+  for (const name of ["TRIO_API_KEY", "TRIO_API_KEY_ENV", "TRIO_BASE_URL", "TRIO_PROVIDER", "TRIO_BEDROCK_MODE", "TRIO_MODEL", "TRIO_SPEND_CAP_USD"]) {
+    delete env[name];
+  }
   const result = spawnSync(process.execPath, ["--experimental-strip-types", "platform/graphical-answers/src/measure.ts"], {
     cwd: repoRoot(import.meta.url),
     env,
