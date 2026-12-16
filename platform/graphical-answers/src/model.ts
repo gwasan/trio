@@ -1,13 +1,14 @@
-import { matchPhrase, type IntentCatalog } from "./catalog.ts";
-import { isComponentName, type ComponentName } from "./protocol.ts";
+import { CATALOG_ID, MESSAGE_VERSION, SURFACE_ID } from "./protocol.ts";
+import type { ComponentCatalog } from "./catalog.ts";
 
-export type ModelClient = {
-  pick(text: string, components: readonly string[]): Promise<string>;
+export type ModelPrompt = {
+  readonly catalog: ComponentCatalog;
+  readonly text: string;
+  readonly callTool: (name: string) => Promise<unknown>;
 };
 
-export type Resolved = {
-  readonly intent: string;
-  readonly component: ComponentName;
+export type ModelClient = {
+  compose(prompt: ModelPrompt): Promise<unknown>;
 };
 
 const keyName = /^[A-Z][A-Z0-9_]{0,63}$/;
@@ -17,8 +18,8 @@ export function liveModel(): ModelClient | undefined {
   const base = process.env.TRIO_BASE_URL;
   if (key === undefined || base === undefined || base === "") return undefined;
   return {
-    pick(text, components) {
-      return pickLive(base, key, text, components);
+    compose(prompt) {
+      return composeLive(base, key, prompt);
     },
   };
 }
@@ -34,55 +35,85 @@ function modelKey(): string | undefined {
   return undefined;
 }
 
-async function pickLive(base: string, key: string, text: string, components: readonly string[]): Promise<string> {
+async function composeLive(base: string, key: string, prompt: ModelPrompt): Promise<unknown> {
   const endpoint = base.endsWith("/") ? `${base}chat/completions` : `${base}/chat/completions`;
+  const messages: Record<string, unknown>[] = [
+    { role: "system", content: instructions(prompt.catalog) },
+    { role: "user", content: prompt.text },
+  ];
   try {
-    const response = await fetch(endpoint, {
-      method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
-      body: JSON.stringify({
-        model: process.env.TRIO_MODEL ?? "default",
-        temperature: 0,
-        messages: [
-          {
-            role: "user",
-            content: `Reply with JSON only: {"component":"<one of ${components.join(", ")}>"} Request: ${text}`,
-          },
-        ],
-      }),
-    });
-    if (!response.ok) return "";
-    const body = (await response.json()) as { choices?: { message?: { content?: unknown } }[] };
-    const content = body.choices?.[0]?.message?.content;
-    if (typeof content !== "string") return "";
-    const match = /"component"\s*:\s*"([A-Za-z]+)"/.exec(content);
-    return match?.[1] ?? "";
+    for (let step = 0; step < 4; step += 1) {
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+        body: JSON.stringify({
+          model: process.env.TRIO_MODEL ?? "default",
+          temperature: 0,
+          messages,
+          tools: prompt.catalog.tools.map((tool) => ({
+            type: "function",
+            function: {
+              name: tool.name,
+              description: tool.description,
+              parameters: { type: "object", additionalProperties: false, properties: {} },
+            },
+          })),
+        }),
+      });
+      if (!response.ok) return undefined;
+      const body = (await response.json()) as {
+        choices?: { message?: { content?: unknown; tool_calls?: { id?: string; function?: { name?: string } }[] } }[];
+      };
+      const message = body.choices?.[0]?.message;
+      if (message === undefined) return undefined;
+      const calls = message.tool_calls;
+      if (calls !== undefined && calls.length > 0) {
+        messages.push(message);
+        for (const call of calls) {
+          const name = call.function?.name ?? "";
+          const result = await prompt.callTool(name);
+          messages.push({ role: "tool", tool_call_id: call.id ?? name, content: JSON.stringify(result) });
+        }
+        continue;
+      }
+      return parseMessages(message.content);
+    }
+    return undefined;
   } catch {
-    return "";
+    return undefined;
   }
 }
 
-export function fixtureModel(catalog: IntentCatalog): ModelClient {
-  return {
-    async pick(text) {
-      return matchPhrase(catalog, text)?.component ?? "Unknown";
-    },
-  };
+function parseMessages(content: unknown): unknown {
+  if (typeof content !== "string") return undefined;
+  const trimmed = content.trim().replace(/^```json\s*/i, "").replace(/```$/, "");
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    if (Array.isArray(parsed)) return parsed;
+    if (typeof parsed === "object" && parsed !== null && "messages" in parsed) {
+      const messages = (parsed as { messages?: unknown }).messages;
+      return Array.isArray(messages) ? messages : undefined;
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
 }
 
-/**
- * A configured model may only return the component the catalog assigns to the phrase.
- * Any other pick is rejected and is not rendered.
- */
-export async function resolveComponent(
-  catalog: IntentCatalog,
-  text: string,
-  model: ModelClient | undefined,
-): Promise<Resolved | undefined> {
-  const phrase = matchPhrase(catalog, text);
-  if (phrase === undefined) return undefined;
-  if (model === undefined) return { intent: phrase.id, component: phrase.component };
-  const picked = await model.pick(text, catalog.components);
-  if (!isComponentName(picked) || picked !== phrase.component) return undefined;
-  return { intent: phrase.id, component: phrase.component };
+function instructions(catalog: ComponentCatalog): string {
+  const components = catalog.components
+    .map((component) => `${component.id} (${component.kind}): ${component.description} Required: ${component.required.join(", ") || "none"}.`)
+    .join("\n");
+  const tools = catalog.tools.map((tool) => `${tool.name}: ${tool.description}`).join("\n");
+  return [
+    "Compose one graphical answer from the catalog. Call a data tool, then return JSON only.",
+    `The JSON is {"messages":[createSurface, updateComponents, updateDataModel]}.`,
+    `version is ${MESSAGE_VERSION}. surfaceId is ${SURFACE_ID}. catalogId is ${CATALOG_ID}.`,
+    "updateComponents.components is a list. One component has id root. Props are JSON values, never HTML or JavaScript.",
+    "Use only component ids from this catalog. If none fit, use plain text plus the nearest safe component.",
+    "Components:",
+    components,
+    "Tools:",
+    tools,
+  ].join("\n");
 }

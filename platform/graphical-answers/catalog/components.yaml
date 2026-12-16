@@ -1,0 +1,258 @@
+# The only place graphical components are declared.
+# The agent, the portal route, and the validator do not name components.
+# Transport: A2UI JSON on POST /team/<team>/chat. The portal does not use Agent2Agent.
+#
+# Size rule for list_specs and query_work_items:
+#   Optional spec front matter size: big|small wins.
+#   When size is absent, a feature is big when its acceptance-check count is
+#   at least big_when_checks_at_least, and small otherwise.
+# State window for query_work_items:
+#   Prefer data/work-items.sqlite table state_changes when that file has rows.
+#   Otherwise use spec front matter moves, plus git subjects
+#   `move <id>: <from> -> <to>` when this is not a fixture run.
+#   Keep a change from the last state_window_days only when config/transitions.yaml
+#   allows that from/to pair.
+version: 1
+state_window_days: 7
+layout: Column
+mix_cues: ["and a", "along with", "as well as", "plus a"]
+size_rule:
+  field: size
+  values: [big, small]
+  when_missing: acceptance_check_count
+  big_when_checks_at_least: 3
+fallback:
+  text: No catalog component matched. Showing the nearest safe view.
+  component: Table
+  tool: list_specs
+tools:
+  - name: list_pull_requests
+    description: Merged pull requests for the configured repository.
+    cues: ["pull request", "pull requests", "merged"]
+    nearest: Table
+  - name: list_specs
+    description: Spec files for this team, including the size rule above.
+    cues: ["spec", "specs", "feature", "features"]
+    nearest: Table
+  - name: query_work_items
+    description: Work items and their state changes inside the state window.
+    cues: ["work item", "work items", "last week", "work"]
+    nearest: Table
+  - name: read_transitions
+    description: Allowed transitions from the transition catalog.
+    cues: ["transition", "transitions", "allowed"]
+    nearest: Table
+actions:
+  - name: show_state
+    component: Table
+    tool: query_work_items
+    where: { field: latest, context: state }
+    bind:
+      title: { literal: "Items in this state" }
+      columns: { keys: 4 }
+      rows: { records: true }
+      action: { literal: open_row }
+      source: { literal: query_work_items }
+  - name: open_row
+    component: Table
+    tool_from: tool
+    select: id
+    bind:
+      title: { from: title }
+      columns: { literal: ["field", "value"] }
+      rows: { fields: true }
+  - name: submit_form
+    component: Table
+    tool: list_specs
+    contains: { field: summary, context: value }
+    bind:
+      title: { literal: "Matching specs" }
+      columns: { keys: 4 }
+      rows: { records: true }
+      action: { literal: open_row }
+      source: { literal: list_specs }
+components:
+  - id: Text
+    kind: basic
+    description: Plain text. Use for a short explanation or a button label.
+    cues: []
+    required: [text]
+    properties:
+      text: { $ref: "#/$defs/text" }
+  - id: Column
+    kind: basic
+    description: Vertical stack of child component ids. Use for mixed layouts and forms.
+    cues: []
+    required: [children]
+    properties:
+      children:
+        type: array
+        minItems: 1
+        maxItems: 8
+        items: { $ref: "#/$defs/id" }
+  - id: Row
+    kind: basic
+    description: Horizontal stack of child component ids.
+    cues: []
+    required: [children]
+    properties:
+      children:
+        type: array
+        minItems: 1
+        maxItems: 8
+        items: { $ref: "#/$defs/id" }
+  - id: Card
+    kind: basic
+    description: A frame around one child component id.
+    cues: []
+    required: [child]
+    properties:
+      child: { $ref: "#/$defs/id" }
+  - id: TextField
+    kind: basic
+    description: A text field so the user can give the next request more input.
+    cues: ["ask me", "filter", "form", "type a"]
+    together: [Text, Button]
+    prompt: Type a word to filter.
+    button: Filter
+    action: submit_form
+    required: [label]
+    properties:
+      label: { $ref: "#/$defs/text" }
+      value: { $ref: "#/$defs/text" }
+  - id: Button
+    kind: basic
+    description: A button that sends a catalog action.
+    cues: []
+    required: [child, action]
+    properties:
+      child: { $ref: "#/$defs/id" }
+      action:
+        type: object
+        additionalProperties: false
+        required: [event]
+        properties:
+          event:
+            type: object
+            additionalProperties: false
+            required: [name]
+            properties:
+              name: { $ref: "#/$defs/id" }
+  - id: Table
+    kind: trio
+    description: Rows with a clickable first cell. Use for records the user may open.
+    cues: ["list", "table", "rows"]
+    required: [title, columns, rows]
+    properties:
+      title: { $ref: "#/$defs/text" }
+      columns:
+        type: array
+        minItems: 1
+        maxItems: 6
+        items: { $ref: "#/$defs/text" }
+      rows:
+        type: array
+        maxItems: 40
+        items:
+          type: object
+          additionalProperties: false
+          required: [id, cells]
+          properties:
+            id: { $ref: "#/$defs/id" }
+            cells:
+              type: array
+              minItems: 1
+              maxItems: 6
+              items: { $ref: "#/$defs/text" }
+      action: { $ref: "#/$defs/id" }
+      source: { $ref: "#/$defs/id" }
+    bind:
+      title: { from: title }
+      columns: { keys: 6 }
+      rows: { records: true }
+      action: { literal: open_row }
+      source: { from: tool }
+  - id: GroupedList
+    kind: trio
+    description: Rows grouped by a field. Feature size uses the size rule in this file.
+    cues: ["big and small", "grouped", "group", "big", "small"]
+    required: [title, groups]
+    properties:
+      title: { $ref: "#/$defs/text" }
+      groups:
+        type: array
+        minItems: 1
+        maxItems: 8
+        items:
+          type: object
+          additionalProperties: false
+          required: [name, items]
+          properties:
+            name: { $ref: "#/$defs/text" }
+            items:
+              type: array
+              maxItems: 40
+              items:
+                type: object
+                additionalProperties: false
+                required: [id, label]
+                properties:
+                  id: { $ref: "#/$defs/id" }
+                  label: { $ref: "#/$defs/text" }
+    bind:
+      title: { from: title }
+      groups: { by: size, label: summary }
+  - id: Chart
+    kind: trio
+    description: A bar or line chart of counts.
+    cues: ["chart", "bar chart", "line chart", "plot"]
+    required: [title, kind, labels, values]
+    properties:
+      title: { $ref: "#/$defs/text" }
+      kind: { enum: ["bar", "line"] }
+      labels:
+        type: array
+        minItems: 1
+        maxItems: 8
+        items: { $ref: "#/$defs/text" }
+      values:
+        type: array
+        minItems: 1
+        maxItems: 8
+        items: { type: number, minimum: 0, maximum: 10000 }
+    bind:
+      title: { from: title }
+      kind: { enum_cue: ["bar", "line"], default: bar }
+      series: { by: size }
+  - id: MermaidDiagram
+    kind: trio
+    description: A state diagram. Nodes send the show_state action.
+    cues: ["state machine", "diagram"]
+    required: [title, diagram, states, action]
+    properties:
+      title: { $ref: "#/$defs/text" }
+      diagram: { $ref: "#/$defs/longText" }
+      states:
+        type: array
+        minItems: 1
+        maxItems: 24
+        items: { $ref: "#/$defs/id" }
+      action: { $ref: "#/$defs/id" }
+      source: { $ref: "#/$defs/id" }
+    bind:
+      title: { from: title }
+      diagram: { from: diagram }
+      states: { from: states }
+      action: { literal: show_state }
+      source: { from: tool }
+  - id: Stat
+    kind: trio
+    description: One number and a label, for a count or total.
+    cues: ["how many", "total", "count", "number of"]
+    required: [label, value]
+    properties:
+      label: { $ref: "#/$defs/text" }
+      value: { $ref: "#/$defs/text" }
+    bind:
+      label: { from: title }
+      value: { count: true }

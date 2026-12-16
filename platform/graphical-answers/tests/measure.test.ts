@@ -3,40 +3,47 @@ import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 
 import { repoRoot } from "../../gate/src/repo-root.ts";
-import { loadCatalog } from "../src/catalog.ts";
-import { runMeasurement } from "../src/measure.ts";
-import { fixtureModel, type ModelClient } from "../src/model.ts";
-import { catalogFile } from "../src/paths.ts";
+import { loadEval, runMeasurement, type Measurement } from "../src/measure.ts";
+import { surface } from "../src/messages.ts";
+import type { ModelClient } from "../src/model.ts";
+import { evalFile } from "../src/paths.ts";
 
-const catalog = loadCatalog(catalogFile());
+const evaluation = loadEval(evalFile());
+const now = new Date("2026-12-16T00:00:00Z");
 
-test("the fixture measurement scores every catalog request", async () => {
+test("the fixture evaluation scores the configured requests", async () => {
   const measurement = await runMeasurement({
-    catalog,
-    repeats: 7,
-    model: fixtureModel(catalog),
+    requests: evaluation.requests,
+    repeats: evaluation.repeats,
+    model: undefined,
     live: false,
     reason: "fixture",
+    now,
   });
   assert.equal(measurement.mode, "fixture");
   assert.equal(measurement.live, false);
-  assert.equal(measurement.requests, 21);
-  assert.equal(measurement.correct, 21);
-  assert.equal(measurement.rate, 1);
+  assert.equal(measurement.requests, evaluation.requests.length * evaluation.repeats);
+  assert.ok(measurement.requests >= 20);
+  assert.equal(measurement.correct / measurement.requests, measurement.rate);
+  for (const id of ["pr-merged", "features-grouped", "week-machine", "sizes-chart", "spec-count", "mixed-sizes", "filter-form", "weather-joke"]) {
+    assert.equal(measurement.byRequest[id]?.correct, evaluation.repeats, id);
+  }
+  assert.ok(evaluation.requests.filter((request) => request.holdout).length >= 5);
 });
 
-test("a model that picks the wrong component is not counted as correct", async () => {
-  const wrong: ModelClient = { async pick() { return "Chart"; } };
+test("a model that always returns one component is not counted as correct for the others", async () => {
+  const stat = surface([{ id: "root", component: "Stat", label: "Items", value: "1" }], "Items");
+  const wrong: ModelClient = { async compose() { return stat; } };
   const measurement = await runMeasurement({
-    catalog,
-    repeats: 7,
+    requests: evaluation.requests,
+    repeats: 1,
     model: wrong,
     live: false,
     reason: "fixture",
+    now,
   });
-  assert.equal(measurement.requests, 21);
-  assert.equal(measurement.correct, 0);
-  assert.equal(measurement.rate, 0);
+  assert.equal(measurement.byRequest["pr-merged"]?.correct, 0);
+  assert.ok(measurement.correct < measurement.requests);
 });
 
 test("the measurement script reports the fixture mode when no model key is set", () => {
@@ -50,11 +57,10 @@ test("the measurement script reports the fixture mode when no model key is set",
     encoding: "utf8",
   });
   assert.equal(result.status, 0, result.stderr);
-  const report = JSON.parse(result.stdout) as { mode: string; live: boolean; requests: number; correct: number; rate: number; reason: string };
+  const report = JSON.parse(result.stdout) as Measurement;
   assert.equal(report.mode, "fixture");
   assert.equal(report.live, false);
-  assert.equal(report.requests, 21);
-  assert.equal(report.correct, 21);
-  assert.equal(report.rate, 1);
+  assert.ok(report.requests >= 20);
+  assert.equal(report.byRequest["pr-merged"]?.correct, 1);
   assert.match(report.reason, /Live measurement was not run/);
 });

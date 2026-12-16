@@ -3,13 +3,17 @@ import { createRoot } from "react-dom/client";
 
 import { A2uiSurface } from "@a2ui/react";
 import { MessageProcessor } from "@a2ui/web_core/v0_9";
+import { renderers } from "trio-renderers";
 
+import { bindAction } from "./actions.ts";
 import { acceptForRender } from "./schema-core.ts";
-import { bindAction, trioCatalog } from "./components.ts";
+import { buildCatalog, type CatalogPart } from "./surface.ts";
 
 declare const __TRIO_CATALOG_SCHEMA__: object;
+declare const __TRIO_CATALOG_PARTS__: readonly CatalogPart[];
 
 const shown = /^[A-Za-z0-9 .,'’:-]{1,200}$/;
+const catalog = buildCatalog(renderers, __TRIO_CATALOG_PARTS__);
 
 function boot(): void {
   const form = document.querySelector("#graphical-form");
@@ -61,7 +65,7 @@ async function post(team: string, log: HTMLElement, body: unknown): Promise<void
     note(log, typeof record.error === "string" && shown.test(record.error) ? record.error : "The answer could not be built.");
     return;
   }
-  const intent = typeof record.intent === "string" && /^[a-z0-9_-]{1,64}$/.test(record.intent) ? record.intent : "answer";
+  const intent = typeof record.intent === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(record.intent) ? record.intent : "answer";
   const section = document.createElement("section");
   section.dataset.answer = intent;
   log.append(section);
@@ -74,7 +78,22 @@ async function post(team: string, log: HTMLElement, body: unknown): Promise<void
     return;
   }
   try {
-    const processor = new MessageProcessor([trioCatalog()]);
+    const processor = new MessageProcessor([catalog], (action) => {
+      const context: Record<string, string> = {};
+      for (const [key, value] of Object.entries(action.context)) {
+        if (typeof value === "string") context[key] = value;
+      }
+      void post(team, log, {
+        version: "v0.9",
+        action: {
+          name: action.name,
+          surfaceId: action.surfaceId,
+          sourceComponentId: action.sourceComponentId,
+          timestamp: action.timestamp,
+          context,
+        },
+      });
+    });
     processor.processMessages(record.messages as never);
     const surface = processor.getSurface("graphical");
     if (surface === undefined) {

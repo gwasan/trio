@@ -43,24 +43,30 @@ test("graphical answers render, and a state click opens a row", { timeout: 120_0
     await page.getByRole("button", { name: "Open" }).click();
     await page.locator("#graphical-form").waitFor();
 
-    await ask(page, "show me a list of pull requests merged", "merged_pull_requests");
-    await page.getByRole("button", { name: "18" }).waitFor();
-    await page.locator("[data-answer='merged_pull_requests']").screenshot({ path: join(shots, "merged-pull-requests.png") });
+    await ask(page, "show me a list of pull requests merged", "Table");
+    await page.locator("[data-answer='Table']").last().getByRole("button", { name: "18" }).waitFor();
+    await page.locator("[data-answer='Table']").last().screenshot({ path: join(shots, "merged-pull-requests.png") });
 
-    await ask(page, "show me a list of big and small features", "features");
-    await page.getByRole("heading", { name: "big", exact: true }).waitFor();
-    await page.getByText("An old cancelled fare").waitFor();
-    await page.locator("[data-answer='features']").screenshot({ path: join(shots, "features-grouped.png") });
+    await ask(page, "show me a list of big and small features", "GroupedList");
+    await page.locator("[data-answer='GroupedList']").getByRole("heading", { name: "big", exact: true }).waitFor();
+    await page.locator("[data-answer='GroupedList']").getByText("An old cancelled fare").waitFor();
+    await page.locator("[data-answer='GroupedList']").screenshot({ path: join(shots, "features-grouped.png") });
 
-    await ask(page, "give me a state machine of last week's work", "state_machine");
-    await page.locator("[data-answer='state_machine'] svg").waitFor();
-    await page.locator("[data-answer='state_machine']").screenshot({ path: join(shots, "state-machine.png") });
-    await page.locator("[data-answer='state_machine']").getByText("escalated", { exact: true }).click();
-    await page.locator("[data-answer='state_items']").getByRole("button", { name: "payments-week-big" }).waitFor();
-    await page.locator("[data-answer='state_items']").screenshot({ path: join(shots, "state-items.png") });
-    await page.locator("[data-answer='state_items']").getByRole("button", { name: "payments-week-big" }).click();
-    await page.locator("[data-answer='item_detail']").getByText("big", { exact: true }).waitFor();
-    await page.locator("[data-answer='item_detail']").screenshot({ path: join(shots, "item-details.png") });
+    await ask(page, "give me a state machine of last week's work", "MermaidDiagram");
+    await page.locator("[data-answer='MermaidDiagram'] svg").waitFor();
+    await page.locator("[data-answer='MermaidDiagram']").screenshot({ path: join(shots, "state-machine.png") });
+    await page.locator("[data-answer='MermaidDiagram']").getByText("escalated", { exact: true }).click();
+    const items = page.locator("[data-answer='Table']").last();
+    await items.getByRole("button", { name: "payments-week-big" }).waitFor();
+    await items.screenshot({ path: join(shots, "state-items.png") });
+    await items.getByRole("button", { name: "payments-week-big" }).click();
+    const detail = page.locator("[data-answer='Table']").last();
+    await detail.getByText("big", { exact: true }).waitFor();
+    await detail.screenshot({ path: join(shots, "item-details.png") });
+
+    await ask(page, "how many specs are there", "Stat");
+    await page.locator("[data-stat='4']").waitFor();
+    await page.locator("[data-answer='Stat']").screenshot({ path: join(shots, "stat-card.png") });
   } finally {
     await browser?.close();
     server.close();

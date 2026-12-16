@@ -6,11 +6,11 @@ export function moduleRoot(): string {
 }
 
 export function catalogFile(): string {
-  return join(moduleRoot(), "catalog/intents.yaml");
+  return join(moduleRoot(), "catalog/components.yaml");
 }
 
-export function schemaFile(): string {
-  return join(moduleRoot(), "catalog/components.schema.json");
+export function evalFile(): string {
+  return join(moduleRoot(), "eval/requests.yaml");
 }
 
 export function fixtureRoot(): string {

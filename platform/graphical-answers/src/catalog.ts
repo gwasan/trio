@@ -2,19 +2,6 @@ import { readFileSync } from "node:fs";
 
 import { parse } from "yaml";
 
-import { isComponentName, type ComponentName } from "./protocol.ts";
-
-export type Phrase = {
-  readonly id: string;
-  readonly text: string;
-  readonly component: ComponentName;
-};
-
-export type CatalogAction = {
-  readonly name: string;
-  readonly component: ComponentName;
-};
-
 export type SizeRule = {
   readonly field: string;
   readonly big: string;
@@ -22,12 +9,51 @@ export type SizeRule = {
   readonly threshold: number;
 };
 
-export type IntentCatalog = {
+export type CatalogComponent = {
+  readonly id: string;
+  readonly kind: "basic" | "trio";
+  readonly description: string;
+  readonly cues: readonly string[];
+  readonly required: readonly string[];
+  readonly properties: Readonly<Record<string, unknown>>;
+  readonly bind: Readonly<Record<string, unknown>>;
+  readonly together: readonly string[];
+  readonly prompt: string;
+  readonly button: string;
+  readonly action: string;
+};
+
+export type CatalogTool = {
+  readonly name: string;
+  readonly description: string;
+  readonly cues: readonly string[];
+  readonly nearest: string;
+};
+
+export type CatalogAction = {
+  readonly name: string;
+  readonly component: string;
+  readonly tool: string;
+  readonly toolFrom: string;
+  readonly whereField: string;
+  readonly whereContext: string;
+  readonly containsField: string;
+  readonly containsContext: string;
+  readonly select: string;
+  readonly bind: Readonly<Record<string, unknown>>;
+};
+
+export type ComponentCatalog = {
   readonly version: number;
   readonly windowDays: number;
   readonly size: SizeRule;
-  readonly components: readonly ComponentName[];
-  readonly phrases: readonly Phrase[];
+  readonly layout: string;
+  readonly mixCues: readonly string[];
+  readonly fallbackText: string;
+  readonly fallbackComponent: string;
+  readonly fallbackTool: string;
+  readonly tools: readonly CatalogTool[];
+  readonly components: readonly CatalogComponent[];
   readonly actions: readonly CatalogAction[];
 };
 
@@ -35,79 +61,143 @@ export function normaliseRequest(text: string): string {
   return text.trim().replaceAll(/\s+/g, " ").toLowerCase();
 }
 
-export function loadCatalog(file: string): IntentCatalog {
+export function loadCatalog(file: string): ComponentCatalog {
   const parsed = parse(readFileSync(file, "utf8")) as unknown;
-  if (typeof parsed !== "object" || parsed === null) throw new Error("Fix: the intent catalog is not an object.");
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new Error("Fix: the component catalog is not an object.");
+  }
   const record = parsed as Record<string, unknown>;
-  const size = record.size_rule;
-  if (record.version !== 1 || typeof record.state_window_days !== "number" || typeof size !== "object" || size === null) {
-    throw new Error("Fix: the intent catalog is missing its version, window, or size rule.");
-  }
-  const rule = size as Record<string, unknown>;
-  const values = rule.values;
-  const threshold = rule.big_when_checks_at_least;
-  if (rule.field !== "size" || !Array.isArray(values) || values[0] !== "big" || values[1] !== "small" || typeof threshold !== "number") {
-    throw new Error("Fix: the intent catalog size rule is not big, small, and a check threshold.");
-  }
-  const components = componentNames(record.components);
-  const phrases = arrayOf(record.phrases, readPhrase);
+  const size = sizeRule(record.size_rule);
+  const fallback = recordOf(record.fallback, "Fix: the component catalog is missing its fallback.");
+  const layout = stringField(record.layout, "Fix: the component catalog is missing its layout.");
+  const components = arrayOf(record.components, readComponent);
+  const tools = arrayOf(record.tools, readTool);
   const actions = arrayOf(record.actions, readAction);
-  for (const phrase of phrases) {
-    if (!components.includes(phrase.component)) throw new Error("Fix: a catalog phrase uses a component that is not listed.");
+  const ids = new Set(components.map((component) => component.id));
+  if (!ids.has(layout)) throw new Error("Fix: the layout component is not in the catalog.");
+  if (!ids.has(stringField(fallback.component, "Fix: the fallback component is missing."))) {
+    throw new Error("Fix: the fallback component is not in the catalog.");
+  }
+  for (const tool of tools) {
+    if (!ids.has(tool.nearest)) throw new Error("Fix: a tool names a component that is not in the catalog.");
   }
   for (const action of actions) {
-    if (!components.includes(action.component)) throw new Error("Fix: a catalog action uses a component that is not listed.");
+    if (!ids.has(action.component)) throw new Error("Fix: an action names a component that is not in the catalog.");
+  }
+  if (record.version !== 1 || typeof record.state_window_days !== "number") {
+    throw new Error("Fix: the component catalog is missing its version or window.");
   }
   return {
     version: 1,
     windowDays: record.state_window_days,
-    size: { field: "size", big: "big", small: "small", threshold },
+    size,
+    layout,
+    mixCues: stringList(record.mix_cues),
+    fallbackText: stringField(fallback.text, "Fix: the fallback text is missing."),
+    fallbackComponent: stringField(fallback.component, "Fix: the fallback component is missing."),
+    fallbackTool: stringField(fallback.tool, "Fix: the fallback tool is missing."),
+    tools,
     components,
-    phrases,
     actions,
   };
 }
 
-function componentNames(value: unknown): ComponentName[] {
-  if (!Array.isArray(value)) throw new Error("Fix: the intent catalog is missing components.");
-  const names: ComponentName[] = [];
-  for (const item of value) {
-    if (typeof item !== "object" || item === null) throw new Error("Fix: a catalog component is not an object.");
-    const id = (item as { id?: unknown }).id;
-    if (typeof id !== "string" || !isComponentName(id)) throw new Error("Fix: the intent catalog names an unknown component.");
-    names.push(id);
-  }
-  return names;
+export function componentById(catalog: ComponentCatalog, id: string): CatalogComponent | undefined {
+  return catalog.components.find((component) => component.id === id);
 }
 
-function arrayOf<T>(value: unknown, read: (item: unknown) => T): T[] {
-  if (!Array.isArray(value)) throw new Error("Fix: the intent catalog is missing a list.");
-  return value.map((item) => read(item));
+export function toolByName(catalog: ComponentCatalog, name: string): CatalogTool | undefined {
+  return catalog.tools.find((tool) => tool.name === name);
 }
 
-function readPhrase(value: unknown): Phrase {
-  if (typeof value !== "object" || value === null) throw new Error("Fix: a catalog phrase is not an object.");
-  const phrase = value as Record<string, unknown>;
-  if (typeof phrase.intent !== "string" || typeof phrase.text !== "string" || typeof phrase.component !== "string" || !isComponentName(phrase.component)) {
-    throw new Error("Fix: a catalog phrase is missing an intent, text, or component.");
+function sizeRule(value: unknown): SizeRule {
+  const rule = recordOf(value, "Fix: the component catalog is missing its size rule.");
+  const values = rule.values;
+  const threshold = rule.big_when_checks_at_least;
+  if (rule.field !== "size" || !Array.isArray(values) || values[0] !== "big" || values[1] !== "small" || typeof threshold !== "number") {
+    throw new Error("Fix: the component catalog size rule is not big, small, and a check threshold.");
   }
-  return { id: phrase.intent, text: phrase.text, component: phrase.component };
+  return { field: "size", big: "big", small: "small", threshold };
+}
+
+function readComponent(value: unknown): CatalogComponent {
+  const component = recordOf(value, "Fix: a catalog component is not an object.");
+  const id = stringField(component.id, "Fix: a catalog component is missing an id.");
+  const kind = component.kind;
+  if (kind !== "basic" && kind !== "trio") throw new Error("Fix: a catalog component kind is not basic or trio.");
+  const properties = component.properties;
+  if (typeof properties !== "object" || properties === null || Array.isArray(properties)) {
+    throw new Error("Fix: a catalog component is missing properties.");
+  }
+  const bind = component.bind;
+  return {
+    id,
+    kind,
+    description: typeof component.description === "string" ? component.description : "",
+    cues: stringList(component.cues),
+    required: stringList(component.required),
+    properties: properties as Record<string, unknown>,
+    bind: typeof bind === "object" && bind !== null && !Array.isArray(bind) ? (bind as Record<string, unknown>) : {},
+    together: stringList(component.together),
+    prompt: typeof component.prompt === "string" ? component.prompt : "",
+    button: typeof component.button === "string" ? component.button : "",
+    action: typeof component.action === "string" ? component.action : "",
+  };
+}
+
+function readTool(value: unknown): CatalogTool {
+  const tool = recordOf(value, "Fix: a catalog tool is not an object.");
+  return {
+    name: stringField(tool.name, "Fix: a catalog tool is missing a name."),
+    description: typeof tool.description === "string" ? tool.description : "",
+    cues: stringList(tool.cues),
+    nearest: stringField(tool.nearest, "Fix: a catalog tool is missing its nearest component."),
+  };
 }
 
 function readAction(value: unknown): CatalogAction {
-  if (typeof value !== "object" || value === null) throw new Error("Fix: a catalog action is not an object.");
-  const action = value as Record<string, unknown>;
-  if (typeof action.name !== "string" || typeof action.component !== "string" || !isComponentName(action.component)) {
-    throw new Error("Fix: a catalog action is missing a name or component.");
+  const action = recordOf(value, "Fix: a catalog action is not an object.");
+  const where = recordOrEmpty(action.where);
+  const contains = recordOrEmpty(action.contains);
+  const bind = action.bind;
+  return {
+    name: stringField(action.name, "Fix: a catalog action is missing a name."),
+    component: stringField(action.component, "Fix: a catalog action is missing a component."),
+    tool: typeof action.tool === "string" ? action.tool : "",
+    toolFrom: typeof action.tool_from === "string" ? action.tool_from : "",
+    whereField: typeof where.field === "string" ? where.field : "",
+    whereContext: typeof where.context === "string" ? where.context : "",
+    containsField: typeof contains.field === "string" ? contains.field : "",
+    containsContext: typeof contains.context === "string" ? contains.context : "",
+    select: typeof action.select === "string" ? action.select : "",
+    bind: typeof bind === "object" && bind !== null && !Array.isArray(bind) ? (bind as Record<string, unknown>) : {},
+  };
+}
+
+function recordOf(value: unknown, message: string): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error(message);
+  return value as Record<string, unknown>;
+}
+
+function recordOrEmpty(value: unknown): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
+  return value as Record<string, unknown>;
+}
+
+function stringField(value: unknown, message: string): string {
+  if (typeof value !== "string" || value === "") throw new Error(message);
+  return value;
+}
+
+function stringList(value: unknown): string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) {
+    throw new Error("Fix: a catalog list must be strings.");
   }
-  return { name: action.name, component: action.component };
+  return value as string[];
 }
 
-export function matchPhrase(catalog: IntentCatalog, text: string): Phrase | undefined {
-  const asked = normaliseRequest(text);
-  return catalog.phrases.find((phrase) => normaliseRequest(phrase.text) === asked);
-}
-
-export function matchAction(catalog: IntentCatalog, name: string): CatalogAction | undefined {
-  return catalog.actions.find((action) => action.name === name);
+function arrayOf<T>(value: unknown, read: (item: unknown) => T): T[] {
+  if (!Array.isArray(value)) throw new Error("Fix: the component catalog is missing a list.");
+  return value.map((item) => read(item));
 }

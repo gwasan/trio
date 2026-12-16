@@ -9,6 +9,7 @@ import { test } from "node:test";
 import { repoRoot } from "../../gate/src/repo-root.ts";
 import { start } from "../../portal/src/server.ts";
 import { answerTurn, type ChatResult } from "../src/answer.ts";
+import { componentNames } from "../src/messages.ts";
 import { inWindow } from "../src/features.ts";
 import { mergedPullRequests } from "../src/github.ts";
 import { fixtureRoot } from "../src/paths.ts";
@@ -33,8 +34,7 @@ function ask(body: unknown, team = "payments") {
 }
 
 function component(result: ChatResult): string {
-  const messages = result.body.messages as { updateComponents?: { components?: { component?: string; diagram?: string }[] } }[];
-  return messages[1]?.updateComponents?.components?.[0]?.component ?? "";
+  return typeof result.body.component === "string" ? result.body.component : "";
 }
 
 function diagram(result: ChatResult): string {
@@ -67,17 +67,29 @@ test("the three catalog requests build validated answers from fixtures", async (
     version: "v0.9",
     action: { name: "show_state", surfaceId: "graphical", sourceComponentId: "root", timestamp: now.toISOString(), context: { state: "escalated" } },
   });
-  assert.equal(clicked.body.intent, "state_items");
+  assert.equal(clicked.body.component, "Table");
   assert.match(JSON.stringify(clicked.body.messages), /payments-week-big/);
   assert.doesNotMatch(JSON.stringify(clicked.body.messages), /payments-week-small/);
 
   const detail = await ask({
     version: "v0.9",
-    action: { name: "show_row", surfaceId: "graphical", sourceComponentId: "root", timestamp: now.toISOString(), context: { id: "payments-week-big" } },
+    action: { name: "open_row", surfaceId: "graphical", sourceComponentId: "root", timestamp: now.toISOString(), context: { id: "payments-week-big" } },
   });
-  assert.equal(detail.body.intent, "item_detail");
+  assert.equal(detail.body.component, "Table");
   assert.match(JSON.stringify(detail.body.messages), /"big"/);
-  assert.equal("messages" in (await ask({ text: "draw html" })).body, false);
+  const unknown = await ask({ text: "draw html" });
+  assert.equal(unknown.status, 200);
+  assert.deepEqual(componentNames(unknown.body.messages).sort(), ["Column", "Table", "Text"]);
+  assert.equal(JSON.stringify(unknown.body.messages).includes("<"), false);
+
+  const chart = await ask({ text: "show me a chart of feature sizes" });
+  assert.equal(chart.body.component, "Chart");
+  const stat = await ask({ text: "how many specs are there" });
+  assert.equal(stat.body.component, "Stat");
+  assert.match(JSON.stringify(stat.body.messages), /"4"/);
+  const form = await ask({ text: "ask me for a word to filter features" });
+  assert.equal(form.body.component, "Column");
+  assert.ok(componentNames(form.body.messages).includes("TextField"));
 });
 
 test("state changes outside the last 7 days stay out of the diagram", () => {

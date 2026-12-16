@@ -3,16 +3,31 @@ import { test } from "node:test";
 
 import { MessageProcessor } from "@a2ui/web_core/v0_9";
 
-import { trioCatalog } from "../src/components.ts";
-import { tableMessage } from "../src/messages.ts";
+import { loadCatalog } from "../src/catalog.ts";
+import { surface } from "../src/messages.ts";
+import { catalogFile } from "../src/paths.ts";
+import { loadRenderers } from "../src/renderers/load.ts";
 import { validateCatalog } from "../src/schema.ts";
+import { buildCatalog } from "../src/surface.ts";
 
-test("the A2UI processor accepts a catalog table", () => {
-  const messages = tableMessage("Merged pull requests", ["number", "title"], [{ id: "18", cells: ["18", "Record the fare"] }], "show_pull");
+test("the A2UI processor accepts a catalog table", async () => {
+  const messages = surface(
+    [
+      {
+        id: "root",
+        component: "Table",
+        title: "Merged pull requests",
+        columns: ["number", "title"],
+        rows: [{ id: "18", cells: ["18", "Record the fare"] }],
+      },
+    ],
+    "Merged pull requests",
+  );
   assert.equal(validateCatalog(messages), true);
-  const processor = new MessageProcessor([trioCatalog()]);
+  const catalog = loadCatalog(catalogFile());
+  const processor = new MessageProcessor([buildCatalog(await loadRenderers(), catalog.components)]);
   processor.processMessages(messages as never);
-  const surface = processor.getSurface("graphical");
-  assert.ok(surface !== undefined);
-  assert.equal(surface.componentsModel.get("root")?.type, "Table");
+  const view = processor.getSurface("graphical");
+  assert.ok(view !== undefined);
+  assert.equal(view.componentsModel.get("root")?.type, "Table");
 });
