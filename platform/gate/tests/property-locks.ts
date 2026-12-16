@@ -51,7 +51,9 @@ export const counterexamples: Record<string, string> = {
   "bug: constructor destructure or reassigned key":
     '["const { constructor: c } = obj;\\nexport const x = c;\\n"]',
   "bug: comment-only copy is not a new test": '[{"name":"a","kind":"comment"}]',
-  "bug: PR15 spend never decreases": '{"outcome":"missing"}',
+  "bug: PR15 spend never decreases": '[{"cap":1,"tokens":1}]',
+  "bug: envValue is declared once and hides an empty value": '["a"]',
+  "bug: unknown config key stays structural": '["a"]',
 };
 
 export const parallelPropertyFiles: Record<string, readonly string[]> = {

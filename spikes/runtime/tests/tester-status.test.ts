@@ -213,6 +213,7 @@ test("the chief runtime errors on a missing, empty, or invalid token without pri
       now: () => new Date("2026-12-16T03:00:00Z"),
       sleep: async () => undefined,
       schedule: () => ({ cancel() {} }),
+      runGate: async () => ({ ok: true, log: "", defer: true }),
     });
     const server = await startEventServer(runtime, webhook);
     const post = async (pathname: string, payload: unknown, delivery?: string) => {

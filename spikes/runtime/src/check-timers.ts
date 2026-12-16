@@ -75,6 +75,7 @@ export const ALLOWED_PACKAGES = [
 
 /** Node built-ins scheduler.ts imports, and the only built-ins that file may import. */
 export const SCHEDULER_BUILTINS = [
+  "node:child_process",
   "node:crypto",
   "node:fs",
   "node:http",

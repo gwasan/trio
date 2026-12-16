@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import { areaForPath } from "../src/areas.ts";
-import { approvalsFromReviews, reviewsFromPages } from "../src/check-scope-cli.ts";
+import { approvalsFromReviews, reviewsFromPages, runScopeCheck } from "../src/check-scope-cli.ts";
 import { checkScope, identityFromGithub, type OwnedIdentity } from "../src/check-scope.ts";
+import { createTempDir, deleteTempDir } from "../src/temp-dir.ts";
 import { repoRoot } from "../src/repo-root.ts";
 import { configuredTeams } from "../src/teams.ts";
 
@@ -261,4 +264,39 @@ test("a later request-changes review replaces an approval", () => {
     head,
   );
   assert.deepEqual(approvals, []);
+});
+
+function git(dir: string, args: string[]): string {
+  return execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
+}
+
+test("the scope check reads git diff when there is no pull request", () => {
+  const dir = createTempDir("trio-scope-diff-");
+  try {
+    mkdirSync(join(dir, "config"), { recursive: true });
+    writeFileSync(
+      join(dir, "config/base.yaml"),
+      "identities:\n  - { kind: user, login: local, owns: all }\n",
+    );
+    mkdirSync(join(dir, "apis/payments/src"), { recursive: true });
+    writeFileSync(join(dir, "apis/payments/src/a.ts"), "export const n = 1;\n");
+    git(dir, ["init", "-q", "-b", "main"]);
+    git(dir, ["add", "-A"]);
+    git(dir, ["-c", "user.name=trio", "-c", "user.email=trio@trio.local", "commit", "-q", "-m", "base"]);
+    const base = git(dir, ["rev-parse", "HEAD"]);
+    writeFileSync(join(dir, "apis/payments/src/a.ts"), "export const n = 2;\n");
+    git(dir, ["add", "-A"]);
+    git(dir, ["-c", "user.name=trio", "-c", "user.email=trio@trio.local", "commit", "-q", "-m", "payments"]);
+    const payments = git(dir, ["rev-parse", "HEAD"]);
+    assert.deepEqual(runScopeCheck(dir, { BASE_SHA: base, HEAD_SHA: payments }), []);
+    mkdirSync(join(dir, "specs/billing"), { recursive: true });
+    writeFileSync(join(dir, "specs/billing/note.md"), "outside\n");
+    git(dir, ["add", "-A"]);
+    git(dir, ["-c", "user.name=trio", "-c", "user.email=trio@trio.local", "commit", "-q", "-m", "stray"]);
+    const problems = runScopeCheck(dir, { BASE_SHA: payments, HEAD_SHA: "HEAD" }).join("\n");
+    assert.match(problems, /specs\/billing\/note\.md/);
+    assert.equal(problems.includes("pull request reviews"), false);
+  } finally {
+    deleteTempDir(dir);
+  }
 });

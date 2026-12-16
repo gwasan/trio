@@ -28,10 +28,13 @@ export interface ConverseTool {
 
 export interface ConverseRequest {
   modelId: string;
+  /** Registry key for this call. The adapter sets it from the current rung. */
+  provider?: string;
   region: string;
   system?: string;
   messages: ConverseMessage[];
   tools?: ConverseTool[];
+  maxTokens?: number;
 }
 
 export interface ConverseResponse {
