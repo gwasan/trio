@@ -6,10 +6,12 @@ import { test } from "node:test";
 
 import {
   duplicateSpecProblems,
+  evidenceProblems,
   hasNewAssertion,
   hasRealTestCall,
   missingTeamTestProblems,
   parseNameStatus,
+  sameTestContent,
 } from "../src/check-evidence.ts";
 import { repoRoot } from "../src/repo-root.ts";
 import { createTempDir, deleteTempDir } from "../src/temp-dir.ts";
@@ -329,6 +331,130 @@ test("name status records a deletion and a pure rename", () => {
   assert.deepEqual(parsed.renameOnly, ["apis/payments/tests/b.test.ts"]);
   assert.ok(parsed.files.includes("apis/payments/tests/d.test.ts"));
   assert.equal(parsed.renameOnly.includes("apis/payments/tests/d.test.ts"), false);
+  assert.equal(parsed.renamedFrom["apis/payments/tests/b.test.ts"], "apis/payments/tests/a.test.ts");
+  assert.equal(parsed.renamedFrom["apis/payments/tests/d.test.ts"], "apis/payments/tests/c.test.ts");
+});
+
+const beforeTest = "import { test } from 'node:test';\ntest('the fare is shown', () => {\n  const fare = 1;\n  if (fare !== 1) throw new Error('fare');\n});\n";
+const whitespaceTest = `${beforeTest}   \n\n`;
+const commentTest = `// still the same fare\n${beforeTest}`;
+const editedTest = beforeTest.replace("const fare = 1;", "const fare = 2;");
+
+function triviaChange(after: string, destination: string): string {
+  return missingTeamTestProblems(["apis/payments/src/index.ts", destination], {
+    read: (path) => (path === destination ? after : undefined),
+    previous: (path) => (path === destination ? beforeTest : undefined),
+  }).join("\n");
+}
+
+test("a rename plus trailing whitespace does not count", () => {
+  assert.equal(sameTestContent(beforeTest, whitespaceTest), true);
+  const problems = triviaChange(whitespaceTest, "apis/payments/tests/fare-next.test.ts");
+  assert.match(problems, /Fix:/);
+  assert.match(problems, /this change does not add or change a test/);
+  assert.match(problems, /apis\/payments\/src\/index\.ts/);
+});
+
+test("a rename plus a comment does not count", () => {
+  assert.equal(sameTestContent(beforeTest, commentTest), true);
+  const problems = triviaChange(commentTest, "apis/payments/tests/fare-next.test.ts");
+  assert.match(problems, /Fix:/);
+  assert.match(problems, /this change does not add or change a test/);
+});
+
+test("a comment-only edit to an existing test does not count", () => {
+  const inside = beforeTest.replace("const fare = 1;", "const fare = 1; // unchanged");
+  assert.equal(sameTestContent(beforeTest, inside), true);
+  const problems = triviaChange(inside, "apis/payments/tests/fare.test.ts");
+  assert.match(problems, /Fix:/);
+  assert.match(problems, /this change does not add or change a test/);
+});
+
+test("a real edit to a renamed test still counts", () => {
+  assert.equal(sameTestContent(beforeTest, editedTest), false);
+  assert.deepEqual(
+    missingTeamTestProblems(["apis/payments/src/index.ts", "apis/payments/tests/fare-next.test.ts"], {
+      read: () => editedTest,
+      previous: () => beforeTest,
+    }),
+    [],
+  );
+});
+
+test("an aliased or default import of node:test or @playwright/test counts", () => {
+  const accepted = [
+    "import { test as check } from 'node:test';\ncheck('fare', () => {});\n",
+    "import { it as check } from 'node:test';\ncheck('fare', () => {});\n",
+    "import check from 'node:test';\ncheck('fare', () => {});\n",
+    "import { test as check } from '@playwright/test';\ncheck('fare', async ({ page }) => {});\n",
+    "import check from '@playwright/test';\ncheck('fare', async ({ page }) => {});\n",
+    "import { test as check } from 'node:test';\ncheck.only('fare', () => {});\n",
+  ];
+  for (const sample of accepted) assert.equal(hasRealTestCall(sample), true, sample);
+  assert.equal(hasRealTestCall("import { test as check } from 'somewhere';\ncheck('fare', () => {});\n"), false);
+  assert.equal(hasRealTestCall("import { test as check } from 'node:test';\ncheck.skip('fare', () => {});\n"), false);
+  assert.deepEqual(
+    missingTeamTestProblems(["apis/payments/src/index.ts", "apis/payments/tests/fare.test.ts"], {
+      read: () => accepted[0],
+    }),
+    [],
+  );
+});
+
+function gitEvidence(edit: (dir: string) => void): string[] {
+  const dir = createTempDir("trio-evidence-");
+  const git = (args: string[]): string => {
+    const result = spawnSync("git", args, { cwd: dir, encoding: "utf8" });
+    assert.equal(result.status, 0, `${args.join(" ")}\n${result.stderr}`);
+    return result.stdout.trim();
+  };
+  git(["init", "-b", "main"]);
+  git(["config", "user.email", "dev@example.com"]);
+  git(["config", "user.name", "Dev"]);
+  mkdirSync(join(dir, "apis/payments/src"), { recursive: true });
+  mkdirSync(join(dir, "apis/payments/tests"), { recursive: true });
+  writeFileSync(join(dir, "apis/payments/src/index.ts"), "export const fare = 1;\n");
+  writeFileSync(join(dir, "apis/payments/tests/fare.test.ts"), beforeTest);
+  git(["add", "."]);
+  git(["commit", "-m", "base"]);
+  const base = git(["rev-parse", "HEAD"]);
+  edit(dir);
+  writeFileSync(join(dir, "apis/payments/src/index.ts"), "export const fare = 2;\n");
+  git(["add", "-A"]);
+  git(["commit", "-m", "edit"]);
+  const head = git(["rev-parse", "HEAD"]);
+  return evidenceProblems(dir, { ...process.env, BASE_SHA: base, HEAD_SHA: head });
+}
+
+test("git treats a rename plus whitespace as unchanged", () => {
+  const problems = gitEvidence((dir) => {
+    const git = spawnSync("git", ["mv", "apis/payments/tests/fare.test.ts", "apis/payments/tests/fare-next.test.ts"], {
+      cwd: dir,
+      encoding: "utf8",
+    });
+    assert.equal(git.status, 0, git.stderr);
+    writeFileSync(join(dir, "apis/payments/tests/fare-next.test.ts"), whitespaceTest);
+  }).join("\n");
+  assert.match(problems, /this change does not add or change a test/);
+});
+
+test("git treats a rename plus a comment as unchanged", () => {
+  const problems = gitEvidence((dir) => {
+    const git = spawnSync("git", ["mv", "apis/payments/tests/fare.test.ts", "apis/payments/tests/fare-next.test.ts"], {
+      cwd: dir,
+      encoding: "utf8",
+    });
+    assert.equal(git.status, 0, git.stderr);
+    writeFileSync(join(dir, "apis/payments/tests/fare-next.test.ts"), commentTest);
+  }).join("\n");
+  assert.match(problems, /this change does not add or change a test/);
+});
+
+test("git treats a comment-only edit as unchanged", () => {
+  const problems = gitEvidence((dir) => {
+    writeFileSync(join(dir, "apis/payments/tests/fare.test.ts"), `// note\n${beforeTest}`);
+  }).join("\n");
+  assert.match(problems, /this change does not add or change a test/);
 });
 
 test("a capital MD spec is a duplicate", () => {

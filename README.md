@@ -76,7 +76,7 @@ pnpm dev
 
 `trio check` runs the same checks CI runs. `trio upgrade [version]` moves the pin and applies files in `migrations/`.
 
-Require the `gate` status check on `main`. On this repository the check name is `gate`. A generated app calls the reusable workflow, so GitHub reports that app's check as `gate / gate`. See `template/app/BRANCH_PROTECTION.md`.
+Require the `gate` and `playwright-mcp` status checks on `main`. On this repository those check names are `gate` and `playwright-mcp`. A generated app calls the reusable workflow and does not run the MCP job, so GitHub reports that app's check as `gate / gate`. See `template/app/BRANCH_PROTECTION.md`. Apply this repository's checks with `scripts/required-status-checks.sh`. The gate does not call that script.
 
 Team names come from `config/teams/*/team.yaml` or the `teams` list in `trio.config.yaml`. There is no hard-coded team list. `region` is configuration. The default is `ap-southeast-2` (Sydney).
 
@@ -90,7 +90,9 @@ pnpm exec playwright install chromium
 pnpm gate
 ```
 
-`pnpm gate` and `trio check` run one step list (`packages/cli/src/gate-steps.ts`): lint, the dynamic-import check, typecheck, boundaries, tests, the configuration secret check, ownership, evidence, the timer check, the runtime spike, the payments screen smoke test, the AWS module check, the Helm chart, the local stack, and the work-item model with TLC. On a pull request the same command then runs the cross-team scope check. Pushing this repository's `main` branch does not run scope. CI runs `pnpm gate`, so it cannot drift from `trio check`.
+`pnpm gate` and `trio check` run one step list (`packages/cli/src/gate-steps.ts`): lint, the dynamic-import check, typecheck, boundaries, tests, the configuration secret check, ownership, evidence, the timer check, the runtime spike, the payments screen smoke test, the browser evidence check, the AWS module check, the Helm chart, the local stack, and the work-item model with TLC. On a pull request the same command then runs the cross-team scope check. Pushing this repository's `main` branch does not run scope. CI runs `pnpm gate`, so it cannot drift from `trio check`.
+
+`browser.driver` in `config/base.yaml` is `playwright` by default. The browser evidence step reads that setting. `playwright` runs Playwright Test. `playwright-mcp` runs the same acceptance check through `@playwright/mcp` (Apache-2.0, pinned exactly) and still writes `<id>-<sha>.png`, a trace zip, and an `mcp/` snapshot. The assertions come from the acceptance spec. A screen-facing acceptance check fails the gate without a passing result named with its id, plus those files for the head commit. The GitHub gate uploads `test-results/` and runs a separate `playwright-mcp` job that checks the `mcp/` snapshot.
 
 The payments, orders, catalog, accounts, and support trees are fixtures under `template/fixtures/demo/` so the framework tests still have a complete team. They are not application code on `main`.
 

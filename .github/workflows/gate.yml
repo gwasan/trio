@@ -1,4 +1,4 @@
-# Branch protection: require the status check named gate.
+# Branch protection: require the status checks named gate and playwright-mcp.
 # This job is a normal job, so the reported check name is gate.
 # The adopt job calls the reusable workflow. That check is named adopt / gate.
 # Steps live in packages/cli/src/gate-steps.ts. pnpm gate and trio check both run that list.
@@ -12,8 +12,8 @@ on:
   push:
     branches: [main]
 
-# The scope check reads the diff and reviews. This job does not cancel
-# workflow runs or upload artifacts, so it does not grant actions write.
+# The scope check reads the diff and reviews. The gate job uploads
+# test-results with the Actions runtime token. Neither job grants actions write.
 # The TLA+ jar is restored from ~/.cache/trio when the cache hits, and the
 # work-item check downloads it otherwise and refuses a file whose SHA-256
 # is not the pinned digest. A cache save the token cannot perform warns
@@ -83,6 +83,47 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           REPOSITORY: ${{ github.repository }}
         run: pnpm gate
+
+      - name: Upload browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: test-results/
+          if-no-files-found: error
+
+  playwright-mcp:
+    name: playwright-mcp
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install JavaScript dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Playwright MCP smoke
+        run: pnpm test:smoke:mcp
+
+      - name: Check mcp snapshot
+        run: node --experimental-strip-types platform/gate/src/check-mcp-snapshot.ts
 
   adopt:
     name: adopt
