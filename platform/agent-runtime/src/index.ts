@@ -19,3 +19,4 @@ export {
   type When,
   type WorkItem,
 } from "./state-machine.ts";
+export { specRelativePath, writeSpec, type SpecFile } from "./spec-file.ts";

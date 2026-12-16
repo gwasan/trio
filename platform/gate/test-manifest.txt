@@ -3,10 +3,12 @@ apis/catalog/tests/entry.test.ts
 apis/orders/tests/entry.test.ts
 apis/payments/tests/payments.test.ts
 apis/support/tests/entry.test.ts
+platform/agent-runtime/tests/spec-path.test.ts
 platform/agent-runtime/tests/state-machine.test.ts
 platform/gate/tests/boundaries.test.ts
 platform/gate/tests/config.test.ts
 platform/gate/tests/discipline.test.ts
+platform/gate/tests/evidence.test.ts
 platform/gate/tests/ownership.test.ts
 platform/gate/tests/platform-paths.test.ts
 platform/gate/tests/scope.test.ts

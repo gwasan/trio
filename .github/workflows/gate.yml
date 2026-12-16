@@ -76,6 +76,12 @@ jobs:
       - name: Ownership
         run: pnpm ownership
 
+      - name: Team source tests and spec ids
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: pnpm evidence
+
       - name: Install Playwright
         run: pnpm exec playwright install --with-deps chromium
 
