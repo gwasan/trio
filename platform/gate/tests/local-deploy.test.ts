@@ -100,6 +100,62 @@ test("compose-check waits for health and deletes the memory volume", () => {
   assert.match(result.nodeLog, /check-health\.mjs/);
 });
 
+test("compose-check retries a registry rate limit and then checks health", () => {
+  const dir = createTempDir("trio-compose-rate-");
+  try {
+    const dockerLog = join(dir, "docker.log");
+    const nodeLog = join(dir, "node.log");
+    const count = join(dir, "count");
+    writeFileSync(dockerLog, "");
+    writeFileSync(nodeLog, "");
+    writeFileSync(count, "0");
+    writeExe(
+      join(dir, "docker"),
+      `#!/bin/sh
+printf '%s\\n' "$*" >> "$DOCKER_LOG"
+case "$*" in
+  *compose*up*)
+    n=$(cat "$COUNT")
+    echo $((n + 1)) > "$COUNT"
+    if [ "$n" -eq 0 ]; then
+      echo "failed to fetch oauth token: 429 Too Many Requests" >&2
+      exit 1
+    fi
+    ;;
+esac
+exit 0
+`,
+    );
+    writeExe(
+      join(dir, "node"),
+      `#!/bin/sh
+printf '%s\\n' "$*" >> "$NODE_LOG"
+exit 0
+`,
+    );
+    const result = spawnSync("bash", ["deploy/compose-check.sh"], {
+      cwd: root,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        PATH: `${dir}:${process.env.PATH ?? ""}`,
+        DOCKER_LOG: dockerLog,
+        NODE_LOG: nodeLog,
+        COUNT: count,
+        TRIO_STACK_TIMEOUT: "30",
+        TRIO_COMPOSE_RETRY_SLEEP: "0",
+      },
+    });
+    const docker = readFileSync(dockerLog, "utf8");
+    const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
+    assert.equal(result.status, 0, output);
+    assert.equal(docker.split("\n").filter((line) => words(line).includes("up")).length, 2);
+    assert.match(readFileSync(nodeLog, "utf8"), /check-health\.mjs/);
+  } finally {
+    deleteTempDir(dir);
+  }
+});
+
 test("compose-check fails when the stack does not come up", () => {
   const result = runComposeCheck({ DOCKER_FAIL_UP: "1" });
   assert.notEqual(result.status, 0);

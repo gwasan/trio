@@ -1094,6 +1094,14 @@ export const bugCases: readonly BugCase[] = [
     (token) => token.length > 0 && !existsSync(join(root, "bin/trio.mjs")) && existsSync(join(root, "packages/cli/bin/trio.js")),
     () => existsSync(join(root, "bin/trio.mjs")),
   ),
+  make(
+    "bug: a registry rate limit is retried",
+    "PR 19 CI",
+    100,
+    fc.string({ minLength: 1, maxLength: 6, unit: fc.constantFrom(..."abcdef") }),
+    (token) => token.length > 0 && composeRetriesRateLimit(),
+    () => !readFileSync(join(root, "deploy/compose-check.sh"), "utf8").includes("429 Too Many Requests"),
+  ),
 ];
 
 function envDeclarations(): number {
@@ -1137,6 +1145,17 @@ const paymentsScreenSpec = readFileSync(
   join(root, "template/fixtures/demo/specs/payments/payments-20261217-02.md"),
   "utf8",
 );
+
+function composeRetriesRateLimit(): boolean {
+  const script = readFileSync(join(root, "deploy/compose-check.sh"), "utf8");
+  return (
+    script.includes("COMPOSE_PARALLEL_LIMIT=1") &&
+    script.includes("429 Too Many Requests") &&
+    script.includes("failed to fetch oauth token") &&
+    script.includes('up_status" -ne 124') &&
+    script.includes("the local stack did not become healthy.")
+  );
+}
 
 function credentialHeaderCheck(): (name: string, value: string) => boolean {
   const source = readFileSync(join(root, "spikes/runtime/src/config.ts"), "utf8");

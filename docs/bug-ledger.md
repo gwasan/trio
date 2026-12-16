@@ -57,8 +57,9 @@ Each row is a bug that was fixed on `main`. The property test generates many inp
 | The payments screen check still looks for the disconnected-agent sentence | PR 19 merge | `bug: the payments screen check matches the chat panel` | Token `a`. The old panel says `No agent is connected in this step.` |
 | A provider header can store a credential as a literal | issue #56 | `bug: a credential header must be an env reference` | Token `a`. The value `qaasecret` is not an `env:` reference. |
 | `bin/trio.mjs` runs a shorter step list than `trio check` | issue #56 | `bug: the unused trio bin is not a second step list` | Token `a`. The old file is still in the tree. |
+| Docker Hub HTTP 429 fails the local stack on the first try | PR 19 CI | `bug: a registry rate limit is retried` | Token `a`. The check did not mention `429 Too Many Requests`. |
 
-53 properties above hold on this tree. Seed `20261216`. Each property runs 100 times. The slow property files run as separate test files so the runner executes them concurrently. The CODEOWNERS and work-item properties copy only the files those checks read.
+54 properties above hold on this tree. Seed `20261216`. Each property runs 100 times. The slow property files run as separate test files so the runner executes them concurrently. The CODEOWNERS and work-item properties copy only the files those checks read.
 
 ## Known counterexamples
 
