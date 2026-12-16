@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -151,13 +151,7 @@ test("tag v0.1.0 publishes the trio, runtime, and gate tarballs", () => {
   assert.match(release, /test -f "release\/trio-gate-\$\{version\}\.tgz"/);
   assert.match(release, /gh release create "\$GITHUB_REF_NAME"/);
   assert.doesNotMatch(release, /npm publish/);
-  const steps = release.split(/\n {6}- name: /).slice(1);
-  const gateIndex = steps.findIndex((step) => /^\s*run: pnpm gate\s*$/m.test(step));
-  const packIndex = steps.findIndex((step) => step.includes("pack-release.ts"));
-  const publishIndex = steps.findIndex((step) => step.includes("gh release create"));
-  assert.ok(gateIndex >= 0, "release.yml must run pnpm gate");
-  assert.ok(packIndex >= 0 && publishIndex >= 0);
-  assert.ok(gateIndex < packIndex && gateIndex < publishIndex, "pnpm gate must run before pack and publish");
+  assert.deepEqual(releaseGateProblems(release), []);
   const scripts = JSON.parse(readFileSync(join(trio, "package.json"), "utf8")) as { scripts: { gate: string } };
   assert.equal(scripts.scripts.gate, "node --experimental-strip-types packages/cli/src/check.ts");
   assert.match(readFileSync(join(trio, "template/app/package.json"), "utf8"), /github:gwasan\/trio#v__TRIO_VERSION__/);
@@ -225,7 +219,14 @@ test("packed create-trio and five teams load, and bad configs fail", () => {
     for (const name of packedTeams) {
       execFileSync("pnpm", ["exec", "trio", "add", "team", name, "--dir", app], { cwd: runner, stdio: "pipe" });
     }
-    const script = join(runner, "node_modules/trio/deploy/aws/read-config.mjs");
+    const appPackage = JSON.parse(readFileSync(join(app, "package.json"), "utf8")) as {
+      dependencies: Record<string, string>;
+    };
+    delete appPackage.dependencies.trio;
+    writeFileSync(join(app, "package.json"), `${JSON.stringify(appPackage, null, 2)}\n`);
+    execFileSync("pnpm", ["add", "-w", tarball], { cwd: app, stdio: "pipe" });
+    const script = join(app, "node_modules/trio/deploy/aws/read-config.mjs");
+    assertInstalledReadConfig(script, app);
     const configFile = join(app, "trio.config.yaml");
     const loaded = readPackedConfig(script, configFile);
     assert.equal(loaded.status, 0, loaded.stderr);
@@ -269,17 +270,48 @@ test("packed create-trio and five teams load, and bad configs fail", () => {
     assert.match(duplicate.stderr, /unique/);
   } finally {
     rmSync(packed, { recursive: true, force: true });
-    rmSync(join(runner, "node_modules/trio"), { force: true });
+    unlinkInstalledTrio(runner);
     rmSync(runner, { recursive: true, force: true });
+    unlinkInstalledTrio(app);
+    rmSync(app, { recursive: true, force: true });
+  }
+});
+
+function unlinkInstalledTrio(root: string): void {
+  const link = join(root, "node_modules/trio");
+  try {
+    if (lstatSync(link).isSymbolicLink()) unlinkSync(link);
+  } catch {
+    return;
+  }
+}
+
+function assertInstalledReadConfig(script: string, app: string): void {
+  const resolved = realpathSync(script);
+  const source = realpathSync(join(trio, "deploy/aws/read-config.mjs"));
+  const modules = realpathSync(join(app, "node_modules"));
+  assert.notEqual(resolved, source, "read-config resolved to the repo source");
+  assert.ok(resolved.startsWith(`${modules}/`), `read-config resolved to ${resolved}, outside ${modules}`);
+}
+
+test("repo read-config is not the installed package script", () => {
+  const app = tempDir();
+  try {
+    mkdirSync(join(app, "node_modules"), { recursive: true });
+    assert.throws(
+      () => assertInstalledReadConfig(join(trio, "deploy/aws/read-config.mjs"), app),
+      /repo source/,
+    );
+  } finally {
     rmSync(app, { recursive: true, force: true });
   }
 });
 
 function readmePaths(readme: string): string[] {
   const paths: string[] = [];
-  const pattern = /(?:^|[\s`"'(=])((?:[\w.-]+\/)+[\w*.-]*)/g;
+  const pattern = /(?:^|[\s`"'(=])((?:[\w.-]+\/)+[\w*.@-]*)/g;
   for (const match of readme.matchAll(pattern)) {
-    const token = (match[1] ?? "").replace(/\/$/, "");
+    const token = (match[1] ?? "").replace(/\/$/, "").replace(/[.,;:]+$/, "");
     if (token === "" || token.endsWith(".tgz") || token.includes("<")) continue;
     const start = match.index ?? 0;
     const before = readme.slice(Math.max(0, start - 12), start);
@@ -308,16 +340,13 @@ function starExists(root: string, pattern: string): boolean {
   return walk(dir, "");
 }
 
-function isRepoPath(token: string): boolean {
-  if (token.includes("..")) return false;
-  const cleaned = token.replace(/^gwasan\/trio\//, "");
-  const first = cleaned.split("/")[0] ?? "";
-  if (first.startsWith(".")) return true;
-  return (
-    existsSync(join(trio, first)) ||
-    existsSync(join(trio, "template/app", first)) ||
-    existsSync(join(trio, "template/fixtures/demo", first))
-  );
+function isAllowedReadmePath(token: string): boolean {
+  if (token.includes("..")) return true;
+  return /^[\w.-]+\/[\w.-]+@[\w.-]+$/.test(token);
+}
+
+function missingReadmePaths(readme: string): string[] {
+  return readmePaths(readme).filter((token) => !isAllowedReadmePath(token) && !readmePathExists(token));
 }
 
 function readmePathExists(token: string): boolean {
@@ -334,8 +363,47 @@ function readmePathExists(token: string): boolean {
 
 test("every path the README names exists", () => {
   const readme = readFileSync(join(trio, "README.md"), "utf8");
-  const missing = readmePaths(readme).filter((token) => isRepoPath(token) && !readmePathExists(token));
-  assert.deepEqual(missing, []);
+  assert.deepEqual(missingReadmePaths(readme), []);
+});
+
+test("a README path with a missing first folder fails", () => {
+  const readme = `${readFileSync(join(trio, "README.md"), "utf8")}\nSee \`docs/qa-bogus-path/missing.md\`.\n`;
+  assert.ok(missingReadmePaths(readme).includes("docs/qa-bogus-path/missing.md"));
+});
+
+function releaseGateProblems(workflow: string): string[] {
+  const steps = workflow.split(/\n {6}- name: /).slice(1);
+  const gateIndex = steps.findIndex((step) => /^\s*run: pnpm gate\s*$/m.test(step));
+  const packIndex = steps.findIndex((step) => step.includes("pack-release.ts"));
+  const publishIndex = steps.findIndex((step) => step.includes("gh release create"));
+  const problems: string[] = [];
+  if (gateIndex < 0 || packIndex < 0 || publishIndex < 0 || gateIndex > packIndex || gateIndex > publishIndex) {
+    problems.push("order");
+  }
+  const step = steps[gateIndex] ?? "";
+  if (/continue-on-error\s*:/.test(step)) problems.push("continue-on-error");
+  if (/^\s*if\s*:/m.test(step)) problems.push("if");
+  return problems;
+}
+
+test("the release gate rejects continue-on-error", () => {
+  const release = readFileSync(join(trio, ".github/workflows/release.yml"), "utf8");
+  const planted = release.replace(
+    "      - name: Gate\n        env:\n",
+    "      - name: Gate\n        continue-on-error: true\n        env:\n",
+  );
+  assert.notEqual(planted, release);
+  assert.ok(releaseGateProblems(planted).includes("continue-on-error"));
+});
+
+test("the release gate rejects an if condition", () => {
+  const release = readFileSync(join(trio, ".github/workflows/release.yml"), "utf8");
+  const planted = release.replace(
+    "      - name: Gate\n        env:\n",
+    "      - name: Gate\n        if: false\n        env:\n",
+  );
+  assert.notEqual(planted, release);
+  assert.ok(releaseGateProblems(planted).includes("if"));
 });
 
 test("apps install the agent runtime from the runtime package", () => {
