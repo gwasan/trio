@@ -133,33 +133,35 @@ Memory and secrets are not in the repository. Memory lives in a named Docker vol
 
 **Conclusion.** One work item moves through 11 states. Code decides every move. A typed state field allows only the moves below, and the gate refuses a pull request that makes any other move. Every team uses the same machine. The team is a field on the work item.
 
+The chart below is generated from `config/transitions.yaml`. The label on each arrow is that move's `when`. The gate rejects a hand edit.
+
 ```mermaid
 stateDiagram-v2
     [*] --> Requested
-    Requested --> SpecDrafted: chief of staff drafts acceptance checks
-    SpecDrafted --> WaitingOwnerYes: spec submitted
-    WaitingOwnerYes --> SpecDrafted: owner says no
-    WaitingOwnerYes --> Building: owner says yes
-    Building --> GateChecks: pull request opened
-    GateChecks --> Testing: gate passes
-    GateChecks --> Building: gate fails, retries left
-    GateChecks --> Escalated: gate fails, retry limit reached
-    Testing --> WaitingDeployYes: tester passes at exact commit
-    Testing --> Building: tester fails, retries left
-    Testing --> Escalated: tester fails, retry limit reached
-    WaitingDeployYes --> Deployed: owner says yes
-    WaitingDeployYes --> Building: owner says no
-    Deployed --> Verified: production check passes
-    Deployed --> Escalated: production check fails
-    Escalated --> Building: owner sends it back
-    Escalated --> Cancelled: owner cancels
-    Requested --> Cancelled: cancelled
-    SpecDrafted --> Cancelled: cancelled
-    WaitingOwnerYes --> Cancelled: cancelled
-    Building --> Cancelled: cancelled
-    GateChecks --> Cancelled: cancelled
-    Testing --> Cancelled: cancelled
-    WaitingDeployYes --> Cancelled: cancelled
+    Requested --> SpecDrafted: always
+    Requested --> Cancelled: always
+    SpecDrafted --> WaitingOwnerYes: always
+    SpecDrafted --> Cancelled: always
+    WaitingOwnerYes --> Building: always
+    WaitingOwnerYes --> SpecDrafted: always
+    WaitingOwnerYes --> Cancelled: always
+    Building --> GateChecks: always
+    Building --> Cancelled: always
+    GateChecks --> Testing: always
+    GateChecks --> Building: retries-left
+    GateChecks --> Escalated: retry-limit-reached
+    GateChecks --> Cancelled: always
+    Testing --> WaitingDeployYes: always
+    Testing --> Building: retries-left
+    Testing --> Escalated: retry-limit-reached
+    Testing --> Cancelled: always
+    WaitingDeployYes --> Deployed: always
+    WaitingDeployYes --> Building: owner-no
+    WaitingDeployYes --> Cancelled: always
+    Deployed --> Verified: always
+    Deployed --> Escalated: production-fail
+    Escalated --> Building: reset-retries
+    Escalated --> Cancelled: always
     Verified --> [*]
     Cancelled --> [*]
 ```
@@ -194,9 +196,9 @@ Count of moves: Requested 2, Spec drafted 2, Waiting for owner's yes 3, Building
 
 - The work item is a file, `specs/<team>/<identifier>-<name>.md`, with a typed `state` field in its header. Only the agent runtime writes that field, one commit per move, with the message `move <identifier>: <from> -> <to>`.
 - The transition table is one typed constant in `platform/agent-runtime`. The gate script rejects any change to the state field that is not in the table, or whose conditions do not hold. Example: Building needs a merged spec pull request.
-- `config/transitions.yaml` must equal the table in code. A test checks this. A second test checks that the Mermaid block in this file matches the table.
+- `config/transitions.yaml` is the list of states and moves. A test checks that it equals the table in code. The Mermaid block in this file is generated from that file. A check fails with a diff if that block, the TLA+ `Next` actions, and the yaml file do not list the same states and moves.
 - After the spec pull request merges, the acceptance check text is locked. A build pull request that edits it fails the gate. Changing a check needs a new spec pull request.
-- Model check: on 16 December 2026 I model-checked this machine with TLA+ (TLC), retry limit 2, with these invariants: types are valid, building needs approval, testing needs a passed gate, waiting for deploy needs a passed test, deployed needs a deploy, and retries stay within the limit. TLC found no error (71 distinct states). I also made one deliberate bug (owner says no skips approval) and TLC caught it. The model checks the allowed paths, not the code. It was run at retry limit 2 only. Rerun it if the limit or the moves change. The model files are on the box at `/workspace/work-state-machine/` and are added to the repository in rollout step b.
+- Model check: on 16 December 2026 I model-checked this machine with TLA+ (TLC), retry limit 2, with these invariants: types are valid, building needs approval, testing needs a passed gate, waiting for deploy needs a passed test, deployed needs a deploy, and retries stay within the limit. TLC found no error (71 distinct states). I also made one deliberate bug (owner says no skips approval) and TLC caught it. The model checks the allowed paths, not the code. It was run at retry limit 2 only. Rerun it if the limit or the moves change. The model files are `specs/platform/model/WorkItem.tla` and `WorkItem.cfg`. The gate downloads pinned TLA+ tools and runs TLC. State names in the model are the names in `config/transitions.yaml`. Terminal states stutter, so a deadlock is a failure unless that state is declared with `\* INTENDED_DEADLOCK`.
 - Stalled work. If an agent step fails for outside reasons, the item stays in its state with a stalled marker and the owner is told on the team's page (section 11). Stalled is a marker, not a twelfth state.
 
 ## 6. Agent permissions
