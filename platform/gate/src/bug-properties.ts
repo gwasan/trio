@@ -6,7 +6,8 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -71,6 +72,7 @@ const tinyCfg = "CONSTANTS\n  MaxRetries = 2\n";
 export type BugCase = {
   readonly name: string;
   readonly origin: string;
+  readonly known: boolean;
   readonly run: () => string;
 };
 
@@ -97,73 +99,48 @@ function make<T>(
   current: (value: T) => boolean,
   prefix: (value: T) => boolean,
 ): BugCase {
-  return { name, origin, run: () => prove(runs, arbitrary, current, prefix) };
+  return { name, origin, known: false, run: () => prove(runs, arbitrary, current, prefix) };
 }
 
-/**
- * The desired property fails on this tree. The test records the shrunk
- * counterexample and is not skipped. When a fix makes the property hold,
- * the test throws and names the pull request that should require it.
- */
-function proveKnown<T>(name: string, fix: string, runs: number, arbitrary: fc.Arbitrary<T>, desired: (value: T) => boolean): string {
-  const found = fc.check(fc.property(arbitrary, desired), { seed: PROPERTY_SEED, numRuns: Math.max(runs, PROPERTY_RUNS) });
-  if (!found.failed || found.counterexample === null || found.counterexample === undefined) {
-    throw new Error(
-      `${name} held for every generated input. It was a known counterexample. Require the property and drop this allowance. Fix: ${fix}`,
-    );
-  }
-  return JSON.stringify(found.counterexample);
-}
+type SpikeInspect = (
+  sourceText: string,
+  fileName: string,
+  scope?: "runtime" | "team",
+) => { readonly hits: readonly { readonly text: string }[] };
 
-function makeKnown<T>(
-  name: string,
-  origin: string,
-  fix: string,
-  runs: number,
-  arbitrary: fc.Arbitrary<T>,
-  desired: (value: T) => boolean,
-): BugCase {
-  return { name, origin, run: () => proveKnown(name, fix, runs, arbitrary, desired) };
-}
-
-let spikeScannerDir: string | undefined;
+let spikeInspect: SpikeInspect | undefined;
 let spikeScannerChecked = false;
 
-function spikeTeamHits(source: string): readonly string[] {
-  if (spikeScannerDir === undefined) {
-    const dir = createTempDir("trio-spike-scan-");
-    const typescriptPackage = realpathSync(join(root, "node_modules/typescript"));
-    mkdirSync(join(dir, "node_modules"), { recursive: true });
-    symlinkSync(typescriptPackage, join(dir, "node_modules/typescript"));
-    const options = { compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 } };
-    const banned = readFileSync(join(root, "spikes/runtime/src/banned-identifiers.ts"), "utf8");
-    const timers = readFileSync(join(root, "spikes/runtime/src/check-timers.ts"), "utf8")
-      .replaceAll('from "./banned-identifiers.js"', 'from "./banned-identifiers.mjs"')
-      .replaceAll('from "./scheduler.js"', 'from "./scheduler.mjs"');
-    writeFileSync(
-      join(dir, "scheduler.mjs"),
-      'import { fileURLToPath } from "node:url";\nimport path from "node:path";\nimport { readdirSync, readFileSync } from "node:fs";\nexport { fileURLToPath, path, readdirSync, readFileSync };\n',
-    );
-    writeFileSync(join(dir, "banned-identifiers.mjs"), ts.transpileModule(banned, options).outputText);
-    writeFileSync(join(dir, "check-timers.mjs"), ts.transpileModule(timers, options).outputText);
-    spikeScannerDir = dir;
-  }
-  const moduleUrl = pathToFileURL(join(spikeScannerDir, "check-timers.mjs")).href;
-  const result = spawnSync(
-    process.execPath,
-    [
-      "--input-type=module",
-      "-e",
-      `import { inspectTimerSource } from ${JSON.stringify(moduleUrl)};
-       const hits = inspectTimerSource(${JSON.stringify(source)}, "apis/orders/src/index.ts", "team").hits;
-       process.stdout.write(JSON.stringify(hits.map((hit) => hit.text)));`,
-    ],
-    { encoding: "utf8", timeout: 15000 },
+function loadSpikeInspect(): SpikeInspect {
+  if (spikeInspect !== undefined) return spikeInspect;
+  const dir = createTempDir("trio-spike-scan-");
+  const typescriptPackage = realpathSync(join(root, "node_modules/typescript"));
+  mkdirSync(join(dir, "node_modules"), { recursive: true });
+  symlinkSync(typescriptPackage, join(dir, "node_modules/typescript"));
+  const options = {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+      esModuleInterop: true,
+    },
+  };
+  const banned = readFileSync(join(root, "spikes/runtime/src/banned-identifiers.ts"), "utf8");
+  const timers = readFileSync(join(root, "spikes/runtime/src/check-timers.ts"), "utf8")
+    .replaceAll('from "./banned-identifiers.js"', 'from "./banned-identifiers.cjs"')
+    .replaceAll('from "./scheduler.js"', 'from "./scheduler.cjs"');
+  writeFileSync(
+    join(dir, "scheduler.cjs"),
+    'const { fileURLToPath } = require("node:url");\nconst path = require("node:path");\nconst { readdirSync, readFileSync } = require("node:fs");\nmodule.exports = { fileURLToPath, path, readdirSync, readFileSync };\n',
   );
-  if (result.status !== 0) {
-    throw new Error(`spike team scan failed. ${result.stderr}`);
-  }
-  const hits = JSON.parse(result.stdout) as string[];
+  writeFileSync(join(dir, "banned-identifiers.cjs"), ts.transpileModule(banned, options).outputText);
+  writeFileSync(join(dir, "check-timers.cjs"), ts.transpileModule(timers, options).outputText);
+  const spikeRequire = createRequire(join(dir, "check-timers.cjs"));
+  spikeInspect = spikeRequire("./check-timers.cjs").inspectTimerSource as SpikeInspect;
+  return spikeInspect;
+}
+
+function spikeTeamHits(source: string): readonly string[] {
+  const hits = loadSpikeInspect()(source, "apis/orders/src/index.ts", "team").hits.map((hit) => hit.text);
   if (!spikeScannerChecked) {
     spikeScannerChecked = true;
     if (source.includes("[k]") || source.includes("+")) {
@@ -188,23 +165,44 @@ function withDir<T>(prefix: string, body: (dir: string) => T): T {
   }
 }
 
+const ownershipAreas = ["apis", "screens", "specs", "config/teams"] as const;
+
+/** Files `checkOwnership` reads. The rest of the tree, including deploy, is not part of the check. */
 function copyRepo(prefix: string): string {
   const dir = createTempDir(prefix);
-  cpSync(root, dir, {
-    recursive: true,
-    filter: (source) => {
-      const relativePath = source.slice(root.length);
-      return (
-        !relativePath.includes("/node_modules") &&
-        !relativePath.includes("/.git") &&
-        !relativePath.includes("/.venv") &&
-        !relativePath.includes("/test-results") &&
-        !relativePath.includes("/playwright-report") &&
-        !relativePath.includes("/dist")
-      );
-    },
-  });
+  for (const path of ["CODEOWNERS", "config/base.yaml", "platform/gate/src/teams.ts"]) {
+    writeText(dir, path, readFileSync(join(root, path), "utf8"));
+  }
+  for (const area of ownershipAreas) {
+    const source = join(root, area);
+    if (!existsSync(source)) continue;
+    for (const name of readdirSync(source)) {
+      if (!statSync(join(source, name)).isDirectory()) continue;
+      mkdirSync(join(dir, area, name), { recursive: true });
+      const teamFile = join(source, name, "team.yaml");
+      if (!existsSync(teamFile)) continue;
+      writeText(dir, `${area}/${name}/team.yaml`, readFileSync(teamFile, "utf8"));
+      for (const pattern of ["package.json", "tsconfig.json", "openapi.yaml", "src/index.ts", "routines.yaml", ".gitkeep"]) {
+        const file = join(source, name, pattern);
+        if (existsSync(file)) writeText(dir, `${area}/${name}/${pattern}`, readFileSync(file, "utf8"));
+      }
+    }
+  }
   return dir;
+}
+
+type OwnershipCheck = (dir: string) => readonly string[];
+
+let ownershipCheck: OwnershipCheck = checkOwnership;
+
+export function withOwnershipCheck(check: OwnershipCheck, body: () => void): void {
+  const previous = ownershipCheck;
+  ownershipCheck = check;
+  try {
+    body();
+  } finally {
+    ownershipCheck = previous;
+  }
 }
 
 function ownershipProblems(edit: (text: string) => string): readonly string[] {
@@ -212,7 +210,7 @@ function ownershipProblems(edit: (text: string) => string): readonly string[] {
   try {
     const file = join(dir, "CODEOWNERS");
     writeFileSync(file, edit(readFileSync(file, "utf8")));
-    return checkOwnership(dir);
+    return ownershipCheck(dir);
   } finally {
     deleteTempDir(dir);
   }
@@ -315,12 +313,19 @@ function nodeFile(form: "test.only" | "it.only" | "describe.only" | "test.skip" 
   return 'import { test } from "node:test";\ntest.only("x", () => {});\n';
 }
 
+// The runner's verdict is a function of the file text. Each distinct file still runs the gate command.
+const nodeVerdicts = new Map<string, ReturnType<typeof runNodeTests>>();
+
 function runNode(form: "test.only" | "it.only" | "describe.only" | "test.skip" | "test.todo") {
-  return withDir("trio-bug-node-", (dir) => {
+  const seen = nodeVerdicts.get(form);
+  if (seen !== undefined) return seen;
+  const verdict = withDir("trio-bug-node-", (dir) => {
     const file = join(dir, "sample.test.ts");
     writeFileSync(file, nodeFile(form));
     return runNodeTests([file]);
   });
+  nodeVerdicts.set(form, verdict);
+  return verdict;
 }
 
 export function retriesStayBounded(
@@ -395,32 +400,44 @@ function oldFromToCaught(edit: (text: string) => string): boolean {
   return transitionsBlock(original) !== transitionsBlock(edited);
 }
 
+const cliSources = [
+  ...copied,
+  "pnpm-workspace.yaml",
+  "platform/gate/src/check-work-item.ts",
+  "platform/gate/src/is-main.ts",
+  "platform/gate/src/repo-root.ts",
+  "platform/gate/src/temp-dir.ts",
+];
+
+let cliFixture: string | undefined;
+
+// The command's verdict is a function of the spike text. Each distinct spike still runs the command.
+const cliVerdicts = new Map<string, { readonly status: number; readonly output: string }>();
+
+function cliFixtureDir(): string {
+  if (cliFixture !== undefined) return cliFixture;
+  const dir = createTempDir("trio-bug-cli-");
+  for (const path of cliSources) writeText(dir, path, readFileSync(join(root, path), "utf8"));
+  mkdirSync(join(dir, "platform/gate/node_modules"), { recursive: true });
+  symlinkSync(realpathSync(join(root, "platform/gate/node_modules/yaml")), join(dir, "platform/gate/node_modules/yaml"));
+  cliFixture = dir;
+  return dir;
+}
+
 function cliOnMutatedTree(edit: (text: string) => string): { readonly status: number; readonly output: string } {
-  return withDir("trio-bug-cli-", (dir) => {
-    cpSync(root, dir, {
-      recursive: true,
-      filter: (source) => {
-        const relativePath = source.slice(root.length);
-        return (
-          !relativePath.includes("/node_modules") &&
-          !relativePath.includes("/.git") &&
-          !relativePath.includes("/.venv") &&
-          !relativePath.includes("/test-results") &&
-          !relativePath.includes("/playwright-report")
-        );
-      },
-    });
-    mkdirSync(join(dir, "platform/gate/node_modules"), { recursive: true });
-    symlinkSync(realpathSync(join(root, "platform/gate/node_modules/yaml")), join(dir, "platform/gate/node_modules/yaml"));
-    const spike = join(dir, spikeFile);
-    writeFileSync(spike, edit(readFileSync(spike, "utf8")));
-    const result = spawnSync(process.execPath, ["--experimental-strip-types", "platform/gate/src/check-work-item.ts"], {
-      cwd: dir,
-      encoding: "utf8",
-      timeout: 20000,
-    });
-    return { status: result.status ?? -1, output: `${result.stdout ?? ""}${result.stderr ?? ""}` };
+  const source = edit(readFileSync(join(root, spikeFile), "utf8"));
+  const seen = cliVerdicts.get(source);
+  if (seen !== undefined) return seen;
+  const dir = cliFixtureDir();
+  writeFileSync(join(dir, spikeFile), source);
+  const result = spawnSync(process.execPath, ["--experimental-strip-types", "platform/gate/src/check-work-item.ts"], {
+    cwd: dir,
+    encoding: "utf8",
+    timeout: 20000,
   });
+  const verdict = { status: result.status ?? -1, output: `${result.stdout ?? ""}${result.stderr ?? ""}` };
+  cliVerdicts.set(source, verdict);
+  return verdict;
 }
 
 function spikeDrift(extra: string): string {
@@ -642,7 +659,7 @@ export const bugCases: readonly BugCase[] = [
       try {
         mkdirSync(join(dir, file, ".."), { recursive: true });
         writeFileSync(join(dir, file), "* @other\n");
-        return checkOwnership(dir).some((problem) => problem.includes(file));
+        return ownershipCheck(dir).some((problem) => problem.includes(file));
       } finally {
         deleteTempDir(dir);
       }
@@ -977,35 +994,83 @@ export const bugCases: readonly BugCase[] = [
     (source) => spikeTeamHits(source).includes("constructor"),
     (source) => source.includes(".constructor") || source.includes('["constructor"]') || source.includes("['constructor']"),
   ),
-  makeKnown(
-    "bug: PR15 spend never decreases",
-    "PR 15",
-    "https://github.com/gwasan/trio/pull/15",
-    100,
-    fc.record({
-      cap: fc.integer({ min: 1, max: 5 }),
-      tokens: fc.integer({ min: 1, max: 5 }),
-    }),
-    (sample) => spendStaysMonotonic(sample.cap, sample.tokens),
-  ),
+  spendBug(),
 ];
 
 const spendSource = "spikes/runtime/src/model/spend.ts";
+const spendFix = "https://github.com/gwasan/trio/pull/15";
+const spendArbitrary = fc.record({
+  cap: fc.integer({ min: 1, max: 5 }),
+  tokens: fc.integer({ min: 1, max: 5 }),
+});
+let spendFileOverride: string | undefined;
 let spendDir: string | undefined;
+let spendLoadedFrom: string | undefined;
 
-function spendStaysMonotonic(cap: number, tokens: number): boolean {
-  if (!existsSync(join(root, spendSource))) return false;
-  const outcome = runSpend(cap, tokens);
-  if (outcome.threw) {
-    return outcome.name === "SpendCapError" && outcome.spent >= outcome.before && outcome.spent > cap;
-  }
-  return outcome.spent >= outcome.before && outcome.spent <= cap && outcome.spent === tokens;
+type SpendVerdict = "missing" | "holds" | "broken";
+
+function spendBug(): BugCase {
+  return {
+    name: "bug: PR15 spend never decreases",
+    origin: "PR 15",
+    known: true,
+    run: () => spendKnownRun(),
+  };
 }
 
-function runSpend(cap: number, tokens: number): { threw: boolean; name: string; spent: number; before: number } {
-  if (spendDir === undefined) {
+export function withSpendMeter(file: string, body: () => void): void {
+  const previousFile = spendFileOverride;
+  const previousDir = spendDir;
+  const previousLoaded = spendLoadedFrom;
+  spendFileOverride = file;
+  spendDir = undefined;
+  spendLoadedFrom = undefined;
+  try {
+    body();
+  } finally {
+    if (spendDir !== undefined && spendDir !== previousDir) deleteTempDir(spendDir);
+    spendFileOverride = previousFile;
+    spendDir = previousDir;
+    spendLoadedFrom = previousLoaded;
+  }
+}
+
+function spendMeterFile(): string {
+  return spendFileOverride ?? join(root, spendSource);
+}
+
+function spendKnownRun(): string {
+  const found = fc.check(fc.property(spendArbitrary, (sample) => spendVerdict(sample.cap, sample.tokens) === "holds"), {
+    seed: PROPERTY_SEED,
+    numRuns: Math.max(100, PROPERTY_RUNS),
+  });
+  if (!found.failed || found.counterexample === null || found.counterexample === undefined) {
+    throw new Error(
+      `bug: PR15 spend never decreases held for every generated input. It was a known counterexample. Require the property and drop this allowance. Fix: ${spendFix}`,
+    );
+  }
+  const sample = found.counterexample[0] as { cap: number; tokens: number };
+  if (spendVerdict(sample.cap, sample.tokens) === "missing") return JSON.stringify({ outcome: "missing" });
+  throw new Error(
+    `bug: PR15 spend never decreases: the spend meter is present but a charge failed the property. Counterexample: ${JSON.stringify(found.counterexample)}. Fix: ${spendFix}`,
+  );
+}
+
+function spendVerdict(cap: number, tokens: number): SpendVerdict {
+  const file = spendMeterFile();
+  if (!existsSync(file)) return "missing";
+  const outcome = runSpend(file, cap, tokens);
+  if (outcome.threw) {
+    return outcome.name === "SpendCapError" && outcome.spent >= outcome.before && outcome.spent > cap ? "holds" : "broken";
+  }
+  return outcome.spent >= outcome.before && outcome.spent <= cap && outcome.spent === tokens ? "holds" : "broken";
+}
+
+function runSpend(file: string, cap: number, tokens: number): { threw: boolean; name: string; spent: number; before: number } {
+  if (spendDir === undefined || spendLoadedFrom !== file) {
+    if (spendDir !== undefined) deleteTempDir(spendDir);
     const dir = createTempDir("trio-spend-");
-    const source = readFileSync(join(root, spendSource), "utf8")
+    const source = readFileSync(file, "utf8")
       .replaceAll('from "../scheduler.js"', 'from "./scheduler.mjs"')
       .replaceAll('from "../config.js"', 'from "./config.mjs"')
       .replaceAll('from "./types.js"', 'from "./types.mjs"');
@@ -1017,6 +1082,7 @@ function runSpend(cap: number, tokens: number): { threw: boolean; name: string; 
       ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 } }).outputText,
     );
     spendDir = dir;
+    spendLoadedFrom = file;
   }
   const moduleUrl = pathToFileURL(join(spendDir, "spend.mjs")).href;
   const result = spawnSync(
@@ -1042,7 +1108,7 @@ function runSpend(cap: number, tokens: number): { threw: boolean; name: string; 
     { encoding: "utf8", timeout: 15000 },
   );
   if (result.status !== 0) {
-    throw new Error(`the spend meter from ${spendSource} failed to load. ${result.stderr}`);
+    throw new Error(`the spend meter from ${file} failed to load. ${result.stderr}`);
   }
   return JSON.parse(result.stdout) as { threw: boolean; name: string; spent: number; before: number };
 }

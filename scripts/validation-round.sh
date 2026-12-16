@@ -14,8 +14,8 @@
 # --dry-run writes the evidence file and labels every step dry-run. It does not call AWS, Docker, or the CLIs.
 #
 # create-trio, trio add team, and trio check are the packaged commands.
-# deploy/aws/read-config.mjs reads the generated trio.config.yaml, including its team list.
-# A failed deploy script is recorded as fail. It does not skip the step.
+# A generated identities list loads. When deploy then fails, the step records the
+# command's error line. It does not skip the step.
 
 set -euo pipefail
 
@@ -371,11 +371,16 @@ deploy_app() {
   fi
   local parsed
   if ! parsed="$(node "$ROOT/deploy/aws/read-config.mjs" "$APP_DIR/trio.config.yaml" 2>&1)"; then
-    STEP_DETAIL="deploy failed: ${parsed}"
+    STEP_DETAIL="deploy failed: ${parsed//$'\n'/ }"
     return 1
   fi
-  if ! AWS_PROFILE="$TRIO_AWS_PROFILE" timeout -k 30 1200 nice bash "$ROOT/deploy/aws/trio-deploy.sh" deploy --config "$APP_DIR/trio.config.yaml"; then
-    STEP_DETAIL="deploy failed"
+  local deploy_out reason
+  if ! deploy_out="$(AWS_PROFILE="$TRIO_AWS_PROFILE" timeout -k 30 1200 nice bash "$ROOT/deploy/aws/trio-deploy.sh" deploy --config "$APP_DIR/trio.config.yaml" 2>&1)"; then
+    reason="$(printf '%s\n' "$deploy_out" | grep -m1 -E '^(Error:|Fix:)' || true)"
+    if [[ -z "$reason" ]]; then
+      reason="$(printf '%s\n' "$deploy_out" | tail -n 1)"
+    fi
+    STEP_DETAIL="deploy failed: ${reason//$'\r'/}"
     return 1
   fi
   STEP_DETAIL="deployed $COMMIT"

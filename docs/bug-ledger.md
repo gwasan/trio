@@ -48,7 +48,7 @@ Each row is a bug that was fixed on `main`. The property test generates many inp
 | Widening the spike retry bound leaves the diff empty | PR 16 | `bug: PR16 spike retry bound is compared` | `retryLimit > 4`. The pre-fix diff has no `retry-bound` line. |
 | A mutated tree still exits 0 | PR 16 QA | `bug: PR16 mutated tree exits 1` | Delete `"tester_fail", ` and run the work-item command. The pre-fix command prints `work-item: ok` and exits 0. |
 
-43 properties above hold on this tree. Seed `20261216`. Each property runs 100 times.
+43 properties above hold on this tree. Seed `20261216`. Each property runs 100 times. The slow property files run as separate test files so the runner executes them concurrently. The CODEOWNERS and work-item properties copy only the files those checks read.
 
 ## Known counterexamples
 
@@ -56,7 +56,7 @@ These properties state the behaviour we want. Each one fails on this tree. The t
 
 | Bug | Origin | Property test | Counterexample | Fix |
 | --- | --- | --- | --- | --- |
-| Spend can fall, and nothing stops a call at the cap | PR 15 | `bug: PR15 spend never decreases` | Cap `1`, one token. There is no spend meter, so the charge is neither recorded nor refused. | [Pull request 15](https://github.com/gwasan/trio/pull/15). |
+| Spend can fall, and nothing stops a call at the cap | PR 15 | `bug: PR15 spend never decreases` | Outcome `missing`. There is no spend meter, so the property does not pretend a charge failed. A present meter that does not charge is a different failure. | [Pull request 15](https://github.com/gwasan/trio/pull/15). |
 
 ## Pending
 

@@ -102,7 +102,7 @@ test("a real round fails when the AWS profile is unset", () => {
   }
 });
 
-test("a generated config parses and a failed deploy is not skipped", () => {
+test("deploy fails on a generated identities list and does not skip", () => {
   const bin = createTempDir("trio-round-deploy-");
   const awsCalled = join(bin, "aws-called");
   const evidencePath = join(root, "evidence/round-3.json");
@@ -121,7 +121,7 @@ test("a generated config parses and a failed deploy is not skipped", () => {
     };
     const deploy = evidence.steps.find((step) => step.name === "deploy");
     assert.equal(deploy?.status, "fail");
-    assert.equal(deploy?.detail, "deploy failed");
+    assert.match(deploy?.detail ?? "", /deploy failed: Error: failed to get shared config profile, round-test/);
     assert.ok(evidence.steps.every((step) => step.status !== "skip"));
   } finally {
     rmSync(evidencePath, { force: true });
