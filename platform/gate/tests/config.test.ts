@@ -89,6 +89,17 @@ test("a reordered overlay ladder is rejected", () => {
   assert.match(problems.join("\n"), /reorder|default order/);
 });
 
+test("tools lists Model Context Protocol servers per agent", () => {
+  const schema = join(root, "config/schema/team.schema.json");
+  const accepted = validateSchema(bin, schema, join(fixtures, "mcp-tools.yaml"));
+  assert.equal(accepted.ok, true, accepted.message);
+  const payments = validateSchema(bin, schema, join(root, "config/teams/payments/team.yaml"));
+  assert.equal(payments.ok, true, payments.message);
+  const rejected = validateSchema(bin, schema, join(fixtures, "mcp-tools-raw-env.yaml"));
+  assert.equal(rejected.ok, false);
+  assert.match(rejected.message, /Fix:/);
+});
+
 test("the default model ladder is those three Bedrock models in that order", () => {
   const document = parse(readFileSync(join(root, "config/base.yaml"), "utf8")) as {
     agents: Record<string, { model_ladder: { provider: string; name: string }[] }>;

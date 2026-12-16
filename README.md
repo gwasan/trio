@@ -52,13 +52,13 @@ pnpm dev
 
 Open <http://127.0.0.1:8080/team/payments>. The page lists the seeded payments and shows the in-portal chat panel. No agent is connected in this step, and the composer is disabled.
 
-`pnpm gate` runs lint, typecheck, boundary rules, tests, configuration checks, ownership, and the Playwright smoke test. The first configuration check creates `.venv` and installs `check-jsonschema` from `platform/gate/requirements.txt`. The smoke test needs Chromium:
+`pnpm gate` runs lint, typecheck, boundary rules, tests, configuration checks, the OpenAPI check, ownership, and the Playwright smoke test. The first configuration check creates `.venv` and installs `check-jsonschema` from `platform/gate/requirements.txt`. The OpenAPI check lints every `apis/<team>/openapi.yaml` with Spectral and compares it to the base commit with oasdiff. The smoke test needs Chromium:
 
 ```sh
 pnpm exec playwright install chromium
 ```
 
-With Docker installed, `make start` builds and starts the same portal with Compose and waits until `/health` succeeds. `make stop` shuts it down. Nothing in this step calls a paid service.
+With Docker installed, `make start` builds and starts the same portal with Compose and waits until `/health` succeeds. `make stop` shuts it down. Nothing in this step calls a paid service. `docker compose -f deploy/compose.yaml --profile otel up` also starts the optional OpenTelemetry collector. Traces stay off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
 
 ## Deploy to AWS
 
@@ -96,7 +96,7 @@ The cross-team check runs in that same `gate` job. A pull request that touches a
 
 ## Licences
 
-Runtime and gate dependencies are open source: Node.js, TypeScript (Apache-2.0), pnpm (MIT), dependency-cruiser (MIT), Playwright (Apache-2.0), the `yaml` package (ISC), `@types/node` (MIT), check-jsonschema (Apache-2.0), OpenTofu 1.13.11 (MPL-2.0), tflint 0.66.0 (MPL-2.0), tflint-ruleset-aws 0.50.0 (MPL-2.0), the AWS provider 6.75.0 (MPL-2.0), the random provider 3.9.1 (MPL-2.0), Caddy 2.11.9 (Apache-2.0), and Docker Compose 5.8.1 (Apache-2.0). The AWS module check downloads OpenTofu and tflint. It does not call AWS.
+Runtime and gate dependencies are open source: Node.js, TypeScript (Apache-2.0), pnpm (MIT), dependency-cruiser (MIT), Playwright (Apache-2.0), the `yaml` package (ISC), `@types/node` (MIT), check-jsonschema (Apache-2.0), Spectral 6.15.0 (Apache-2.0), oasdiff 1.45.0 (Apache-2.0), `@modelcontextprotocol/sdk` (MIT), `@opentelemetry/api`, `@opentelemetry/sdk-trace` and `@opentelemetry/exporter-trace-otlp-http` (Apache-2.0), the OpenTelemetry collector 0.167.0 (Apache-2.0), OpenTofu 1.13.11 (MPL-2.0), tflint 0.66.0 (MPL-2.0), tflint-ruleset-aws 0.50.0 (MPL-2.0), the AWS provider 6.75.0 (MPL-2.0), the random provider 3.9.1 (MPL-2.0), Caddy 2.11.9 (Apache-2.0), and Docker Compose 5.8.1 (Apache-2.0). The AWS module check downloads OpenTofu and tflint. The OpenAPI check downloads oasdiff. Neither check calls a paid service.
 
 These are not open-source dependencies of the running app, and this pull request does not call them:
 

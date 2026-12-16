@@ -31,6 +31,12 @@ export {
 };
 export type { AddressInfo, IncomingMessage, Server, ServerResponse };
 
+export function envValue(name: string): string | undefined {
+  const value = readAt<string | undefined>(process.env, name);
+  if (value === undefined || value === "") return undefined;
+  return value;
+}
+
 export function readAt<T>(value: object, key: string | number): T | undefined {
   return (value as Record<string | number, T | undefined>)[key];
 }

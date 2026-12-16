@@ -6,6 +6,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@stoplight/spectral-cli": "6.15.0",
     "@trio/agent-runtime": "workspace:*",
     "yaml": "^2.8.1"
   },
