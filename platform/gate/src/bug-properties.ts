@@ -8,8 +8,10 @@
 import { spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import fc from "fast-check";
+import ts from "typescript";
 
 import { applyMove, type WorkItem } from "../../agent-runtime/src/state-machine.ts";
 import { writeSpec } from "../../agent-runtime/src/spec-file.ts";
@@ -93,6 +95,85 @@ function make<T>(
   prefix: (value: T) => boolean,
 ): BugCase {
   return { name, origin, run: () => prove(runs, arbitrary, current, prefix) };
+}
+
+/**
+ * The desired property fails on this tree. The test records the shrunk
+ * counterexample and is not skipped. When a fix makes the property hold,
+ * the test throws and names the pull request that should require it.
+ */
+function proveKnown<T>(name: string, fix: string, runs: number, arbitrary: fc.Arbitrary<T>, desired: (value: T) => boolean): string {
+  const found = fc.check(fc.property(arbitrary, desired), { seed: PROPERTY_SEED, numRuns: runs });
+  if (!found.failed || found.counterexample === null || found.counterexample === undefined) {
+    throw new Error(
+      `${name} held for every generated input. It was a known counterexample. Require the property and drop this allowance. Fix: ${fix}`,
+    );
+  }
+  return JSON.stringify(found.counterexample);
+}
+
+function makeKnown<T>(
+  name: string,
+  origin: string,
+  fix: string,
+  runs: number,
+  arbitrary: fc.Arbitrary<T>,
+  desired: (value: T) => boolean,
+): BugCase {
+  return { name, origin, run: () => proveKnown(name, fix, runs, arbitrary, desired) };
+}
+
+const STRUCTURAL_GATE_FIX =
+  "the structural gate pull request (R099 rename and computed constructor). https://github.com/gwasan/trio/issues/8";
+
+let spikeScannerDir: string | undefined;
+let spikeScannerChecked = false;
+
+function spikeTeamHits(source: string): readonly string[] {
+  if (spikeScannerDir === undefined) {
+    const dir = createTempDir("trio-spike-scan-");
+    const typescriptPackage = realpathSync(join(root, "node_modules/typescript"));
+    mkdirSync(join(dir, "node_modules"), { recursive: true });
+    symlinkSync(typescriptPackage, join(dir, "node_modules/typescript"));
+    const options = { compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 } };
+    const banned = readFileSync(join(root, "spikes/runtime/src/banned-identifiers.ts"), "utf8");
+    const timers = readFileSync(join(root, "spikes/runtime/src/check-timers.ts"), "utf8")
+      .replaceAll('from "./banned-identifiers.js"', 'from "./banned-identifiers.mjs"')
+      .replaceAll('from "./scheduler.js"', 'from "./scheduler.mjs"');
+    writeFileSync(
+      join(dir, "scheduler.mjs"),
+      'import { fileURLToPath } from "node:url";\nimport path from "node:path";\nimport { readdirSync, readFileSync } from "node:fs";\nexport { fileURLToPath, path, readdirSync, readFileSync };\n',
+    );
+    writeFileSync(join(dir, "banned-identifiers.mjs"), ts.transpileModule(banned, options).outputText);
+    writeFileSync(join(dir, "check-timers.mjs"), ts.transpileModule(timers, options).outputText);
+    spikeScannerDir = dir;
+  }
+  const moduleUrl = pathToFileURL(join(spikeScannerDir, "check-timers.mjs")).href;
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import { inspectTimerSource } from ${JSON.stringify(moduleUrl)};
+       const hits = inspectTimerSource(${JSON.stringify(source)}, "apis/orders/src/index.ts", "team").hits;
+       process.stdout.write(JSON.stringify(hits.map((hit) => hit.text)));`,
+    ],
+    { encoding: "utf8", timeout: 15000 },
+  );
+  if (result.status !== 0) {
+    throw new Error(`spike team scan failed. ${result.stderr}`);
+  }
+  const hits = JSON.parse(result.stdout) as string[];
+  if (!spikeScannerChecked) {
+    spikeScannerChecked = true;
+    if (source.includes("[k]") || source.includes("+")) {
+      const literal = spikeTeamHits('f["constructor"];\n');
+      if (!literal.includes("constructor")) {
+        throw new Error("the spike team scanner did not load. A literal constructor was not reported.");
+      }
+    }
+  }
+  return hits;
 }
 
 const slug = fc.string({ minLength: 1, maxLength: 6, unit: fc.constantFrom(..."abcdefghij") });
@@ -768,5 +849,45 @@ export const bugCases: readonly BugCase[] = [
           ? (text) => text.replace("retryLimit > 3", token)
           : (text) => text.replace(token, ""),
       ),
+  ),
+  makeKnown(
+    "bug: R099 rename still counts as a test",
+    "PR 13 QA",
+    STRUCTURAL_GATE_FIX,
+    6,
+    fc.record({
+      name: fc.string({ minLength: 1, maxLength: 6, unit: fc.constantFrom(..."abcdefghij") }),
+      kind: fc.constantFrom("comment", "space"),
+    }),
+    (sample) => {
+      const body =
+        sample.kind === "comment"
+          ? `// ${sample.name}\nimport { test } from "node:test";\ntest("pay", () => {});\n`
+          : 'import { test } from "node:test";\ntest("pay", () => {});\n\n';
+      const dest = `apis/payments/tests/${sample.name}.test.ts`;
+      const parsed = parseNameStatus(`R099\tapis/payments/tests/old.test.ts\t${dest}`);
+      return (
+        missingTeamTestProblems([`apis/payments/src/${sample.name}.ts`, dest], {
+          renameOnly: parsed.renameOnly,
+          read: () => body,
+        }).length > 0
+      );
+    },
+  ),
+  makeKnown(
+    "bug: aliased test import should count",
+    "PR 13 QA",
+    "the pull request that makes an aliased test import count as a real test() call",
+    6,
+    fc.constantFrom("check", "verify", "gate", "spec"),
+    (alias) => hasRealTestCall(`import { test as ${alias} } from "node:test";\n${alias}("x", () => {});\n`),
+  ),
+  makeKnown(
+    "bug: issue 8 computed constructor",
+    "issue #8",
+    STRUCTURAL_GATE_FIX,
+    4,
+    fc.constantFrom('const k = "constructor";\nf[k];\n', 'f["con" + "structor"];\n'),
+    (source) => spikeTeamHits(source).includes("constructor"),
   ),
 ];

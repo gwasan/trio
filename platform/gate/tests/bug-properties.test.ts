@@ -45,6 +45,9 @@ const counterexamples: Record<string, string> = {
   "bug: PR16 spike guard is compared": '["\\"tester_fail\\", "]',
   "bug: PR16 spike retry bound is compared": "[4]",
   "bug: PR16 mutated tree exits 1": '["\\"tester_fail\\", "]',
+  "bug: R099 rename still counts as a test": '[{"name":"a","kind":"comment"}]',
+  "bug: aliased test import should count": '["check"]',
+  "bug: issue 8 computed constructor": '["const k = \\"constructor\\";\\nf[k];\\n"]',
 };
 
 test("property tests use the fixed seed", () => {
