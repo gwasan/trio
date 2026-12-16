@@ -88,7 +88,7 @@ Then run `pnpm gate`.
 
 ## Branch protection
 
-The gate workflow's job is named `gate` (`.github/workflows/gate.yml`). Require that status check on `main`. If GitHub lists it as `gate / gate`, select that one.
+The gate workflow's job is named `gate` (`.github/workflows/gate.yml`). Branch protection on main should require the status checks `gate` and `tester`. If GitHub lists the job as `gate / gate`, select that one. `tester` is a commit status the tester posts through the GitHub statuses API, using the token the runtime already has (`GH_TOKEN`, otherwise `GITHUB_TOKEN`). The gate workflow does not post that status and does not grant `statuses: write`. This file does not change branch protection.
 
 This repository is public. GitHub Free includes branch protection and required code owner review on public repositories, so no plan upgrade is required for those features. Private personal repositories on the free plan do not include them. The token used from this environment could not read the current protection setting (HTTP 403), and this pull request does not change repository settings.
 
@@ -102,4 +102,5 @@ These are not open-source dependencies of the running app, and this pull request
 
 - GitHub Actions, the hosted service that runs `.github/workflows/gate.yml`, is not open source. The spec names it as the gate. `actions/checkout`, `actions/setup-node`, `actions/setup-java`, `actions/cache`, and `pnpm/action-setup` are MIT. The Actions runner is MIT.
 - The gate downloads TLA+ tools (`tla2tools.jar`, MIT) at the pinned release v1.8.0 and runs TLC on Eclipse Temurin (GPLv2 with the Classpath Exception). Those are check tools, not runtime dependencies.
+- The gate downloads gitleaks 8.30.1 (MIT) as a pinned linux x64 archive, checks its SHA-256, and scans the pull request diff. It is a check tool, not a runtime dependency.
 - Amazon Bedrock is named in configuration as the later model host. It is a hosted service. The model ids are data. No model call is made here.

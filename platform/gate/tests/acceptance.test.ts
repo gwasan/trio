@@ -1,0 +1,155 @@
+import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { test } from "node:test";
+
+import {
+  acceptanceProblems,
+  acceptanceProblemsForSpecs,
+  isBuildBranch,
+  lockedCheckProblems,
+} from "../src/check-acceptance.ts";
+import { repoRoot } from "../src/repo-root.ts";
+import { createTempDir } from "../src/temp-dir.ts";
+
+const root = repoRoot(import.meta.url);
+const refund = "apis/payments/tests/refund.test.ts";
+
+function spec(says: string, testPath = refund): string {
+  return `---
+identifier: payments-20261217-01
+team: payments
+state: spec-drafted
+checks:
+  - { number: 1, says: "${says}", test: "${testPath}" }
+evidence:
+  - { kind: test, ref: "${testPath}" }
+---
+Why: A refund over the paid amount is refused.
+`;
+}
+
+const runs = new Set([refund, "platform/gate/tests/acceptance.test.ts"]);
+
+function bodies(text: string): (file: string) => string | undefined {
+  return (file) => (file === refund ? text : undefined);
+}
+
+const realTest = `import { test } from "node:test";\ntest("refund is refused", () => {});\n`;
+
+test("an acceptance check names a test the gate runs", () => {
+  assert.deepEqual(acceptanceProblemsForSpecs([{ path: "specs/payments/payments-20261217-01.md", text: spec("refused") }], runs, bodies(realTest)), []);
+});
+
+test("mutating an acceptance check onto a missing test fails the gate", () => {
+  const missing = spec("refused", "apis/payments/tests/missing.test.ts");
+  const problems = acceptanceProblemsForSpecs(
+    [{ path: "specs/payments/payments-20261217-01.md", text: missing }],
+    runs,
+    bodies(realTest),
+  ).join("\n");
+  assert.match(problems, /Fix:/);
+  assert.match(problems, /missing\.test\.ts/);
+  assert.match(problems, /does not run/);
+});
+
+test("mutating a named test so it has no test call fails the gate", () => {
+  const gutted = `export const value = 1;\n`;
+  const problems = acceptanceProblemsForSpecs(
+    [{ path: "specs/payments/payments-20261217-01.md", text: spec("refused") }],
+    runs,
+    bodies(gutted),
+  ).join("\n");
+  assert.match(problems, /Fix:/);
+  assert.match(problems, /no test call/);
+});
+
+test("a check with no test name fails the gate", () => {
+  const text = spec("refused").replace(`test: "${refund}"`, 'test: ""');
+  const problems = acceptanceProblemsForSpecs(
+    [{ path: "specs/payments/payments-20261217-01.md", text }],
+    runs,
+    bodies(realTest),
+  ).join("\n");
+  assert.match(problems, /Fix:/);
+  assert.match(problems, /does not name a test/);
+});
+
+test("mutating acceptance-check text on a build branch fails the gate", () => {
+  assert.equal(isBuildBranch("work/payments/payments-20261217-01"), true);
+  assert.equal(isBuildBranch("spec/payments/payments-20261217-01"), false);
+  const problems = lockedCheckProblems("work/payments/payments-20261217-01", [
+    {
+      path: "specs/payments/payments-20261217-01.md",
+      base: spec("refused"),
+      head: spec("accepted"),
+    },
+  ]).join("\n");
+  assert.match(problems, /Fix:/);
+  assert.match(problems, /acceptance-check text/);
+  assert.match(problems, /work\/payments\/payments-20261217-01/);
+});
+
+test("the same acceptance-check mutation is allowed on a spec branch", () => {
+  assert.deepEqual(
+    lockedCheckProblems("spec/payments/payments-20261217-01", [
+      {
+        path: "specs/payments/payments-20261217-01.md",
+        base: spec("refused"),
+        head: spec("accepted"),
+      },
+    ]),
+    [],
+  );
+});
+
+test("a build branch may change the spec body and may add a new spec", () => {
+  const head = spec("refused").replace("Why: A refund over the paid amount is refused.", "Why: Wording only.");
+  assert.deepEqual(
+    lockedCheckProblems("work/payments/payments-20261217-01", [
+      { path: "specs/payments/payments-20261217-01.md", base: spec("refused"), head },
+      { path: "specs/payments/payments-20261217-02.md", base: undefined, head: spec("other") },
+    ]),
+    [],
+  );
+});
+
+test("the repository's acceptance checks name tests the gate runs", () => {
+  const result = spawnSync(
+    process.execPath,
+    ["--experimental-strip-types", "platform/gate/src/check-acceptance.ts"],
+    { cwd: root, encoding: "utf8" },
+  );
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  assert.match(result.stdout, /acceptance: ok/);
+});
+
+test("a build branch in git that mutates acceptance-check text fails the gate", () => {
+  const dir = createTempDir("trio-acceptance-");
+  const specPath = join(dir, "specs/payments/payments-20261217-01.md");
+  mkdirSync(join(dir, "specs/payments"), { recursive: true });
+  mkdirSync(join(dir, "apis/payments/tests"), { recursive: true });
+  writeFileSync(join(dir, "apis/payments/tests/refund.test.ts"), realTest);
+  writeFileSync(specPath, spec("refused"));
+  const git = (args: string[]) => {
+    const result = spawnSync("git", ["-C", dir, ...args], { encoding: "utf8" });
+    assert.equal(result.status, 0, `${args.join(" ")}\n${result.stderr}`);
+    return result.stdout.trim();
+  };
+  git(["init", "-q"]);
+  git(["add", "."]);
+  git(["-c", "user.email=gate@example.com", "-c", "user.name=gate", "commit", "-qm", "spec"]);
+  const base = git(["rev-parse", "HEAD"]);
+  writeFileSync(specPath, spec("accepted"));
+  git(["add", "."]);
+  git(["-c", "user.email=gate@example.com", "-c", "user.name=gate", "commit", "-qm", "mutate"]);
+  const head = git(["rev-parse", "HEAD"]);
+  const problems = acceptanceProblems(dir, {
+    ...process.env,
+    BASE_SHA: base,
+    HEAD_SHA: head,
+    HEAD_REF: "work/payments/payments-20261217-01",
+  }).join("\n");
+  assert.match(problems, /acceptance-check text/);
+});

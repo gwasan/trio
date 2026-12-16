@@ -53,6 +53,9 @@ function runFile(file) {
   return new Promise((resolve) => {
     const env = { ...process.env };
     delete env.NODE_TEST_CONTEXT;
+    // The suite must not post a tester status with the Actions token.
+    delete env.GH_TOKEN;
+    delete env.GITHUB_TOKEN;
     const child = spawn(
       process.execPath,
       ["--test", `--test-timeout=${timeoutMs}`, "--test-force-exit", file],

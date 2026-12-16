@@ -1,5 +1,7 @@
-# Branch protection: require the status check named gate.
-# It is the job below. If GitHub shows gate / gate, select that check.
+# Branch protection on main should require the status checks named gate and tester.
+# gate is the job below. If GitHub shows gate / gate, select that check.
+# tester is a commit status the tester posts with the runtime token.
+# This workflow does not post it and does not grant statuses: write.
 name: gate
 
 on:
@@ -12,10 +14,10 @@ on:
 
 # The scope check reads the diff and reviews. This job does not cancel
 # workflow runs or upload artifacts, so it does not grant actions write.
-# The TLA+ jar is restored from ~/.cache/trio when the cache hits, and the
-# work-item check downloads it otherwise and refuses a file whose SHA-256
-# is not the pinned digest. A cache save the token cannot perform warns
-# and does not fail the job.
+# The TLA+ jar and the gitleaks archive are restored from ~/.cache/trio when
+# the cache hits. Each check downloads its pin otherwise and refuses a file
+# whose SHA-256 is not the pinned digest. A cache save the token cannot
+# perform warns and does not fail the job.
 permissions:
   contents: read
   pull-requests: read
@@ -65,6 +67,9 @@ jobs:
         run: pnpm boundaries
 
       - name: Tests
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: pnpm test
 
       - name: Runtime spike
@@ -86,6 +91,24 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: pnpm evidence
+
+      - name: Acceptance checks
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: pnpm acceptance
+
+      - name: Named evidence
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: pnpm evidence:named
+
+      - name: Secrets
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: pnpm secrets
 
       - name: AWS module
         timeout-minutes: 20
