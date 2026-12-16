@@ -120,7 +120,7 @@ variable "hostname" {
 
 variable "budget_enabled" {
   type        = bool
-  description = "Create an account-wide monthly cost alarm named <app>-monthly."
+  description = "Create an account-wide monthly cost budget named <app>-monthly-<usd>usd."
 }
 
 variable "budget_usd" {
@@ -135,11 +135,23 @@ variable "budget_usd" {
 
 variable "auto_stop" {
   type        = string
-  description = "EventBridge Scheduler expression that stops the instance, or empty to leave it running. UTC. Example: cron(0 13 * * ? *)."
+  description = "EventBridge Scheduler expression that stops the instance. The default is a nightly stop at 13:00 UTC. Set to empty to leave the instance running."
+  default     = "cron(0 13 * * ? *)"
 
   validation {
     condition     = var.auto_stop == "" || can(regex("^(cron|rate)\\([^)]+\\)$", var.auto_stop))
     error_message = "auto_stop must be empty or a cron(...) or rate(...) expression."
+  }
+}
+
+variable "budget_email" {
+  type        = string
+  description = "Inbox for the 80 percent actual alert and the 100 percent forecast alert. Empty keeps those alerts on the SNS topic only. Do not commit an address."
+  default     = ""
+
+  validation {
+    condition     = var.budget_email == "" || can(regex("^[^\\s@]+@[^\\s@]+$", var.budget_email))
+    error_message = "budget_email must be empty or an email address."
   }
 }
 

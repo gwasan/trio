@@ -1,0 +1,29 @@
+environment: kubernetes
+teams:
+  - payments
+  - orders
+  - catalog
+  - accounts
+  - support
+roles:
+  - chief-of-staff
+  - engineer
+  - tester
+images:
+  portal: trio-portal:local
+  runtime: trio-runtime:local
+  memory: trio-memory:local
+provider:
+  id: fake
+  model: openai.gpt-oss-20b-1:0
+  region: ap-southeast-2
+  baseUrl: ""
+  apiKeyEnv: ""
+  path: ""
+  headers: ""
+ports:
+  portal: 8080
+  memory: 8000
+  chief-of-staff: 8091
+  engineer: 8092
+  tester: 8093

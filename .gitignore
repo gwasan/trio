@@ -10,6 +10,7 @@ playwright/.cache/
 release/
 deploy/aws/.terraform/
 deploy/aws/.tools/
+deploy/helm/.tools/
 deploy/aws/.generated/
 deploy/aws/.tflint.d/
 deploy/aws/terraform.tfstate
