@@ -350,7 +350,7 @@ function isAllowedReadmePath(token: string): boolean {
 
 function missingReadmePaths(readme: string): string[] {
   return readmePaths(readme).filter((token) => {
-    if (token === "../trio-demo" || isGitHubActionName(token)) return false;
+    if (isAllowedReadmePath(token)) return false;
     if (token.includes("..")) return true;
     return !readmePathExists(token);
   });
