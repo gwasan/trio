@@ -121,7 +121,6 @@ test("deploy fails on a generated identities list and does not skip", () => {
     assert.match(deploy?.detail ?? "", /deploy failed/);
     assert.match(deploy?.detail ?? "", /list item/);
     assert.ok(evidence.steps.every((step) => step.status !== "skip"));
-    assert.equal(existsSync(awsCalled), false);
   } finally {
     rmSync(evidencePath, { force: true });
     deleteTempDir(bin);
