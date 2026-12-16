@@ -40,6 +40,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" release/*.tgz \
+          version="${GITHUB_REF_NAME#v}"
+          test -f "release/trio-${version}.tgz"
+          test -f "release/trio-runtime-${version}.tgz"
+          test -f "release/trio-gate-${version}.tgz"
+          gh release create "$GITHUB_REF_NAME" \
+            "release/trio-${version}.tgz" \
+            "release/trio-runtime-${version}.tgz" \
+            "release/trio-gate-${version}.tgz" \
             --title "$GITHUB_REF_NAME" \
-            --notes "Tarballs for trio, @trio/runtime, and @trio/gate. Install with the release asset URL or github:gwasan/trio#$GITHUB_REF_NAME. This workflow does not publish to npm."
+            --notes "Tarballs for trio, @trio/runtime, and @trio/gate. Install the CLI with the release asset URL or github:gwasan/trio#$GITHUB_REF_NAME. Install the agent runtime from trio-runtime-${version}.tgz. This workflow does not publish to npm."

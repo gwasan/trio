@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -83,6 +84,126 @@ test("an app can set an aws block and cannot put a token in it", () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("read-config accepts a generated app after trio add team x5", () => {
+  const dir = tempDir();
+  try {
+    assert.equal(createApp(dir), 0);
+    assert.equal(addTeam("x5", dir), 0);
+    const output = execFileSync(process.execPath, [join(trio, "deploy/aws/read-config.mjs"), join(dir, "trio.config.yaml")], {
+      encoding: "utf8",
+    });
+    const config = JSON.parse(output) as { teams: string[]; app_name: string; region: string };
+    assert.deepEqual(config.teams, ["x5"]);
+    assert.equal(config.app_name, "trio-app");
+    assert.equal(config.region, "ap-southeast-2");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function gitHubFilterMatches(pattern: string, value: string): boolean {
+  let source = "^";
+  for (let index = 0; index < pattern.length; index += 1) {
+    if (pattern.startsWith("**", index)) {
+      source += ".*";
+      index += 1;
+      continue;
+    }
+    const char = pattern[index] ?? "";
+    if (char === "*") {
+      source += "[^/]*";
+      continue;
+    }
+    if (char === "[") {
+      const end = pattern.indexOf("]", index + 1);
+      if (end < 0) return false;
+      source += pattern.slice(index, end + 1);
+      index = end;
+      continue;
+    }
+    if (char === "+" || char === "?") {
+      source += char;
+      continue;
+    }
+    source += char.replace(/[\\^$.|{}()]/g, "\\$&");
+  }
+  return new RegExp(`${source}$`).test(value);
+}
+
+test("tag v0.1.0 publishes the trio, runtime, and gate tarballs", () => {
+  const release = readFileSync(join(trio, ".github/workflows/release.yml"), "utf8");
+  const patterns = [...release.matchAll(/- "([^"]+)"/g)].map((match) => match[1] ?? "");
+  assert.equal(gitHubFilterMatches("v[12].[0-9]+.[0-9]+", "v1.10.1"), true);
+  assert.equal(gitHubFilterMatches("v[12].[0-9]+.[0-9]+", "v3.0.0"), false);
+  assert.equal(
+    patterns.some((pattern) => gitHubFilterMatches(pattern, "v0.1.0")),
+    true,
+  );
+  assert.match(release, /contents: write/);
+  assert.match(release, /verify-release-tag\.ts/);
+  assert.match(release, /pack-release\.ts release/);
+  assert.match(release, /test -f "release\/trio-\$\{version\}\.tgz"/);
+  assert.match(release, /test -f "release\/trio-runtime-\$\{version\}\.tgz"/);
+  assert.match(release, /test -f "release\/trio-gate-\$\{version\}\.tgz"/);
+  assert.match(release, /gh release create "\$GITHUB_REF_NAME"/);
+  assert.doesNotMatch(release, /npm publish/);
+  assert.match(readFileSync(join(trio, "template/app/package.json"), "utf8"), /github:gwasan\/trio#v__TRIO_VERSION__/);
+  const version = (JSON.parse(readFileSync(join(trio, "package.json"), "utf8")) as { version: string }).version;
+  assert.equal(version, "0.1.0");
+  execFileSync(process.execPath, ["--experimental-strip-types", "scripts/verify-release-tag.ts"], {
+    cwd: trio,
+    env: { ...process.env, GITHUB_REF_NAME: "v0.1.0" },
+    stdio: "pipe",
+  });
+  assert.throws(
+    () =>
+      execFileSync(process.execPath, ["--experimental-strip-types", "scripts/verify-release-tag.ts"], {
+        cwd: trio,
+        env: { ...process.env, GITHUB_REF_NAME: "v9.9.9" },
+        stdio: "pipe",
+      }),
+    /must be v0\.1\.0/,
+  );
+});
+
+const tarballLimit = 2 * 1024 * 1024;
+
+test("the trio tarball excludes deploy tool binaries and stays under 2 MiB", () => {
+  const markerDir = join(trio, "deploy/aws/.tools");
+  const marker = join(markerDir, "qa-marker");
+  const destination = tempDir();
+  mkdirSync(markerDir, { recursive: true });
+  writeFileSync(marker, "packed-by-mistake\n");
+  try {
+    execFileSync("pnpm", ["pack", "--pack-destination", destination], { cwd: trio, stdio: "pipe" });
+    const tarball = join(destination, "trio-0.1.0.tgz");
+    const listing = execFileSync("tar", ["-tzf", tarball], { encoding: "utf8" });
+    assert.doesNotMatch(listing, /\.tools/);
+    const bytes = statSync(tarball).size;
+    assert.ok(bytes < tarballLimit, `trio tarball is ${bytes} bytes`);
+  } finally {
+    rmSync(marker, { force: true });
+    rmSync(destination, { recursive: true, force: true });
+  }
+});
+
+test("apps install the agent runtime from the runtime package", () => {
+  const readme = readFileSync(join(trio, "README.md"), "utf8");
+  assert.match(readme, /The `trio` package does not include the agent runtime/);
+  assert.match(readme, /@trio\/runtime/);
+  assert.match(readme, /trio-runtime-0\.1\.0\.tgz/);
+  const pkg = JSON.parse(readFileSync(join(trio, "package.json"), "utf8")) as { files: string[] };
+  assert.equal(
+    pkg.files.some((entry) => entry === "spikes" || entry.startsWith("spikes/")),
+    false,
+  );
+  const app = JSON.parse(readFileSync(join(trio, "template/app/package.json"), "utf8")) as {
+    dependencies: Record<string, string>;
+  };
+  assert.deepEqual(Object.keys(app.dependencies), ["trio"]);
+  assert.match(readFileSync(join(trio, "scripts/pack-release.ts"), "utf8"), /"\.\/agent": "\.\/agent\/index\.js"/);
 });
 
 test("the release builds dist and ships the runtime and deploy module", () => {

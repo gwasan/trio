@@ -1,65 +1,20 @@
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
+import { parse } from "yaml";
+
 function fail(message) {
   throw new Error(message.startsWith("Fix:") ? message : `Fix: ${message}`);
 }
 
-function nextContent(lines, start) {
-  for (let index = start; index < lines.length; index += 1) {
-    const trimmed = lines[index].trim();
-    if (trimmed !== "" && !trimmed.startsWith("#")) return index;
+function parseDocument(text) {
+  try {
+    return parse(text);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "could not be read";
+    fail(`trio.config.yaml could not be read. ${message}`);
   }
-  return null;
-}
-
-function parseScalar(raw, lineNumber) {
-  if (raw === "true") return true;
-  if (raw === "false") return false;
-  if (/^-?[0-9]+$/.test(raw)) return Number(raw);
-  if (
-    (raw.startsWith('"') && raw.endsWith('"') && raw.length >= 2) ||
-    (raw.startsWith("'") && raw.endsWith("'") && raw.length >= 2)
-  ) {
-    return raw.slice(1, -1);
-  }
-  if (raw.includes("#")) fail(`line ${lineNumber + 1} has an inline comment. Move it to its own line.`);
-  return raw;
-}
-
-export function parseSimpleYaml(text) {
-  if (text.includes("\t")) fail("trio.config.yaml must use spaces, not tabs.");
-  const root = {};
-  const stack = [{ indent: -1, value: root }];
-  const lines = text.split(/\r?\n/);
-  for (let number = 0; number < lines.length; number += 1) {
-    const raw = lines[number];
-    if (raw.trim() === "" || raw.trim().startsWith("#")) continue;
-    const indent = raw.match(/^ */)?.[0].length ?? 0;
-    if (indent % 2 !== 0) fail(`line ${number + 1} must use two-space indents.`);
-    const line = raw.slice(indent);
-    while (stack.length > 1 && indent <= stack[stack.length - 1].indent) stack.pop();
-    const parent = stack[stack.length - 1].value;
-    if (Array.isArray(parent)) {
-      if (!line.startsWith("- ")) fail(`line ${number + 1} must be a list item.`);
-      parent.push(parseScalar(line.slice(2).trim(), number));
-      continue;
-    }
-    if (line.startsWith("- ")) fail(`line ${number + 1} is a list item outside a list.`);
-    const split = line.indexOf(":");
-    if (split <= 0) fail(`line ${number + 1} must be a key.`);
-    const key = line.slice(0, split).trim();
-    const rest = line.slice(split + 1).trim();
-    if (rest === "") {
-      const next = nextContent(lines, number + 1);
-      const child = next !== null && lines[next].trim().startsWith("- ") ? [] : {};
-      parent[key] = child;
-      stack.push({ indent, value: child });
-    } else {
-      parent[key] = parseScalar(rest, number);
-    }
-  }
-  return root;
+  return undefined;
 }
 
 function asObject(value, label) {
@@ -91,7 +46,7 @@ export function loadConfig(text) {
   if (/AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|github_pat_|sk-[A-Za-z0-9]{10,}|BEGIN [A-Z ]*PRIVATE KEY/.test(text)) {
     fail("trio.config.yaml looks like it contains a key or token. Remove it.");
   }
-  const document = asObject(parseSimpleYaml(text), "trio.config.yaml");
+  const document = asObject(parseDocument(text), "trio.config.yaml");
   const git = asObject(document.git, "git");
   const aws = asObject(document.aws, "aws");
   const appName = asString(document.app, "app");
@@ -119,7 +74,7 @@ export function loadConfig(text) {
   const architecture = asString(aws.architecture, "aws.architecture");
   if (architecture !== "arm64" && architecture !== "x86_64") fail("aws.architecture must be arm64 or x86_64.");
   const rootVolume = aws.root_volume_gb;
-  if (typeof rootVolume !== "number" || rootVolume < 30 || rootVolume > 100) {
+  if (typeof rootVolume !== "number" || !Number.isInteger(rootVolume) || rootVolume < 30 || rootVolume > 100) {
     fail("aws.root_volume_gb must be a whole number from 30 to 100.");
   }
   const subnetId = asString(aws.subnet_id, "aws.subnet_id");
@@ -134,7 +89,7 @@ export function loadConfig(text) {
   if (hostname !== "" && !hostnameOk) fail("aws.hostname must be a DNS name.");
   if (typeof aws.budget_enabled !== "boolean") fail("aws.budget_enabled must be true or false.");
   const budgetUsd = aws.budget_usd;
-  if (typeof budgetUsd !== "number" || budgetUsd < 1 || budgetUsd > 1000) {
+  if (typeof budgetUsd !== "number" || !Number.isInteger(budgetUsd) || budgetUsd < 1 || budgetUsd > 1000) {
     fail("aws.budget_usd must be a whole number from 1 to 1000.");
   }
   const autoStop = asString(aws.auto_stop, "aws.auto_stop");
