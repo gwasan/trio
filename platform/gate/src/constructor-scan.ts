@@ -1,6 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -11,57 +10,24 @@ const scannableName = /\.(?:ts|tsx|js|jsx|cjs|mjs|mts|cts)$/;
 let scannerModule: string | undefined;
 const hitCache = new Map<string, ReadonlyMap<string, readonly string[]>>();
 
-/** Directory that contains spikes/runtime, in this repo or in the packed trio package. */
-function scannerRoot(): string {
-  let dir = dirname(fileURLToPath(import.meta.url));
-  for (let hop = 0; hop < 8; hop += 1) {
-    if (existsSync(join(dir, "spikes/runtime/tsconfig.scan.json"))) return dir;
-    const parent = dirname(dir);
-    if (parent === dir) break;
-    dir = parent;
-  }
-  throw new Error("constructor scan needs spikes/runtime/tsconfig.scan.json next to the gate.");
-}
-
-/** The typescript install that this module resolves, including a pnpm layout. */
-function typescriptBin(): string {
-  const entry = fileURLToPath(import.meta.resolve("typescript"));
-  let dir = dirname(entry);
-  for (let hop = 0; hop < 5; hop += 1) {
-    const bin = join(dir, "bin/tsc");
-    if (existsSync(bin)) return bin;
-    const parent = dirname(dir);
-    if (parent === dir) break;
-    dir = parent;
-  }
-  throw new Error("constructor scan needs the typescript package.");
-}
-
 /**
- * Compiles the timer scanner without the rest of spikes/runtime.
- * tsconfig.scan.json lists the scanner files only, so this does not
- * typecheck modules that import @google/adk. The timers gate step still
- * installs that package and compiles the full spike.
+ * The scanner compiled into dist by scripts/build-dist.js.
+ * From platform/gate/src the file is under dist/. From dist/platform/gate/src it is a sibling of platform/.
+ * The packed CLI loads this file and does not compile TypeScript at check time.
  */
 export function buildConstructorScanner(): string {
   if (scannerModule !== undefined && existsSync(scannerModule)) return scannerModule;
-  const spike = join(scannerRoot(), "spikes/runtime");
-  const tsc = typescriptBin();
-  const modules = dirname(dirname(dirname(tsc)));
-  const outDir = join(tmpdir(), `trio-constructor-scan-${process.pid}`);
-  mkdirSync(outDir, { recursive: true });
-  const linked = join(outDir, "node_modules");
-  if (!existsSync(linked)) symlinkSync(modules, linked, "dir");
-  const result = spawnSync(process.execPath, [tsc, "-p", "tsconfig.scan.json", "--outDir", outDir], {
-    cwd: spike,
-    encoding: "utf8",
-    timeout: 120_000,
-  });
-  if (result.status !== 0) {
-    throw new Error(`constructor scan build failed. ${result.stdout ?? ""}${result.stderr ?? ""}`);
+  const here = dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    join(here, "../../../spikes/runtime/src/check-timers.js"),
+    join(here, "../../../dist/spikes/runtime/src/check-timers.js"),
+  ];
+  for (const candidate of candidates) {
+    if (!existsSync(candidate)) continue;
+    scannerModule = candidate;
+    return candidate;
   }
-  scannerModule = join(outDir, "src/check-timers.js");
-  return scannerModule;
+  throw new Error("constructor scan needs dist/spikes/runtime/src/check-timers.js. Run pnpm install.");
 }
 
 /** Constructor finding names from scanConstructorSources, keyed by the path that was scanned. */

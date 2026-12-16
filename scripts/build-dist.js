@@ -14,8 +14,13 @@ const roots = [
   "migrations",
 ];
 
-// team-source.ts imports this file. The packed CLI resolves it under dist/.
-const extraFiles = ["spikes/runtime/src/banned-identifiers.ts"];
+// The packed CLI loads the compiled scanner from dist/. Spike sources stay out of the tarball.
+const extraFiles = [
+  "spikes/runtime/src/banned-identifiers.ts",
+  "spikes/runtime/src/scheduler.ts",
+  "spikes/runtime/src/check-timers.ts",
+  "spikes/runtime/src/check-timers-cli.ts",
+];
 
 function filesIn(dir, found) {
   for (const name of readdirSync(dir)) {
