@@ -7,6 +7,7 @@ import {
   diffModels,
   intendedDeadlocks,
   mermaidDiagram,
+  tlaJarMatchLine,
   tlcCommand,
   tlcVerdict,
   workItemDrift,
@@ -46,6 +47,36 @@ export const TRANSITIONS: Record<WorkState, readonly WorkState[]> = {
   Requested: ["Cancelled"],
   Cancelled: [],
 };
+
+const TRIGGERS_FROM: Record<WorkState, readonly Trigger[]> = {
+  Requested: ["cancel"],
+  Cancelled: [],
+};
+
+export function assertRetryLimit(retryLimit: number): void {
+  if (!Number.isInteger(retryLimit) || retryLimit < 0 || retryLimit > 3) {
+    throw new Error("retry_limit must be an integer from 0 to 3");
+  }
+}
+
+export function move(item: WorkItem, trigger: Trigger, retryLimit: number): WorkItem {
+  switch (trigger) {
+    case "cancel":
+      to = "Cancelled";
+      break;
+    default: {
+      const never: never = trigger;
+      throw new Error("Unknown trigger");
+    }
+  }
+}
+`;
+
+const matchingSchema = `{
+  "properties": {
+    "retry_limit": { "type": "integer", "minimum": 0, "maximum": 3 }
+  }
+}
 `;
 
 const matchingRuntime = `export const states = [
@@ -63,8 +94,30 @@ export const moveRules = [
 function writeMachines(dir: string, spike: string, runtime: string): void {
   mkdirSync(join(dir, "spikes/runtime/src"), { recursive: true });
   mkdirSync(join(dir, "platform/agent-runtime/src"), { recursive: true });
+  mkdirSync(join(dir, "config/schema"), { recursive: true });
   writeFileSync(join(dir, "spikes/runtime/src/state-machine.ts"), spike);
   writeFileSync(join(dir, "platform/agent-runtime/src/state-machine.ts"), runtime);
+  writeFileSync(join(dir, "config/schema/transitions.schema.json"), matchingSchema);
+}
+
+const COPIED = [
+  "config/transitions.yaml",
+  "config/schema/transitions.schema.json",
+  "specs/platform/model/WorkItem.tla",
+  "specs/platform/model/WorkItem.cfg",
+  "specs/platform/2026-12-16-prototype-design.md",
+  "README.md",
+  "spikes/runtime/src/state-machine.ts",
+  "platform/agent-runtime/src/state-machine.ts",
+];
+
+function copyWorkItem(dir: string, spike: string): void {
+  for (const relative of COPIED) {
+    const destination = join(dir, relative);
+    mkdirSync(join(destination, ".."), { recursive: true });
+    const text = relative === "spikes/runtime/src/state-machine.ts" ? spike : readFileSync(join(root, relative));
+    writeFileSync(destination, text);
+  }
 }
 
 test("a TLA move outside the yaml list fails with a diff", () => {
@@ -191,6 +244,45 @@ test("a runtime condition or retry limit outside the yaml list fails with a diff
   } finally {
     deleteTempDir(dir);
   }
+});
+
+test("removing a spike guard fails with a diff", () => {
+  const dir = createTempDir("trio-spike-guard-");
+  try {
+    const spike = readFileSync(join(root, "spikes/runtime/src/state-machine.ts"), "utf8");
+    copyWorkItem(dir, spike);
+    assert.equal(workItemDrift(dir), "");
+    copyWorkItem(dir, spike.replace('"tester_fail", ', ""));
+    const drift = workItemDrift(dir);
+    assert.match(drift, /spikes\/runtime\/src\/state-machine\.ts/);
+    assert.match(drift, /-transition testing -> building retries-left/);
+    assert.match(drift, /\+transition testing -> building missing/);
+    assert.match(drift, /-transition testing -> escalated retry-limit-reached/);
+    assert.match(drift, /\+transition testing -> escalated missing/);
+  } finally {
+    deleteTempDir(dir);
+  }
+});
+
+test("widening the spike retry bound fails with a diff", () => {
+  const dir = createTempDir("trio-spike-bound-");
+  try {
+    const spike = readFileSync(join(root, "spikes/runtime/src/state-machine.ts"), "utf8");
+    copyWorkItem(dir, spike.replace("retryLimit > 3", "retryLimit > 5"));
+    const drift = workItemDrift(dir);
+    assert.match(drift, /spikes\/runtime\/src\/state-machine\.ts/);
+    assert.match(drift, /^-retry-bound 0 3$/m);
+    assert.match(drift, /^\+retry-bound 0 5$/m);
+  } finally {
+    deleteTempDir(dir);
+  }
+});
+
+test("the local gate prints the matched TLC jar digest", () => {
+  assert.equal(
+    tlaJarMatchLine(),
+    "tla2tools.jar sha256 b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7 matched",
+  );
 });
 
 test("the local gate runs TLC the same way CI does", () => {
