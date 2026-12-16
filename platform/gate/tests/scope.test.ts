@@ -191,7 +191,25 @@ test("platform prefixes keep a trailing-slash boundary and do not follow parent 
   assert.deepEqual(areaForPath("specs/platform"), { kind: "unknown", file: "specs/platform" });
   assert.deepEqual(areaForPath("apis/orders/platform/x.ts"), { kind: "team", team: "orders" });
   assert.deepEqual(areaForPath("specs/orders/x.md"), { kind: "team", team: "orders" });
-  assert.deepEqual(areaForPath("specs/platform/../orders/x.md"), { kind: "team", team: "orders" });
+  assert.deepEqual(areaForPath("specs/platform/../orders/x.md"), {
+    kind: "unknown",
+    file: "specs/platform/../orders/x.md",
+  });
+});
+
+test("a parent segment is rejected", () => {
+  const escaped = "specs/orders/../platform/note.md";
+  assert.deepEqual(areaForPath(escaped), { kind: "unknown", file: escaped });
+  assert.deepEqual(areaForPath("specs\\orders\\..\\platform\\note.md"), { kind: "unknown", file: escaped });
+  const scope = checkScope({
+    files: [escaped],
+    author: gwasan,
+    approvals: [],
+    identities: [gwasan],
+  });
+  assert.equal(scope.ok, false);
+  if (scope.ok) return;
+  assert.match(scope.message, /specs\/orders\/\.\.\/platform\/note\.md/);
 });
 
 test("the platform spec is a platform path and a stray specs folder is not", () => {

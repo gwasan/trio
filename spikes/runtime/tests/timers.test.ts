@@ -51,6 +51,23 @@ test("queueMicrotask is rejected", () => {
   assert.ok(found.includes("queueMicrotask"), found.join(", "));
 });
 
+test("a computed globalThis bracket is rejected", () => {
+  const found = texts("computed-plus.ts");
+  assert.ok(found.includes("computed"), found.join(", "));
+});
+
+test("a computed globalThis template bracket is rejected", () => {
+  const found = texts("computed-template.ts");
+  assert.ok(found.includes("computed"), found.join(", "));
+});
+
+test("indirect eval is rejected", () => {
+  const found = texts("indirect-eval.ts");
+  assert.ok(found.includes("eval"), found.join(", "));
+  const constructed = findTimerUses('new Function("setTimeout")', "constructed.ts").map((hit) => hit.text);
+  assert.ok(constructed.includes("Function"), constructed.join(", "));
+});
+
 test("setTimeout is allowed only inside nodeSchedule in scheduler.ts", () => {
   const body = "export function nodeSchedule(): void { setTimeout(() => undefined, 0); }\nsetInterval(() => undefined, 0);\n";
   const allowed = findTimerUses(body, "scheduler.ts").map((hit) => hit.text);

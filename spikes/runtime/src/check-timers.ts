@@ -30,6 +30,19 @@ function isTimerName(name: string): boolean {
   return TIMER_NAMES.has(name) || name === "nextTick";
 }
 
+function isPlainStringLiteral(node: ts.Node | undefined): boolean {
+  return node !== undefined && ts.isStringLiteral(node);
+}
+
+function isGlobalOrProcess(expression: ts.Expression): boolean {
+  if (ts.isParenthesizedExpression(expression)) return isGlobalOrProcess(expression.expression);
+  if (ts.isIdentifier(expression)) return expression.text === "globalThis" || expression.text === "process";
+  if (ts.isPropertyAccessExpression(expression)) {
+    return expression.name.text === "globalThis" || expression.name.text === "process";
+  }
+  return false;
+}
+
 /**
  * Reads one TypeScript file as text and walks its syntax tree.
  * It does not import the file and it does not execute it.
@@ -46,31 +59,31 @@ export function inspectTimerSource(sourceText: string, fileName: string): Inspec
     hits.push({ file: fileName, line: position.line + 1, column: position.character + 1, text });
   };
 
-  const visit = (node: ts.Node): void => {
-    if (ts.isFunctionDeclaration(node) && node.name?.text === ALLOWED_FUNCTION) {
-      if (allowedFile) {
-        allowedFunctions += 1;
-        return;
-      }
+  const visit = (node: ts.Node, inAllowed: boolean): void => {
+    let allowed = inAllowed;
+    if (ts.isFunctionDeclaration(node) && node.name?.text === ALLOWED_FUNCTION && allowedFile) {
+      allowedFunctions += 1;
+      allowed = true;
     }
 
-    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+    if (!allowed && (ts.isImportDeclaration(node) || ts.isExportDeclaration(node))) {
       const specifierNode = node.moduleSpecifier;
       const specifier = literalText(specifierNode);
       if (specifierNode && specifier && TIMER_MODULES.has(specifier)) record(specifierNode, specifier);
     }
 
-    if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
+    if (!allowed && ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
       const specifier = literalText(node.moduleReference.expression);
       if (specifier && TIMER_MODULES.has(specifier)) record(node.moduleReference.expression, specifier);
     }
 
-    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+    if (!allowed && ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
       const specifier = literalText(node.arguments[0]);
       if (specifier && TIMER_MODULES.has(specifier)) record(node.arguments[0]!, specifier);
     }
 
     if (
+      !allowed &&
       ts.isCallExpression(node) &&
       ts.isIdentifier(node.expression) &&
       node.expression.text === "require"
@@ -79,11 +92,13 @@ export function inspectTimerSource(sourceText: string, fileName: string): Inspec
       if (specifier && TIMER_MODULES.has(specifier)) record(node.arguments[0]!, specifier);
     }
 
-    if (ts.isIdentifier(node) && isTimerName(node.text)) {
+    if (ts.isIdentifier(node) && (node.text === "eval" || node.text === "Function")) {
+      record(node, node.text);
+    } else if (!allowed && ts.isIdentifier(node) && isTimerName(node.text)) {
       record(node, node.text);
     }
 
-    if (ts.isPropertyAccessExpression(node) && node.name.text === "nextTick") {
+    if (!allowed && ts.isPropertyAccessExpression(node) && node.name.text === "nextTick") {
       const objectName = ts.isIdentifier(node.expression)
         ? node.expression.text
         : ts.isPropertyAccessExpression(node.expression)
@@ -93,14 +108,18 @@ export function inspectTimerSource(sourceText: string, fileName: string): Inspec
     }
 
     if (ts.isElementAccessExpression(node)) {
-      const key = literalText(node.argumentExpression);
-      if (key && isTimerName(key)) record(node, `["${key}"]`);
+      if (isGlobalOrProcess(node.expression) && !isPlainStringLiteral(node.argumentExpression)) {
+        record(node, "computed");
+      } else if (!allowed) {
+        const key = literalText(node.argumentExpression);
+        if (key && isTimerName(key)) record(node, `["${key}"]`);
+      }
     }
 
-    ts.forEachChild(node, visit);
+    ts.forEachChild(node, (child) => visit(child, allowed));
   };
 
-  visit(source);
+  visit(source, false);
   return { hits, allowedFunctions };
 }
 
