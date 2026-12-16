@@ -13,7 +13,7 @@ const hitCache = new Map<string, ReadonlyMap<string, readonly string[]>>();
 
 function repoFromGateSrc(here: string): string {
   const normalized = here.replaceAll("\\", "/");
-  if (normalized.endsWith("/dist/platform/gate/src")) return join(here, "../../../../..");
+  if (normalized.endsWith("/dist/platform/gate/src")) return join(here, "../../../..");
   return join(here, "../../..");
 }
 
