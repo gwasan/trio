@@ -76,7 +76,7 @@ pnpm dev
 
 `trio check` runs the same checks CI runs. `trio upgrade [version]` moves the pin and applies files in `migrations/`.
 
-Require the `gate` status check on `main`. On this repository the check name is `gate`. A generated app calls the reusable workflow, so GitHub reports that app's check as `gate / gate`. See `template/app/BRANCH_PROTECTION.md`.
+Require the `gate` and `playwright-mcp` status checks on `main`. On this repository those check names are `gate` and `playwright-mcp`. A generated app calls the reusable workflow and does not run the MCP job, so GitHub reports that app's check as `gate / gate`. See `template/app/BRANCH_PROTECTION.md`. Apply this repository's checks with `scripts/required-status-checks.sh`. The gate does not call that script.
 
 Team names come from `config/teams/*/team.yaml` or the `teams` list in `trio.config.yaml`. There is no hard-coded team list. `region` is configuration. The default is `ap-southeast-2` (Sydney).
 
@@ -90,7 +90,7 @@ pnpm exec playwright install chromium
 pnpm gate
 ```
 
-`pnpm gate` and `trio check` run one step list (`packages/cli/src/gate-steps.ts`): lint, the dynamic-import check, typecheck, boundaries, tests, the configuration secret check, the OpenAPI check, ownership, evidence, the timer check, the runtime spike, the payments screen smoke test, the browser evidence check, the AWS module check, the Helm chart, the local stack, and the work-item model with TLC. The OpenAPI check lints every `apis/<team>/openapi.yaml` with Spectral and compares it to the base commit with oasdiff. On a pull request the same command then runs the cross-team scope check. Pushing this repository's `main` branch does not run scope. CI runs `pnpm gate`, so it cannot drift from `trio check`.
+`pnpm gate` and `trio check` run one step list (`packages/cli/src/gate-steps.ts`): lint, the dynamic-import check, typecheck, boundaries, tests, the configuration secret check, the OpenAPI check, ownership, evidence, acceptance checks, named evidence, the gitleaks scan of the pull request diff, the timer check, the runtime spike, the payments screen smoke test, the browser evidence check, the AWS module check, the Helm chart, the local stack, and the work-item model with TLC. The OpenAPI check lints every `apis/<team>/openapi.yaml` with Spectral and compares it to the base commit with oasdiff. On a pull request the same command then runs the cross-team scope check. Pushing this repository's `main` branch does not run scope. CI runs `pnpm gate`, so it cannot drift from `trio check`.
 
 `browser.driver` in `config/base.yaml` is `playwright` by default. The browser evidence step reads that setting. `playwright` runs Playwright Test. `playwright-mcp` runs the same acceptance check through `@playwright/mcp` (Apache-2.0, pinned exactly) and still writes `<id>-<sha>.png`, a trace zip, and an `mcp/` snapshot. The assertions come from the acceptance spec. A screen-facing acceptance check fails the gate without a passing result named with its id, plus those files for the head commit. The GitHub gate uploads `test-results/` and runs a separate `playwright-mcp` job that checks the `mcp/` snapshot.
 
@@ -124,13 +124,18 @@ trio add team billing
 
 That writes `apis/billing`, `screens/billing`, `specs/billing`, `config/teams/billing`, four CODEOWNERS lines, a portal link, and the secret reference.
 
+## Branch protection
+
+The gate workflow's job is named `gate` (`.github/workflows/gate.yml`). Branch protection on main should require the status checks `gate` and `tester`. If GitHub lists the job as `gate / gate`, select that one. `tester` is a commit status the tester posts through the GitHub statuses API, using the token the runtime already has (`GH_TOKEN`, otherwise `GITHUB_TOKEN`). The gate workflow does not post that status and does not grant `statuses: write`. This file does not change branch protection.
+
 ## Licences
 
-Runtime and gate dependencies are open source: Node.js, TypeScript (Apache-2.0), pnpm (MIT), dependency-cruiser (MIT), Playwright (Apache-2.0), the `yaml` package (ISC), `@types/node` (MIT), check-jsonschema (Apache-2.0), Spectral 6.15.0 (Apache-2.0), oasdiff 1.45.0 (Apache-2.0), `@playwright/mcp` 0.0.87 (Apache-2.0), `@modelcontextprotocol/sdk` (MIT), `@opentelemetry/api`, `@opentelemetry/sdk-trace` and `@opentelemetry/exporter-trace-otlp-http` (Apache-2.0), the OpenTelemetry collector 0.167.0 (Apache-2.0), OpenTofu 1.13.11 (MPL-2.0), tflint 0.66.0 (MPL-2.0), tflint-ruleset-aws 0.50.0 (MPL-2.0), the AWS provider 6.75.0 (MPL-2.0), the random provider 3.9.1 (MPL-2.0), Caddy 2.11.9 (Apache-2.0), Docker Compose 5.8.1 (Apache-2.0), and Helm 3.19.4 (Apache-2.0). This repository is MIT. The AWS module check downloads OpenTofu and tflint. The OpenAPI check downloads oasdiff. The Helm check downloads Helm. None of these checks call a paid service or install a cluster.
+Runtime and gate dependencies are open source: Node.js, TypeScript (Apache-2.0), pnpm (MIT), dependency-cruiser (MIT), Playwright (Apache-2.0), the `yaml` package (ISC), fast-check 4.11.0 (MIT), `@types/node` (MIT), check-jsonschema (Apache-2.0), Spectral 6.15.0 (Apache-2.0), oasdiff 1.45.0 (Apache-2.0), `@playwright/mcp` 0.0.87 (Apache-2.0), `@modelcontextprotocol/sdk` (MIT), `@opentelemetry/api`, `@opentelemetry/sdk-trace` and `@opentelemetry/exporter-trace-otlp-http` (Apache-2.0), the OpenTelemetry collector 0.167.0 (Apache-2.0), OpenTofu 1.13.11 (MPL-2.0), tflint 0.66.0 (MPL-2.0), tflint-ruleset-aws 0.50.0 (MPL-2.0), the AWS provider 6.75.0 (MPL-2.0), the random provider 3.9.1 (MPL-2.0), Caddy 2.11.9 (Apache-2.0), Docker Compose 5.8.1 (Apache-2.0), and Helm 3.19.4 (Apache-2.0). This repository is MIT. The AWS module check downloads OpenTofu and tflint. The OpenAPI check downloads oasdiff. The Helm check downloads Helm. None of these checks call a paid service or install a cluster.
 
 These are not open-source libraries, and this repository does not call them:
 
 - GitHub Actions, the hosted service that runs the workflows, is not open source. `actions/checkout`, `actions/setup-node`, `actions/setup-java`, `actions/cache`, and `pnpm/action-setup` are MIT. The Actions runner is MIT.
 - The gate downloads TLA+ tools (`tla2tools.jar`, MIT) at the pinned release v1.8.0 and runs TLC on Eclipse Temurin (GPLv2 with the Classpath Exception). Those are check tools, not runtime dependencies.
+- The gate downloads gitleaks 8.30.1 (MIT) as a pinned linux x64 archive, checks its SHA-256, and scans the pull request diff. It is a check tool, not a runtime dependency.
 - Amazon Bedrock is named in configuration as the later model host. It is a hosted service. The model ids are data. No model call is made here.
 - AWS Secrets Manager is the deploy-time store for a team's portal password. Helm and Compose record a secret id. The released runtime package declares `@aws-sdk/client-bedrock-runtime` for the agent runtime. The gate does not call Bedrock or Secrets Manager.

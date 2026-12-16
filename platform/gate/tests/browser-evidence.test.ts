@@ -4,6 +4,8 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import fc from "fast-check";
+
 import {
   browserEvidenceProblems,
   evidenceMagic,
@@ -12,7 +14,7 @@ import {
   type EvidenceFile,
 } from "../src/check-browser.ts";
 import { mcpSnapshotProblems } from "../src/check-mcp-snapshot.ts";
-import { runMcpAcceptance } from "../src/run-mcp.ts";
+import { McpStepError, runMcpAcceptance } from "../src/run-mcp.ts";
 import { browserDriverArgs, browserDriverFromYaml, runBrowserEvidence } from "../src/run-playwright.ts";
 import { repoRoot } from "../src/repo-root.ts";
 import { createTempDir } from "../src/temp-dir.ts";
@@ -35,8 +37,8 @@ function passedReport(): unknown {
 
 function files(sha: string): EvidenceFile[] {
   return [
-    { path: `test-results/${sha}/AC1-${sha}.png`, bytes: 12 },
-    { path: `test-results/${sha}/AC1-${sha}.zip`, bytes: 40 },
+    { path: `test-results/${sha}/AC1-${sha}.png`, bytes: 12, magic: "png" },
+    { path: `test-results/${sha}/AC1-${sha}.zip`, bytes: 40, magic: "zip" },
   ];
 }
 
@@ -52,7 +54,7 @@ test("a missing screenshot fails", () => {
     head,
     checks: [check],
     report: passedReport(),
-    files: [{ path: `test-results/${head}/AC1-${head}.zip`, bytes: 40 }],
+    files: [{ path: `test-results/${head}/AC1-${head}.zip`, bytes: 40, magic: "zip" }],
   }).join("\n");
   assert.match(problems, /Fix:/);
   assert.match(problems, /AC1 has no screenshot/);
@@ -65,7 +67,7 @@ test("a missing trace fails", () => {
     head,
     checks: [check],
     report: passedReport(),
-    files: [{ path: `test-results/${head}/AC1-${head}.png`, bytes: 12 }],
+    files: [{ path: `test-results/${head}/AC1-${head}.png`, bytes: 12, magic: "png" }],
   }).join("\n");
   assert.match(problems, /Fix:/);
   assert.match(problems, /AC1 has no trace/);
@@ -140,6 +142,57 @@ test("playwright keeps screenshots and traces for the commit", () => {
   assert.match(workflow, /pnpm test:smoke:mcp/);
   assert.match(workflow, /Check mcp snapshot/);
   assert.match(workflow, /check-mcp-snapshot\.ts/);
+  assert.match(workflow, /require the status checks named gate and playwright-mcp/);
+  const required = readFileSync(join(root, "scripts/required-status-checks.sh"), "utf8");
+  assert.match(required, /checks\[\]\[context\]=gate\b/);
+  assert.match(required, /checks\[\]\[context\]=playwright-mcp\b/);
+  const readme = readFileSync(join(root, "README.md"), "utf8");
+  assert.match(readme, /Require the `gate` and `playwright-mcp` status checks on `main`/);
+});
+
+test("evidence with no magic value is rejected", () => {
+  const name = `AC1-${head}.png`;
+  const problems = browserEvidenceProblems({
+    head,
+    checks: [check],
+    report: passedReport(),
+    files: [
+      { path: `test-results/${head}/${name}`, bytes: 12 },
+      { path: `test-results/${head}/AC1-${head}.zip`, bytes: 40, magic: "zip" },
+    ],
+  });
+  assert.ok(problems.some((problem) => problem.includes(name) && problem.includes("magic")));
+});
+
+const hexDigit = fc.constantFrom(..."0123456789abcdef");
+
+test("any non-empty evidence file without magic is rejected", () => {
+  const options = { seed: 20261216, numRuns: 100 };
+  assert.equal(options.seed, 20261216);
+  assert.ok(options.numRuns >= 100);
+  fc.assert(
+    fc.property(
+      fc.constantFrom("png" as const, "zip" as const),
+      fc.integer({ min: 1, max: 1_000_000 }),
+      fc.array(hexDigit, { minLength: 40, maxLength: 40 }),
+      (extension, bytes, shaChars) => {
+        const sha = shaChars.join("");
+        const other = extension === "png" ? "zip" : "png";
+        const name = `AC1-${sha}.${extension}`;
+        const problems = browserEvidenceProblems({
+          head: sha,
+          checks: [check],
+          report: passedReport(),
+          files: [
+            { path: `test-results/${sha}/${name}`, bytes },
+            { path: `test-results/${sha}/AC1-${sha}.${other}`, bytes, magic: other },
+          ],
+        });
+        return problems.some((problem) => problem.includes(name) && problem.includes("magic"));
+      },
+    ),
+    options,
+  );
 });
 
 test("png and zip magic bytes reject a text file", () => {
@@ -382,16 +435,17 @@ checks:
   - { number: 1, says: shown, screen: true, path: /team/payments, see: [{ text: broken }] }
 ---
 `);
-  await assert.rejects(
-    () =>
-      runMcpAcceptance(dir, async (name, args) => {
-        if (name === "browser_verify_text_visible" && args.text === "broken") {
-          throw new Error("Fix: planted break. Text not found.");
-        }
-        return "ok";
-      }),
-    /planted break/,
+  const error = await runMcpAcceptance(dir, async (name) => {
+    if (name === "browser_verify_text_visible") throw new Error("caller failed");
+    return "ok";
+  }).then(
+    () => undefined,
+    (caught: unknown) => caught,
   );
+  assert.ok(error instanceof McpStepError);
+  assert.equal(error.checkId, "AC1");
+  assert.equal(error.step, "browser_verify_text_visible");
+  assert.equal(error.exitCode, 1);
   const report = JSON.parse(readFileSync(join(dir, "test-results/playwright.json"), "utf8")) as {
     suites: { specs: { tests: { results: { status: string }[] }[] }[] }[];
   };
