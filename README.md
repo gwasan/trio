@@ -90,7 +90,7 @@ pnpm exec playwright install chromium
 pnpm gate
 ```
 
-`pnpm gate` and `trio check` run one step list (`packages/cli/src/gate-steps.ts`): lint, the dynamic-import check, typecheck, boundaries, tests, the configuration secret check, ownership, evidence, the timer check, the runtime spike, the payments screen smoke test, the browser evidence check, the AWS module check, the Helm chart, the local stack, and the work-item model with TLC. On a pull request the same command then runs the cross-team scope check. Pushing this repository's `main` branch does not run scope. CI runs `pnpm gate`, so it cannot drift from `trio check`.
+`pnpm gate` and `trio check` run one step list (`packages/cli/src/gate-steps.ts`): lint, the dynamic-import check, typecheck, boundaries, tests, the configuration secret check, ownership, evidence, acceptance checks, named evidence, the gitleaks scan of the pull request diff, the timer check, the runtime spike, the payments screen smoke test, the browser evidence check, the AWS module check, the Helm chart, the local stack, and the work-item model with TLC. On a pull request the same command then runs the cross-team scope check. Pushing this repository's `main` branch does not run scope. CI runs `pnpm gate`, so it cannot drift from `trio check`.
 
 `browser.driver` in `config/base.yaml` is `playwright` by default. The browser evidence step reads that setting. `playwright` runs Playwright Test. `playwright-mcp` runs the same acceptance check through `@playwright/mcp` (Apache-2.0, pinned exactly) and still writes `<id>-<sha>.png`, a trace zip, and an `mcp/` snapshot. The assertions come from the acceptance spec. A screen-facing acceptance check fails the gate without a passing result named with its id, plus those files for the head commit. The GitHub gate uploads `test-results/` and runs a separate `playwright-mcp` job that checks the `mcp/` snapshot.
 
@@ -124,6 +124,10 @@ trio add team billing
 
 That writes `apis/billing`, `screens/billing`, `specs/billing`, `config/teams/billing`, four CODEOWNERS lines, a portal link, and the secret reference.
 
+## Branch protection
+
+The gate workflow's job is named `gate` (`.github/workflows/gate.yml`). Branch protection on main should require the status checks `gate` and `tester`. If GitHub lists the job as `gate / gate`, select that one. `tester` is a commit status the tester posts through the GitHub statuses API, using the token the runtime already has (`GH_TOKEN`, otherwise `GITHUB_TOKEN`). The gate workflow does not post that status and does not grant `statuses: write`. This file does not change branch protection.
+
 ## Licences
 
 Runtime and gate dependencies are open source: Node.js, TypeScript (Apache-2.0), pnpm (MIT), dependency-cruiser (MIT), Playwright (Apache-2.0), the `yaml` package (ISC), `@types/node` (MIT), check-jsonschema (Apache-2.0), OpenTofu 1.13.11 (MPL-2.0), tflint 0.66.0 (MPL-2.0), tflint-ruleset-aws 0.50.0 (MPL-2.0), the AWS provider 6.75.0 (MPL-2.0), the random provider 3.9.1 (MPL-2.0), Caddy 2.11.9 (Apache-2.0), Docker Compose 5.8.1 (Apache-2.0), and Helm 3.19.4 (Apache-2.0). This repository is MIT. The AWS module check downloads OpenTofu and tflint. It does not call AWS. The Helm check downloads Helm. It does not install a cluster.
@@ -132,5 +136,6 @@ These are not open-source libraries, and this repository does not call them:
 
 - GitHub Actions, the hosted service that runs the workflows, is not open source. `actions/checkout`, `actions/setup-node`, `actions/setup-java`, `actions/cache`, and `pnpm/action-setup` are MIT. The Actions runner is MIT.
 - The gate downloads TLA+ tools (`tla2tools.jar`, MIT) at the pinned release v1.8.0 and runs TLC on Eclipse Temurin (GPLv2 with the Classpath Exception). Those are check tools, not runtime dependencies.
+- The gate downloads gitleaks 8.30.1 (MIT) as a pinned linux x64 archive, checks its SHA-256, and scans the pull request diff. It is a check tool, not a runtime dependency.
 - Amazon Bedrock is named in configuration as the later model host. It is a hosted service. The model ids are data. No model call is made here.
 - AWS Secrets Manager is the deploy-time store for a team's portal password. Helm and Compose record a secret id. The released runtime package declares `@aws-sdk/client-bedrock-runtime` for the agent runtime. The gate does not call Bedrock or Secrets Manager.

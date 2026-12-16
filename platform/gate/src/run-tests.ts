@@ -5,7 +5,9 @@ import { basename, join, relative } from "node:path";
 import ts from "typescript";
 
 import { isDirectRun } from "./is-main.ts";
+import { changedPaths } from "./pr-diff.ts";
 import { repoRoot } from "./repo-root.ts";
+import { selectNodeTests } from "./select-tests.ts";
 
 const nodeTestGlobs = [
   "apis/**/tests/**/*.test.ts",
@@ -29,6 +31,10 @@ function testEnv(): NodeJS.ProcessEnv {
 
 function nodeTestFiles(root: string): string[] {
   return globSync(nodeTestGlobs, { cwd: root }).sort();
+}
+
+export function gateTestFiles(root: string): string[] {
+  return [...new Set([...nodeTestFiles(root), ...playwrightRunFiles(root)].map((file) => file.replaceAll("\\", "/")))].sort();
 }
 
 function deployTestFiles(root: string): string[] {
@@ -242,7 +248,7 @@ export function runNodeTests(
 
 if (isDirectRun(import.meta.url)) {
   const root = repoRoot(import.meta.url);
-  const files = nodeTestFiles(root).map((file) => join(root, file));
+  const files = selectNodeTests(nodeTestFiles(root), changedPaths(root, process.env)).map((file) => join(root, file));
   const problems = [...retryProblems(root), ...unrunTestProblems(root)];
   const result = runNodeTests(files, availableParallelism());
   if (problems.length > 0) process.stderr.write(`${problems.join("\n")}\n`);
