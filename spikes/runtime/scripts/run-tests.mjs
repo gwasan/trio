@@ -53,11 +53,10 @@ function runFile(file) {
   return new Promise((resolve) => {
     const env = { ...process.env };
     delete env.NODE_TEST_CONTEXT;
-    // The suite must not post a tester status with the Actions token.
-    // A missing token in CI fails the tester. These tests are not that post.
+    // Drop the Actions token so the suite does not post a status.
+    // CI stays. A missing or empty token fails the tester with or without CI.
     delete env.GH_TOKEN;
     delete env.GITHUB_TOKEN;
-    delete env.CI;
     const child = spawn(
       process.execPath,
       ["--test", `--test-timeout=${timeoutMs}`, "--test-force-exit", file],

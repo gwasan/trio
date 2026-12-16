@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { repoRoot } from "../src/repo-root.ts";
+import { gateTestFiles } from "../src/run-tests.ts";
 import { selectNodeTests } from "../src/select-tests.ts";
 
 const root = repoRoot(import.meta.url);
@@ -49,10 +50,19 @@ test("a deploy change runs every test", () => {
   assert.deepEqual(selectNodeTests(all, ["deploy/aws/check.sh"]), all);
 });
 
+test("a deploy-only diff of this repository runs every test", () => {
+  const deploy = "deploy/aws/check.sh";
+  assert.equal(existsSync(join(root, deploy)), true);
+  const discovered = gateTestFiles(root).filter((file) => file.endsWith(".test.ts"));
+  assert.ok(discovered.some((file) => file.startsWith("template/fixtures/demo/")));
+  assert.deepEqual(selectNodeTests(discovered, [deploy]), discovered);
+});
+
 test("a change to the gate itself runs every test", () => {
   assert.deepEqual(selectNodeTests(all, [".github/workflows/gate.yml"]), all);
   assert.deepEqual(selectNodeTests(all, ["package.json"]), all);
   assert.deepEqual(selectNodeTests(all, ["platform/gate/src/run-tests.ts"]), all);
+  assert.deepEqual(selectNodeTests(all, ["packages/cli/src/gate-steps.ts"]), all);
 });
 
 test("an empty diff runs every test", () => {
@@ -70,7 +80,8 @@ test("the test runner selects from the diff", () => {
   const source = readFileSync(join(root, "platform/gate/src/run-tests.ts"), "utf8");
   assert.match(source, /selectNodeTests\(/);
   const workflow = readFileSync(join(root, ".github/workflows/gate.yml"), "utf8");
-  const tests = /name: Tests\n(?:[ \t].+\n)*? {8}run: pnpm test\n/.exec(workflow)?.[0] ?? "";
-  assert.match(tests, /BASE_SHA:/);
-  assert.match(tests, /HEAD_SHA:/);
+  const gate = /name: Gate\n(?:[ \t].+\n)*? {8}run: pnpm gate\n/.exec(workflow)?.[0] ?? "";
+  assert.match(gate, /BASE_SHA:/);
+  assert.match(gate, /HEAD_SHA:/);
+  assert.match(gate, /HEAD_REF:/);
 });

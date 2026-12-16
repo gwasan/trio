@@ -1,5 +1,11 @@
 const fullPrefixes = ["platform/", "config/", "deploy/"];
-const gateFiles = new Set([".github/workflows/gate.yml", "package.json"]);
+const gateFiles = new Set([
+  ".github/workflows/gate.yml",
+  ".github/workflows/gate-reusable.yml",
+  "package.json",
+  "packages/cli/src/check.ts",
+  "packages/cli/src/gate-steps.ts",
+]);
 
 function normalise(file: string): string {
   return file.replaceAll("\\", "/").replace(/^\.\//, "");

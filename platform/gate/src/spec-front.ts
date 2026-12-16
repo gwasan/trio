@@ -3,7 +3,7 @@ import { join, relative } from "node:path";
 
 import { parse } from "yaml";
 
-import { REQUIRED_TEAMS } from "./teams.ts";
+import { TEAM_NAME } from "./teams.ts";
 
 export type AcceptanceCheck = {
   readonly number: number;
@@ -25,10 +25,11 @@ export type ParsedSpec = {
 };
 
 const evidenceKinds = new Set<EvidenceKind>(["test", "screenshot", "trace", "file"]);
-const specFile = new RegExp(`(?:^|/)specs/(${REQUIRED_TEAMS.join("|")})/[^/]+\\.md$`);
+const specFile = /(?:^|\/)specs\/([a-z][a-z0-9-]{0,31})\/[^/]+\.md$/;
 
 export function isTeamSpecPath(file: string): boolean {
-  return specFile.test(file.replaceAll("\\", "/"));
+  const team = specFile.exec(file.replaceAll("\\", "/"))?.[1];
+  return team !== undefined && team !== "platform" && TEAM_NAME.test(team);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -115,7 +116,7 @@ function walk(dir: string, root: string, files: string[]): void {
       walk(path, root, files);
       continue;
     }
-    if (specFile.test(rel)) files.push(rel);
+    if (isTeamSpecPath(rel)) files.push(rel);
   }
 }
 

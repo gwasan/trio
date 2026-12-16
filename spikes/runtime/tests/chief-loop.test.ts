@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { setLogger } from "@google/adk";
 
 import { engineerResult, startContractServer, testerResult } from "../src/a2a/stub-server.js";
+import { serveStatuses } from "./github-status-stub.js";
 import { ChiefRuntime, type WakeEvent } from "../src/chief/runtime.js";
 import { loadConfig } from "../src/config.js";
 import { SqliteTeamMemory } from "../src/memory.js";
@@ -105,6 +106,7 @@ test("chief drafts a spec, hands it to the engineer and tester over A2A, and dri
   };
   const specRef = () => `spec/payments/${identifierOf()}`;
   const workRef = () => `work/payments/${identifierOf()}`;
+  const stopStatuses = await serveStatuses();
 
   try {
     runtime.armScheduler(Date.parse("2026-12-16T03:00:00Z"));
@@ -325,6 +327,7 @@ test("chief drafts a spec, hands it to the engineer and tester over A2A, and dri
     assert.equal(drafts(bedrock.calls).length, drafts(chiefCalls).length);
     assert.ok(drafts(bedrock.calls).every((call) => call.modelId === "openai.gpt-oss-20b-1:0"));
   } finally {
+    await stopStatuses();
     runtime.stop();
     orders.stop();
     assert.equal(cancelled, true);

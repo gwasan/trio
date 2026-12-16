@@ -2,10 +2,27 @@ import { repoRoot, scanConstructorSources, scanTimerSources } from "./check-time
 import { fileURLToPath, path } from "./scheduler.js";
 
 const root = repoRoot(path.dirname(fileURLToPath(import.meta.url)));
+
+function teamHits(area: "apis" | "screens") {
+  const direct = path.join(root, area);
+  try {
+    return scanConstructorSources(direct);
+  } catch (error) {
+    if (!(error instanceof Error) || error.message !== `scan root does not exist: ${direct}`) throw error;
+    const fixture = path.join(root, "template", "fixtures", "demo", area);
+    try {
+      return scanConstructorSources(fixture);
+    } catch (fixtureError) {
+      if (fixtureError instanceof Error && fixtureError.message.startsWith("scan root does not exist:")) throw error;
+      throw fixtureError;
+    }
+  }
+}
+
 const hits = [
   ...scanTimerSources(path.join(root, "spikes/runtime/src")),
-  ...scanConstructorSources(path.join(root, "apis")),
-  ...scanConstructorSources(path.join(root, "screens")),
+  ...teamHits("apis"),
+  ...teamHits("screens"),
 ];
 if (hits.length > 0) {
   for (const hit of hits) {

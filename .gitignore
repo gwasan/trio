@@ -1,12 +1,13 @@
 node_modules/
-.venv/
 dist/
+.venv/
 *.tsbuildinfo
 test-results/
 playwright-report/
 blob-report/
 playwright/.cache/
 .pnpm-store/
+release/
 deploy/aws/.terraform/
 deploy/aws/.tools/
 deploy/aws/.generated/

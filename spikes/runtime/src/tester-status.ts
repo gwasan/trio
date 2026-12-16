@@ -54,12 +54,12 @@ export async function reportTesterVerdict(input: {
   token?: string;
   apiBase?: string;
 }): Promise<void> {
-  const token = (input.token ?? runtimeGithubToken())?.trim();
-  if (token === undefined || token === "") {
-    if (runtimeEnv("CI") !== undefined) {
-      throw new Error("Fix: the tester status needs GH_TOKEN or GITHUB_TOKEN.");
-    }
-    return;
+  const token = (input.token ?? runtimeGithubToken())?.trim() ?? "";
+  if (token === "") {
+    throw new Error("Fix: the tester status needs GH_TOKEN or GITHUB_TOKEN.");
+  }
+  if (/\s/.test(token)) {
+    throw new Error("Fix: the tester status token was rejected.");
   }
   await postTesterStatus({
     repository: input.repository,
@@ -67,6 +67,6 @@ export async function reportTesterVerdict(input: {
     verdict: input.verdict,
     evidenceUrl: input.evidence,
     token,
-    apiBase: input.apiBase,
+    apiBase: input.apiBase ?? runtimeEnv("GITHUB_API_URL"),
   });
 }

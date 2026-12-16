@@ -5,7 +5,7 @@ import { loadIdentities } from "./identities.ts";
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
 import { layoutProblems } from "./layout.ts";
-import { assertApprovedTeams, discoverTeamDirs, REQUIRED_TEAMS, unexpectedTeamRootProblems } from "./teams.ts";
+import { approvedTeams, assertApprovedTeams, discoverTeamDirs, unexpectedTeamRootProblems } from "./teams.ts";
 
 const shadowCodeowners = [".github/CODEOWNERS", "docs/CODEOWNERS"] as const;
 
@@ -48,13 +48,19 @@ const platformPatterns = [
   "/CODEOWNERS",
   "/Makefile",
   "/trio.config.yaml",
+  "/packages/",
+  "/template/",
+  "/migrations/",
 ] as const;
+
+const appPatterns = ["/.github/", "/CODEOWNERS", "/deploy/"] as const;
 
 export function checkOwnership(root: string): readonly string[] {
   const text = readFileSync(join(root, "CODEOWNERS"), "utf8");
+  const teams = approvedTeams(root);
   const problems: string[] = [
     ...layoutProblems(root),
-    ...assertApprovedTeams(discoverTeamDirs(root)),
+    ...assertApprovedTeams(discoverTeamDirs(root), teams),
     ...unexpectedTeamRootProblems(root),
     ...shadowProblems(root),
   ];
@@ -69,9 +75,10 @@ export function checkOwnership(root: string): readonly string[] {
     .filter((identity) => identity.kind === "user")
     .map((identity) => identity.login);
 
+  const framework = existsSync(join(root, "platform/gate/src/teams.ts"));
   const required = [
-    ...platformPatterns,
-    ...REQUIRED_TEAMS.flatMap((team) => [
+    ...(framework ? platformPatterns : appPatterns),
+    ...teams.flatMap((team) => [
       `/apis/${team}/`,
       `/screens/${team}/`,
       `/specs/${team}/`,

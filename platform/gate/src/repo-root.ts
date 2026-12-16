@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 export function repoRoot(start: string): string {
   let dir = start.startsWith("file:") ? dirname(fileURLToPath(start)) : start;
-  for (let hop = 0; hop < 8; hop += 1) {
+  for (let hop = 0; hop < 16; hop += 1) {
     if (existsSync(join(dir, "pnpm-workspace.yaml"))) return dir;
     const parent = dirname(dir);
     if (parent === dir) break;

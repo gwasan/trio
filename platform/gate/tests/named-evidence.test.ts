@@ -122,13 +122,15 @@ test("a committed spec's evidence is checked at the head sha", () => {
   writeFileSync(join(dir, "evidence", sha, "payments/trace.zip"), zip);
   const env = { ...process.env, HEAD_SHA: sha };
   assert.deepEqual(repoEvidenceProblems(dir, env), []);
-  writeFileSync(join(dir, "evidence", sha, "payments/refund.png"), Buffer.from("not a png"));
-  const wrongPng = repoEvidenceProblems(dir, env).join("\n");
-  assert.match(wrongPng, /not a PNG/);
+  for (const bytes of [Buffer.from("not a png"), Buffer.from(""), Buffer.alloc(0)]) {
+    writeFileSync(join(dir, "evidence", sha, "payments/refund.png"), bytes);
+    assert.match(repoEvidenceProblems(dir, env).join("\n"), /not a PNG/);
+  }
   writeFileSync(join(dir, "evidence", sha, "payments/refund.png"), png);
-  writeFileSync(join(dir, "evidence", sha, "payments/trace.zip"), Buffer.from("not a zip"));
-  const wrongZip = repoEvidenceProblems(dir, env).join("\n");
-  assert.match(wrongZip, /not a zip/);
+  for (const bytes of [Buffer.from("not a zip"), Buffer.from(""), Buffer.alloc(0)]) {
+    writeFileSync(join(dir, "evidence", sha, "payments/trace.zip"), bytes);
+    assert.match(repoEvidenceProblems(dir, env).join("\n"), /not a zip/);
+  }
   writeFileSync(join(dir, "evidence", sha, "payments/trace.zip"), zip);
   mkdirSync(join(dir, "evidence", other, "payments"), { recursive: true });
   writeFileSync(join(dir, "evidence", other, "payments/refund.png"), "png");

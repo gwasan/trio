@@ -1,0 +1,45 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install JavaScript dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check the tag
+        run: node --experimental-strip-types scripts/verify-release-tag.ts
+
+      - name: Pack tarballs
+        run: node --experimental-strip-types scripts/pack-release.ts release
+
+      - name: Publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release/*.tgz \
+            --title "$GITHUB_REF_NAME" \
+            --notes "Tarballs for trio, @trio/runtime, and @trio/gate. Install with the release asset URL or github:gwasan/trio#$GITHUB_REF_NAME. This workflow does not publish to npm."

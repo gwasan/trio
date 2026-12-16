@@ -16,28 +16,6 @@
 /CODEOWNERS @gwasan
 /Makefile @gwasan
 /trio.config.yaml @gwasan
-
-/apis/payments/ @gwasan
-/screens/payments/ @gwasan
-/specs/payments/ @gwasan
-/config/teams/payments/ @gwasan
-
-/apis/orders/ @gwasan
-/screens/orders/ @gwasan
-/specs/orders/ @gwasan
-/config/teams/orders/ @gwasan
-
-/apis/catalog/ @gwasan
-/screens/catalog/ @gwasan
-/specs/catalog/ @gwasan
-/config/teams/catalog/ @gwasan
-
-/apis/accounts/ @gwasan
-/screens/accounts/ @gwasan
-/specs/accounts/ @gwasan
-/config/teams/accounts/ @gwasan
-
-/apis/support/ @gwasan
-/screens/support/ @gwasan
-/specs/support/ @gwasan
-/config/teams/support/ @gwasan
+/packages/ @gwasan
+/template/ @gwasan
+/migrations/ @gwasan
