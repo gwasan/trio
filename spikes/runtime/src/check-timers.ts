@@ -1,5 +1,6 @@
 import ts from "typescript";
 
+import { PROTOTYPE_ESCAPE_NAMES } from "./banned-identifiers.js";
 import { fileURLToPath, path, readdirSync, readFileSync } from "./scheduler.js";
 
 const TIMER_NAMES = new Set(["setTimeout", "setInterval", "setImmediate", "queueMicrotask"]);
@@ -232,8 +233,8 @@ export function inspectTimerSource(
       }
     }
 
-    if (ts.isIdentifier(node) && node.text === "Reflect") {
-      record(node, "Reflect");
+    if (ts.isIdentifier(node) && PROTOTYPE_ESCAPE_NAMES.has(node.text)) {
+      record(node, node.text);
     }
 
     if (ts.isPropertyAccessExpression(node) && node.name.text === "constructor") {
@@ -255,7 +256,7 @@ export function inspectTimerSource(
         !!node.argumentExpression &&
         (ts.isNumericLiteral(node.argumentExpression) || ts.isBigIntLiteral(node.argumentExpression));
       if (key === "constructor") record(node, "constructor");
-      if (key === "Reflect") record(node, "Reflect");
+      if (key !== undefined && PROTOTYPE_ESCAPE_NAMES.has(key)) record(node, key);
       if (scope === "runtime") {
         if (!key && !numeric && !allowedFile) record(node.argumentExpression ?? node, "non-literal");
         else if (key && !allowed && isTimerName(key)) record(node, `["${key}"]`);

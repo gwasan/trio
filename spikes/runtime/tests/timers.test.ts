@@ -255,7 +255,7 @@ function stageCliRepo(root: string): string {
   writeFileSync(path.join(src, "scheduler.ts"), "export function nodeSchedule(): void { return; }\n", "utf8");
   const dest = path.join(root, "spikes/runtime/dist/src");
   mkdirSync(dest, { recursive: true });
-  for (const name of ["check-timers-cli.js", "check-timers.js", "scheduler.js"]) {
+  for (const name of ["check-timers-cli.js", "check-timers.js", "scheduler.js", "banned-identifiers.js"]) {
     cpSync(path.join(builtCliDir, name), path.join(dest, name));
   }
   symlinkSync(runtimeModules, path.join(root, "spikes/runtime/node_modules"), "dir");
@@ -326,6 +326,25 @@ test("Reflect is rejected", () => {
     writeFileSync(path.join(root, "escape.ts"), 'Reflect.get(function () {}, "constructor");\n', "utf8");
     const hits = scanConstructorSources(root).map((hit) => hit.text);
     assert.ok(hits.includes("Reflect"), hits.join(", "));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("property descriptor access is rejected", () => {
+  const descriptor = findTimerUses("Object.getOwnPropertyDescriptor(function () {}, \"constructor\");\n", "github.ts").map(
+    (hit) => hit.text,
+  );
+  assert.ok(descriptor.includes("getOwnPropertyDescriptor"), descriptor.join(", "));
+  const descriptors = findTimerUses("Object.getOwnPropertyDescriptors(function () {});\n", "github.ts").map((hit) => hit.text);
+  assert.ok(descriptors.includes("getOwnPropertyDescriptors"), descriptors.join(", "));
+  const prototype = findTimerUses("Object.getPrototypeOf(function () {});\n", "github.ts").map((hit) => hit.text);
+  assert.ok(prototype.includes("getPrototypeOf"), prototype.join(", "));
+  const root = mkdtempSync(path.join(tmpdir(), "trio-descriptor-"));
+  try {
+    writeFileSync(path.join(root, "escape.ts"), "Object.getPrototypeOf(function () {});\n", "utf8");
+    const hits = scanConstructorSources(root).map((hit) => hit.text);
+    assert.ok(hits.includes("getPrototypeOf"), hits.join(", "));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -19,7 +19,7 @@
     "gate:scope": "node --experimental-strip-types platform/gate/src/check-scope-cli.ts",
     "test:spike": "npm ci --prefix spikes/runtime && npm test --prefix spikes/runtime",
     "test:timers": "npm ci --prefix spikes/runtime && npm run timers --prefix spikes/runtime",
-    "gate": "pnpm lint && pnpm typecheck && pnpm boundaries && pnpm test && pnpm config:check && pnpm ownership && pnpm test:timers && pnpm test:spike && pnpm test:smoke"
+    "gate": "pnpm lint && node --experimental-strip-types platform/gate/src/check-dynamic.ts && pnpm typecheck && pnpm boundaries && pnpm test && pnpm config:check && pnpm ownership && pnpm test:timers && pnpm test:spike && pnpm test:smoke"
   },
   "devDependencies": {
     "@playwright/test": "^1.57.0",

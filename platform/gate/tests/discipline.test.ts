@@ -225,6 +225,25 @@ test("new Function is rejected", () => {
   assert.match(problems, /Function\(/);
 });
 
+test("Reflect and property descriptors are rejected in a team folder", () => {
+  const problems = dynamicText();
+  assert.match(problems, /reflect-get\.ts uses Reflect/);
+  assert.match(problems, /get-own-property-descriptor\.ts uses getOwnPropertyDescriptor/);
+  assert.match(problems, /get-own-property-descriptors\.ts uses getOwnPropertyDescriptors/);
+  assert.match(problems, /get-prototype-of\.ts uses getPrototypeOf/);
+});
+
+test("a JSX file reports its forbidden import", () => {
+  const problems = dynamicText();
+  assert.match(problems, /jsx-import\.tsx uses node:vm/);
+  const workflow = readFileSync(join(root, ".github/workflows/gate.yml"), "utf8");
+  const importAt = workflow.indexOf("check-dynamic.ts");
+  const typecheckAt = workflow.indexOf("name: Typecheck");
+  assert.ok(importAt !== -1 && typecheckAt !== -1 && importAt < typecheckAt, workflow);
+  const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { scripts: { gate: string } };
+  assert.ok(pkg.scripts.gate.indexOf("check-dynamic.ts") < pkg.scripts.gate.indexOf("pnpm typecheck"));
+});
+
 test("an mts file in a team folder is scanned", () => {
   assert.match(dynamicText(), /bypass\.mts/);
 });

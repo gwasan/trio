@@ -49,6 +49,9 @@ jobs:
       - name: Lint
         run: pnpm lint
 
+      - name: Imports
+        run: node --experimental-strip-types platform/gate/src/check-dynamic.ts
+
       - name: Typecheck
         run: pnpm typecheck
 
