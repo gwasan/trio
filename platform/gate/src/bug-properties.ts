@@ -6,7 +6,7 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -71,6 +71,7 @@ const tinyCfg = "CONSTANTS\n  MaxRetries = 2\n";
 export type BugCase = {
   readonly name: string;
   readonly origin: string;
+  readonly known: boolean;
   readonly run: () => string;
 };
 
@@ -97,7 +98,7 @@ function make<T>(
   current: (value: T) => boolean,
   prefix: (value: T) => boolean,
 ): BugCase {
-  return { name, origin, run: () => prove(runs, arbitrary, current, prefix) };
+  return { name, origin, known: false, run: () => prove(runs, arbitrary, current, prefix) };
 }
 
 /**
@@ -123,7 +124,7 @@ function makeKnown<T>(
   arbitrary: fc.Arbitrary<T>,
   desired: (value: T) => boolean,
 ): BugCase {
-  return { name, origin, run: () => proveKnown(name, fix, runs, arbitrary, desired) };
+  return { name, origin, known: true, run: () => proveKnown(name, fix, runs, arbitrary, desired) };
 }
 
 const STRUCTURAL_GATE_FIX =
@@ -191,23 +192,44 @@ function withDir<T>(prefix: string, body: (dir: string) => T): T {
   }
 }
 
+const ownershipAreas = ["apis", "screens", "specs", "config/teams"] as const;
+
+/** Files `checkOwnership` reads. The rest of the tree, including deploy, is not part of the check. */
 function copyRepo(prefix: string): string {
   const dir = createTempDir(prefix);
-  cpSync(root, dir, {
-    recursive: true,
-    filter: (source) => {
-      const relativePath = source.slice(root.length);
-      return (
-        !relativePath.includes("/node_modules") &&
-        !relativePath.includes("/.git") &&
-        !relativePath.includes("/.venv") &&
-        !relativePath.includes("/test-results") &&
-        !relativePath.includes("/playwright-report") &&
-        !relativePath.includes("/dist")
-      );
-    },
-  });
+  for (const path of ["CODEOWNERS", "config/base.yaml", "platform/gate/src/teams.ts"]) {
+    writeText(dir, path, readFileSync(join(root, path), "utf8"));
+  }
+  for (const area of ownershipAreas) {
+    const source = join(root, area);
+    if (!existsSync(source)) continue;
+    for (const name of readdirSync(source)) {
+      if (!statSync(join(source, name)).isDirectory()) continue;
+      mkdirSync(join(dir, area, name), { recursive: true });
+      const teamFile = join(source, name, "team.yaml");
+      if (!existsSync(teamFile)) continue;
+      writeText(dir, `${area}/${name}/team.yaml`, readFileSync(teamFile, "utf8"));
+      for (const pattern of ["package.json", "tsconfig.json", "openapi.yaml", "src/index.ts", "routines.yaml", ".gitkeep"]) {
+        const file = join(source, name, pattern);
+        if (existsSync(file)) writeText(dir, `${area}/${name}/${pattern}`, readFileSync(file, "utf8"));
+      }
+    }
+  }
   return dir;
+}
+
+type OwnershipCheck = (dir: string) => readonly string[];
+
+let ownershipCheck: OwnershipCheck = checkOwnership;
+
+export function withOwnershipCheck(check: OwnershipCheck, body: () => void): void {
+  const previous = ownershipCheck;
+  ownershipCheck = check;
+  try {
+    body();
+  } finally {
+    ownershipCheck = previous;
+  }
 }
 
 function ownershipProblems(edit: (text: string) => string): readonly string[] {
@@ -215,7 +237,7 @@ function ownershipProblems(edit: (text: string) => string): readonly string[] {
   try {
     const file = join(dir, "CODEOWNERS");
     writeFileSync(file, edit(readFileSync(file, "utf8")));
-    return checkOwnership(dir);
+    return ownershipCheck(dir);
   } finally {
     deleteTempDir(dir);
   }
@@ -400,19 +422,16 @@ function oldFromToCaught(edit: (text: string) => string): boolean {
 
 function cliOnMutatedTree(edit: (text: string) => string): { readonly status: number; readonly output: string } {
   return withDir("trio-bug-cli-", (dir) => {
-    cpSync(root, dir, {
-      recursive: true,
-      filter: (source) => {
-        const relativePath = source.slice(root.length);
-        return (
-          !relativePath.includes("/node_modules") &&
-          !relativePath.includes("/.git") &&
-          !relativePath.includes("/.venv") &&
-          !relativePath.includes("/test-results") &&
-          !relativePath.includes("/playwright-report")
-        );
-      },
-    });
+    for (const path of [
+      ...copied,
+      "pnpm-workspace.yaml",
+      "platform/gate/src/check-work-item.ts",
+      "platform/gate/src/is-main.ts",
+      "platform/gate/src/repo-root.ts",
+      "platform/gate/src/temp-dir.ts",
+    ]) {
+      writeText(dir, path, readFileSync(join(root, path), "utf8"));
+    }
     mkdirSync(join(dir, "platform/gate/node_modules"), { recursive: true });
     symlinkSync(realpathSync(join(root, "platform/gate/node_modules/yaml")), join(dir, "platform/gate/node_modules/yaml"));
     const spike = join(dir, spikeFile);
@@ -640,7 +659,7 @@ export const bugCases: readonly BugCase[] = [
       try {
         mkdirSync(join(dir, file, ".."), { recursive: true });
         writeFileSync(join(dir, file), "* @other\n");
-        return checkOwnership(dir).some((problem) => problem.includes(file));
+        return ownershipCheck(dir).some((problem) => problem.includes(file));
       } finally {
         deleteTempDir(dir);
       }
@@ -962,35 +981,83 @@ export const bugCases: readonly BugCase[] = [
     fc.constantFrom('const k = "constructor";\nf[k];\n', 'f["con" + "structor"];\n'),
     (source) => spikeTeamHits(source).includes("constructor"),
   ),
-  makeKnown(
-    "bug: PR15 spend never decreases",
-    "PR 15",
-    "https://github.com/gwasan/trio/pull/15",
-    100,
-    fc.record({
-      cap: fc.integer({ min: 1, max: 5 }),
-      tokens: fc.integer({ min: 1, max: 5 }),
-    }),
-    (sample) => spendStaysMonotonic(sample.cap, sample.tokens),
-  ),
+  spendBug(),
 ];
 
 const spendSource = "spikes/runtime/src/model/spend.ts";
+const spendFix = "https://github.com/gwasan/trio/pull/15";
+const spendArbitrary = fc.record({
+  cap: fc.integer({ min: 1, max: 5 }),
+  tokens: fc.integer({ min: 1, max: 5 }),
+});
+let spendFileOverride: string | undefined;
 let spendDir: string | undefined;
+let spendLoadedFrom: string | undefined;
 
-function spendStaysMonotonic(cap: number, tokens: number): boolean {
-  if (!existsSync(join(root, spendSource))) return false;
-  const outcome = runSpend(cap, tokens);
-  if (outcome.threw) {
-    return outcome.name === "SpendCapError" && outcome.spent >= outcome.before && outcome.spent > cap;
-  }
-  return outcome.spent >= outcome.before && outcome.spent <= cap && outcome.spent === tokens;
+type SpendVerdict = "missing" | "holds" | "broken";
+
+function spendBug(): BugCase {
+  return {
+    name: "bug: PR15 spend never decreases",
+    origin: "PR 15",
+    known: true,
+    run: () => spendKnownRun(),
+  };
 }
 
-function runSpend(cap: number, tokens: number): { threw: boolean; name: string; spent: number; before: number } {
-  if (spendDir === undefined) {
+export function withSpendMeter(file: string, body: () => void): void {
+  const previousFile = spendFileOverride;
+  const previousDir = spendDir;
+  const previousLoaded = spendLoadedFrom;
+  spendFileOverride = file;
+  spendDir = undefined;
+  spendLoadedFrom = undefined;
+  try {
+    body();
+  } finally {
+    if (spendDir !== undefined && spendDir !== previousDir) deleteTempDir(spendDir);
+    spendFileOverride = previousFile;
+    spendDir = previousDir;
+    spendLoadedFrom = previousLoaded;
+  }
+}
+
+function spendMeterFile(): string {
+  return spendFileOverride ?? join(root, spendSource);
+}
+
+function spendKnownRun(): string {
+  const found = fc.check(fc.property(spendArbitrary, (sample) => spendVerdict(sample.cap, sample.tokens) === "holds"), {
+    seed: PROPERTY_SEED,
+    numRuns: Math.max(100, PROPERTY_RUNS),
+  });
+  if (!found.failed || found.counterexample === null || found.counterexample === undefined) {
+    throw new Error(
+      `bug: PR15 spend never decreases held for every generated input. It was a known counterexample. Require the property and drop this allowance. Fix: ${spendFix}`,
+    );
+  }
+  const sample = found.counterexample[0] as { cap: number; tokens: number };
+  if (spendVerdict(sample.cap, sample.tokens) === "missing") return JSON.stringify({ outcome: "missing" });
+  throw new Error(
+    `bug: PR15 spend never decreases: the spend meter is present but a charge failed the property. Counterexample: ${JSON.stringify(found.counterexample)}. Fix: ${spendFix}`,
+  );
+}
+
+function spendVerdict(cap: number, tokens: number): SpendVerdict {
+  const file = spendMeterFile();
+  if (!existsSync(file)) return "missing";
+  const outcome = runSpend(file, cap, tokens);
+  if (outcome.threw) {
+    return outcome.name === "SpendCapError" && outcome.spent >= outcome.before && outcome.spent > cap ? "holds" : "broken";
+  }
+  return outcome.spent >= outcome.before && outcome.spent <= cap && outcome.spent === tokens ? "holds" : "broken";
+}
+
+function runSpend(file: string, cap: number, tokens: number): { threw: boolean; name: string; spent: number; before: number } {
+  if (spendDir === undefined || spendLoadedFrom !== file) {
+    if (spendDir !== undefined) deleteTempDir(spendDir);
     const dir = createTempDir("trio-spend-");
-    const source = readFileSync(join(root, spendSource), "utf8")
+    const source = readFileSync(file, "utf8")
       .replaceAll('from "../scheduler.js"', 'from "./scheduler.mjs"')
       .replaceAll('from "../config.js"', 'from "./config.mjs"')
       .replaceAll('from "./types.js"', 'from "./types.mjs"');
@@ -1002,6 +1069,7 @@ function runSpend(cap: number, tokens: number): { threw: boolean; name: string; 
       ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 } }).outputText,
     );
     spendDir = dir;
+    spendLoadedFrom = file;
   }
   const moduleUrl = pathToFileURL(join(spendDir, "spend.mjs")).href;
   const result = spawnSync(
@@ -1027,7 +1095,7 @@ function runSpend(cap: number, tokens: number): { threw: boolean; name: string; 
     { encoding: "utf8", timeout: 15000 },
   );
   if (result.status !== 0) {
-    throw new Error(`the spend meter from ${spendSource} failed to load. ${result.stderr}`);
+    throw new Error(`the spend meter from ${file} failed to load. ${result.stderr}`);
   }
   return JSON.parse(result.stdout) as { threw: boolean; name: string; spent: number; before: number };
 }
