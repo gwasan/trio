@@ -1,0 +1,3 @@
+routines:
+  - name: morning-check
+    every_minutes: 1440

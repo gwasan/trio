@@ -80,6 +80,20 @@ test("the test manifest matches the files the gate runs", () => {
   assert.deepEqual(repoTestManifestProblems(root), []);
 });
 
+test("the gate runs the runtime spike tests on Node 22", () => {
+  const workflow = readFileSync(join(root, ".github/workflows/gate.yml"), "utf8");
+  assert.match(workflow, /node-version:\s*22/);
+  assert.match(workflow, /working-directory: spikes\/runtime\n {8}run: npm ci && npm test/);
+  assert.match(workflow, /name: No timers\n {8}working-directory: spikes\/runtime\n {8}run: npm ci && npx tsc -p tsconfig.json && node dist\/src\/check-timers-cli\.js && node --test --test-timeout=20000 --test-force-exit dist\/tests\/timers\.test\.js/);
+  const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
+    scripts: { gate: string; "test:spike"?: string; "test:timers"?: string };
+  };
+  assert.match(pkg.scripts.gate, /test:timers/);
+  assert.match(pkg.scripts.gate, /test:spike/);
+  assert.match(pkg.scripts["test:spike"] ?? "", /spikes\/runtime/);
+  assert.match(pkg.scripts["test:timers"] ?? "", /spikes\/runtime/);
+});
+
 test("playwright does not retry in CI", () => {
   const config = readPlaywrightConfig(true);
   assert.equal(config.retries, 0);
@@ -209,6 +223,25 @@ test("new Function is rejected", () => {
   const problems = dynamicText();
   assert.match(problems, /new-function\.ts/);
   assert.match(problems, /Function\(/);
+});
+
+test("Reflect and property descriptors are rejected in a team folder", () => {
+  const problems = dynamicText();
+  assert.match(problems, /reflect-get\.ts uses Reflect/);
+  assert.match(problems, /get-own-property-descriptor\.ts uses getOwnPropertyDescriptor/);
+  assert.match(problems, /get-own-property-descriptors\.ts uses getOwnPropertyDescriptors/);
+  assert.match(problems, /get-prototype-of\.ts uses getPrototypeOf/);
+});
+
+test("a JSX file reports its forbidden import", () => {
+  const problems = dynamicText();
+  assert.match(problems, /jsx-import\.tsx uses node:vm/);
+  const workflow = readFileSync(join(root, ".github/workflows/gate.yml"), "utf8");
+  const importAt = workflow.indexOf("check-dynamic.ts");
+  const typecheckAt = workflow.indexOf("name: Typecheck");
+  assert.ok(importAt !== -1 && typecheckAt !== -1 && importAt < typecheckAt, workflow);
+  const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { scripts: { gate: string } };
+  assert.ok(pkg.scripts.gate.indexOf("check-dynamic.ts") < pkg.scripts.gate.indexOf("pnpm typecheck"));
 });
 
 test("an mts file in a team folder is scanned", () => {

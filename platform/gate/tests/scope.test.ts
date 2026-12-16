@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { areaForPath } from "../src/areas.ts";
 import { approvalsFromReviews, reviewsFromPages } from "../src/check-scope-cli.ts";
 import { checkScope, identityFromGithub, type OwnedIdentity } from "../src/check-scope.ts";
 
@@ -182,6 +183,53 @@ test("review pages are flattened before the latest state is kept", () => {
     head,
   );
   assert.deepEqual(approvals, []);
+});
+
+test("platform prefixes keep a trailing-slash boundary and do not follow parent segments", () => {
+  assert.deepEqual(areaForPath("specs/platform/x.md"), { kind: "platform" });
+  assert.deepEqual(areaForPath("specs/platformx/x.md"), { kind: "unknown", file: "specs/platformx/x.md" });
+  assert.deepEqual(areaForPath("specs/platform"), { kind: "unknown", file: "specs/platform" });
+  assert.deepEqual(areaForPath("apis/orders/platform/x.ts"), { kind: "team", team: "orders" });
+  assert.deepEqual(areaForPath("specs/orders/x.md"), { kind: "team", team: "orders" });
+  assert.deepEqual(areaForPath("specs/platform/../orders/x.md"), {
+    kind: "unknown",
+    file: "specs/platform/../orders/x.md",
+  });
+});
+
+test("a parent segment is rejected", () => {
+  const escaped = "specs/orders/../platform/note.md";
+  assert.deepEqual(areaForPath(escaped), { kind: "unknown", file: escaped });
+  assert.deepEqual(areaForPath("specs\\orders\\..\\platform\\note.md"), { kind: "unknown", file: escaped });
+  const scope = checkScope({
+    files: [escaped],
+    author: gwasan,
+    approvals: [],
+    identities: [gwasan],
+  });
+  assert.equal(scope.ok, false);
+  if (scope.ok) return;
+  assert.match(scope.message, /specs\/orders\/\.\.\/platform\/note\.md/);
+});
+
+test("the platform spec is a platform path and a stray specs folder is not", () => {
+  const spec = checkScope({
+    files: ["specs/platform/2026-12-16-prototype-design.md", "spikes/runtime/src/chief/runtime.ts"],
+    author: gwasan,
+    approvals: [],
+    identities: [gwasan],
+  });
+  assert.equal(spec.ok, true);
+
+  const stray = checkScope({
+    files: ["specs/billing/secret.md"],
+    author: gwasan,
+    approvals: [],
+    identities: [gwasan],
+  });
+  assert.equal(stray.ok, false);
+  if (stray.ok) return;
+  assert.match(stray.message, /specs\/billing\/secret\.md/);
 });
 
 test("a later request-changes review replaces an approval", () => {

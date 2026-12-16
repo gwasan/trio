@@ -234,18 +234,24 @@ environment: free-box          # free-box or demo-server
 agents:
   chief_of_staff:
     framework: google-adk
-    model_ladder:              # cheapest first
+    model_ladder:              # cheapest first; every agent uses this ladder
       - { provider: bedrock, name: openai.gpt-oss-20b-1:0 }
+      - { provider: bedrock, name: qwen.qwen3-coder-30b-a3b-v1:0 }
+      - { provider: bedrock, name: openai.gpt-oss-120b-1:0 }
+    step_up_after_failures: 1   # first failure moves to the next model
   engineer:
     framework: openhands
     model_ladder:
+      - { provider: bedrock, name: openai.gpt-oss-20b-1:0 }
       - { provider: bedrock, name: qwen.qwen3-coder-30b-a3b-v1:0 }
-      - { provider: bedrock, name: qwen.qwen3-coder-480b-a35b-v1:0 }
-    step_up_after_failures: 1   # first failure moves to the next model
+      - { provider: bedrock, name: openai.gpt-oss-120b-1:0 }
+    step_up_after_failures: 1
   tester:
     framework: playwright
     model_ladder:
       - { provider: bedrock, name: openai.gpt-oss-20b-1:0 }
+      - { provider: bedrock, name: qwen.qwen3-coder-30b-a3b-v1:0 }
+      - { provider: bedrock, name: openai.gpt-oss-120b-1:0 }
 memory: { backend: mem0, endpoint: http://memory:8000 }
 state_machine: { retry_limit: 2, transitions_file: config/transitions.yaml }
 approvals: { spec: owner, deploy: owner, cross_team: owner, spend: owner }
@@ -256,7 +262,7 @@ team: payments
 extra_checks: []
 ```
 
-The numbers under `limits` and the model names in the example are proposals. The model identifiers appear in the Bedrock model list for the Sydney region (see section 14).
+The numbers under `limits` are proposals. Every agent uses the approved ladder: `openai.gpt-oss-20b-1:0`, then `qwen.qwen3-coder-30b-a3b-v1:0`, then `openai.gpt-oss-120b-1:0`. `qwen.qwen3-coder-480b-a35b-v1:0` is allowed only as an overlay. The model identifiers appear in the Bedrock model list for the Sydney region (see section 14).
 
 ## 8. Checks and gates
 
@@ -379,9 +385,9 @@ Why: ...
 
 1. **Free box first.** Build and test with Docker Compose on the existing box. The box has 8 cores, 15 gigabytes of memory and 65 gigabytes free (checked 16 December 2026). Docker was not installed when I checked. Whether the box allows containers is unverified.
 2. **Demo server on demand.** The server (t4g.medium, Sydney) runs only for demos. `deploy/demo-up` starts it and prints the link. `deploy/demo-down` stops it. A stopped server still pays for its disk and any reserved address. Cost is unverified, so it is priced before creation. The t4g family uses Arm processors, so every container image must be built for Arm and for the free box's x86. The server has 4 gigabytes of memory by the instance's published size (unverified), which is tight for five chief-of-staff containers plus memory, portal and sandboxes. Test it in step e and size down the number of running services if needed.
-3. **Cheapest model that passes.** Models come from Amazon Bedrock, with no separate model key. Credentials are the existing Amazon Web Services profile. Each agent has an ordered model ladder in configuration. The first rung is the cheapest open-weight model that passes the checks. The next rung is used for a task only after a failed gate or tester check (`step_up_after_failures`). The ladder is per agent.
+3. **Cheapest model that passes.** Models come from Amazon Bedrock, with no separate model key. Credentials are the existing Amazon Web Services profile. Every agent uses one approved ladder, cheapest first: `openai.gpt-oss-20b-1:0`, then `qwen.qwen3-coder-30b-a3b-v1:0`, then `openai.gpt-oss-120b-1:0`. The next rung is used for a task only after a failed gate or tester check (`step_up_after_failures`). `qwen.qwen3-coder-480b-a35b-v1:0` is allowed only as an overlay.
    - Verified 16 December 2026 with a read-only call: Bedrock in ap-southeast-2 lists openai.gpt-oss-20b-1:0, openai.gpt-oss-120b-1:0, qwen.qwen3-coder-30b-a3b-v1:0 and qwen.qwen3-coder-480b-a35b-v1:0.
-   - Unverified: that model access is enabled for this account, that each model supports tool calling well enough for the agents, and each model's price. The first rungs are proposals until step c shows they pass.
+   - Unverified: that model access is enabled for this account, that each model supports tool calling well enough for the agents, and each model's price.
 4. **Events only.** Agents never poll. Containers sit idle between events and make no model calls.
 5. **Budget alert.** A monthly budget alert named trio-monthly-50usd exists (50 US dollars, checked 16 December 2026 with a read-only call). A budget alert warns. It does not stop spending, so the limits in configuration and the stalled-item rule are what actually stop it.
 

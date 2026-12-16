@@ -12,14 +12,14 @@ export function areaForPath(file: string): Area | { readonly kind: "unknown"; re
   const normalised = file.replaceAll("\\", "/").replace(/^\.\//, "");
   if (normalised === "" || normalised.endsWith("/")) return null;
   if (normalised.split("/").includes("..")) return { kind: "unknown", file: normalised };
-  const team = teamPattern.exec(normalised);
-  if (team?.[1] !== undefined) return { kind: "team", team: team[1] };
   if (
     PLATFORM_PREFIXES.some((prefix) => normalised.startsWith(prefix)) ||
     (PLATFORM_FILES as readonly string[]).includes(normalised)
   ) {
     return { kind: "platform" };
   }
+  const team = teamPattern.exec(normalised);
+  if (team?.[1] !== undefined) return { kind: "team", team: team[1] };
   if (normalised.startsWith("config/teams/") || /^(?:apis|screens|specs)\//.test(normalised)) {
     return { kind: "unknown", file: normalised };
   }

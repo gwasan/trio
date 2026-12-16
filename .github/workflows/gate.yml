@@ -49,6 +49,9 @@ jobs:
       - name: Lint
         run: pnpm lint
 
+      - name: Imports
+        run: node --experimental-strip-types platform/gate/src/check-dynamic.ts
+
       - name: Typecheck
         run: pnpm typecheck
 
@@ -57,6 +60,14 @@ jobs:
 
       - name: Tests
         run: pnpm test
+
+      - name: Runtime spike
+        working-directory: spikes/runtime
+        run: npm ci && npm test
+
+      - name: No timers
+        working-directory: spikes/runtime
+        run: npm ci && npx tsc -p tsconfig.json && node dist/src/check-timers-cli.js && node --test --test-timeout=20000 --test-force-exit dist/tests/timers.test.js
 
       - name: Configuration
         run: pnpm config:check

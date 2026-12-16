@@ -1,0 +1,32 @@
+{
+  "stopReason": "tool_use",
+  "output": {
+    "message": {
+      "role": "assistant",
+      "content": [
+        {
+          "toolUse": {
+            "toolUseId": "recorded-tool-1",
+            "name": "write_work_item",
+            "input": {
+              "why": "Refuse a refund over the paid amount",
+              "checks": [
+                {
+                  "number": 1,
+                  "says": "A refund over the paid amount is refused with a clear message",
+                  "test": "apis/payments/tests/check-1.test.ts"
+                },
+                {
+                  "number": 2,
+                  "says": "The refund screen shows the refused message",
+                  "test": "screens/payments/tests/check-2.test.ts"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  },
+  "usage": { "inputTokens": 12, "outputTokens": 40 }
+}

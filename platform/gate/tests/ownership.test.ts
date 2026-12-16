@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { cpSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { after, test } from "node:test";
 
 import { checkOwnership } from "../src/check-ownership.ts";
@@ -16,17 +16,34 @@ const root = repoRoot(import.meta.url);
 
 const skipCopy = new Set(["node_modules", ".git", ".venv", "test-results", "playwright-report"]);
 
+function copyTree(source: string, dest: string): void {
+  mkdirSync(dest, { recursive: true });
+  let names: string[];
+  try {
+    names = readdirSync(source);
+  } catch (error) {
+    if ((error as { code?: string }).code === "ENOENT") return;
+    throw error;
+  }
+  for (const name of names) {
+    if (skipCopy.has(name)) continue;
+    const from = join(source, name);
+    const to = join(dest, name);
+    let info;
+    try {
+      info = statSync(from);
+    } catch (error) {
+      if ((error as { code?: string }).code === "ENOENT") continue;
+      throw error;
+    }
+    if (info.isDirectory()) copyTree(from, to);
+    else cpSync(from, to);
+  }
+}
+
 function copyRepo(): string {
   const dir = createTempDir("trio-ownership-");
-  cpSync(root, dir, {
-    recursive: true,
-    filter: (source) => {
-      const rel = relative(root, source);
-      if (rel === "") return true;
-      const top = rel.split("/")[0] ?? "";
-      return !skipCopy.has(top);
-    },
-  });
+  copyTree(root, dir);
   return dir;
 }
 
