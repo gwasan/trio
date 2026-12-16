@@ -64,6 +64,15 @@ export interface RuntimeConfig {
   configDir: string;
 }
 
+const AWS_REGION = /^[a-z]{2}(-[a-z0-9]+)+$/;
+
+function configuredRegion(value: unknown): string {
+  if (typeof value !== "string" || !AWS_REGION.test(value)) {
+    throw new Error("region must look like ap-southeast-2. The default is Sydney.");
+  }
+  return value;
+}
+
 const BASE_KEYS = new Set([
   "version",
   "environment",
@@ -348,9 +357,7 @@ export function loadConfig(configDir: string, team: string): RuntimeConfig {
   if (bedrockExtra.length > 0) {
     throw new Error(`Unknown bedrock keys: ${bedrockExtra.join(", ")}`);
   }
-  if (base.bedrock.region !== "ap-southeast-2") {
-    throw new Error("This spike calls Bedrock in ap-southeast-2");
-  }
+  const region = configuredRegion(base.bedrock.region);
   const mode = bedrockMode(base.bedrock.mode);
   const providers = providersFrom(base.providers);
   const spendCap = base.bedrock.spend_cap_usd;
@@ -389,9 +396,7 @@ export function loadConfig(configDir: string, team: string): RuntimeConfig {
     tester: agentSettings(base.agents.tester),
   };
   if (!isRecord(base.memory) || base.memory.backend !== "sqlite") {
-    throw new Error(
-      "This spike stores memory in SQLite. Mem0 open source needs an LLM and an embedder; the defaults call OpenAI, and a local setup needs Ollama or LM Studio, which this environment does not have.",
-    );
+    throw new Error("Fix: memory.backend must be sqlite.");
   }
   if (!isRecord(base.state_machine)) throw new Error("state_machine is missing");
   const retryLimit = base.state_machine.retry_limit;
@@ -482,7 +487,7 @@ export function loadConfig(configDir: string, team: string): RuntimeConfig {
   return {
     version: 1,
     environment: String(base.environment),
-    region: "ap-southeast-2",
+    region,
     bedrockMode: mode,
     bedrockProfile: typeof base.bedrock.profile === "string" ? base.bedrock.profile : undefined,
     prices,

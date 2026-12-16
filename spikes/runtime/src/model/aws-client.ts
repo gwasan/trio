@@ -85,7 +85,7 @@ function fromSdkContent(content: NonNullable<NonNullable<ConverseCommandOutput["
 /**
  * Real Bedrock Converse client. Constructed only when configuration says
  * `bedrock.mode: aws`. It uses the AWS profile from configuration and the
- * Sydney region. This spike's tests inject a fake SDK so no credentials
+ * configured region. The default is Sydney. This spike's tests inject a fake SDK so no credentials
  * are required.
  */
 export class AwsBedrockConverseClient implements BedrockConverseClient {
@@ -94,8 +94,8 @@ export class AwsBedrockConverseClient implements BedrockConverseClient {
   readonly profile?: string;
 
   constructor(options: AwsClientOptions) {
-    if (options.region !== "ap-southeast-2") {
-      throw new Error(`Refusing to call Bedrock outside ap-southeast-2 (got ${options.region})`);
+    if (!/^[a-z]{2}(-[a-z0-9]+)+$/.test(options.region)) {
+      throw new Error(`region must look like ap-southeast-2 (got ${options.region})`);
     }
     this.region = options.region;
     this.profile = options.profile;

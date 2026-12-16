@@ -56,7 +56,7 @@ Cost rules for the whole prototype (decided 16 December 2026):
 |---|---|---|---|
 | Portal | Small TypeScript web app, owned by the platform group | Our code | One container. Serves the team links and the chat panel |
 | Chief of staff | Google Agent Development Kit | Apache-2.0 | One container per team, idle until an event arrives |
-| Memory | Mem0, behind our own three-call OpenAPI contract: remember, recall, forget | Apache-2.0 | One container with a named volume |
+| Memory | SQLite, behind our own three-call contract: remember, recall, forget | Our code | One file, memory.sqlite |
 | Engineer | OpenHands | MIT | One throwaway sandbox container per task |
 | Tester | Playwright, plus the Playwright Model Context Protocol server for exploring | Apache-2.0 | One throwaway sandbox container per task |
 | Contract checks | Spectral, oasdiff, Schemathesis | Apache-2.0, Apache-2.0, MIT | Scripts in the gate |
@@ -254,7 +254,7 @@ agents:
       - { provider: bedrock, name: openai.gpt-oss-20b-1:0 }
       - { provider: bedrock, name: qwen.qwen3-coder-30b-a3b-v1:0 }
       - { provider: bedrock, name: openai.gpt-oss-120b-1:0 }
-memory: { backend: mem0, endpoint: http://memory:8000 }
+memory: { backend: sqlite, file: memory.sqlite }
 state_machine: { retry_limit: 2, transitions_file: config/transitions.yaml }
 approvals: { spec: owner, deploy: owner, cross_team: owner, spend: owner }
 limits: { max_open_work_items_per_team: 3, sandbox_minutes: 30 }
@@ -321,7 +321,7 @@ Rules:
 | Test data | In the repository, fake only | No real people or real payments |
 | Evidence | GitHub Actions artifacts and verdict on the commit | Contains test data only |
 
-Unverified: that Mem0 keeps teams apart reliably. S8 tests it. If S8 fails, each team gets its own memory container, which is heavier.
+Unverified: that SQLite keeps teams apart reliably. S8 tests it. If S8 fails, each team gets its own memory file, which is heavier.
 
 ## 11. Error handling and retries
 
@@ -435,7 +435,7 @@ Why: ...
 ## 17. Unverified items
 
 - Agent2Agent in the TypeScript version of Google Agent Development Kit.
-- Mem0 team separation, and any tool's behavior at fifty teams (see the research page).
+- SQLite team separation, and any tool's behavior at fifty teams (see the research page).
 - GitHub plan features: branch protection, required code owner review, evidence retention.
 - Whether Docker runs on the free box, and whether the demo server's memory is enough.
 - Bedrock model access, tool calling quality and prices.

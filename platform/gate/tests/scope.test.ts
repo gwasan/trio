@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -8,6 +8,8 @@ import { areaForPath } from "../src/areas.ts";
 import { approvalsFromReviews, reviewsFromPages, runScopeCheck } from "../src/check-scope-cli.ts";
 import { checkScope, identityFromGithub, type OwnedIdentity } from "../src/check-scope.ts";
 import { createTempDir, deleteTempDir } from "../src/temp-dir.ts";
+import { repoRoot } from "../src/repo-root.ts";
+import { configuredTeams } from "../src/teams.ts";
 
 const alice: OwnedIdentity = { kind: "user", login: "alice", owns: ["payments"] };
 const bob: OwnedIdentity = { kind: "user", login: "bob", owns: ["orders"] };
@@ -15,6 +17,18 @@ const gwasan: OwnedIdentity = { kind: "user", login: "gwasan", owns: "all" };
 const ordersApp: OwnedIdentity = { kind: "github_app", slug: "trio-agents", owns: ["orders"] };
 
 const both = ["apis/payments/src/index.ts", "apis/orders/src/internal.ts"];
+
+test("approved teams come from configuration", () => {
+  const source = readFileSync(new URL("../src/teams.ts", import.meta.url), "utf8");
+  assert.equal(source.includes("REQUIRED_TEAMS"), false);
+  assert.deepEqual(configuredTeams(repoRoot(import.meta.url)), [
+    "accounts",
+    "catalog",
+    "orders",
+    "payments",
+    "support",
+  ]);
+});
 
 test("the platform design spec is a platform path", () => {
   const result = checkScope({

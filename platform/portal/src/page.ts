@@ -1,15 +1,21 @@
-import { TEAMS } from "./teams.ts";
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
 
-export function renderPage(team: string, main: string): string {
-  const links = TEAMS.map(
-    (name) => `<li><a href="/team/${name}">${name}</a></li>`,
-  ).join("");
+export function renderPage(team: string, main: string, teams: readonly string[]): string {
+  const links = teams
+    .map((name) => `<li><a href="/team/${escapeHtml(name)}">${escapeHtml(name)}</a></li>`)
+    .join("");
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>${team}</title>
+  <title>${escapeHtml(team)}</title>
   <style>
     body { font-family: Georgia, serif; margin: 0; color: #1c1917; background: #faf7f2; }
     header, main, aside { padding: 1.25rem 1.5rem; }
@@ -40,9 +46,18 @@ export function renderPage(team: string, main: string): string {
 </html>`;
 }
 
-export function renderIndex(): string {
-  const links = TEAMS.map(
-    (name) => `<li><a href="/team/${name}">${name}</a></li>`,
-  ).join("");
-  return renderPage("trio", `<h1>Teams</h1><ul>${links}</ul>`);
+export function renderIndex(teams: readonly string[]): string {
+  const links = teams
+    .map((name) => `<li><a href="/team/${escapeHtml(name)}">${escapeHtml(name)}</a></li>`)
+    .join("");
+  return renderPage("trio", `<h1>Teams</h1><ul>${links}</ul>`, teams);
+}
+
+export function renderPassword(team: string, teams: readonly string[]): string {
+  const action = `/team/${escapeHtml(team)}`;
+  return renderPage(
+    team,
+    `<h1>Password</h1><form method="post" action="${action}"><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password"><button type="submit">Open</button></form>`,
+    teams,
+  );
 }

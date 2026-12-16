@@ -18,7 +18,7 @@ Claims below are proven only where a test in this folder shows them.
 | Chief of staff on Google ADK, TypeScript, handing work to an engineer and a tester over A2A, driving the 11-state machine with retry limit 2 | Proven. TypeScript `@google/adk` 2.6.0 exposes the chief with `toA2a` and calls the other two with `RemoteA2AAgent`. Python was not needed. |
 | Event-driven wake-up from chat, a schedule tick, or a signed GitHub webhook, with no polling | Proven. One `setTimeout` until the next due time. Unsigned webhooks are rejected. Duplicate delivery ids are no-ops. |
 | Bedrock Converse adapter in `ap-southeast-2`, per-agent model ladder, step up only after a failed check | Proven against a fake client and a recorded Converse response. `bedrock.mode: aws` builds the real SDK client with `fromIni({ profile })` and is not called in tests. |
-| Per-team memory | Tested on SQLite. Mem0 was not verified. Team A cannot read or forget team B, including after the file is reopened. |
+| Per-team memory | Tested on SQLite. Team A cannot read or forget team B, including after the file is reopened. |
 | Engineer and tester contracts | Proven with local A2A stubs. Engineer: task in, branch and pull request out. Tester: commit in, verdict and evidence out. |
 
 ## Language
@@ -26,8 +26,6 @@ Claims below are proven only where a test in this folder shows them.
 TypeScript. `@google/adk` 2.6.0 (Apache-2.0) ships `LlmAgent`, `FunctionTool`, `toA2a`, and `RemoteA2AAgent`, and it depends on `@a2a-js/sdk` 0.3.x. The Python ADK was not required. Pin the 0.3 protocol: agent cards use `protocolVersion: "0.3.0"` and `/.well-known/agent-card.json`. That is not the 1.x SDK.
 
 ## Memory
-
-Mem0 open source (`mem0ai`, Apache-2.0) was not used. Its default LLM and embedder are OpenAI. A local setup needs Ollama or LM Studio, and this environment has neither an OpenAI key nor an `ollama` binary. Pointing Mem0 at OpenAI would break the cost rule.
 
 The spec's three calls are implemented on `node:sqlite`:
 
