@@ -1,5 +1,5 @@
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { compareSemver, parseSemver } from "./semver.ts";
@@ -23,6 +23,16 @@ function textFiles(root: string, dir: string, files: Map<string, string>): void 
     const text = readFileSync(path);
     if (text.includes(0)) continue;
     files.set(path.slice(root.length + 1), text.toString("utf8"));
+  }
+}
+
+function removeEmpty(root: string, relative: string): void {
+  let dir = dirname(relative);
+  while (dir !== "." && dir !== "") {
+    const path = join(root, dir);
+    if (!existsSync(path) || readdirSync(path).length > 0) break;
+    rmSync(path, { recursive: true });
+    dir = dirname(dir);
   }
 }
 
@@ -81,8 +91,17 @@ export async function upgrade(version: string | undefined, root: string): Promis
       files = loaded.migrate(files);
     }
   }
+  for (const relative of before.keys()) {
+    if (files.has(relative)) continue;
+    const path = join(root, relative);
+    if (existsSync(path)) unlinkSync(path);
+    removeEmpty(root, relative);
+  }
   for (const [relative, next] of files) {
-    if (before.get(relative) !== next) writeFileSync(join(root, relative), next);
+    if (before.get(relative) === next) continue;
+    const path = join(root, relative);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, next);
   }
   writePin(root, target);
   console.log(`upgraded ${current} -> ${target}`);

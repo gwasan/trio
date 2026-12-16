@@ -169,6 +169,36 @@ test("nestjs allows Reflect metadata only with the import, and no extra extensio
   assert.ok(findings('import { Controller } from "@nestjs/common";\nexport const marker = Controller;\n', "apps/billing/web/src/index.ts", nest).includes("@nestjs/common"));
 });
 
+test("a cross-team import of a public entry passes and a deep import fails", () => {
+  const stackFor = (file: string): string => {
+    if (file.includes("/billing/")) return "nestjs";
+    if (file.includes("/payments/")) return "nextjs";
+    return "plain";
+  };
+  const from = "apps/ledger/web/src/index.ts";
+  const pass = [
+    "../../../catalog/api/src/index.ts",
+    "../../../billing/api/src/index.ts",
+    "../../../billing/api/src/main.ts",
+    "../../../payments/web/app/page.tsx",
+    "../../../payments/web/pages/index.tsx",
+  ];
+  const fail = [
+    "../../../catalog/api/src/env.ts",
+    "../../../billing/api/src/env.ts",
+    "../../../billing/api/src/app.module.ts",
+    "../../../payments/web/src/index.ts",
+  ];
+  for (const specifier of pass) {
+    const names = teamSourceFindings(`import { health } from "${specifier}";\nexport const probe = health;\n`, from, [], [], stackFor);
+    assert.equal(names.includes(specifier), false, specifier);
+  }
+  for (const specifier of fail) {
+    const names = teamSourceFindings(`import { health } from "${specifier}";\nexport const probe = health;\n`, from, [], [], stackFor);
+    assert.equal(names.includes(specifier), true, specifier);
+  }
+});
+
 test("structural bans stay in force on every stack", () => {
   const dynamic = 'export const load = import("./other.ts");\n';
   const cross = 'import { health } from "../../../billing/api/src/env.ts";\nexport const probe = health;\n';

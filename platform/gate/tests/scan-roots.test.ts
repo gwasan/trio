@@ -29,23 +29,27 @@ function stageCli(repo: string): string {
   return join(dest, "check-timers-cli.js");
 }
 
-test("a fixture screen may import its own api and not another team", () => {
+test("a fixture screen may import its own api and another team's public entry", () => {
   const repo = createTempDir("trio-fixture-boundary-");
   try {
     mkdirSync(join(repo, "config"), { recursive: true });
     writeFileSync(join(repo, "config/scan-roots.txt"), "template/fixtures/demo/apps\n");
     const own = join(repo, "template/fixtures/demo/apps/payments/web/src/own.ts");
+    const pub = join(repo, "template/fixtures/demo/apps/payments/web/src/public.ts");
     const other = join(repo, "template/fixtures/demo/apps/payments/web/src/other.ts");
     mkdirSync(join(own, ".."), { recursive: true });
     writeFileSync(own, 'import { value } from "../../api/src/index.ts";\nexport const used = value;\n');
-    writeFileSync(other, 'import { value } from "../../../orders/api/src/index.ts";\nexport const used = value;\n');
+    writeFileSync(pub, 'import { value } from "../../../orders/api/src/index.ts";\nexport const used = value;\n');
+    writeFileSync(other, 'import { value } from "../../../orders/api/src/env.ts";\nexport const used = value;\n');
     mkdirSync(join(repo, "template/fixtures/demo/apps/payments/api/src"), { recursive: true });
     mkdirSync(join(repo, "template/fixtures/demo/apps/orders/api/src"), { recursive: true });
     writeFileSync(join(repo, "template/fixtures/demo/apps/payments/api/src/index.ts"), "export const value = 1;\n");
     writeFileSync(join(repo, "template/fixtures/demo/apps/orders/api/src/index.ts"), "export const value = 1;\n");
+    writeFileSync(join(repo, "template/fixtures/demo/apps/orders/api/src/env.ts"), "export const value = 1;\n");
     const problems = dynamicBypassProblems(repo).join("\n");
-    assert.match(problems, /other\.ts uses \.\.\/\.\.\/\.\.\/orders\/api\/src\/index\.ts/);
-    assert.doesNotMatch(problems, /own\.ts uses/);
+    assert.match(problems, /other\.ts uses \.\.\/\.\.\/\.\.\/orders\/api\/src\/env\.ts/);
+    assert.equal(problems.includes("own.ts uses"), false);
+    assert.equal(problems.includes("public.ts uses"), false);
   } finally {
     deleteTempDir(repo);
   }

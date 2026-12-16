@@ -18,6 +18,7 @@ import { overlayProblems, secretProblems, validateSchema } from "../../../platfo
 import { specFrontMatterProblems } from "../../../platform/gate/src/check-spec.ts";
 import { commentProblems } from "../../../platform/gate/src/check-comments.ts";
 import { dynamicBypassProblems } from "../../../platform/gate/src/check-dynamic.ts";
+import { platformDriftProblems } from "../../../platform/gate/src/platform-drift.ts";
 import { scriptDriftProblems } from "../../../platform/gate/src/script-drift.ts";
 import { duplicateSpecProblems, evidenceProblems } from "../../../platform/gate/src/check-evidence.ts";
 import { checkOwnership } from "../../../platform/gate/src/check-ownership.ts";
@@ -290,6 +291,13 @@ function workflowProblems(appRoot: string): string[] {
 
 function checkApp(appRoot: string): number {
   const trioRoot = trioRootFrom(import.meta.url);
+  const platform = platformDriftProblems(appRoot, trioRoot);
+  if (platform.length > 0) {
+    for (const problem of platform) console.error(problem);
+    return 1;
+  }
+  console.log("platform files: ok");
+
   const specProblems = specFrontMatterProblems(appRoot, trioRoot);
   if (specProblems.length > 0) {
     for (const problem of specProblems) console.error(problem);

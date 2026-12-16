@@ -413,7 +413,7 @@ test("an app cannot replace platform checks", () => {
   }
 });
 
-test("upgrade runs the no-op migration and bumps the pin", async () => {
+test("upgrade moves apis and screens into apps and bumps the pin", async () => {
   const dir = tempDir();
   try {
     assert.equal(createApp(dir), 0);
@@ -422,10 +422,48 @@ test("upgrade runs the no-op migration and bumps the pin", async () => {
     const workflow = join(dir, ".github/workflows/gate.yml");
     writeFileSync(workflow, readFileSync(workflow, "utf8").replaceAll("@v0.1.0", "@v0.0.0"));
     writeFileSync(join(dir, "KEEP.txt"), "keep\n");
-    const files = new Map([["KEEP.txt", "keep\n"]]);
-    assert.deepEqual([...migrate(files)], [...files]);
+    const kept = new Map([["KEEP.txt", "keep\n"]]);
+    assert.deepEqual([...migrate(kept)], [...kept]);
+    mkdirSync(join(dir, "apis/payments/src"), { recursive: true });
+    mkdirSync(join(dir, "screens/payments/src"), { recursive: true });
+    const source = 'export const team = "payments";\n';
+    writeFileSync(join(dir, "apis/payments/src/index.ts"), source);
+    writeFileSync(join(dir, "apis/.gitkeep"), "");
+    writeFileSync(join(dir, "screens/payments/src/index.ts"), source);
+    writeFileSync(join(dir, "pnpm-workspace.yaml"), 'packages:\n  - "apis/*"\n  - "screens/*"\n');
+    writeFileSync(join(dir, "deploy/Dockerfile"), "COPY apis ./apis\nCOPY screens ./screens\nRUN pnpm install --ignore-scripts\n");
+    writeFileSync(join(dir, "CODEOWNERS"), "/apis/payments/ @gwasan\n/screens/payments/ @gwasan\n");
+    const moved = migrate(
+      new Map([
+        ["KEEP.txt", "keep\n"],
+        ["apis/payments/src/index.ts", source],
+        ["screens/payments/src/index.ts", source],
+        ["apis/.gitkeep", ""],
+        ["pnpm-workspace.yaml", 'packages:\n  - "apis/*"\n  - "screens/*"\n'],
+        ["CODEOWNERS", "/apis/payments/ @gwasan\n/screens/payments/ @gwasan\n"],
+      ]),
+    );
+    assert.equal(moved.get("apps/payments/api/src/index.ts"), source);
+    assert.equal(moved.get("apps/payments/web/src/index.ts"), source);
+    assert.equal(moved.has("apis/.gitkeep"), false);
+    assert.equal(moved.has("apis/payments/src/index.ts"), false);
+    assert.match(moved.get("pnpm-workspace.yaml") ?? "", /apps\/\*\/\*/);
+    assert.match(moved.get("pnpm-workspace.yaml") ?? "", /allowBuilds:\n {2}trio: true/);
+    assert.equal(moved.get("CODEOWNERS"), "/apps/payments/api/ @gwasan\n/apps/payments/web/ @gwasan\n");
     assert.equal(await upgrade("0.1.0", dir), 0);
     assert.equal(readFileSync(join(dir, "KEEP.txt"), "utf8"), "keep\n");
+    assert.equal(readFileSync(join(dir, "apps/payments/api/src/index.ts"), "utf8"), source);
+    assert.equal(readFileSync(join(dir, "apps/payments/web/src/index.ts"), "utf8"), source);
+    assert.equal(existsSync(join(dir, "apis")), false);
+    assert.equal(existsSync(join(dir, "screens")), false);
+    const workspace = readFileSync(join(dir, "pnpm-workspace.yaml"), "utf8");
+    assert.match(workspace, /apps\/\*\/\*/);
+    assert.match(workspace, /allowBuilds:\n {2}trio: true/);
+    const dockerfile = readFileSync(join(dir, "deploy/Dockerfile"), "utf8");
+    assert.match(dockerfile, /COPY apps \.\/apps/);
+    assert.equal(dockerfile.includes("screens"), false);
+    assert.equal(dockerfile.includes("ignore-scripts"), false);
+    assert.equal(readFileSync(join(dir, "CODEOWNERS"), "utf8"), "/apps/payments/api/ @gwasan\n/apps/payments/web/ @gwasan\n");
     assert.match(readFileSync(config, "utf8"), /trio: "0\.1\.0"/);
     assert.match(readFileSync(workflow, "utf8"), /@v0\.1\.0/);
   } finally {

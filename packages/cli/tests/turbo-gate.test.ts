@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { createTempDir, deleteTempDir } from "../../../platform/gate/src/temp-dir.ts";
+import { platformDriftProblems } from "../../../platform/gate/src/platform-drift.ts";
 import { packageTaskFilters } from "../../../platform/gate/src/turbo-filter.ts";
 import { addTeam } from "../src/add-team.ts";
 import { check } from "../src/check.ts";
@@ -22,6 +23,28 @@ function linkRuntime(dir: string): { readonly link: string; readonly types: stri
   symlinkSync(join(trio, "node_modules/@types/node"), types, "dir");
   return { link, types };
 }
+
+test("a hand edit of turbo.json fails the gate with a Fix", () => {
+  const dir = createTempDir("trio-turbo-drift-");
+  const errors: string[] = [];
+  const original = console.error;
+  console.error = (...args: unknown[]) => {
+    errors.push(args.map(String).join(" "));
+  };
+  try {
+    assert.equal(createApp(dir), 0);
+    assert.deepEqual(platformDriftProblems(dir, trio), []);
+    const file = join(dir, "turbo.json");
+    const turbo = JSON.parse(readFileSync(file, "utf8")) as { tasks?: Record<string, unknown> };
+    delete turbo.tasks?.test;
+    writeFileSync(file, `${JSON.stringify(turbo, null, 2)}\n`);
+    assert.equal(check(dir), 1);
+    assert.match(errors.join("\n"), /Fix: turbo\.json/);
+  } finally {
+    console.error = original;
+    deleteTempDir(dir);
+  }
+});
 
 test("an app without turbo.json still passes the gate", { timeout: 180_000 }, () => {
   const dir = createTempDir("trio-no-turbo-");
@@ -81,10 +104,11 @@ test("a change to one team runs that team and its dependants", () => {
     assert.equal(addTeam("payments", dir), 0);
     assert.equal(addTeam("billing", dir), 0);
     assert.equal(addTeam("ledger", dir), 0);
-    const screenPath = join(dir, "apps/ledger/web/package.json");
-    const screen = JSON.parse(readFileSync(screenPath, "utf8")) as { dependencies?: Record<string, string> };
-    screen.dependencies = { ...(screen.dependencies ?? {}), "@app/billing-api": "workspace:*" };
-    writeFileSync(screenPath, `${JSON.stringify(screen, null, 2)}\n`);
+    const entry = join(dir, "apps/ledger/web/src/index.ts");
+    writeFileSync(
+      entry,
+      `import { health } from "../../../billing/api/src/index.ts";\n${readFileSync(entry, "utf8")}export const billing = health;\n`,
+    );
     const gitEnv = {
       ...process.env,
       GIT_AUTHOR_NAME: "trio",

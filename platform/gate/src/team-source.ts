@@ -16,7 +16,8 @@ import {
 /**
  * Team folders are checked by structure, not by a scan for banned words.
  *
- * A team file may import only its own folder or a specifier listed in
+ * A team file may import its own folder, another team's public entry from
+ * that package's stack profile, or a specifier listed in
  * config/allowed-imports.txt. Timer and I/O bindings are resolved with the
  * TypeScript binder: an alias, a rename, whitespace, or a comment does not
  * hide the binding.
@@ -171,24 +172,38 @@ export function teamFileClass(fileRel: string, stackId: string): FileClass {
   return classify(context.relative, context.rules);
 }
 
-function relativeStaysInTeam(fileRel: string, specifier: string): boolean {
-  const here = locateTeam(fileRel);
-  if (here === undefined) return false;
+function resolvedRelative(fileRel: string, specifier: string): string | undefined {
   const parts = fileRel.split("/");
   parts.pop();
   for (const segment of specifier.replaceAll("\\", "/").split("/")) {
     if (segment === "" || segment === ".") continue;
     if (segment === "..") {
-      if (parts.length === 0) return false;
+      if (parts.length === 0) return undefined;
       parts.pop();
       continue;
     }
     parts.push(segment);
   }
-  if (parts.includes("..") || parts.includes("")) return false;
-  const there = locateTeam(parts.join("/"));
+  if (parts.includes("..") || parts.includes("")) return undefined;
+  return parts.join("/");
+}
+
+function relativeStaysInTeam(fileRel: string, specifier: string): boolean {
+  const here = locateTeam(fileRel);
+  const target = resolvedRelative(fileRel, specifier);
+  if (here === undefined || target === undefined) return false;
+  const there = locateTeam(target);
   if (there === undefined) return false;
   return here.prefix === there.prefix && here.team === there.team;
+}
+
+function isPublicEntry(target: string, stackFor: StackLookup): boolean {
+  const there = locateTeam(target);
+  if (there === undefined || (there.area !== "api" && there.area !== "web")) return false;
+  const relative = teamRelative(target, there);
+  const entries = areaRules(stackFor(target), there.area).publicEntries;
+  if (entries.files.includes(relative)) return true;
+  return entries.directories.some((dir) => relative === dir || relative.startsWith(`${dir}/`));
 }
 
 function specifierAllowed(
@@ -196,9 +211,12 @@ function specifierAllowed(
   specifier: string,
   allowed: readonly string[],
   prefixes: readonly string[],
+  stackFor: StackLookup,
 ): boolean {
-  if (specifier.startsWith(".")) return relativeStaysInTeam(fileRel, specifier);
-  return specifierMatches(specifier, allowed, prefixes);
+  if (!specifier.startsWith(".")) return specifierMatches(specifier, allowed, prefixes);
+  if (relativeStaysInTeam(fileRel, specifier)) return true;
+  const target = resolvedRelative(fileRel, specifier);
+  return target !== undefined && isPublicEntry(target, stackFor);
 }
 
 function isTimerModule(specifier: string): boolean {
@@ -342,6 +360,7 @@ interface Session {
   fileRel: string;
   found: Map<string, Finding>;
   constants: ReadonlyMap<string, string>;
+  stackFor: StackLookup;
 }
 
 function foldString(node: ts.Node | undefined, constants: ReadonlyMap<string, string>): string | undefined {
@@ -477,7 +496,7 @@ function noteSpecifier(session: Session, specifierNode: ts.Expression | undefine
     else add(session, "require", "a computed require()");
     return;
   }
-  if (!specifierAllowed(session.fileRel, specifierNode.text, session.allowed, session.prefixes)) {
+  if (!specifierAllowed(session.fileRel, specifierNode.text, session.allowed, session.prefixes, session.stackFor)) {
     add(session, "import-boundary", specifierNode.text);
   }
 }
@@ -500,7 +519,7 @@ function noteNamedImports(session: Session, specifier: string, clause: ts.Import
 function visit(session: Session, node: ts.Node): void {
   if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier !== undefined) {
     if (!ts.isStringLiteral(node.moduleSpecifier)) add(session, "dynamic-import", "a computed import()");
-    else if (!specifierAllowed(session.fileRel, node.moduleSpecifier.text, session.allowed, session.prefixes)) {
+    else if (!specifierAllowed(session.fileRel, node.moduleSpecifier.text, session.allowed, session.prefixes, session.stackFor)) {
       add(session, "import-boundary", node.moduleSpecifier.text);
     }
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
@@ -518,7 +537,7 @@ function visit(session: Session, node: ts.Node): void {
     const argument = node.arguments[0];
     if (node.arguments.length !== 1 || argument === undefined || !ts.isStringLiteral(argument)) {
       add(session, "dynamic-import", "a computed import()");
-    } else if (!specifierAllowed(session.fileRel, argument.text, session.allowed, session.prefixes)) {
+    } else if (!specifierAllowed(session.fileRel, argument.text, session.allowed, session.prefixes, session.stackFor)) {
       add(session, "import-boundary", argument.text);
     }
   }
@@ -532,7 +551,7 @@ function visit(session: Session, node: ts.Node): void {
       const argument = node.arguments[0];
       if (node.arguments.length !== 1 || argument === undefined || !ts.isStringLiteral(argument)) {
         add(session, "require", "a computed require()");
-      } else if (!specifierAllowed(session.fileRel, argument.text, session.allowed, session.prefixes)) {
+      } else if (!specifierAllowed(session.fileRel, argument.text, session.allowed, session.prefixes, session.stackFor)) {
         add(session, "import-boundary", argument.text);
       }
     }
@@ -668,6 +687,7 @@ export function analyzeTeamFiles(
       fileRel: file.fileRel,
       found,
       constants: source === undefined ? new Map() : constStrings(source),
+      stackFor,
     };
     for (const name of constructorHits.get(file.fileRel) ?? []) add(session, "constructor", name);
     if (kind === "reject") {

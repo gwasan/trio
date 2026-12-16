@@ -61,6 +61,32 @@ test("a changed team is selected with its dependants and not its dependencies", 
   ]);
 });
 
+test("a relative import selects the importing package when the target changes", () => {
+  const dir = createTempDir("trio-import-edge-");
+  try {
+    writePackage(dir, "api", "billing");
+    writePackage(dir, "web", "billing");
+    writePackage(dir, "web", "ledger");
+    mkdirSync(join(dir, "apps/billing/api/src"), { recursive: true });
+    mkdirSync(join(dir, "apps/ledger/web/src"), { recursive: true });
+    writeFileSync(join(dir, "apps/billing/api/src/index.ts"), "export function health() { return { status: \"ok\" }; }\n");
+    writeFileSync(
+      join(dir, "apps/ledger/web/src/index.ts"),
+      'import { health } from "../../../billing/api/src/index.ts";\nexport const probe = health;\n',
+    );
+    const packages = readWorkspacePackages(dir);
+    const ledger = packages.find((item) => item.name === "@app/ledger-web");
+    assert.ok(ledger?.dependencies.includes("@app/billing-api"));
+    assert.deepEqual(affectedPackages(["apps/billing/api/src/index.ts"], packages), [
+      "@app/billing-api",
+      "@app/billing-web",
+      "@app/ledger-web",
+    ]);
+  } finally {
+    deleteTempDir(dir);
+  }
+});
+
 test("dependants follow a chain and a cycle", () => {
   const chain = [
     pkg("@app/a-api", "a", "api"),

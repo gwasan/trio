@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 import { changedPaths } from "./pr-diff.ts";
@@ -33,7 +33,12 @@ export function readWorkspacePackages(root: string): WorkspacePackage[] {
       found.push(readPackage(area, team, pkgPath));
     }
   }
-  return found.sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
+  const edges = importEdges(root, found);
+  const withImports = found.map((pkg) => ({
+    ...pkg,
+    dependencies: [...new Set([...pkg.dependencies, ...(edges.get(pkg.name) ?? [])])].sort(),
+  }));
+  return withImports.sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
 }
 
 export function affectedPackages(changed: readonly string[], packages: readonly WorkspacePackage[]): string[] {
@@ -90,6 +95,62 @@ function readPackage(area: "api" | "web", team: string, pkgPath: string): Worksp
     dir: `apps/${team}/${area}`,
     dependencies: dependencyNames(record),
   };
+}
+
+const SOURCE = /\.(?:[cm]?tsx?|[cm]?jsx?)$/;
+const RELATIVE_IMPORT = /(?:^|[^\w$])(?:from|import)\s*(?:\(\s*)?["'](\.[^"']+)["']/g;
+
+function sourceFiles(dir: string, out: string[]): void {
+  for (const name of readdirSync(dir)) {
+    if (name === "node_modules" || name === "dist" || name === ".turbo") continue;
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) {
+      sourceFiles(path, out);
+      continue;
+    }
+    if (SOURCE.test(name)) out.push(path);
+  }
+}
+
+function resolvedRelative(fromFile: string, specifier: string): string | undefined {
+  const parts = fromFile.split("/");
+  parts.pop();
+  for (const segment of specifier.replaceAll("\\", "/").split("/")) {
+    if (segment === "" || segment === ".") continue;
+    if (segment === "..") {
+      if (parts.length === 0) return undefined;
+      parts.pop();
+      continue;
+    }
+    parts.push(segment);
+  }
+  if (parts.includes("..") || parts.includes("")) return undefined;
+  return parts.join("/");
+}
+
+function importEdges(root: string, packages: readonly WorkspacePackage[]): Map<string, readonly string[]> {
+  const owners = [...packages].sort((left, right) => right.dir.length - left.dir.length);
+  const edges = new Map<string, readonly string[]>();
+  for (const pkg of packages) {
+    const dir = join(root, pkg.dir);
+    const files: string[] = [];
+    if (existsSync(dir)) sourceFiles(dir, files);
+    const deps = new Set<string>();
+    for (const file of files) {
+      const rel = file.slice(root.length + 1).replaceAll("\\", "/");
+      const text = readFileSync(file, "utf8");
+      for (const match of text.matchAll(RELATIVE_IMPORT)) {
+        const specifier = match[1];
+        if (specifier === undefined || !specifier.startsWith(".")) continue;
+        const target = resolvedRelative(rel, specifier);
+        if (target === undefined) continue;
+        const owner = owners.find((item) => target === item.dir || target.startsWith(`${item.dir}/`));
+        if (owner !== undefined && owner.name !== pkg.name) deps.add(owner.name);
+      }
+    }
+    edges.set(pkg.name, [...deps]);
+  }
+  return edges;
 }
 
 function dependencyNames(record: Record<string, unknown>): string[] {
