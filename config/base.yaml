@@ -75,3 +75,7 @@ secrets:
     catalog: secret://team-catalog-password
     accounts: secret://team-accounts-password
     support: secret://team-support-password
+# The browser evidence step reads this value.
+# playwright runs Playwright Test. playwright-mcp runs the same check through @playwright/mcp.
+browser:
+  driver: playwright

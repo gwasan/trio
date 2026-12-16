@@ -169,3 +169,31 @@ test("the default model ladder is those three Bedrock models in that order", () 
     for (const step of ladder) assert.equal(step.provider, "bedrock");
   }
 });
+
+test("browser.driver is playwright or playwright-mcp", () => {
+  const text = readFileSync(join(root, "config/base.yaml"), "utf8");
+  const document = parse(text) as { browser: { driver: string } };
+  assert.equal(document.browser.driver, "playwright");
+  const schema = join(root, "config/schema/base.schema.json");
+  const dir = createTempDir("trio-browser-");
+  const mcp = join(dir, "mcp.yaml");
+  const other = join(dir, "other.yaml");
+  writeFileSync(mcp, text.replace("driver: playwright", "driver: playwright-mcp"));
+  writeFileSync(other, text.replace("driver: playwright", "driver: other"));
+  const allowed = validateSchema(bin, schema, mcp);
+  assert.equal(allowed.ok, true, allowed.message);
+  const rejected = validateSchema(bin, schema, other);
+  assert.equal(rejected.ok, false);
+  assert.match(rejected.message, /Fix:/);
+});
+
+test("config:check rejects browser.driver other", () => {
+  const text = readFileSync(join(root, "config/base.yaml"), "utf8");
+  const dir = createTempDir("trio-driver-other-");
+  const file = join(dir, "other.yaml");
+  writeFileSync(file, text.replace("driver: playwright", "driver: other"));
+  const rejected = validateSchema(bin, join(root, "config/schema/base.schema.json"), file);
+  assert.equal(rejected.ok, false);
+  assert.match(rejected.message, /Fix:/);
+  assert.match(rejected.message, /other/);
+});
