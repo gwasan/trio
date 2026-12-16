@@ -57,7 +57,9 @@ Or from the tag, after that tag exists:
 pnpm add github:gwasan/trio#v0.1.0
 ```
 
-`@trio/runtime` and `@trio/gate` are attached to the same release as `trio-runtime-0.1.0.tgz` and `trio-gate-0.1.0.tgz`. The release job builds `dist/` and the runtime tarball. `dist/` is not committed. The runtime tarball contains the state machine, the agent runtime, and `deploy/aws`. The `trio` tarball also contains `deploy/aws`. This workflow does not publish to npm.
+Pushing the tag `v0.1.0` runs `.github/workflows/release.yml`. That job runs `pnpm gate` before it builds `dist/` and publishes three GitHub Release assets. It does not publish to npm. `dist/` is not committed.
+
+Apps install the `trio` package for the CLI, the starter, and `deploy/aws`. The `trio` package does not include the agent runtime. The agent runtime is `@trio/runtime`, attached to the same release as `trio-runtime-0.1.0.tgz`, and it also contains the state machine. Install that tarball only when the app runs agents. `@trio/gate` is `trio-gate-0.1.0.tgz` on the same release.
 
 ## New application
 
@@ -70,7 +72,7 @@ pnpm gate
 pnpm dev
 ```
 
-`trio new <dir>` is the same generator. The template writes `trio.config.yaml` (`extends: trio/defaults`), empty `apis/`, `screens/`, `specs/`, and `config/teams/`, `CODEOWNERS`, Docker Compose, Helm values, and `.github/workflows/gate.yml`. That workflow calls `gwasan/trio/.github/workflows/gate-reusable.yml` pinned to the trio version. An application cannot replace the gate steps.
+`trio new <dir>` is the same generator. The template writes `trio.config.yaml` with `extends` set to the platform defaults, empty `apis/`, `screens/`, `specs/`, and `config/teams/`, `CODEOWNERS`, Docker Compose, Helm values, and `.github/workflows/gate.yml`. That workflow calls `gwasan/trio/.github/workflows/gate-reusable.yml` pinned to the trio version. An application cannot replace the gate steps.
 
 `trio add team <name>` creates the four team folders, the CODEOWNERS lines, the portal link, and `secret://team-<name>-password`. The password is stored in AWS Secrets Manager at deploy time. Helm values store the secret id only. Nothing in git is the password.
 
@@ -92,7 +94,7 @@ pnpm gate
 
 `pnpm gate` and `trio check` run one step list (`packages/cli/src/gate-steps.ts`): lint, the dynamic-import check, typecheck, boundaries, tests, the configuration secret check, ownership, evidence, acceptance checks, named evidence, the gitleaks scan of the pull request diff, the timer check, the runtime spike, the payments screen smoke test, the browser evidence check, the AWS module check, the Helm chart, the local stack, and the work-item model with TLC. On a pull request the same command then runs the cross-team scope check. Pushing this repository's `main` branch does not run scope. CI runs `pnpm gate`, so it cannot drift from `trio check`.
 
-`browser.driver` in `config/base.yaml` is `playwright` by default. The browser evidence step reads that setting. `playwright` runs Playwright Test. `playwright-mcp` runs the same acceptance check through `@playwright/mcp` (Apache-2.0, pinned exactly) and still writes `<id>-<sha>.png`, a trace zip, and an `mcp/` snapshot. The assertions come from the acceptance spec. A screen-facing acceptance check fails the gate without a passing result named with its id, plus those files for the head commit. The GitHub gate uploads `test-results/` and runs a separate `playwright-mcp` job that checks the `mcp/` snapshot.
+`browser.driver` in `config/base.yaml` is `playwright` by default. The browser evidence step reads that setting. `playwright` runs Playwright Test. `playwright-mcp` runs the same acceptance check through `@playwright/mcp` (Apache-2.0, pinned exactly) and still writes the id-and-sha png, a trace zip, and an mcp snapshot beside that trace. The assertions come from the acceptance spec. A screen-facing acceptance check fails the gate without a passing result named with its id, plus those files for the head commit. The GitHub gate uploads the test-results directory and runs a separate `playwright-mcp` job that checks the mcp snapshot.
 
 The payments, orders, catalog, accounts, and support trees are fixtures under `template/fixtures/demo/` so the framework tests still have a complete team. They are not application code on `main`.
 
@@ -122,7 +124,7 @@ Inside an application:
 trio add team billing
 ```
 
-That writes `apis/billing`, `screens/billing`, `specs/billing`, `config/teams/billing`, four CODEOWNERS lines, a portal link, and the secret reference.
+That writes `apis/<team>/`, `screens/<team>/`, `specs/<team>/`, and `config/teams/<team>/`, four CODEOWNERS lines, a portal link, and the secret reference.
 
 ## Branch protection
 
@@ -134,7 +136,7 @@ Runtime and gate dependencies are open source: Node.js, TypeScript (Apache-2.0),
 
 These are not open-source libraries, and this repository does not call them:
 
-- GitHub Actions, the hosted service that runs the workflows, is not open source. `actions/checkout`, `actions/setup-node`, `actions/setup-java`, `actions/cache`, and `pnpm/action-setup` are MIT. The Actions runner is MIT.
+- GitHub Actions, the hosted service that runs the workflows, is not open source. `actions/checkout@v4`, `actions/setup-node@v4`, `actions/setup-java@v4`, `actions/cache@v4`, and `pnpm/action-setup@v4` are MIT. The Actions runner is MIT.
 - The gate downloads TLA+ tools (`tla2tools.jar`, MIT) at the pinned release v1.8.0 and runs TLC on Eclipse Temurin (GPLv2 with the Classpath Exception). Those are check tools, not runtime dependencies.
 - The gate downloads gitleaks 8.30.1 (MIT) as a pinned linux x64 archive, checks its SHA-256, and scans the pull request diff. It is a check tool, not a runtime dependency.
 - Amazon Bedrock is named in configuration as the later model host. It is a hosted service. The model ids are data. No model call is made here.
