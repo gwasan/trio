@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -11,6 +11,7 @@ import { migrate } from "../../../migrations/0.1.0.ts";
 import { addTeam } from "../src/add-team.ts";
 import { appOverlayProblems, check } from "../src/check.ts";
 import { createApp } from "../src/new-app.ts";
+import { missingReadmePaths } from "../src/readme-paths.ts";
 import { upgrade } from "../src/upgrade.ts";
 import { trioRootFrom } from "../src/version.ts";
 
@@ -307,85 +308,24 @@ test("repo read-config is not the installed package script", () => {
   }
 });
 
-function readmePaths(readme: string): string[] {
-  const paths: string[] = [];
-  const pattern = /(?:^|[\s`"'(=])((?:[\w.-]+\/)+[\w*.@-]*)/g;
-  for (const match of readme.matchAll(pattern)) {
-    const token = (match[1] ?? "").replace(/\/$/, "").replace(/[.,;:]+$/, "");
-    if (token === "" || token.endsWith(".tgz") || token.includes("<")) continue;
-    const start = match.index ?? 0;
-    const before = readme.slice(Math.max(0, start - 12), start);
-    if (before.includes("://")) continue;
-    paths.push(token);
-  }
-  return [...new Set(paths)];
-}
-
-function starExists(root: string, pattern: string): boolean {
-  const star = pattern.indexOf("*");
-  const prefix = pattern.slice(0, star).replace(/\/$/, "");
-  const dir = join(root, prefix);
-  if (!existsSync(dir)) return false;
-  const rest = pattern.slice(star);
-  const expression = new RegExp(`^${rest.replace(/[.+^${}()|[\]\\]/g, "\\$&").replaceAll("*", "[^/]*")}$`);
-  function walk(current: string, relative: string): boolean {
-    for (const name of readdirSync(current)) {
-      const next = join(current, name);
-      const rel = relative === "" ? name : `${relative}/${name}`;
-      if (expression.test(rel)) return true;
-      if (statSync(next).isDirectory() && walk(next, rel)) return true;
-    }
-    return false;
-  }
-  return walk(dir, "");
-}
-
-function isGitHubActionName(token: string): boolean {
-  return /^[\w-]+\/[\w-]+(?:@[\w.-]+)?$/.test(token);
-}
-
-function isAllowedReadmePath(token: string): boolean {
-  return token === "../trio-demo" || isGitHubActionName(token);
-}
-
-function missingReadmePaths(readme: string): string[] {
-  return readmePaths(readme).filter((token) => {
-    if (isAllowedReadmePath(token)) return false;
-    if (token.includes("..")) return true;
-    return !readmePathExists(token);
-  });
-}
-
-function readmePathExists(token: string): boolean {
-  const cleaned = token.replace(/^gwasan\/trio\//, "");
-  for (const candidate of [cleaned, join("template/app", cleaned), join("template/fixtures/demo", cleaned)]) {
-    if (candidate.includes("*")) {
-      if (starExists(trio, candidate)) return true;
-      continue;
-    }
-    if (existsSync(join(trio, candidate))) return true;
-  }
-  return false;
-}
-
 test("every path the README names exists", () => {
   const readme = readFileSync(join(trio, "README.md"), "utf8");
-  assert.deepEqual(missingReadmePaths(readme), []);
+  assert.deepEqual(missingReadmePaths(readme, trio), []);
 });
 
 test("a README path with a missing first folder fails", () => {
   const readme = `${readFileSync(join(trio, "README.md"), "utf8")}\nSee \`docs/qa-bogus-path/missing.md\`.\n`;
-  assert.ok(missingReadmePaths(readme).includes("docs/qa-bogus-path/missing.md"));
+  assert.ok(missingReadmePaths(readme, trio).includes("docs/qa-bogus-path/missing.md"));
 });
 
 test("an unversioned GitHub Action name is not a missing README path", () => {
   const readme = `${readFileSync(join(trio, "README.md"), "utf8")}\nSee \`actions/checkout\`.\n`;
-  assert.equal(missingReadmePaths(readme).includes("actions/checkout"), false);
+  assert.equal(missingReadmePaths(readme, trio).includes("actions/checkout"), false);
 });
 
 test("a README path with dotdot other than ../trio-demo fails", () => {
   const readme = `${readFileSync(join(trio, "README.md"), "utf8")}\nSee \`docs/../nope.md\`.\n`;
-  assert.ok(missingReadmePaths(readme).includes("docs/../nope.md"));
+  assert.ok(missingReadmePaths(readme, trio).includes("docs/../nope.md"));
 });
 
 function releaseGateProblems(workflow: string): string[] {
