@@ -1,0 +1,250 @@
+import assert from "node:assert/strict";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import fc from "fast-check";
+import { parse, stringify } from "yaml";
+
+import { addTeam } from "../../../packages/cli/src/add-team.ts";
+import { gateSteps } from "../../../packages/cli/src/gate-steps.ts";
+import { createApp } from "../../../packages/cli/src/new-app.ts";
+import { specFrontMatterProblems } from "../src/check-spec.ts";
+import { repoRoot } from "../src/repo-root.ts";
+import { createTempDir, deleteTempDir } from "../src/temp-dir.ts";
+
+const root = repoRoot(import.meta.url);
+
+const validCheck = `  - number: 1
+    says: show the fare
+    test: screens/payments/tests/fare.spec.ts
+    screen: false
+`;
+
+function specFile(team: string, name: string, body: string): string {
+  return `---\nidentifier: ${name.replace(/\.md$/, "")}\nteam: ${team}\nstate: spec-drafted\nchecks:\n${body}---\n\nWhy: show the fare.\n`;
+}
+
+function place(dir: string, team: string, name: string, text: string): string {
+  const folder = join(dir, "specs", team);
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, name), text);
+  return `specs/${team}/${name}`;
+}
+
+function problemsFor(text: string, team = "payments", name = "pay-1.md"): string[] {
+  const dir = createTempDir("trio-spec-");
+  try {
+    place(dir, team, name, text);
+    return specFrontMatterProblems(dir, root);
+  } finally {
+    deleteTempDir(dir);
+  }
+}
+
+test("a spec with no front matter fails", () => {
+  const rel = "specs/payments/pay-1.md";
+  assert.deepEqual(problemsFor("Why: there is no yaml block.\n"), [`Fix: ${rel} has no front matter.`]);
+});
+
+test("a spec with empty checks fails", () => {
+  const text = `---
+identifier: pay-1
+team: payments
+state: spec-drafted
+checks: []
+---
+
+Why: none.
+`;
+  const problems = problemsFor(text);
+  assert.deepEqual(problems.length, 1);
+  assert.match(problems[0] ?? "", /^Fix: specs\/payments\/pay-1\.md /);
+  assert.match(problems[0] ?? "", /checks/);
+  assert.match(problems[0] ?? "", /non-empty/);
+});
+
+test("a spec identifier must equal the filename", () => {
+  const text = specFile("payments", "pay-1.md", validCheck).replace("identifier: pay-1", "identifier: other-id");
+  assert.deepEqual(problemsFor(text), ["Fix: specs/payments/pay-1.md identifier must equal pay-1."]);
+});
+
+test("a spec team must equal its folder", () => {
+  const text = specFile("payments", "pay-1.md", validCheck).replace("team: payments", "team: orders");
+  assert.deepEqual(problemsFor(text), ["Fix: specs/payments/pay-1.md team must equal payments."]);
+});
+
+test("a spec state must be one of config/transitions.yaml", () => {
+  const schema = JSON.parse(readFileSync(join(root, "config/schema/spec.schema.json"), "utf8")) as {
+    properties: { state: { enum: string[] } };
+  };
+  const transitions = parse(readFileSync(join(root, "config/transitions.yaml"), "utf8")) as { states: string[] };
+  assert.deepEqual(schema.properties.state.enum, transitions.states);
+  const text = specFile("payments", "pay-1.md", validCheck).replace("state: spec-drafted", "state: not-a-state");
+  const problems = problemsFor(text);
+  assert.equal(problems.length, 1);
+  assert.match(problems[0] ?? "", /^Fix: specs\/payments\/pay-1\.md /);
+  assert.match(problems[0] ?? "", /not-a-state/);
+});
+
+test("a screen check without a path fails", () => {
+  const schema = JSON.parse(readFileSync(join(root, "config/schema/spec.schema.json"), "utf8")) as {
+    additionalProperties: boolean;
+    required: string[];
+    properties: { checks: { minItems: number } };
+    $defs: { check: { additionalProperties: boolean; required: string[] } };
+  };
+  assert.equal(schema.additionalProperties, false);
+  assert.deepEqual(schema.required, ["identifier", "team", "state", "checks"]);
+  assert.equal(schema.properties.checks.minItems, 1);
+  assert.equal(schema.$defs.check.additionalProperties, false);
+  assert.deepEqual(schema.$defs.check.required, ["number", "says", "test", "screen"]);
+  const raw = JSON.stringify(schema);
+  assert.match(raw, /"required":\["path","see"\]/);
+  const missing = `---
+identifier: pay-1
+team: payments
+state: spec-drafted
+checks:
+  - number: 1
+    says: show the fare
+    test: screens/payments/tests/fare.spec.ts
+    screen: true
+    see:
+      - { text: fare }
+---
+
+Why: show the fare.
+`;
+  const problems = problemsFor(missing);
+  assert.equal(problems.length, 1);
+  assert.match(problems[0] ?? "", /^Fix: specs\/payments\/pay-1\.md /);
+  assert.match(problems[0] ?? "", /'path' is a required property/);
+  const present = missing.replace(
+    "    screen: true\n",
+    "    screen: true\n    path: /team/payments\n",
+  );
+  assert.deepEqual(problemsFor(present), []);
+});
+
+test("demo fixture specs pass", () => {
+  const demoRel = "template/fixtures/demo/specs/payments/payments-20261217-02.md";
+  const demo = readFileSync(join(root, demoRel), "utf8");
+  const dir = createTempDir("trio-spec-demo-");
+  try {
+    const folder = join(dir, "template/fixtures/demo/specs/payments");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "payments-20261217-02.md"), demo);
+    assert.deepEqual(specFrontMatterProblems(dir, root), []);
+    writeFileSync(join(folder, "payments-20261217-02.md"), "Why: missing.\n");
+    assert.deepEqual(specFrontMatterProblems(dir, root), [`Fix: ${demoRel} has no front matter.`]);
+  } finally {
+    deleteTempDir(dir);
+  }
+  assert.deepEqual(specFrontMatterProblems(root), []);
+});
+
+test("create-trio and trio add team write no failing spec", () => {
+  const dir = createTempDir("trio-spec-app-");
+  try {
+    assert.equal(createApp(dir), 0);
+    assert.equal(addTeam("payments", dir), 0);
+    assert.deepEqual(specFrontMatterProblems(dir, root), []);
+  } finally {
+    deleteTempDir(dir);
+  }
+});
+
+test("spec front matter is a shared gate step", () => {
+  const commands = gateSteps.map((step) => [step.command, ...step.args].join(" ")).join("\n");
+  assert.match(commands, /^node --experimental-strip-types platform\/gate\/src\/check-spec\.ts$/m);
+});
+
+type GeneratedCheck = {
+  number: number;
+  says: string;
+  test: string;
+  screen: boolean;
+  path?: string;
+  see?: Array<{ text: string }>;
+};
+
+type GeneratedSpec = {
+  identifier: string;
+  team: string;
+  state: string;
+  checks: GeneratedCheck[];
+};
+
+function withoutRequiredKey(doc: GeneratedSpec, key: string): Record<string, unknown> {
+  const copy = structuredClone(doc);
+  if (key === "identifier" || key === "team" || key === "state" || key === "checks") {
+    const rest: Record<string, unknown> = { ...copy };
+    delete rest[key];
+    return rest;
+  }
+  const first = copy.checks[0];
+  if (first === undefined) return { ...copy };
+  const check: Record<string, unknown> = { ...first };
+  delete check[key];
+  return { ...copy, checks: [check] };
+}
+
+test("any valid generated spec passes and a spec with a required key removed fails", () => {
+  const options = { seed: 20261216, numRuns: 100 };
+  assert.equal(options.seed, 20261216);
+  assert.ok(options.numRuns >= 100);
+  const transitions = parse(readFileSync(join(root, "config/transitions.yaml"), "utf8")) as { states: string[] };
+  const firstState = transitions.states[0];
+  if (firstState === undefined) throw new Error("Fix: config/transitions.yaml has no states.");
+  const letter = fc.constantFrom(..."abcdefghijklmnopqrstuvwxyz");
+  const word = fc.array(letter, { minLength: 1, maxLength: 8 }).map((chars) => chars.join(""));
+  const check = fc
+    .record({
+      number: fc.integer({ min: 1, max: 20 }),
+      says: word,
+      test: fc.constant("screens/payments/tests/fare.spec.ts"),
+      screen: fc.boolean(),
+      see: word,
+    })
+    .map((item): GeneratedCheck => {
+      if (!item.screen) {
+        return { number: item.number, says: item.says, test: item.test, screen: false };
+      }
+      return {
+        number: item.number,
+        says: item.says,
+        test: item.test,
+        screen: true,
+        path: "/team/item",
+        see: [{ text: item.see }],
+      };
+    });
+  const dir = createTempDir("trio-spec-prop-");
+  try {
+    fc.assert(
+      fc.property(
+        word,
+        word,
+        fc.constantFrom(firstState, ...transitions.states.slice(1)),
+        check,
+        fc.constantFrom("identifier", "team", "state", "checks", "number", "says", "test", "screen"),
+        (team, stem, state, item, key) => {
+          const identifier = `item-${stem}`;
+          const rel = `specs/${team}/${identifier}.md`;
+          const doc: GeneratedSpec = { identifier, team, state, checks: [item] };
+          rmSync(join(dir, "specs"), { recursive: true, force: true });
+          place(dir, team, `${identifier}.md`, `---\n${stringify(doc)}---\n\nWhy: generated.\n`);
+          const valid = specFrontMatterProblems(dir, root);
+          if (valid.length !== 0) return false;
+          place(dir, team, `${identifier}.md`, `---\n${stringify(withoutRequiredKey(doc, key))}---\n\nWhy: generated.\n`);
+          const invalid = specFrontMatterProblems(dir, root);
+          return invalid.length > 0 && invalid.every((problem) => problem.startsWith("Fix:") && problem.includes(rel));
+        },
+      ),
+      options,
+    );
+  } finally {
+    deleteTempDir(dir);
+  }
+});
