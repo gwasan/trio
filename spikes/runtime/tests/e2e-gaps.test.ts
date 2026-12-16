@@ -9,6 +9,7 @@ import { setLogger } from "@google/adk";
 import { ConverseCommand, type ConverseCommandOutput } from "@aws-sdk/client-bedrock-runtime";
 
 import { handOff } from "../src/a2a/handoff.js";
+import { startEventServer } from "../src/server.js";
 import { engineerResult, pullRequestUrl, startAgent, startContractServer, testerResult } from "../src/a2a/stub-server.js";
 import { lostRequestConstraints } from "../src/chief/agent.js";
 import { ChiefRuntime } from "../src/chief/runtime.js";
@@ -408,6 +409,135 @@ test("the engineer handoff spend cap stalls the item", async () => {
   } finally {
     runtime.stop();
     await engineer.close();
+    memory.close();
+  }
+});
+
+test("the draft tool rejects a renamed request name", async () => {
+  const request = "Add validatePayment for a whole number of cents.";
+  const workRoot = mkdtempSync(path.join(tmpdir(), "trio-lost-draft-"));
+  const memory = new SqliteTeamMemory(path.join(workRoot, "memory.db"));
+  const runtime = new ChiefRuntime({
+    config: loadConfig(configDir, "payments"),
+    memory,
+    bedrock: new ScriptedBedrockClient((incoming): ConverseResponse => {
+      const usedTool = incoming.messages.some((message) => message.content.some((part) => "toolResult" in part));
+      if (usedTool || incoming.messages.length > 4) {
+        return {
+          stopReason: "end_turn",
+          output: { message: { role: "assistant", content: [{ text: "done" }] } },
+          usage: { inputTokens: 1, outputTokens: 1 },
+        };
+      }
+      return {
+        stopReason: "tool_use",
+        output: {
+          message: {
+            role: "assistant",
+            content: [
+              {
+                toolUse: {
+                  toolUseId: "tool-lost",
+                  name: "write_work_item",
+                  input: {
+                    why: "renamed the request",
+                    checks: [
+                      {
+                        number: 1,
+                        says: "ValidatePayment accepts a number of cents.",
+                        test: "apis/payments/tests/check-1.test.ts",
+                      },
+                    ],
+                  },
+                },
+              },
+            ],
+          },
+        },
+        usage: { inputTokens: 8, outputTokens: 24 },
+      };
+    }),
+    workRoot,
+    engineerCardUrl: "http://127.0.0.1:9",
+    testerCardUrl: "http://127.0.0.1:9",
+    runGate: async () => ({ ok: true, log: "", defer: true }),
+    now: () => new Date("2026-12-16T03:00:00Z"),
+    sleep: async () => undefined,
+    schedule: () => ({ cancel() {} }),
+  });
+  try {
+    const result = await runtime.accept({ id: "chat-lost", kind: "chat", team: "payments", text: request });
+    assert.equal(result.stalled, true);
+    const item = runtime.currentItem();
+    assert.equal(item?.state, "Requested");
+    assert.equal(item?.checks.length, 0);
+    assert.equal(item?.why.includes("ValidatePayment"), false);
+  } finally {
+    runtime.stop();
+    memory.close();
+  }
+});
+
+test("an accepted engineer reply is finished by the agent report", async () => {
+  const workRoot = mkdtempSync(path.join(tmpdir(), "trio-report-"));
+  const memory = new SqliteTeamMemory(path.join(workRoot, "memory.db"));
+  const engineer = await startAgent({
+    name: "engineer",
+    description: "reports over HTTP",
+    skill: "build",
+    handle: async (input) => {
+      const task = input as { identifier?: string; reportUrl?: string };
+      if (!task.reportUrl || !task.identifier) throw new Error("the task has no report URL");
+      const reported = await fetch(task.reportUrl, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          identifier: task.identifier,
+          branch: `work/payments/${task.identifier}`,
+          pullRequest: "https://github.com/gwasan/trio/pull/4",
+          commit: "abc123def456",
+        }),
+      });
+      if (!reported.ok) throw new Error(await reported.text());
+      return { accepted: true };
+    },
+  });
+  const runtime = new ChiefRuntime({
+    config: loadConfig(configDir, "payments"),
+    memory,
+    bedrock: new ScriptedBedrockClient(chiefDraftResponse),
+    workRoot,
+    engineerCardUrl: engineer.url,
+    testerCardUrl: "http://127.0.0.1:9",
+    runGate: async () => ({ ok: true, log: "", defer: true }),
+    now: () => new Date("2026-12-16T03:00:00Z"),
+    sleep: async () => undefined,
+    schedule: () => ({ cancel() {} }),
+  });
+  const events = await startEventServer(runtime, "test-secret");
+  try {
+    const drafted = await runtime.accept({ id: "chat-report", kind: "chat", team: "payments", text: "Refund the fare" });
+    assert.equal(drafted.stalled, undefined);
+    const item = runtime.currentItem();
+    assert.ok(item);
+    assert.equal(item.state, "WaitingOwnerYes");
+    const result = await runtime.accept({
+      id: "yes-report",
+      kind: "github",
+      team: "payments",
+      identifier: item.identifier,
+      trigger: "owner_yes_spec",
+    });
+    assert.equal(result.accepted, true);
+    assert.equal(result.stalled, false);
+    const built = runtime.currentItem();
+    assert.equal(built?.state, "GateChecks");
+    assert.equal(built?.branch, `work/payments/${item.identifier}`);
+    assert.equal(built?.commit, "abc123def456");
+  } finally {
+    runtime.stop();
+    await engineer.close();
+    await events.close();
     memory.close();
   }
 });

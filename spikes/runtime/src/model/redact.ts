@@ -1,5 +1,5 @@
 import type { ProviderConfig } from "../config.js";
-import { envValue } from "../scheduler.js";
+import { envValue, readAt } from "../scheduler.js";
 import type { ConverseRequest, ConverseResponse } from "./types.js";
 
 export interface ModelCall {
@@ -24,9 +24,39 @@ export function configuredSecrets(settings: Pick<ProviderConfig, "apiKey" | "hea
   return secrets;
 }
 
-/** Replaces each secret with `[redacted]`. Longer secrets are replaced first. */
+const BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".split("");
+
+/** UTF-8 base64, matching the encoding a provider uses when it echoes a key. */
+function encodeBase64(value: string): string {
+  const bytes = new TextEncoder().encode(value);
+  let out = "";
+  for (let index = 0; index < bytes.length; index += 3) {
+    const first = readAt<number>(bytes, index) ?? 0;
+    const second = index + 1 < bytes.length ? (readAt<number>(bytes, index + 1) ?? 0) : 0;
+    const third = index + 2 < bytes.length ? (readAt<number>(bytes, index + 2) ?? 0) : 0;
+    const triple = (first << 16) | (second << 8) | third;
+    out += readAt<string>(BASE64, (triple >> 18) & 63) ?? "";
+    out += readAt<string>(BASE64, (triple >> 12) & 63) ?? "";
+    out += index + 1 < bytes.length ? (readAt<string>(BASE64, (triple >> 6) & 63) ?? "") : "=";
+    out += index + 2 < bytes.length ? (readAt<string>(BASE64, triple & 63) ?? "") : "=";
+  }
+  return out;
+}
+
+function secretForms(secret: string): string[] {
+  const forms = [secret];
+  const upper = secret.toUpperCase();
+  if (upper !== secret) forms.push(upper);
+  const encoded = encodeBase64(secret);
+  if (encoded.length > 0 && encoded !== secret) forms.push(encoded);
+  return forms;
+}
+
+/** Replaces each secret, its upper-case form, and its base64 form. Longer values are replaced first. */
 export function redactText(text: string, secrets: readonly string[]): string {
-  const needles = secrets.filter((secret) => secret.length > 0).sort((left, right) => right.length - left.length);
+  const needles = [...new Set(secrets.flatMap(secretForms).filter((secret) => secret.length > 0))].sort(
+    (left, right) => right.length - left.length,
+  );
   let redacted = text;
   for (const secret of needles) {
     if (!redacted.includes(secret)) continue;

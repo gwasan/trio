@@ -1,5 +1,6 @@
 import type { AgentSettings, ModelRef } from "../config.js";
 import { readAt } from "../scheduler.js";
+import { isSpendCapError } from "./spend.js";
 import type { BedrockConverseClient, ConverseRequest, ConverseResponse } from "./types.js";
 
 export class ModelCallError extends Error {
@@ -100,6 +101,7 @@ export class ModelAdapter {
       try {
         return await this.converse(input);
       } catch (error) {
+        if (isSpendCapError(error)) throw error;
         lastError = error;
         if (attempt === 3) break;
         await sleep(delay);

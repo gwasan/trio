@@ -358,6 +358,65 @@ providers:
   }
 });
 
+test("a secret that straddles the status-body cut is redacted before the cut", async () => {
+  const apiKey = "sk-straddle-SECRET";
+  const leaked = apiKey.slice(0, 10);
+  const raw = JSON.stringify({ error: `${"A".repeat(480)}${apiKey}TAIL` });
+  const cut = raw.slice(0, 500);
+  assert.equal(cut.includes(apiKey), false);
+  assert.equal(cut.includes(leaked), true);
+  const stub = await startStub(() => ({
+    status: 401,
+    json: { error: `${"A".repeat(480)}${apiKey}TAIL` },
+  }));
+  try {
+    const client = new OpenAICompatibleClient({
+      id: "openai",
+      baseUrl: `${stub.origin}/v1`,
+      apiKey,
+      headers: {},
+    });
+    await assert.rejects(() => client.converse(chat("gpt-test")), (error: unknown) => {
+      const text = error instanceof Error ? `${error.message}\n${error.stack ?? ""}` : String(error);
+      assert.equal(text.includes(apiKey), false);
+      assert.equal(text.includes(leaked), false);
+      assert.match(text, /\[redacted\]/);
+      assert.match(text, /401/);
+      return true;
+    });
+  } finally {
+    await stub.close();
+  }
+});
+
+test("uppercase and base64 forms of a secret are redacted", async () => {
+  const apiKey = "sk-live-mixed-case";
+  const upper = apiKey.toUpperCase();
+  const encoded = Buffer.from(apiKey, "utf8").toString("base64");
+  const stub = await startStub(() => ({
+    status: 401,
+    json: { error: `upper ${upper} encoded ${encoded}` },
+  }));
+  try {
+    const client = new OpenAICompatibleClient({
+      id: "openai",
+      baseUrl: `${stub.origin}/v1`,
+      apiKey,
+      headers: {},
+    });
+    await assert.rejects(() => client.converse(chat("gpt-test")), (error: unknown) => {
+      const text = error instanceof Error ? `${error.message}\n${error.stack ?? ""}` : String(error);
+      assert.equal(text.includes(apiKey), false);
+      assert.equal(text.includes(upper), false);
+      assert.equal(text.includes(encoded), false);
+      assert.match(text, /\[redacted\]/);
+      return true;
+    });
+  } finally {
+    await stub.close();
+  }
+});
+
 test("a custom adapter module is loaded from a path and its usage is metered", async () => {
   const directory = mkdtempSync(path.join(tmpdir(), "trio-provider-"));
   writeFileSync(
