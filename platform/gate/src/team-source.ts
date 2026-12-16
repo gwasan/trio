@@ -104,12 +104,6 @@ function unwrap(expression: ts.Expression): ts.Expression {
   }
 }
 
-function literalKey(node: ts.Expression | undefined): string | undefined {
-  if (node === undefined) return undefined;
-  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
-  return undefined;
-}
-
 function isNumericKey(node: ts.Expression | undefined): boolean {
   return node !== undefined && (ts.isNumericLiteral(node) || ts.isBigIntLiteral(node));
 }
@@ -165,7 +159,19 @@ function capFromImport(specifier: string, exportName: string, allowed: readonly 
 
 function propertyCap(object: Cap | undefined, prop: string): Cap | undefined {
   if (TIMER_NAMES.has(prop)) return { kind: "timer", name: prop };
-  if (prop === "require" || prop === "createRequire") return { kind: "require", name: prop };
+  if (prop === "require" || prop === "createRequire") {
+    const base = object?.kind === "io" ? object.name : undefined;
+    if (
+      base === "process" ||
+      base === "globalThis" ||
+      base === "global" ||
+      base === "module" ||
+      base === "exports"
+    ) {
+      return { kind: "require", name: `${base}.${prop}` };
+    }
+    return { kind: "require", name: prop };
+  }
   const base = object?.kind === "io" ? object.name : undefined;
   const qualified =
     base === "process" || base === "globalThis" || base === "global" || base === "module" || base === "exports";
@@ -355,14 +361,19 @@ function resolveExpression(session: Session, expression: ts.Expression, seen: Se
   const node = unwrap(expression);
   if (ts.isIdentifier(node)) {
     const symbol = session.checker.getSymbolAtLocation(node);
-    if (symbol !== undefined && isLocal(session, symbol)) return resolveSymbol(session, symbol, seen);
+    if (symbol !== undefined && isLocal(session, symbol)) {
+      const resolved = resolveSymbol(session, symbol, seen);
+      if (resolved !== undefined) return resolved;
+      const declaration = symbol.valueDeclaration ?? symbol.declarations?.[0];
+      if (declaration !== undefined && ts.isVariableDeclaration(declaration)) return undefined;
+    }
     return capabilityByName(node.text);
   }
   if (ts.isPropertyAccessExpression(node)) {
     return propertyCap(resolveExpression(session, node.expression, seen), node.name.text);
   }
   if (ts.isElementAccessExpression(node)) {
-    const key = literalKey(node.argumentExpression);
+    const key = foldString(node.argumentExpression, session.constants);
     if (key === undefined) return undefined;
     return propertyCap(resolveExpression(session, node.expression, seen), key);
   }
@@ -447,6 +458,7 @@ function visit(session: Session, node: ts.Node): void {
     const cap = resolveExpression(session, callee, new Set());
     if (cap?.kind === "require") {
       add(session, "require", "require");
+      if (cap.name !== "require") add(session, "require", cap.name);
       const argument = node.arguments[0];
       if (node.arguments.length !== 1 || argument === undefined || !ts.isStringLiteral(argument)) {
         add(session, "require", "a computed require()");
@@ -462,7 +474,11 @@ function visit(session: Session, node: ts.Node): void {
     if (cap?.name === "Function") add(session, "io", "Function(");
   }
 
-  if (ts.isPropertyAccessExpression(node) && node.name.text === "constructor") add(session, "constructor", "constructor");
+  if (ts.isPropertyAccessExpression(node) && node.name.text === "constructor") {
+    add(session, "constructor", "constructor");
+    const object = resolveExpression(session, node.expression, new Set());
+    if (object?.kind === "io") add(session, "constructor", `${object.name}.constructor`);
+  }
   if (ts.isPropertyAccessExpression(node) && node.name.text === "resolve" && isImportMeta(node.expression)) {
     add(session, "meta-resolve", "import.meta.resolve");
   }
@@ -484,7 +500,9 @@ function visit(session: Session, node: ts.Node): void {
   if (ts.isIdentifier(node) && !isTypePosition(node) && !isSkippedIdentifier(node)) {
     addCap(session, resolveExpression(session, node, new Set()));
   } else if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
-    const prop = ts.isPropertyAccessExpression(node) ? node.name.text : literalKey(node.argumentExpression);
+    const prop = ts.isPropertyAccessExpression(node)
+      ? node.name.text
+      : foldString(node.argumentExpression, session.constants);
     if (prop !== undefined && prop !== "constructor") {
       addCap(session, propertyCap(resolveExpression(session, node.expression, new Set()), prop));
     }

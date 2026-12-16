@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -11,6 +12,7 @@ import {
   parseNameStatus,
 } from "../src/check-evidence.ts";
 import { repoRoot } from "../src/repo-root.ts";
+import { createTempDir, deleteTempDir } from "../src/temp-dir.ts";
 
 const root = repoRoot(import.meta.url);
 
@@ -175,6 +177,85 @@ test("an aliased test import counts as a real test call", () => {
     hasRealTestCall('import { type test as check } from "node:test";\ncheck("fare", () => {});\n'),
     false,
   );
+});
+
+function git(cwd: string, args: readonly string[]): string {
+  const result = spawnSync("git", [...args], {
+    cwd,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: "trio",
+      GIT_AUTHOR_EMAIL: "trio@example.com",
+      GIT_COMMITTER_NAME: "trio",
+      GIT_COMMITTER_EMAIL: "trio@example.com",
+    },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout;
+}
+
+function renameAt99(dir: string, withAssertion: boolean): { base: string; head: string } {
+  git(dir, ["init"]);
+  mkdirSync(join(dir, "apis/payments/src"), { recursive: true });
+  mkdirSync(join(dir, "apis/payments/tests"), { recursive: true });
+  writeFileSync(join(dir, "apis/payments/src/index.ts"), 'export const team = "payments";\n');
+  const pad = Array.from({ length: 80 }, (_, index) => `// pad ${String(index).padStart(4, "0")} ${"x".repeat(40)}`).join("\n");
+  writeFileSync(
+    join(dir, "apis/payments/tests/fare.test.ts"),
+    `import assert from "node:assert/strict";\nimport { test } from "node:test";\n\ntest("fare", () => {\n  assert.equal(1, 1);\n});\n\n${pad}\n`,
+  );
+  git(dir, ["add", "-A"]);
+  git(dir, ["commit", "-m", "base"]);
+  const base = git(dir, ["rev-parse", "HEAD"]).trim();
+  git(dir, ["mv", "apis/payments/tests/fare.test.ts", "apis/payments/tests/price.test.ts"]);
+  const renamed = readFileSync(join(dir, "apis/payments/tests/price.test.ts"), "utf8");
+  const next = withAssertion
+    ? renamed.replace("assert.equal(1, 1);", "assert.equal(1, 1);\n  assert.equal(2, 2);")
+    : renamed.replace("assert.equal(1, 1);", "assert.equal(1, /* same */ 1);");
+  writeFileSync(join(dir, "apis/payments/tests/price.test.ts"), next);
+  writeFileSync(join(dir, "apis/payments/src/index.ts"), 'export const team = "payments";\nexport const fare = 1;\n');
+  git(dir, ["add", "-A"]);
+  git(dir, ["commit", "-m", "rename"]);
+  const head = git(dir, ["rev-parse", "HEAD"]).trim();
+  const status = git(dir, ["diff", "--name-status", "--find-renames", `${base}...${head}`]);
+  assert.match(status, /R099\tapis\/payments\/tests\/fare\.test\.ts\tapis\/payments\/tests\/price\.test\.ts/);
+  return { base, head };
+}
+
+function runEvidence(dir: string, base: string, head: string): { status: number | null; stdout: string; stderr: string } {
+  const result = spawnSync(
+    process.execPath,
+    ["--experimental-strip-types", join(root, "platform/gate/src/check-evidence.ts"), dir],
+    { cwd: dir, encoding: "utf8", env: { ...process.env, BASE_SHA: base, HEAD_SHA: head } },
+  );
+  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+}
+
+test("a real git 99 percent rename fails evidence without a new assertion", () => {
+  const dir = createTempDir("trio-r099-fail-");
+  try {
+    const { base, head } = renameAt99(dir, false);
+    const result = runEvidence(dir, base, head);
+    assert.notEqual(result.status, 0, result.stdout);
+    assert.match(result.stderr, /Fix:/);
+    assert.match(result.stderr, /assertion/);
+    assert.match(result.stderr, /apis\/payments\/src\/index\.ts/);
+  } finally {
+    deleteTempDir(dir);
+  }
+});
+
+test("a real git 99 percent rename passes evidence when it adds an assertion", () => {
+  const dir = createTempDir("trio-r099-pass-");
+  try {
+    const { base, head } = renameAt99(dir, true);
+    const result = runEvidence(dir, base, head);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /evidence: ok/);
+  } finally {
+    deleteTempDir(dir);
+  }
 });
 
 test("a 99 percent rename without a new assertion does not count", () => {

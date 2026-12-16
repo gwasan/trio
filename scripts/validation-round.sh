@@ -10,8 +10,8 @@
 #   6. Run it locally with Docker Compose.
 #   7. Tear it down again and verify nothing is left.
 #
-# A missing TRIO_AWS_PROFILE fails the round. It does not skip the AWS steps.
-# --dry-run writes the evidence file and does not call AWS, Docker, or the CLIs.
+# A missing TRIO_AWS_PROFILE, aws, or docker fails the round. It does not skip those steps.
+# --dry-run writes the evidence file and labels every step dry-run. It does not call AWS, Docker, or the CLIs.
 #
 # create-trio, trio add team, and trio check are the packaged commands.
 # deploy/aws/read-config.mjs cannot parse a generated app's identities list.
@@ -24,6 +24,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DRY_RUN=0
 ROUND=""
 APP_DIR=""
+PACK_DIR=""
 STEPS_FILE=""
 STARTED_MS=""
 COMMIT=""
@@ -89,7 +90,7 @@ run_step() {
   local name="$1"
   shift
   if [[ "$DRY_RUN" -eq 1 ]]; then
-    record "$name" "pass" "0.000" "dry-run"
+    record "$name" "dry-run" "0.000" "dry-run"
     return 0
   fi
   STEP_DETAIL=""
@@ -108,14 +109,15 @@ write_evidence() {
     const fs = require("fs");
     const lines = fs.readFileSync(process.argv[1], "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
     const gaps = lines.filter((step) => step.status === "fail").map((step) => step.name + ": " + step.detail);
-    const status = gaps.length === 0 ? "pass" : "fail";
+    const dry = process.argv[3] === "1";
+    const status = gaps.length === 0 ? (dry ? "dry-run" : "pass") : "fail";
     const started = Number(process.argv[6]);
     const body = {
       round: Number(process.argv[2]),
       dry_run: process.argv[3] === "1",
       status,
       trio_commit: process.argv[4],
-      trio_version: process.argv[5] === "" ? null : process.argv[5],
+      trio_version: process.argv[5],
       started_at: process.argv[7],
       seconds: Number(((Date.now() - started) / 1000).toFixed(3)),
       steps: lines,
@@ -123,7 +125,7 @@ write_evidence() {
     };
     fs.mkdirSync(process.argv[8], { recursive: true });
     fs.writeFileSync(process.argv[9], JSON.stringify(body, null, 2) + "\n");
-    process.exit(status === "pass" ? 0 : 1);
+    process.exit(status === "fail" ? 1 : 0);
   ' "$STEPS_FILE" "$ROUND" "$DRY_RUN" "$COMMIT" "$VERSION" "$STARTED_MS" "$STARTED_AT" "$ROOT/evidence" "$ROOT/evidence/round-${ROUND}.json"
 }
 
@@ -249,6 +251,10 @@ require_profile() {
 teardown_demo() {
   local state_dir="$1"
   require_profile || return 1
+  if ! command -v aws >/dev/null 2>&1; then
+    STEP_DETAIL="aws is not installed"
+    return 1
+  fi
   if [[ -f "$state_dir/trio-deploy.sh" ]]; then
     AWS_PROFILE="$TRIO_AWS_PROFILE" bash "$state_dir/trio-deploy.sh" destroy || true
   fi
@@ -292,11 +298,55 @@ add_team() {
   STEP_DETAIL="$name"
 }
 
+install_app() {
+  local work tarball
+  if [[ -z "$APP_DIR" || ! -f "$APP_DIR/package.json" ]]; then
+    STEP_DETAIL="trio check needs an app from create-trio"
+    return 1
+  fi
+  work="$(mktemp -d "${TMPDIR:-/tmp}/trio-pack.XXXXXX")"
+  PACK_DIR="$work"
+  if ! node "$ROOT/scripts/build-dist.js" >"$work/build.log" 2>&1; then
+    STEP_DETAIL="build-dist failed"
+    return 1
+  fi
+  if ! (cd "$ROOT" && pnpm pack --pack-destination "$work" >"$work/pack.log" 2>&1); then
+    STEP_DETAIL="pnpm pack failed"
+    return 1
+  fi
+  tarball="$(find "$work" -name '*.tgz' -print -quit)"
+  if [[ -z "$tarball" ]]; then
+    STEP_DETAIL="pnpm pack produced no tarball"
+    return 1
+  fi
+  node -e '
+    const fs = require("fs");
+    const pkg = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+    pkg.dependencies = { ...(pkg.dependencies ?? {}), trio: process.argv[2] };
+    pkg.devDependencies = { ...(pkg.devDependencies ?? {}) };
+    if (pkg.devDependencies["@types/node"] === undefined) pkg.devDependencies["@types/node"] = "^22.19.0";
+    fs.writeFileSync(process.argv[1], JSON.stringify(pkg, null, 2) + "\n");
+  ' "$APP_DIR/package.json" "$tarball"
+  if ! (cd "$APP_DIR" && pnpm install --ignore-scripts >"$work/install.log" 2>&1); then
+    STEP_DETAIL="pnpm install of the trio tarball and @types/node failed"
+    return 1
+  fi
+  if [[ ! -f "$APP_DIR/node_modules/trio/platform/tsconfig/base.json" ]]; then
+    STEP_DETAIL="the installed trio tarball has no platform/tsconfig/base.json"
+    return 1
+  fi
+  if [[ ! -d "$APP_DIR/node_modules/@types/node" ]]; then
+    STEP_DETAIL="@types/node was not installed"
+    return 1
+  fi
+}
+
 check_app() {
   if [[ -z "$APP_DIR" || ! -f "$ROOT/packages/cli/src/cli.ts" ]]; then
     STEP_DETAIL="trio check needs an app from create-trio"
     return 1
   fi
+  install_app || return 1
   if ! trio_cli check --dir "$APP_DIR"; then
     STEP_DETAIL="trio check failed"
     return 1
@@ -312,6 +362,10 @@ add_support() { add_team support; }
 
 deploy_app() {
   require_profile || return 1
+  if ! command -v aws >/dev/null 2>&1; then
+    STEP_DETAIL="aws is not installed"
+    return 1
+  fi
   if [[ -z "$APP_DIR" || ! -f "$APP_DIR/trio.config.yaml" ]]; then
     STEP_DETAIL="fresh app has no trio.config.yaml"
     return 1
@@ -380,6 +434,9 @@ local_run() {
 
 finish() {
   local status=$?
+  if [[ -n "$PACK_DIR" && -d "$PACK_DIR" ]]; then
+    rm -rf "$PACK_DIR"
+  fi
   if [[ -n "$APP_DIR" && -d "$APP_DIR" ]]; then
     if [[ "$DRY_RUN" -eq 0 ]] && command -v docker >/dev/null 2>&1; then
       (cd "$APP_DIR" && timeout -k 10 30 nice docker compose -f deploy/compose.yaml down) >/dev/null 2>&1 || true
@@ -396,7 +453,8 @@ finish() {
 }
 
 COMMIT="$(git -C "$ROOT" rev-parse HEAD)"
-VERSION="$(git -C "$ROOT" describe --tags --exact-match 2>/dev/null || true)"
+PKG_VERSION="$(node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).version)' "$ROOT/package.json")"
+VERSION="${PKG_VERSION}+${COMMIT}"
 mapfile -t identity < <(read_identity)
 APP_NAME="${identity[0]}"
 REGION="${identity[1]}"

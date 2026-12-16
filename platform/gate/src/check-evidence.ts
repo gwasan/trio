@@ -336,7 +336,8 @@ export function evidenceProblems(root: string, env: NodeJS.ProcessEnv = process.
 
 if (isDirectRun(import.meta.url)) {
   try {
-    const problems = evidenceProblems(repoRoot(import.meta.url));
+    const root = process.argv[2] !== undefined && process.argv[2] !== "" ? process.argv[2] : repoRoot(import.meta.url);
+    const problems = evidenceProblems(root);
     if (problems.length === 0) {
       console.log("evidence: ok");
     } else {

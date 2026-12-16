@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -47,18 +47,21 @@ test("a dry run records the commit and does not call aws, docker, or trio", () =
       dry_run: boolean;
       status: string;
       trio_commit: string;
+      trio_version: string;
       steps: { name: string; status: string; detail: string }[];
       gaps: unknown[];
     };
     assert.equal(evidence.round, 1);
     assert.equal(evidence.dry_run, true);
-    assert.equal(evidence.status, "pass");
+    assert.equal(evidence.status, "dry-run");
     assert.equal(evidence.trio_commit.length, 40);
+    const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version: string };
+    assert.equal(evidence.trio_version, `${pkg.version}+${evidence.trio_commit}`);
     assert.deepEqual(
       evidence.steps.map((step) => step.name),
       steps,
     );
-    assert.ok(evidence.steps.every((step) => step.status === "pass" && step.detail === "dry-run"));
+    assert.ok(evidence.steps.every((step) => step.status === "dry-run" && step.detail === "dry-run"));
     assert.deepEqual(evidence.gaps, []);
     assert.equal(existsSync(called), false);
   } finally {
@@ -120,6 +123,58 @@ test("deploy fails on a generated identities list and does not skip", () => {
     assert.equal(deploy?.status, "fail");
     assert.match(deploy?.detail ?? "", /deploy failed/);
     assert.match(deploy?.detail ?? "", /list item/);
+    assert.ok(evidence.steps.every((step) => step.status !== "skip"));
+  } finally {
+    rmSync(evidencePath, { force: true });
+    deleteTempDir(bin);
+  }
+});
+
+function pathWithout(dir: string, blocked: ReadonlySet<string>): string {
+  for (const entry of (process.env.PATH ?? "").split(":")) {
+    if (entry === "" || !existsSync(entry)) continue;
+    let names: string[];
+    try {
+      names = readdirSync(entry);
+    } catch {
+      continue;
+    }
+    for (const name of names) {
+      if (blocked.has(name) || existsSync(join(dir, name))) continue;
+      try {
+        symlinkSync(join(entry, name), join(dir, name));
+      } catch {
+        // A directory entry that is not a command stays off this path.
+      }
+    }
+  }
+  return dir;
+}
+
+test("a real round with aws or docker missing fails teardown, deploy, and the local run", { timeout: 180_000 }, () => {
+  const bin = createTempDir("trio-round-missing-");
+  const evidencePath = join(root, "evidence/round-4.json");
+  try {
+    const result = spawnSync("bash", [script, "4"], {
+      cwd: root,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        PATH: pathWithout(bin, new Set(["aws", "docker"])),
+        TRIO_AWS_PROFILE: "round-test",
+      },
+    });
+    assert.notEqual(result.status, 0, result.stderr);
+    const evidence = JSON.parse(readFileSync(evidencePath, "utf8")) as {
+      steps: { name: string; status: string; detail: string }[];
+    };
+    for (const name of ["teardown-previous", "deploy", "local-run", "teardown-after"]) {
+      const step = evidence.steps.find((item) => item.name === name);
+      assert.equal(step?.status, "fail", `${name} ${step?.detail ?? ""}`);
+    }
+    assert.match(evidence.steps.find((step) => step.name === "teardown-previous")?.detail ?? "", /aws is not installed/);
+    assert.match(evidence.steps.find((step) => step.name === "deploy")?.detail ?? "", /aws is not installed/);
+    assert.match(evidence.steps.find((step) => step.name === "local-run")?.detail ?? "", /docker is not installed/);
     assert.ok(evidence.steps.every((step) => step.status !== "skip"));
   } finally {
     rmSync(evidencePath, { force: true });
