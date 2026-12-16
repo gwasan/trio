@@ -101,73 +101,49 @@ function make<T>(
   return { name, origin, known: false, run: () => prove(runs, arbitrary, current, prefix) };
 }
 
-/**
- * The desired property fails on this tree. The test records the shrunk
- * counterexample and is not skipped. When a fix makes the property hold,
- * the test throws and names the pull request that should require it.
- */
-function proveKnown<T>(name: string, fix: string, runs: number, arbitrary: fc.Arbitrary<T>, desired: (value: T) => boolean): string {
-  const found = fc.check(fc.property(arbitrary, desired), { seed: PROPERTY_SEED, numRuns: Math.max(runs, PROPERTY_RUNS) });
-  if (!found.failed || found.counterexample === null || found.counterexample === undefined) {
-    throw new Error(
-      `${name} held for every generated input. It was a known counterexample. Require the property and drop this allowance. Fix: ${fix}`,
-    );
-  }
-  return JSON.stringify(found.counterexample);
-}
-
-function makeKnown<T>(
-  name: string,
-  origin: string,
-  fix: string,
-  runs: number,
-  arbitrary: fc.Arbitrary<T>,
-  desired: (value: T) => boolean,
-): BugCase {
-  return { name, origin, known: true, run: () => proveKnown(name, fix, runs, arbitrary, desired) };
-}
-
-const STRUCTURAL_GATE_FIX =
-  "the structural gate pull request (R099 rename and computed constructor). https://github.com/gwasan/trio/issues/8";
-
-let spikeScannerDir: string | undefined;
+const spikeDir = join(root, "spikes/runtime");
+const spikeModule = join(spikeDir, "dist/src/check-timers.js");
+let spikeBuilt = false;
 let spikeScannerChecked = false;
+const spikeHits = new Map<string, readonly string[]>();
 
-function spikeTeamHits(source: string): readonly string[] {
-  if (spikeScannerDir === undefined) {
-    const dir = createTempDir("trio-spike-scan-");
-    const typescriptPackage = realpathSync(join(root, "node_modules/typescript"));
-    mkdirSync(join(dir, "node_modules"), { recursive: true });
-    symlinkSync(typescriptPackage, join(dir, "node_modules/typescript"));
-    const options = { compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 } };
-    const banned = readFileSync(join(root, "spikes/runtime/src/banned-identifiers.ts"), "utf8");
-    const timers = readFileSync(join(root, "spikes/runtime/src/check-timers.ts"), "utf8")
-      .replaceAll('from "./banned-identifiers.js"', 'from "./banned-identifiers.mjs"')
-      .replaceAll('from "./scheduler.js"', 'from "./scheduler.mjs"');
-    writeFileSync(
-      join(dir, "scheduler.mjs"),
-      'import { fileURLToPath } from "node:url";\nimport path from "node:path";\nimport { readdirSync, readFileSync } from "node:fs";\nexport { fileURLToPath, path, readdirSync, readFileSync };\n',
-    );
-    writeFileSync(join(dir, "banned-identifiers.mjs"), ts.transpileModule(banned, options).outputText);
-    writeFileSync(join(dir, "check-timers.mjs"), ts.transpileModule(timers, options).outputText);
-    spikeScannerDir = dir;
-  }
-  const moduleUrl = pathToFileURL(join(spikeScannerDir, "check-timers.mjs")).href;
+function buildSpikeScanner(): void {
+  if (spikeBuilt) return;
+  // The timers gate step compiles this package, then scanConstructorSources reads each team file.
+  const tsc = join(root, "node_modules/typescript/bin/tsc");
+  const result = spawnSync(process.execPath, [tsc, "-p", "tsconfig.json"], {
+    cwd: spikeDir,
+    encoding: "utf8",
+    timeout: 120000,
+  });
+  if (result.status !== 0) throw new Error(`spike build failed. ${result.stdout ?? ""}${result.stderr ?? ""}`);
+  spikeBuilt = true;
+}
+
+function scanSpikeTeam(source: string): readonly string[] {
+  buildSpikeScanner();
+  const dir = createTempDir("trio-spike-scan-");
+  writeText(dir, "orders/src/index.ts", source);
   const result = spawnSync(
     process.execPath,
     [
       "--input-type=module",
       "-e",
-      `import { inspectTimerSource } from ${JSON.stringify(moduleUrl)};
-       const hits = inspectTimerSource(${JSON.stringify(source)}, "apis/orders/src/index.ts", "team").hits;
+      `import { scanConstructorSources } from ${JSON.stringify(pathToFileURL(spikeModule).href)};
+       const hits = scanConstructorSources(process.env.SPIKE_ROOT);
        process.stdout.write(JSON.stringify(hits.map((hit) => hit.text)));`,
     ],
-    { encoding: "utf8", timeout: 15000 },
+    { encoding: "utf8", timeout: 20000, env: { ...process.env, SPIKE_ROOT: dir } },
   );
-  if (result.status !== 0) {
-    throw new Error(`spike team scan failed. ${result.stderr}`);
-  }
-  const hits = JSON.parse(result.stdout) as string[];
+  deleteTempDir(dir);
+  if (result.status !== 0) throw new Error(`spike team scan failed. ${result.stderr ?? ""}`);
+  return JSON.parse(result.stdout) as string[];
+}
+
+function spikeTeamHits(source: string): readonly string[] {
+  const seen = spikeHits.get(source);
+  if (seen !== undefined) return seen;
+  const hits = scanSpikeTeam(source);
   if (!spikeScannerChecked) {
     spikeScannerChecked = true;
     if (source.includes("[k]") || source.includes("+")) {
@@ -177,6 +153,7 @@ function spikeTeamHits(source: string): readonly string[] {
       }
     }
   }
+  spikeHits.set(source, hits);
   return hits;
 }
 
@@ -340,12 +317,19 @@ function nodeFile(form: "test.only" | "it.only" | "describe.only" | "test.skip" 
   return 'import { test } from "node:test";\ntest.only("x", () => {});\n';
 }
 
+// The runner's verdict is a function of the file text. Each distinct file still runs the gate command.
+const nodeVerdicts = new Map<string, ReturnType<typeof runNodeTests>>();
+
 function runNode(form: "test.only" | "it.only" | "describe.only" | "test.skip" | "test.todo") {
-  return withDir("trio-bug-node-", (dir) => {
+  const seen = nodeVerdicts.get(form);
+  if (seen !== undefined) return seen;
+  const verdict = withDir("trio-bug-node-", (dir) => {
     const file = join(dir, "sample.test.ts");
     writeFileSync(file, nodeFile(form));
     return runNodeTests([file]);
   });
+  nodeVerdicts.set(form, verdict);
+  return verdict;
 }
 
 export function retriesStayBounded(
@@ -420,29 +404,44 @@ function oldFromToCaught(edit: (text: string) => string): boolean {
   return transitionsBlock(original) !== transitionsBlock(edited);
 }
 
+const cliSources = [
+  ...copied,
+  "pnpm-workspace.yaml",
+  "platform/gate/src/check-work-item.ts",
+  "platform/gate/src/is-main.ts",
+  "platform/gate/src/repo-root.ts",
+  "platform/gate/src/temp-dir.ts",
+];
+
+let cliFixture: string | undefined;
+
+// The command's verdict is a function of the spike text. Each distinct spike still runs the command.
+const cliVerdicts = new Map<string, { readonly status: number; readonly output: string }>();
+
+function cliFixtureDir(): string {
+  if (cliFixture !== undefined) return cliFixture;
+  const dir = createTempDir("trio-bug-cli-");
+  for (const path of cliSources) writeText(dir, path, readFileSync(join(root, path), "utf8"));
+  mkdirSync(join(dir, "platform/gate/node_modules"), { recursive: true });
+  symlinkSync(realpathSync(join(root, "platform/gate/node_modules/yaml")), join(dir, "platform/gate/node_modules/yaml"));
+  cliFixture = dir;
+  return dir;
+}
+
 function cliOnMutatedTree(edit: (text: string) => string): { readonly status: number; readonly output: string } {
-  return withDir("trio-bug-cli-", (dir) => {
-    for (const path of [
-      ...copied,
-      "pnpm-workspace.yaml",
-      "platform/gate/src/check-work-item.ts",
-      "platform/gate/src/is-main.ts",
-      "platform/gate/src/repo-root.ts",
-      "platform/gate/src/temp-dir.ts",
-    ]) {
-      writeText(dir, path, readFileSync(join(root, path), "utf8"));
-    }
-    mkdirSync(join(dir, "platform/gate/node_modules"), { recursive: true });
-    symlinkSync(realpathSync(join(root, "platform/gate/node_modules/yaml")), join(dir, "platform/gate/node_modules/yaml"));
-    const spike = join(dir, spikeFile);
-    writeFileSync(spike, edit(readFileSync(spike, "utf8")));
-    const result = spawnSync(process.execPath, ["--experimental-strip-types", "platform/gate/src/check-work-item.ts"], {
-      cwd: dir,
-      encoding: "utf8",
-      timeout: 20000,
-    });
-    return { status: result.status ?? -1, output: `${result.stdout ?? ""}${result.stderr ?? ""}` };
+  const source = edit(readFileSync(join(root, spikeFile), "utf8"));
+  const seen = cliVerdicts.get(source);
+  if (seen !== undefined) return seen;
+  const dir = cliFixtureDir();
+  writeFileSync(join(dir, spikeFile), source);
+  const result = spawnSync(process.execPath, ["--experimental-strip-types", "platform/gate/src/check-work-item.ts"], {
+    cwd: dir,
+    encoding: "utf8",
+    timeout: 20000,
   });
+  const verdict = { status: result.status ?? -1, output: `${result.stdout ?? ""}${result.stderr ?? ""}` };
+  cliVerdicts.set(source, verdict);
+  return verdict;
 }
 
 function spikeDrift(extra: string): string {
@@ -598,7 +597,12 @@ export const bugCases: readonly BugCase[] = [
       "const createRequire = (id: string) => id;\n",
       "export const name = createRequire;\n",
     ),
-    (text) => teamSourceFindings(text, "apis/payments/src/leak.ts", []).includes("createRequire"),
+    (text) => {
+      const flagged = teamSourceFindings(text, "apis/payments/src/leak.ts", []).includes("createRequire");
+      // A local function of this name is not the node:module binding.
+      if (text.startsWith("const createRequire")) return !flagged;
+      return flagged;
+    },
     (text) => text.includes("require("),
   ),
   make(
@@ -942,23 +946,36 @@ export const bugCases: readonly BugCase[] = [
           : (text) => text.replace(token, ""),
       ),
   ),
-  makeKnown(
+  make(
     "bug: R099 rename still counts as a test",
     "PR 13 QA",
-    STRUCTURAL_GATE_FIX,
     6,
     fc.record({
       name: fc.string({ minLength: 1, maxLength: 6, unit: fc.constantFrom(..."abcdefghij") }),
       kind: fc.constantFrom("comment", "space"),
     }),
     (sample) => {
-      const body =
-        sample.kind === "comment"
-          ? `// ${sample.name}\nimport { test } from "node:test";\ntest("pay", () => {});\n`
-          : 'import { test } from "node:test";\ntest("pay", () => {});\n\n';
+      const original = 'import { test } from "node:test";\ntest("pay", () => {});\n';
+      const body = sample.kind === "comment" ? `// ${sample.name}\n${original}` : `${original}\n`;
       const dest = `apis/payments/tests/${sample.name}.test.ts`;
       const parsed = parseNameStatus(`R099\tapis/payments/tests/old.test.ts\t${dest}`);
       return (
+        missingTeamTestProblems([`apis/payments/src/${sample.name}.ts`, dest], {
+          renameOnly: parsed.renameOnly,
+          read: () => body,
+          readBase: () => original,
+          previous: () => original,
+        }).length > 0
+      );
+    },
+    (sample) => {
+      const original = 'import { test } from "node:test";\ntest("pay", () => {});\n';
+      const body = sample.kind === "comment" ? `// ${sample.name}\n${original}` : `${original}\n`;
+      const dest = `apis/payments/tests/${sample.name}.test.ts`;
+      const parsed = parseNameStatus(`R099\tapis/payments/tests/old.test.ts\t${dest}`);
+      // Before the assertion check, an R099 file with a test() call counted as the new test.
+      return (
+        parsed.renameOnly.includes(dest) ||
         missingTeamTestProblems([`apis/payments/src/${sample.name}.ts`, dest], {
           renameOnly: parsed.renameOnly,
           read: () => body,
@@ -974,13 +991,13 @@ export const bugCases: readonly BugCase[] = [
     (alias) => hasRealTestCall(`import { test as ${alias} } from "node:test";\n${alias}("x", () => {});\n`),
     (alias) => !hasRealTestCall(`import { test as ${alias} } from "node:test";\n${alias}("x", () => {});\n`),
   ),
-  makeKnown(
+  make(
     "bug: issue 8 computed constructor",
     "issue #8",
-    STRUCTURAL_GATE_FIX,
     4,
     fc.constantFrom('const k = "constructor";\nf[k];\n', 'f["con" + "structor"];\n'),
     (source) => spikeTeamHits(source).includes("constructor"),
+    (source) => source.includes(".constructor") || source.includes('["constructor"]') || source.includes("['constructor']"),
   ),
   spendBug(),
 ];

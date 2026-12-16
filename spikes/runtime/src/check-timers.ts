@@ -128,10 +128,54 @@ interface Inspection {
   allowedFunctions: number;
 }
 
-function literalText(node: ts.Node | undefined): string | undefined {
+/**
+ * Folds a string constant, including `"con" + "structor"` and a const
+ * initialized to one. A key that does not fold, such as `items[i]`, stays
+ * unresolved. The team scan rejects only the resolved escape, so an ordinary
+ * index stays legal.
+ */
+function foldString(node: ts.Node | undefined, constants: ReadonlyMap<string, string>): string | undefined {
   if (!node) return undefined;
-  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
+  let current = node;
+  while (
+    ts.isParenthesizedExpression(current) ||
+    ts.isAsExpression(current) ||
+    ts.isSatisfiesExpression(current) ||
+    ts.isTypeAssertionExpression(current) ||
+    ts.isNonNullExpression(current)
+  ) {
+    current = current.expression;
+  }
+  if (ts.isStringLiteral(current) || ts.isNoSubstitutionTemplateLiteral(current)) return current.text;
+  if (ts.isBinaryExpression(current) && current.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+    const left = foldString(current.left, constants);
+    const right = foldString(current.right, constants);
+    if (left !== undefined && right !== undefined) return left + right;
+  }
+  if (ts.isIdentifier(current)) return constants.get(current.text);
+  if (ts.isTemplateExpression(current)) {
+    let text = current.head.text;
+    for (const span of current.templateSpans) {
+      const value = foldString(span.expression, constants);
+      if (value === undefined) return undefined;
+      text += value + span.literal.text;
+    }
+    return text;
+  }
   return undefined;
+}
+
+function constStrings(source: ts.SourceFile): Map<string, string> {
+  const constants = new Map<string, string>();
+  const visit = (node: ts.Node): void => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+      const value = foldString(node.initializer, constants);
+      if (value !== undefined) constants.set(node.name.text, value);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return constants;
 }
 
 function isTimerName(name: string): boolean {
@@ -183,6 +227,7 @@ export function inspectTimerSource(
   const hits: TimerHit[] = [];
   let allowedFunctions = 0;
   const allowedFile = fileName.replaceAll("\\", "/") === ALLOWED_FILE;
+  const constants = constStrings(source);
 
   const record = (node: ts.Node, text: string): void => {
     const position = source.getLineAndCharacterOfPosition(node.getStart(source));
@@ -257,7 +302,7 @@ export function inspectTimerSource(
     }
 
     if (ts.isElementAccessExpression(node)) {
-      const key = literalText(node.argumentExpression);
+      const key = foldString(node.argumentExpression, constants);
       const numeric =
         !!node.argumentExpression &&
         (ts.isNumericLiteral(node.argumentExpression) || ts.isBigIntLiteral(node.argumentExpression));
