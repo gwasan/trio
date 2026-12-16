@@ -10,11 +10,11 @@ import { createTempDir, deleteTempDir } from "../src/temp-dir.ts";
 
 const root = repoRoot(import.meta.url);
 
-test("tflint installs plugins with the workflow token", () => {
+test("tflint plugin install uses the gate token", () => {
   const script = readFileSync(join(root, "deploy/aws/check.sh"), "utf8");
-  const handoff = script.indexOf('export GITHUB_TOKEN="$GH_TOKEN"');
+  const forward = script.indexOf('export GITHUB_TOKEN="$GH_TOKEN"');
   const init = script.indexOf('"$TFLINT" --init');
-  assert.ok(handoff !== -1 && init !== -1 && handoff < init);
+  assert.ok(forward > 0 && init > forward);
 });
 
 test("helm and the local stack are gate steps", () => {

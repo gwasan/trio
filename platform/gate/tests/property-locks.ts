@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { after, test } from "node:test";
 
 import { bugCases } from "../src/bug-properties.ts";
 
@@ -63,7 +63,21 @@ export const parallelPropertyFiles: Record<string, readonly string[]> = {
   ],
 };
 
+// Measured 7.8s for bug-properties.test.ts with seed 20261216 and 100 runs.
+// 30s is about four times that measurement and stays under 60s. The same budget
+// covers the property files that run beside it.
+export const PROPERTY_FILE_BUDGET_MS = 30_000;
+
+export function watchPropertyFile(): void {
+  const started = Date.now();
+  after(() => {
+    const elapsed = Date.now() - started;
+    assert.ok(elapsed < PROPERTY_FILE_BUDGET_MS, `this property file took ${elapsed}ms. Budget is ${PROPERTY_FILE_BUDGET_MS}ms.`);
+  });
+}
+
 export function registerProperties(names: readonly string[]): void {
+  watchPropertyFile();
   const byName = new Map(bugCases.map((bug) => [bug.name, bug]));
   for (const name of names) {
     const bug = byName.get(name);

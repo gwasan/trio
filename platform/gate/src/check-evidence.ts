@@ -8,6 +8,7 @@ import { repoRoot } from "./repo-root.ts";
 
 const sourceFile = /(?:^|\/)(?:apis|screens)\/([a-z0-9-]+)\/src\//;
 const testFile = /(?:^|\/)(?:apis|screens)\/([a-z0-9-]+)\/tests\/.+\.(?:test|spec)\.ts$/;
+const testModules = new Set(["node:test", "@playwright/test"]);
 
 function normalise(file: string): string {
   return file.replaceAll("\\", "/").replace(/^\.\//, "");
@@ -27,21 +28,47 @@ function unwrap(expression: ts.Expression): ts.Expression {
   return current;
 }
 
-const testModules = new Set(["node:test", "@playwright/test"]);
-
+/** Local names that mean `test` or `it` from `node:test` or `@playwright/test`, including a default import, `import { test as check }`, and a const bound to that alias. */
 function localTestNames(source: ts.SourceFile): Set<string> {
   const names = new Set<string>(["test", "it"]);
-  for (const statement of source.statements) {
-    if (!ts.isImportDeclaration(statement) || statement.importClause === undefined) continue;
-    if (!ts.isStringLiteral(statement.moduleSpecifier) || !testModules.has(statement.moduleSpecifier.text)) continue;
-    const clause = statement.importClause;
-    if (clause.name !== undefined) names.add(clause.name.text);
-    const bindings = clause.namedBindings;
-    if (bindings === undefined || !ts.isNamedImports(bindings)) continue;
-    for (const element of bindings.elements) {
-      const imported = (element.propertyName ?? element.name).text;
-      if (imported === "test" || imported === "it") names.add(element.name.text);
+  let grew = true;
+  const consider = (node: ts.Node): void => {
+    if (
+      ts.isImportDeclaration(node) &&
+      node.importClause !== undefined &&
+      !node.importClause.isTypeOnly &&
+      ts.isStringLiteral(node.moduleSpecifier) &&
+      testModules.has(node.moduleSpecifier.text)
+    ) {
+      const clause = node.importClause;
+      if (clause.name !== undefined && !names.has(clause.name.text)) {
+        names.add(clause.name.text);
+        grew = true;
+      }
+      const bindings = clause.namedBindings;
+      if (bindings !== undefined && ts.isNamedImports(bindings)) {
+        for (const element of bindings.elements) {
+          if (element.isTypeOnly) continue;
+          const imported = (element.propertyName ?? element.name).text;
+          if ((imported === "test" || imported === "it") && !names.has(element.name.text)) {
+            names.add(element.name.text);
+            grew = true;
+          }
+        }
+      }
     }
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer !== undefined) {
+      const initializer = unwrap(node.initializer);
+      if (ts.isIdentifier(initializer) && names.has(initializer.text) && !names.has(node.name.text)) {
+        names.add(node.name.text);
+        grew = true;
+      }
+    }
+    ts.forEachChild(node, consider);
+  };
+  while (grew) {
+    grew = false;
+    consider(source);
   }
   return names;
 }
@@ -55,6 +82,39 @@ function isRealTestCallee(expression: ts.Expression, names: ReadonlySet<string>)
   if (property !== "only") return false;
   const object = unwrap(node.expression);
   return ts.isIdentifier(object) && names.has(object.text);
+}
+
+function stripNoise(text: string): string {
+  return text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "").replace(/\s+/g, "");
+}
+
+function assertionRoot(expression: ts.Expression): string | undefined {
+  const node = unwrap(expression);
+  if (ts.isIdentifier(node)) return node.text;
+  if (ts.isPropertyAccessExpression(node)) return assertionRoot(node.expression);
+  if (ts.isCallExpression(node)) return assertionRoot(node.expression);
+  return undefined;
+}
+
+/** Fingerprints of assert(...) and expect(...) calls. Whitespace and comments are ignored. */
+export function assertionFingerprints(text: string): string[] {
+  const source = ts.createSourceFile("team-test.ts", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const found: string[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node)) {
+      const rootName = assertionRoot(node.expression);
+      if (rootName === "assert" || rootName === "expect") found.push(stripNoise(node.getText(source)));
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return found;
+}
+
+/** True when `next` has an assert or expect call that `base` does not. */
+export function hasNewAssertion(next: string, base: string): boolean {
+  const previous = new Set(assertionFingerprints(base));
+  return assertionFingerprints(next).some((fingerprint) => !previous.has(fingerprint));
 }
 
 /** True when the TypeScript syntax tree contains a test() or it() call. Comments are not calls. */
@@ -90,8 +150,14 @@ export type TeamChangeOptions = {
   readonly deleted?: readonly string[];
   /** Destinations of a content-preserving rename. A rename alone does not count as a changed test. */
   readonly renameOnly?: readonly string[];
-  /** Reads the file at the change. When set, the file must contain a real test call. */
+  /** Reads the file at the change. When set, the file must contain a real test call and an assertion. */
   readonly read?: (path: string) => string | undefined;
+  /**
+   * Reads the same test at the base revision. When set, the file counts only
+   * if it adds an assert or expect call the base text does not have.
+   * A missing base file is an empty string.
+   */
+  readonly readBase?: (path: string) => string | undefined;
   /** Previous body of a test file. Comments and whitespace alone do not count as a change. */
   readonly previous?: (path: string) => string | undefined;
 };
@@ -104,6 +170,7 @@ export function missingTeamTestProblems(files: readonly string[], options: TeamC
   const tested = new Set<string>();
   for (const file of files) {
     const path = normalise(file);
+    if (path === "platform/gate/fixtures" || path.startsWith("platform/gate/fixtures/")) continue;
     const source = sourceFile.exec(path);
     const team = source?.[1];
     if (team !== undefined && !deleted.has(path) && !renameOnly.has(path)) {
@@ -124,6 +191,10 @@ export function missingTeamTestProblems(files: readonly string[], options: TeamC
     if (options.read !== undefined) {
       const text = options.read(path);
       if (text === undefined || !hasRealTestCall(text)) continue;
+      if (options.readBase !== undefined) {
+        const base = options.readBase(path) ?? "";
+        if (!hasNewAssertion(text, base)) continue;
+      }
       const before = options.previous?.(path);
       if (before !== undefined && sameTestContent(before, text)) continue;
     }
@@ -134,28 +205,34 @@ export function missingTeamTestProblems(files: readonly string[], options: TeamC
     if (tested.has(team)) continue;
     const paths = sources.get(team) ?? [];
     const removed = deletedTests.get(team) ?? [];
+    const requirement =
+      "that calls test() or it() and adds an assertion the base version does not have. A deleted file, a rename, a comment or whitespace-only edit, or a file with no new assertion does not count.";
     if (removed.length > 0) {
       problems.push(
-        `Fix: ${paths.join(", ")} changes ${team} source and this change deletes ${removed.join(", ")} without adding or changing a test for ${team}. Add or change a file under apis/${team}/tests/ or screens/${team}/tests/ that calls test() or it(). A deleted file, a rename, a comment or whitespace-only edit, or a file with no test call does not count.`,
+        `Fix: ${paths.join(", ")} changes ${team} source and this change deletes ${removed.join(", ")} without adding or changing a test for ${team}. Add or change a file under apis/${team}/tests/ or screens/${team}/tests/ ${requirement}`,
       );
       continue;
     }
     problems.push(
-      `Fix: ${paths.join(", ")} changes ${team} source and this change does not add or change a test for ${team}. Add or change a file under apis/${team}/tests/ or screens/${team}/tests/ that calls test() or it(). A deleted file, a rename, a comment or whitespace-only edit, or a file with no test call does not count.`,
+      `Fix: ${paths.join(", ")} changes ${team} source and this change does not add or change a test for ${team}. Add or change a file under apis/${team}/tests/ or screens/${team}/tests/ ${requirement}`,
     );
   }
   return problems;
 }
 
-export function parseNameStatus(text: string): {
+export interface ParsedNameStatus {
   files: string[];
   deleted: string[];
   renameOnly: string[];
+  renames: { from: string; to: string; score: number }[];
   renamedFrom: Record<string, string>;
-} {
+}
+
+export function parseNameStatus(text: string): ParsedNameStatus {
   const files: string[] = [];
   const deleted: string[] = [];
   const renameOnly: string[] = [];
+  const renames: ParsedNameStatus["renames"] = [];
   const renamedFrom: Record<string, string> = {};
   for (const line of text.split("\n")) {
     if (line.trim() === "") continue;
@@ -167,6 +244,7 @@ export function parseNameStatus(text: string): {
       const destination = normalise(parts[2] ?? "");
       if (destination === "") continue;
       files.push(destination);
+      renames.push({ from: source, to: destination, score });
       if (status.startsWith("R") && source !== "") renamedFrom[destination] = source;
       if (score === 100) renameOnly.push(destination);
       continue;
@@ -176,7 +254,7 @@ export function parseNameStatus(text: string): {
     files.push(path);
     if (status.startsWith("D")) deleted.push(path);
   }
-  return { files, deleted, renameOnly, renamedFrom };
+  return { files, deleted, renameOnly, renames, renamedFrom };
 }
 
 function workItemId(text: string): string | undefined {
@@ -265,6 +343,7 @@ export function evidenceProblems(root: string, env: NodeJS.ProcessEnv = process.
   const change = changedFiles(root, env);
   const changes = parseNameStatus(change.text);
   const mergeBase = git(root, ["merge-base", change.base, change.head]).trim();
+  const earlier = (path: string): string | undefined => fileAt(root, mergeBase, changes.renamedFrom[path] ?? path);
   return [
     ...duplicateSpecProblems(root),
     ...missingTeamTestProblems(changes.files, {
@@ -277,14 +356,16 @@ export function evidenceProblems(root: string, env: NodeJS.ProcessEnv = process.
           return undefined;
         }
       },
-      previous: (path) => fileAt(root, mergeBase, changes.renamedFrom[path] ?? path),
+      readBase: earlier,
+      previous: earlier,
     }),
   ];
 }
 
 if (isDirectRun(import.meta.url)) {
   try {
-    const problems = evidenceProblems(repoRoot(import.meta.url));
+    const root = process.argv[2] !== undefined && process.argv[2] !== "" ? process.argv[2] : repoRoot(import.meta.url);
+    const problems = evidenceProblems(root);
     if (problems.length === 0) {
       console.log("evidence: ok");
     } else {
