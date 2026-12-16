@@ -71,6 +71,7 @@ const tinyCfg = "CONSTANTS\n  MaxRetries = 2\n";
 export type BugCase = {
   readonly name: string;
   readonly origin: string;
+  readonly known: boolean;
   readonly run: () => string;
 };
 
@@ -97,7 +98,7 @@ function make<T>(
   current: (value: T) => boolean,
   prefix: (value: T) => boolean,
 ): BugCase {
-  return { name, origin, run: () => prove(runs, arbitrary, current, prefix) };
+  return { name, origin, known: false, run: () => prove(runs, arbitrary, current, prefix) };
 }
 
 /**
@@ -123,7 +124,7 @@ function makeKnown<T>(
   arbitrary: fc.Arbitrary<T>,
   desired: (value: T) => boolean,
 ): BugCase {
-  return { name, origin, run: () => proveKnown(name, fix, runs, arbitrary, desired) };
+  return { name, origin, known: true, run: () => proveKnown(name, fix, runs, arbitrary, desired) };
 }
 
 const STRUCTURAL_GATE_FIX =
@@ -210,12 +211,26 @@ function copyRepo(prefix: string): string {
   return dir;
 }
 
+type OwnershipCheck = (dir: string) => readonly string[];
+
+let ownershipCheck: OwnershipCheck = checkOwnership;
+
+export function withOwnershipCheck(check: OwnershipCheck, body: () => void): void {
+  const previous = ownershipCheck;
+  ownershipCheck = check;
+  try {
+    body();
+  } finally {
+    ownershipCheck = previous;
+  }
+}
+
 function ownershipProblems(edit: (text: string) => string): readonly string[] {
   const dir = copyRepo("trio-bug-owners-");
   try {
     const file = join(dir, "CODEOWNERS");
     writeFileSync(file, edit(readFileSync(file, "utf8")));
-    return checkOwnership(dir);
+    return ownershipCheck(dir);
   } finally {
     deleteTempDir(dir);
   }
@@ -640,7 +655,7 @@ export const bugCases: readonly BugCase[] = [
       try {
         mkdirSync(join(dir, file, ".."), { recursive: true });
         writeFileSync(join(dir, file), "* @other\n");
-        return checkOwnership(dir).some((problem) => problem.includes(file));
+        return ownershipCheck(dir).some((problem) => problem.includes(file));
       } finally {
         deleteTempDir(dir);
       }
@@ -876,12 +891,12 @@ export const bugCases: readonly BugCase[] = [
       }),
   ),
   make(
-    "bug: PR13 aliased test import is not a real call",
+    "bug: PR13 aliased test import is a real call",
     "PR 13",
     8,
     fc.constantFrom("check", "verify", "gate", "spec"),
+    (alias) => hasRealTestCall(`import { test as ${alias} } from "node:test";\n${alias}("x", () => {});\n`),
     (alias) => !hasRealTestCall(`import { test as ${alias} } from "node:test";\n${alias}("x", () => {});\n`),
-    () => false,
   ),
   make(
     "bug: PR16 spike guard is compared",
@@ -946,13 +961,13 @@ export const bugCases: readonly BugCase[] = [
       );
     },
   ),
-  makeKnown(
+  make(
     "bug: aliased test import should count",
     "PR 13 QA",
-    "the pull request that makes an aliased test import count as a real test() call",
     6,
     fc.constantFrom("check", "verify", "gate", "spec"),
     (alias) => hasRealTestCall(`import { test as ${alias} } from "node:test";\n${alias}("x", () => {});\n`),
+    (alias) => !hasRealTestCall(`import { test as ${alias} } from "node:test";\n${alias}("x", () => {});\n`),
   ),
   makeKnown(
     "bug: issue 8 computed constructor",
@@ -962,35 +977,83 @@ export const bugCases: readonly BugCase[] = [
     fc.constantFrom('const k = "constructor";\nf[k];\n', 'f["con" + "structor"];\n'),
     (source) => spikeTeamHits(source).includes("constructor"),
   ),
-  makeKnown(
-    "bug: PR15 spend never decreases",
-    "PR 15",
-    "https://github.com/gwasan/trio/pull/15",
-    100,
-    fc.record({
-      cap: fc.integer({ min: 1, max: 5 }),
-      tokens: fc.integer({ min: 1, max: 5 }),
-    }),
-    (sample) => spendStaysMonotonic(sample.cap, sample.tokens),
-  ),
+  spendBug(),
 ];
 
 const spendSource = "spikes/runtime/src/model/spend.ts";
+const spendFix = "https://github.com/gwasan/trio/pull/15";
+const spendArbitrary = fc.record({
+  cap: fc.integer({ min: 1, max: 5 }),
+  tokens: fc.integer({ min: 1, max: 5 }),
+});
+let spendFileOverride: string | undefined;
 let spendDir: string | undefined;
+let spendLoadedFrom: string | undefined;
 
-function spendStaysMonotonic(cap: number, tokens: number): boolean {
-  if (!existsSync(join(root, spendSource))) return false;
-  const outcome = runSpend(cap, tokens);
-  if (outcome.threw) {
-    return outcome.name === "SpendCapError" && outcome.spent >= outcome.before && outcome.spent > cap;
-  }
-  return outcome.spent >= outcome.before && outcome.spent <= cap && outcome.spent === tokens;
+type SpendVerdict = "missing" | "holds" | "broken";
+
+function spendBug(): BugCase {
+  return {
+    name: "bug: PR15 spend never decreases",
+    origin: "PR 15",
+    known: true,
+    run: () => spendKnownRun(),
+  };
 }
 
-function runSpend(cap: number, tokens: number): { threw: boolean; name: string; spent: number; before: number } {
-  if (spendDir === undefined) {
+export function withSpendMeter(file: string, body: () => void): void {
+  const previousFile = spendFileOverride;
+  const previousDir = spendDir;
+  const previousLoaded = spendLoadedFrom;
+  spendFileOverride = file;
+  spendDir = undefined;
+  spendLoadedFrom = undefined;
+  try {
+    body();
+  } finally {
+    if (spendDir !== undefined && spendDir !== previousDir) deleteTempDir(spendDir);
+    spendFileOverride = previousFile;
+    spendDir = previousDir;
+    spendLoadedFrom = previousLoaded;
+  }
+}
+
+function spendMeterFile(): string {
+  return spendFileOverride ?? join(root, spendSource);
+}
+
+function spendKnownRun(): string {
+  const found = fc.check(fc.property(spendArbitrary, (sample) => spendVerdict(sample.cap, sample.tokens) === "holds"), {
+    seed: PROPERTY_SEED,
+    numRuns: Math.max(100, PROPERTY_RUNS),
+  });
+  if (!found.failed || found.counterexample === null || found.counterexample === undefined) {
+    throw new Error(
+      `bug: PR15 spend never decreases held for every generated input. It was a known counterexample. Require the property and drop this allowance. Fix: ${spendFix}`,
+    );
+  }
+  const sample = found.counterexample[0] as { cap: number; tokens: number };
+  if (spendVerdict(sample.cap, sample.tokens) === "missing") return JSON.stringify({ outcome: "missing" });
+  throw new Error(
+    `bug: PR15 spend never decreases: the spend meter is present but a charge failed the property. Counterexample: ${JSON.stringify(found.counterexample)}. Fix: ${spendFix}`,
+  );
+}
+
+function spendVerdict(cap: number, tokens: number): SpendVerdict {
+  const file = spendMeterFile();
+  if (!existsSync(file)) return "missing";
+  const outcome = runSpend(file, cap, tokens);
+  if (outcome.threw) {
+    return outcome.name === "SpendCapError" && outcome.spent >= outcome.before && outcome.spent > cap ? "holds" : "broken";
+  }
+  return outcome.spent >= outcome.before && outcome.spent <= cap && outcome.spent === tokens ? "holds" : "broken";
+}
+
+function runSpend(file: string, cap: number, tokens: number): { threw: boolean; name: string; spent: number; before: number } {
+  if (spendDir === undefined || spendLoadedFrom !== file) {
+    if (spendDir !== undefined) deleteTempDir(spendDir);
     const dir = createTempDir("trio-spend-");
-    const source = readFileSync(join(root, spendSource), "utf8")
+    const source = readFileSync(file, "utf8")
       .replaceAll('from "../scheduler.js"', 'from "./scheduler.mjs"')
       .replaceAll('from "../config.js"', 'from "./config.mjs"')
       .replaceAll('from "./types.js"', 'from "./types.mjs"');
@@ -1002,6 +1065,7 @@ function runSpend(cap: number, tokens: number): { threw: boolean; name: string; 
       ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 } }).outputText,
     );
     spendDir = dir;
+    spendLoadedFrom = file;
   }
   const moduleUrl = pathToFileURL(join(spendDir, "spend.mjs")).href;
   const result = spawnSync(
@@ -1027,7 +1091,7 @@ function runSpend(cap: number, tokens: number): { threw: boolean; name: string; 
     { encoding: "utf8", timeout: 15000 },
   );
   if (result.status !== 0) {
-    throw new Error(`the spend meter from ${spendSource} failed to load. ${result.stderr}`);
+    throw new Error(`the spend meter from ${file} failed to load. ${result.stderr}`);
   }
   return JSON.parse(result.stdout) as { threw: boolean; name: string; spent: number; before: number };
 }
