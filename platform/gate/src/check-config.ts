@@ -15,6 +15,7 @@ import {
 } from "../../agent-runtime/src/index.ts";
 
 import { findSecretValues } from "./identities.ts";
+import { unreachableTransitions } from "./transition-graph.ts";
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
 import { approvedTeams } from "./teams.ts";
@@ -333,6 +334,20 @@ export function transitionDrift(root: string): string[] {
   }
   if (mermaidPairs.size !== 24) {
     problems.push(`Fix: the Mermaid block has ${mermaidPairs.size} moves. The state machine has 24.`);
+  }
+  if ("states" in document && Array.isArray(document.states)) {
+    const edges = listed.flatMap((entry) => {
+      if (typeof entry !== "object" || entry === null) return [];
+      const from = "from" in entry ? String(entry.from) : "";
+      const to = "to" in entry ? String(entry.to) : "";
+      const when = "when" in entry ? String(entry.when) : "";
+      return [{ from, to, when }];
+    });
+    for (const edge of unreachableTransitions(document.states.map((state) => String(state)), edges)) {
+      problems.push(
+        `Fix: ${edge.from} -> ${edge.to} (${edge.when}) is not reachable from ${String(document.states[0])}. Every transition in config/transitions.yaml has to be reachable.`,
+      );
+    }
   }
   return problems;
 }

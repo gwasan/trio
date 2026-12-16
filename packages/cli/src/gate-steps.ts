@@ -14,6 +14,11 @@ export const gateSteps: readonly GateStep[] = [
   { name: "typecheck", command: "pnpm", args: ["typecheck"] },
   { name: "boundaries", command: "pnpm", args: ["boundaries"] },
   { name: "tests", command: "pnpm", args: ["test"] },
+  {
+    name: "counterexamples",
+    command: "node",
+    args: ["--experimental-strip-types", "platform/gate/src/check-counterexamples.ts"],
+  },
   { name: "secrets", command: "pnpm", args: ["config:check"] },
   { name: "openapi", command: "pnpm", args: ["openapi:check"] },
   { name: "ownership", command: "pnpm", args: ["ownership"] },
