@@ -232,7 +232,7 @@ Example (illustrative format):
 ```yaml
 # config/base.yaml
 version: 1
-environment: free-box          # free-box or demo-server
+environment: free-box          # free-box, demo-server, or kubernetes
 agents:
   chief_of_staff:
     framework: google-adk
@@ -348,8 +348,9 @@ Unverified: that Mem0 keeps teams apart reliably. S8 tests it. If S8 fails, each
 - Allow-list matching is exact: a listed package does not allow a deeper path, so node:fs/promises and @playwright/test/lib/internal are rejected unless that exact path is listed.
 - Team folders accept only .ts and .tsx source. Data files may use .json or .yaml. Any other extension is rejected.
 - The only way to bring code into a team folder is a static import or export from declaration with a string literal. require, module, exports, process, globalThis, global, Function, and eval are rejected. Property or element access named constructor is rejected. An element access key must be a string or number literal, and a string key is checked against that ban.
-- The engineer writes the tests. When a change touches `apis/<team>/src` or `screens/<team>/src`, it must add or change a test for that team, or the gate fails. The tester checks each acceptance check independently from the spec text, so weakened tests are caught. The engineer brief is `platform/agent-runtime/briefs/engineer.md`.
+- The engineer writes the tests. When a change touches `apis/<team>/src` or `screens/<team>/src`, it must add or change a test for that team, or the gate fails. A rename, or an edit that is only comments or whitespace, does not count. The gate compares the TypeScript syntax tree with comments removed. The tester checks each acceptance check independently from the spec text, so weakened tests are caught. The engineer brief is `platform/agent-runtime/briefs/engineer.md`.
 - The tester works in a throwaway sandbox at one exact commit, with test data. It posts a verdict naming that commit: pass or fail per check, plus screenshots and a Playwright trace as evidence.
+- A screen-facing check, marked `screen: true`, fails the gate unless a Playwright test named with its id (AC1 for check 1) passed on the head commit and saved `<id>-<sha>.png` and a trace zip for that commit. The browser evidence step reads `browser.driver`: `playwright` runs Playwright Test, and `playwright-mcp` runs the same check through @playwright/mcp and writes the same files.
 - Evidence is kept as GitHub Actions artifacts and linked from the work page. Retention length is unverified.
 - Gate checks run without a model, so they cost nothing.
 
