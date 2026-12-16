@@ -1,0 +1,103 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Trio spec front matter",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["identifier", "team", "state", "checks"],
+  "properties": {
+    "identifier": {
+      "description": "Equals the filename stem. The gate checks that equality.",
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9-]+$"
+    },
+    "team": {
+      "description": "Equals the specs/<team>/ folder. The gate checks that equality.",
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[a-z][a-z0-9-]{0,31}$"
+    },
+    "state": {
+      "enum": [
+        "requested",
+        "spec-drafted",
+        "waiting-owner-yes",
+        "building",
+        "gate-checks",
+        "testing",
+        "waiting-deploy-yes",
+        "deployed",
+        "verified",
+        "escalated",
+        "cancelled"
+      ]
+    },
+    "checks": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/check" }
+    },
+    "evidence": {
+      "description": "Items the tester returns. Each item is { kind, ref }.",
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/evidence" }
+    }
+  },
+  "$defs": {
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["number", "says", "test", "screen"],
+      "properties": {
+        "number": { "type": "integer", "minimum": 1 },
+        "says": { "type": "string", "minLength": 1 },
+        "test": { "type": "string", "minLength": 1 },
+        "screen": { "type": "boolean" },
+        "path": { "type": "string", "minLength": 1 },
+        "see": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/see" }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "screen": { "const": true } },
+            "required": ["screen"]
+          },
+          "then": { "required": ["path", "see"] }
+        }
+      ]
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "ref"],
+      "properties": {
+        "kind": { "enum": ["test", "screenshot", "trace", "file"] },
+        "ref": { "type": "string", "minLength": 1 }
+      }
+    },
+    "see": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "text": { "type": "string", "minLength": 1 },
+        "role": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 }
+      },
+      "oneOf": [
+        {
+          "required": ["text"],
+          "not": { "anyOf": [{ "required": ["role"] }, { "required": ["name"] }] }
+        },
+        {
+          "required": ["role", "name"],
+          "not": { "required": ["text"] }
+        }
+      ]
+    }
+  }
+}
