@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
+import { pathToFileURL } from "node:url";
 
-import { bugCases, PROPERTY_SEED } from "../src/bug-properties.ts";
+import ts from "typescript";
+
+import { applyMove } from "../../agent-runtime/src/state-machine.ts";
+import { bugCases, PROPERTY_RUNS, PROPERTY_SEED, retriesStayBounded } from "../src/bug-properties.ts";
+import { createTempDir, deleteTempDir } from "../src/temp-dir.ts";
+import { repoRoot } from "../src/repo-root.ts";
 
 const counterexamples: Record<string, string> = {
   "bug: PR2 retries stay within the bound": "[3]",
@@ -48,11 +56,39 @@ const counterexamples: Record<string, string> = {
   "bug: R099 rename still counts as a test": '[{"name":"a","kind":"comment"}]',
   "bug: aliased test import should count": '["check"]',
   "bug: issue 8 computed constructor": '["const k = \\"constructor\\";\\nf[k];\\n"]',
+  "bug: PR15 spend never decreases": '[{"cap":1,"tokens":1}]',
 };
 
 test("property tests use the fixed seed", () => {
   assert.equal(PROPERTY_SEED, 20261216);
+  assert.equal(PROPERTY_RUNS, 100);
   assert.equal(bugCases.length, Object.keys(counterexamples).length);
+});
+
+test("removing the retries-left guard fails the retry property", async () => {
+  const sourcePath = join(repoRoot(import.meta.url), "platform/agent-runtime/src/state-machine.ts");
+  const source = readFileSync(sourcePath, "utf8");
+  const start = source.indexOf('if (rule.when === "retries-left")');
+  const end = source.indexOf('if (rule.when === "retry-limit-reached")');
+  assert.ok(start > 0 && end > start);
+  const mutated = `${source.slice(0, start)}${source.slice(end)}`;
+  assert.equal(mutated.includes('if (rule.when === "retries-left")'), false);
+  const dir = createTempDir("trio-unguarded-");
+  try {
+    writeFileSync(
+      join(dir, "state-machine.mjs"),
+      ts.transpileModule(mutated, {
+        compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 },
+      }).outputText,
+    );
+    const loaded = (await import(pathToFileURL(join(dir, "state-machine.mjs")).href)) as {
+      applyMove: typeof applyMove;
+    };
+    assert.equal(retriesStayBounded(loaded.applyMove, 3), false);
+    assert.equal(retriesStayBounded(applyMove, 3), true);
+  } finally {
+    deleteTempDir(dir);
+  }
 });
 
 for (const bug of bugCases) {

@@ -45,7 +45,7 @@ Each row is a bug that was fixed on `main`. The property test generates many inp
 | Widening the spike retry bound leaves the diff empty | PR 16 | `bug: PR16 spike retry bound is compared` | `retryLimit > 4`. The pre-fix diff has no `retry-bound` line. |
 | A mutated tree still exits 0 | PR 16 QA | `bug: PR16 mutated tree exits 1` | Delete `"tester_fail", ` and run the work-item command. The pre-fix command prints `work-item: ok` and exits 0. |
 
-40 properties above hold on this tree. Seed `20261216`. Runs per property are 3 to 12.
+40 properties above hold on this tree. Seed `20261216`. Each property runs 100 times.
 
 ## Known counterexamples
 
@@ -56,6 +56,7 @@ These properties state the behaviour we want. Each one fails on this tree. The t
 | A rename plus a comment or trailing whitespace still counts as a changed test (`R099`) | PR 13 QA | `bug: R099 rename still counts as a test` | Name `a`, a comment added above the test, git status `R099`. The destination is not rename-only, so the source change looks tested. | The structural gate pull request, which is fixing this rename check. |
 | An aliased `import { test as check }` should count as a real test | PR 13 QA | `bug: aliased test import should count` | Alias `check`. `hasRealTestCall` is false, so the file does not satisfy the team test rule. The row above locks today's rejection until this one is required. | The pull request that makes an aliased test import count as a real `test()` call. None is open yet. |
 | The spike team scan misses a constructor hidden in a variable or built by joining strings | issue #8 | `bug: issue 8 computed constructor` | `const k = "constructor"; f[k]`. The same scan also misses `f["con" + "structor"]` and still reports `f["constructor"]`. | The structural gate pull request, which is fixing this scan. [Issue #8](https://github.com/gwasan/trio/issues/8). |
+| Spend can fall, and nothing stops a call at the cap | PR 15 | `bug: PR15 spend never decreases` | Cap `1`, one token. There is no spend meter, so the charge is neither recorded nor refused. | [Pull request 15](https://github.com/gwasan/trio/pull/15). |
 
 ## Pending
 
@@ -75,4 +76,3 @@ These are not properties yet. The fixing code is not on `main`.
 | `TRIO_BEDROCK_MODE` overrides `bedrock.mode` | PR 15, gap 9 | Not on `main`. |
 | Each agent sends its configured `max_tokens` | PR 15, gap 10 | Not on `main`. |
 | The engineer accepts the handoff and reports on `/events/agent` | PR 15, gap 11 | Not on `main`. |
-| A spend meter stalls the item at `spend_cap_usd` | PR 15, gap 12 | Not on `main`. |

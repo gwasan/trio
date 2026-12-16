@@ -6,14 +6,15 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import fc from "fast-check";
 import ts from "typescript";
 
-import { applyMove, type WorkItem } from "../../agent-runtime/src/state-machine.ts";
+import { gateSteps } from "../../../packages/cli/src/gate-steps.ts";
+import { applyMove, TransitionConditionError, type WorkItem } from "../../agent-runtime/src/state-machine.ts";
 import { writeSpec } from "../../agent-runtime/src/spec-file.ts";
 import { areaForPath } from "./areas.ts";
 import { checkScope, type Identity, type OwnedIdentity } from "./check-scope.ts";
@@ -25,7 +26,7 @@ import {
   missingTeamTestProblems,
   parseNameStatus,
 } from "./check-evidence.ts";
-import { expectedCodeownerPatterns, parseCodeowners, shadowCodeownerProblems } from "./check-ownership.ts";
+import { checkOwnership } from "./check-ownership.ts";
 import { diffModels, workItemDrift } from "./check-work-item.ts";
 import { findSecretValues } from "./identities.ts";
 import { inspectTsconfig } from "./check-strict.ts";
@@ -37,6 +38,7 @@ import { unexpectedTeamRootProblems } from "./teams.ts";
 import { createTempDir, deleteTempDir } from "./temp-dir.ts";
 
 export const PROPERTY_SEED = 20261216;
+export const PROPERTY_RUNS = 100;
 
 const root = repoRoot(import.meta.url);
 
@@ -78,8 +80,9 @@ function prove<T>(
   current: (value: T) => boolean,
   prefix: (value: T) => boolean,
 ): string {
-  fc.assert(fc.property(arbitrary, (value) => current(value)), { seed: PROPERTY_SEED, numRuns: runs });
-  const found = fc.check(fc.property(arbitrary, (value) => prefix(value)), { seed: PROPERTY_SEED, numRuns: runs });
+  const count = Math.max(runs, PROPERTY_RUNS);
+  fc.assert(fc.property(arbitrary, (value) => current(value)), { seed: PROPERTY_SEED, numRuns: count });
+  const found = fc.check(fc.property(arbitrary, (value) => prefix(value)), { seed: PROPERTY_SEED, numRuns: count });
   if (!found.failed || found.counterexample === null || found.counterexample === undefined) {
     throw new Error("the pre-fix predicate accepted every generated input");
   }
@@ -103,7 +106,7 @@ function make<T>(
  * the test throws and names the pull request that should require it.
  */
 function proveKnown<T>(name: string, fix: string, runs: number, arbitrary: fc.Arbitrary<T>, desired: (value: T) => boolean): string {
-  const found = fc.check(fc.property(arbitrary, desired), { seed: PROPERTY_SEED, numRuns: runs });
+  const found = fc.check(fc.property(arbitrary, desired), { seed: PROPERTY_SEED, numRuns: Math.max(runs, PROPERTY_RUNS) });
   if (!found.failed || found.counterexample === null || found.counterexample === undefined) {
     throw new Error(
       `${name} held for every generated input. It was a known counterexample. Require the property and drop this allowance. Fix: ${fix}`,
@@ -183,6 +186,36 @@ function withDir<T>(prefix: string, body: (dir: string) => T): T {
   const dir = createTempDir(prefix);
   try {
     return body(dir);
+  } finally {
+    deleteTempDir(dir);
+  }
+}
+
+function copyRepo(prefix: string): string {
+  const dir = createTempDir(prefix);
+  cpSync(root, dir, {
+    recursive: true,
+    filter: (source) => {
+      const relativePath = source.slice(root.length);
+      return (
+        !relativePath.includes("/node_modules") &&
+        !relativePath.includes("/.git") &&
+        !relativePath.includes("/.venv") &&
+        !relativePath.includes("/test-results") &&
+        !relativePath.includes("/playwright-report") &&
+        !relativePath.includes("/dist")
+      );
+    },
+  });
+  return dir;
+}
+
+function ownershipProblems(edit: (text: string) => string): readonly string[] {
+  const dir = copyRepo("trio-bug-owners-");
+  try {
+    const file = join(dir, "CODEOWNERS");
+    writeFileSync(file, edit(readFileSync(file, "utf8")));
+    return checkOwnership(dir);
   } finally {
     deleteTempDir(dir);
   }
@@ -293,17 +326,44 @@ function runNode(form: "test.only" | "it.only" | "describe.only" | "test.skip" |
   });
 }
 
-function bounded(fails: number): boolean {
+export function retriesStayBounded(
+  move: (item: WorkItem, to: string, retryLimit?: number) => WorkItem,
+  fails: number,
+): boolean {
+  const limit = 2;
   let item: WorkItem = { identifier: "item", team: "payments", state: "gate-checks", retries: 0, stalled: false };
-  try {
-    for (let index = 0; index < fails; index += 1) {
-      item = applyMove(item, "building", 2);
-      item = applyMove(item, "gate-checks", 2);
+  for (let index = 0; index < fails; index += 1) {
+    if (item.retries >= limit) {
+      try {
+        move(item, "building", limit);
+        return false;
+      } catch (error) {
+        return (
+          error instanceof TransitionConditionError &&
+          error.message.includes("below the limit") &&
+          error.message.includes(`retries (${item.retries})`)
+        );
+      }
     }
-    return item.retries <= 2 && item.state === "gate-checks";
-  } catch {
-    return true;
+    let building: WorkItem;
+    try {
+      building = move(item, "building", limit);
+    } catch {
+      return false;
+    }
+    if (building.state !== "building" || building.retries !== item.retries + 1) return false;
+    try {
+      item = move(building, "gate-checks", limit);
+    } catch {
+      return false;
+    }
+    if (item.state !== "gate-checks" || item.retries !== building.retries) return false;
   }
+  return item.state === "gate-checks" && item.retries === fails && item.retries <= limit;
+}
+
+function bounded(fails: number): boolean {
+  return retriesStayBounded(applyMove, fails);
 }
 
 const copied = [
@@ -375,8 +435,13 @@ function spikeDrift(extra: string): string {
   });
 }
 
-const gateScript = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).scripts.gate as string;
 const workflow = readFileSync(join(root, ".github/workflows/gate.yml"), "utf8");
+
+function workItemGateCommand(): string {
+  const step = gateSteps.find((item) => item.name === "work-item");
+  if (step === undefined) return "";
+  return [step.command, ...step.args].join(" ");
+}
 
 const owners: readonly OwnedIdentity[] = [
   { kind: "user", login: "ada", owns: ["payments"] },
@@ -404,22 +469,19 @@ export const bugCases: readonly BugCase[] = [
     "PR 4",
     8,
     fc.constantFrom("*", "/secret/", "/tmp/", "docs/"),
-    (pattern) => !expectedCodeownerPatterns().includes(pattern),
+    (pattern) => ownershipProblems((text) => `${text}\n${pattern} @other\n`).some((problem) => problem.includes(pattern)),
     () => false,
   ),
   make(
     "bug: PR4 repeated CODEOWNERS line",
     "PR 4",
     8,
-    fc.constantFrom(...expectedCodeownerPatterns().slice(0, 4)),
-    (pattern) => {
-      const seen = new Set<string>();
-      for (const line of parseCodeowners(`${pattern} @gwasan\n${pattern} @gwasan\n`)) {
-        if (seen.has(line.pattern)) return true;
-        seen.add(line.pattern);
-      }
-      return false;
-    },
+    fc.constantFrom("/platform/", "/platform/gate/", "/deploy/", "/config/"),
+    (pattern) =>
+      ownershipProblems((text) => {
+        const line = text.split("\n").find((entry) => entry.startsWith(`${pattern} `));
+        return line === undefined ? text : `${text}\n${line}\n`;
+      }).some((problem) => problem.includes(pattern) && problem.includes("more than once")),
     () => false,
   ),
   make(
@@ -573,7 +635,16 @@ export const bugCases: readonly BugCase[] = [
     "PR 5",
     4,
     fc.constantFrom(".github/CODEOWNERS", "docs/CODEOWNERS"),
-    (file) => shadowCodeownerProblems((candidate) => candidate === file).length > 0,
+    (file) => {
+      const dir = copyRepo("trio-bug-shadow-");
+      try {
+        mkdirSync(join(dir, file, ".."), { recursive: true });
+        writeFileSync(join(dir, file), "* @other\n");
+        return checkOwnership(dir).some((problem) => problem.includes(file));
+      } finally {
+        deleteTempDir(dir);
+      }
+    },
     () => false,
   ),
   make(
@@ -711,8 +782,9 @@ export const bugCases: readonly BugCase[] = [
     6,
     fc.boolean(),
     (keep) => {
-      if (!gateScript.includes("check-work-item.ts --tlc")) return false;
-      const script = keep ? gateScript : gateScript.replace(" --tlc", "");
+      const command = workItemGateCommand();
+      if (!command.includes("check-work-item.ts --tlc")) return false;
+      const script = keep ? command : command.replace(" --tlc", "");
       return script.includes("check-work-item.ts --tlc") === keep;
     },
     (keep) => keep || false,
@@ -890,4 +962,72 @@ export const bugCases: readonly BugCase[] = [
     fc.constantFrom('const k = "constructor";\nf[k];\n', 'f["con" + "structor"];\n'),
     (source) => spikeTeamHits(source).includes("constructor"),
   ),
+  makeKnown(
+    "bug: PR15 spend never decreases",
+    "PR 15",
+    "https://github.com/gwasan/trio/pull/15",
+    100,
+    fc.record({
+      cap: fc.integer({ min: 1, max: 5 }),
+      tokens: fc.integer({ min: 1, max: 5 }),
+    }),
+    (sample) => spendStaysMonotonic(sample.cap, sample.tokens),
+  ),
 ];
+
+const spendSource = "spikes/runtime/src/model/spend.ts";
+let spendDir: string | undefined;
+
+function spendStaysMonotonic(cap: number, tokens: number): boolean {
+  if (!existsSync(join(root, spendSource))) return false;
+  const outcome = runSpend(cap, tokens);
+  if (outcome.threw) {
+    return outcome.name === "SpendCapError" && outcome.spent >= outcome.before && outcome.spent > cap;
+  }
+  return outcome.spent >= outcome.before && outcome.spent <= cap && outcome.spent === tokens;
+}
+
+function runSpend(cap: number, tokens: number): { threw: boolean; name: string; spent: number; before: number } {
+  if (spendDir === undefined) {
+    const dir = createTempDir("trio-spend-");
+    const source = readFileSync(join(root, spendSource), "utf8")
+      .replaceAll('from "../scheduler.js"', 'from "./scheduler.mjs"')
+      .replaceAll('from "../config.js"', 'from "./config.mjs"')
+      .replaceAll('from "./types.js"', 'from "./types.mjs"');
+    writeFileSync(join(dir, "scheduler.mjs"), "export function readAt(record, key) { return record[key]; }\n");
+    writeFileSync(join(dir, "config.mjs"), "export {}\n");
+    writeFileSync(join(dir, "types.mjs"), "export {}\n");
+    writeFileSync(
+      join(dir, "spend.mjs"),
+      ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 } }).outputText,
+    );
+    spendDir = dir;
+  }
+  const moduleUrl = pathToFileURL(join(spendDir, "spend.mjs")).href;
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import { SpendMeter, SpendCapError } from ${JSON.stringify(moduleUrl)};
+       const meter = new SpendMeter({ async converse() { throw new Error("unused"); } }, { m: { inputPerMillion: 1000000, outputPerMillion: 0 } }, ${cap});
+       const before = meter.spentUsd();
+       try {
+         meter.add("m", ${tokens}, 0);
+         process.stdout.write(JSON.stringify({ threw: false, name: "", spent: meter.spentUsd(), before }));
+       } catch (error) {
+         process.stdout.write(JSON.stringify({
+           threw: true,
+           name: error instanceof SpendCapError || (error instanceof Error && error.name === "SpendCapError") ? "SpendCapError" : "other",
+           spent: meter.spentUsd(),
+           before,
+         }));
+       }`,
+    ],
+    { encoding: "utf8", timeout: 15000 },
+  );
+  if (result.status !== 0) {
+    throw new Error(`the spend meter from ${spendSource} failed to load. ${result.stderr}`);
+  }
+  return JSON.parse(result.stdout) as { threw: boolean; name: string; spent: number; before: number };
+}
