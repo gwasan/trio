@@ -2,6 +2,31 @@
 
 Open-source framework for a team of agents: chief of staff, engineer, and tester. Configuration stays in YAML. This repository is the framework. Application teams live in a repository created with `create-trio`.
 
+## What trio requires today
+
+An organisation that adopts trio accepts the conditions below. Each one is marked **hard limit** (fixed by the code or the gate), **default you can change** (set in configuration), or **not built yet** (a gap).
+
+- **Language: TypeScript only. Hard limit.** Team folders (`apis/`, `screens/` and `config/teams/`) may hold only `.ts` and `.tsx` source files, plus `.json` and `.yaml` data files. Any other kind of file fails the gate. The gate type-checks TypeScript, checks team boundaries with dependency-cruiser, and runs `node:test` and Playwright. The engineer is configured to use OpenHands, but code in another language, such as Java, cannot pass the gate. Configurable per-language gate commands are not built yet ([issue 51](https://github.com/gwasan/trio/issues/51)).
+- **Screens. Hard limit.** Each team must have a `screens/` folder with a TypeScript entry file. The demo screens are plain TypeScript that returns HTML. No screen framework is required.
+- **Repository: one repository per app. Hard limit.** Each app is one repository made with `create-trio`. Teams are folders inside it: `apis/<team>/`, `screens/<team>/`, `specs/<team>/` and `config/teams/<team>/`. Teams in separate repositories are not supported ([issue 52](https://github.com/gwasan/trio/issues/52)).
+- **GitHub and GitHub Actions. Hard limit.** The gate runs as a GitHub Actions workflow that the app cannot replace. The cross-team check reads pull request reviews through the GitHub command line tool. Branch protection on `main` should require the `gate` check.
+- **Operating system and tools.** Use Node.js 22.18 or newer and pnpm 10.33.4. The gate also needs Python 3 for check-jsonschema. The GitHub checks run on Ubuntu Linux. The framework gate also needs Java 21 for TLC (the TLA+ model checker) and Docker with Compose, and its secrets scan runs only on Linux x64.
+- **Workflow and approvals are fixed. Hard limit.** `config/transitions.yaml` is the only list of states and moves: eleven states and twenty-four moves, with a retry limit of 2. An app cannot ship its own copy or change approvals, the state machine, the checks or the model ladder. Approving a spec, a deploy, a cross-team change and spending is always done by an owner.
+- **Teams. Default you can change.** Team names are not fixed. They come from `config/teams/*/team.yaml` or the `teams` list in `trio.config.yaml`. A name is lowercase letters, digits and hyphens, up to 32 characters. There is no fixed number of teams.
+- **Owners. Default you can change.** Owners are listed under `identities` in configuration. `@gwasan` is only a placeholder owner. A pull request that touches another team's folders needs an approval from an owner of that team, and the author's own review does not count.
+- **Specs are files. Hard limit.** Each work item's spec is a Markdown file in `specs/<team>/` with front matter (the settings block at the top) that must match `config/schema/spec.schema.json`. Every acceptance check must name a test that the gate runs. A build pull request cannot change the acceptance checks of an existing spec.
+- **Evidence at merge. Hard limit.** A change to a team's source must add or change a test for that team. Evidence named in a spec must exist as a file for the head commit. A screen-facing acceptance check needs a passing result plus a screenshot, a trace and a snapshot for that commit.
+- **APIs are OpenAPI files. Hard limit.** Each team must have `apis/<team>/openapi.yaml`. The gate lints it with Spectral and fails on a breaking change found by oasdiff. Any backend that serves that contract fits, as long as the code in the team's folders is TypeScript.
+- **Secrets by reference only. Hard limit.** Team passwords are `secret://` references, and Model Context Protocol server settings use `env:NAME` references. The gitleaks scan checks the pull request diff for leaked secrets.
+- **Models.** The configured model ladder uses Amazon Bedrock, with three default model ids. At run time `TRIO_PROVIDER` can select `bedrock`, or an OpenAI-compatible endpoint such as LiteLLM or Portkey. An app cannot change the model ladder in configuration.
+- **Deploy. Default you can change.** Deploy to AWS with the OpenTofu module, or to your own Kubernetes with the Helm chart.
+- **Region. Default you can change.** The default is `ap-southeast-2` (Sydney). Any AWS region name is accepted.
+- **AWS budget. Default you can change.** The monthly budget is on by default at 50 US dollars, and can be set from 1 to 1000 or turned off.
+- **Install from GitHub. Hard limit.** trio is installed from a GitHub release tarball or a GitHub tag. It is not published to npm.
+- **Memory. Not built yet.** `config/base.yaml` still requires the memory backend `mem0` and a memory service, although the runtime stores memory in SQLite ([issue 49](https://github.com/gwasan/trio/issues/49)).
+- **Limits. Not built yet.** The defaults allow 3 open work items per team and 30 sandbox minutes. An app cannot change them, and no code enforces them yet ([issue 53](https://github.com/gwasan/trio/issues/53)).
+- **Portal chat. Not built yet.** The portal chat panel is not connected to an agent.
+
 ## Install
 
 Node.js 22.18 or newer and pnpm 10.33.4.
