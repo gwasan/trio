@@ -5,6 +5,8 @@ export { parseGithubWebhook, verifyGithubSignature } from "./github.js";
 export { SqliteTeamMemory, type TeamMemory } from "./memory.js";
 export { ModelAdapter, ModelCallError } from "./model/adapter.js";
 export { AwsBedrockConverseClient, createBedrockClient, defaultCreateAwsSdk } from "./model/aws-client.js";
+export { OpenAICompatibleClient, resolveEnvReference } from "./model/openai-compatible.js";
+export { RegistryClient, createProviderRegistry } from "./model/registry.js";
 export { BedrockLlm } from "./model/bedrock-llm.js";
 export { RecordedBedrockClient, ScriptedBedrockClient, chiefDraftResponse, loadRecordedResponse } from "./model/fake-client.js";
 export { DueScheduler, nodeSchedule } from "./scheduler.js";

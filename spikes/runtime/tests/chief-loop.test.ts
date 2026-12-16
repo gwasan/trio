@@ -70,6 +70,7 @@ test("chief drafts a spec, hands it to the engineer and tester over A2A, and dri
     memory,
     bedrock,
     workRoot,
+    runGate: async () => ({ ok: true, log: "", defer: true }),
     engineerCardUrl: engineer.url,
     testerCardUrl: tester.url,
     now: () => new Date("2026-12-16T03:00:00Z"),
@@ -84,6 +85,7 @@ test("chief drafts a spec, hands it to the engineer and tester over A2A, and dri
     memory,
     bedrock,
     workRoot,
+    runGate: async () => ({ ok: true, log: "", defer: true }),
     engineerCardUrl: engineer.url,
     testerCardUrl: tester.url,
     now: () => new Date("2026-12-16T03:00:00Z"),
@@ -181,10 +183,7 @@ test("chief drafts a spec, hands it to the engineer and tester over A2A, and dri
     assert.equal(engineerRequests.length, 2);
     assert.equal(runtime.modelId("engineer"), "qwen.qwen3-coder-30b-a3b-v1:0");
     assert.equal(runtime.modelId("chief_of_staff"), "openai.gpt-oss-20b-1:0");
-    assert.equal(
-      bedrock.calls.filter((call) => call.system === "Role: engineer").at(-1)?.modelId,
-      "qwen.qwen3-coder-30b-a3b-v1:0",
-    );
+    assert.equal(bedrock.calls.filter((call) => call.system === "Role: engineer" || call.system === "Role: tester").length, 0);
 
     await github("gate-fail-2", {
       action: "completed",
@@ -345,6 +344,7 @@ test("a schedule tick is what starts the chief, and a cancel ends the item", { t
     memory,
     bedrock,
     workRoot,
+    runGate: async () => ({ ok: true, log: "", defer: true }),
     engineerCardUrl: "http://127.0.0.1:9",
     testerCardUrl: "http://127.0.0.1:9",
     now: () => new Date("2026-12-16T03:00:00Z"),
@@ -404,6 +404,7 @@ test("a model outage stalls the item in place and does not step the ladder", { t
     memory,
     bedrock,
     workRoot,
+    runGate: async () => ({ ok: true, log: "", defer: true }),
     engineerCardUrl: "http://127.0.0.1:9",
     testerCardUrl: "http://127.0.0.1:9",
     now: () => new Date("2026-12-16T03:00:00Z"),

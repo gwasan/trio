@@ -58,9 +58,13 @@ export class ModelAdapter {
     );
   }
 
-  currentModelId(): string {
+  private currentRung(): ModelRef {
     const current = readAt<ModelRef>(this.settings.modelLadder, this.rung);
-    return current?.name ?? this.settings.modelLadder[0]!.name;
+    return current ?? this.settings.modelLadder[0]!;
+  }
+
+  currentModelId(): string {
+    return this.currentRung().name;
   }
 
   noteCheckFailed(): void {
@@ -72,10 +76,13 @@ export class ModelAdapter {
   }
 
   async converse(input: Omit<ConverseRequest, "modelId" | "region">): Promise<ConverseResponse> {
+    const current = this.currentRung();
     return this.client.converse({
       ...input,
-      modelId: this.currentModelId(),
+      modelId: current.name,
+      provider: current.provider,
       region: this.region,
+      maxTokens: current.maxTokens ?? input.maxTokens ?? this.settings.maxTokens,
     });
   }
 

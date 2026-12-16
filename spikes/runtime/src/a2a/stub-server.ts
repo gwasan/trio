@@ -22,12 +22,18 @@ export interface EngineerTask {
   repository: string;
   team: string;
   identifier: string;
+  model: string;
+  lastFailure: string;
+  reportUrl?: string;
+  repositoryUrl?: string;
+  testsRequired: string;
 }
 
 export interface EngineerResult {
   branch: string;
   pullRequest: string;
   commit: string;
+  usage?: { inputTokens: number; outputTokens: number };
 }
 
 export interface TesterTask {
@@ -95,7 +101,7 @@ export async function startContractServer(options: {
   description: string;
   skill: string;
   requests: unknown[];
-  handle: (input: unknown) => unknown;
+  handle: (input: unknown) => unknown | Promise<unknown>;
 }): Promise<ContractServer> {
   const app = express();
   const { server, url } = await listen(app);
@@ -109,7 +115,7 @@ export async function startContractServer(options: {
       try {
         payload = JSON.parse(raw) as unknown;
         options.requests.push(payload);
-        body = JSON.stringify(options.handle(payload));
+        body = JSON.stringify(await options.handle(payload));
       } catch (error) {
         failed = true;
         body = JSON.stringify({ error: error instanceof Error ? error.message : String(error) });
@@ -180,10 +186,56 @@ function assertTeamPath(taskFile: string, team: string): void {
   }
 }
 
+export function pullRequestUrl(repository: string, branch: string, sequence: number, repositoryUrl?: string): string {
+  if (repositoryUrl) return `${repositoryUrl.replace(/\/$/, "")}#${branch}`;
+  return `https://github.com/${repository}/pull/${sequence}`;
+}
+
+export interface ReportingServer extends ContractServer {
+  settled: Promise<void>;
+}
+
+/**
+ * Accepts the task and returns straight away. The handler then reports
+ * the result, so a long engineer turn does not hold the HTTP request.
+ */
+export async function startAgent(options: {
+  name: string;
+  description: string;
+  skill: string;
+  handle: (input: unknown) => Promise<unknown>;
+  report?: (result: unknown) => void | Promise<void>;
+}): Promise<ReportingServer> {
+  let resolveSettled: () => void = () => undefined;
+  const settled = new Promise<void>((resolve) => {
+    resolveSettled = resolve;
+  });
+  const requests: unknown[] = [];
+  const server = await startContractServer({
+    name: options.name,
+    description: options.description,
+    skill: options.skill,
+    requests,
+    handle: (input) => {
+      const pending = Promise.resolve()
+        .then(() => options.handle(input))
+        .then(async (result) => {
+          if (options.report) await options.report(result);
+          return result;
+        })
+        .finally(resolveSettled);
+      void pending;
+      return { accepted: true };
+    },
+  });
+  return { ...server, requests, settled };
+}
+
 export function engineerResult(
   input: unknown,
   sequence: { n: number },
   scope?: { team: string; repository: string },
+  link?: { repositoryUrl?: string },
 ): EngineerResult {
   if (!isRecord(input)) throw new Error("Engineer task must be a JSON object");
   const taskFile = input.taskFile;
@@ -198,7 +250,9 @@ export function engineerResult(
   ) {
     throw new Error("Engineer task requires taskFile, repository, team, and identifier");
   }
-  if (repository !== "gwasan/trio") {
+  if (link?.repositoryUrl) {
+    if (repository.trim() === "") throw new Error("Engineer repository is empty");
+  } else if (repository !== "gwasan/trio") {
     throw new Error("Engineer repository must be gwasan/trio");
   }
   if (scope && repository !== scope.repository) {
@@ -222,7 +276,7 @@ export function engineerResult(
   const commit = createHash("sha256").update(`${branch}:${sequence.n}`).digest("hex").slice(0, 12);
   return {
     branch,
-    pullRequest: `https://github.com/${repository}/pull/${sequence.n}`,
+    pullRequest: pullRequestUrl(repository, branch, sequence.n, link?.repositoryUrl),
     commit,
   };
 }
@@ -231,6 +285,7 @@ export function testerResult(
   input: unknown,
   verdict: "pass" | "fail",
   writeEvidence: (commit: string, verdict: "pass" | "fail") => string,
+  options?: { repository?: string },
 ): TesterResult {
   if (!isRecord(input)) throw new Error("Tester task must be a JSON object");
   const commit = input.commit;
@@ -239,8 +294,9 @@ export function testerResult(
   if (typeof commit !== "string" || !/^[0-9a-f]{7,64}$/.test(commit)) {
     throw new Error("Tester requires a real non-empty commit");
   }
-  if (typeof repository !== "string" || repository !== "gwasan/trio") {
-    throw new Error("Tester repository must be gwasan/trio");
+  const expectedRepository = options?.repository ?? "gwasan/trio";
+  if (typeof repository !== "string" || repository !== expectedRepository) {
+    throw new Error(`Tester repository must be ${expectedRepository}`);
   }
   if (!Array.isArray(checks) || checks.length === 0) {
     throw new Error("Tester task requires checks");

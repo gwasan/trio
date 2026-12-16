@@ -112,6 +112,7 @@ export class AwsBedrockConverseClient implements BedrockConverseClient {
       system: request.system ? [{ text: request.system }] : undefined,
       messages: toSdkMessages(request) as ConverseCommandInput["messages"],
       toolConfig: toSdkTools(request.tools) as ConverseCommandInput["toolConfig"],
+      inferenceConfig: request.maxTokens === undefined ? undefined : { maxTokens: request.maxTokens },
     });
     const response = await this.sdk.send(command);
     return {

@@ -40,6 +40,7 @@ export function slug(why: string): string {
   return cleaned || "work";
 }
 
+/** The path is the id from the first draft. A later why does not rename the file. */
 export function specRelativePath(item: Pick<WorkItem, "team" | "identifier" | "name">): string {
   return path.posix.join("specs", item.team, `${item.identifier}.md`);
 }
