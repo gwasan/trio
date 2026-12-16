@@ -48,6 +48,13 @@ exit 0
     join(dir, "node"),
     `#!/bin/sh
 printf '%s\\n' "$*" >> "$NODE_LOG"
+case "$*" in
+  *check-health.mjs*)
+    if [ "\${NODE_FAIL_HEALTH:-}" = "1" ]; then
+      exit 1
+    fi
+    ;;
+esac
 exit 0
 `,
   );
@@ -90,6 +97,12 @@ test("compose-check fails when the stack does not come up", () => {
   const result = runComposeCheck({ DOCKER_FAIL_UP: "1" });
   assert.notEqual(result.status, 0);
   assert.equal(result.nodeLog.includes("check-health.mjs"), false, result.nodeLog);
+});
+
+test("compose-check fails when the health check fails", () => {
+  const result = runComposeCheck({ NODE_FAIL_HEALTH: "1" });
+  assert.notEqual(result.status, 0);
+  assert.match(result.nodeLog, /check-health\.mjs/);
 });
 
 test("a wrong Helm archive hash is refused", () => {
