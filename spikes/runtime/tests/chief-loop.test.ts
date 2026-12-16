@@ -129,7 +129,7 @@ test("chief drafts a spec, hands it to the engineer and tester over A2A, and dri
     assert.ok(item);
     assert.equal(item.checks.length, 2);
     assert.ok(item.checks.every((check) => check.test.endsWith(".test.ts") && check.says.length > 0));
-    const specPath = path.join(workRoot, "specs", "payments", `${item.identifier}-${item.name}.md`);
+    const specPath = path.join(workRoot, "specs", "payments", `${item.identifier}.md`);
     const spec = readFileSync(specPath, "utf8");
     assert.match(spec, /state: WaitingOwnerYes/);
     assert.match(spec, /check-1\.test\.ts/);
@@ -155,7 +155,14 @@ test("chief drafts a spec, hands it to the engineer and tester over A2A, and dri
     assert.equal(merged.status, 202);
     assert.equal(runtime.currentItem()?.state, "GateChecks");
     assert.equal(engineerRequests.length, 1);
-    const task = engineerRequests[0] as { taskFile: string; repository: string; team: string; identifier: string };
+    const task = engineerRequests[0] as {
+      taskFile: string;
+      repository: string;
+      team: string;
+      identifier: string;
+      testsRequired: string;
+    };
+    assert.match(task.testsRequired, /fails the gate/);
     assert.equal(task.team, "payments");
     assert.equal(task.repository, "gwasan/trio");
     assert.ok(task.taskFile.includes("specs/payments/"));

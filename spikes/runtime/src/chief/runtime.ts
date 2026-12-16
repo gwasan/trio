@@ -320,6 +320,8 @@ export class ChiefRuntime {
       repository: this.options.repository ?? "gwasan/trio",
       team: item.team,
       identifier: item.identifier,
+      testsRequired:
+        "When you change a file under apis/<team>/src or screens/<team>/src, add or change a test for that team. A source change with no test fails the gate.",
     };
     await this.callModel(item, "engineer", JSON.stringify(task));
     const text = await handOff({ name: "engineer", cardUrl: this.options.engineerCardUrl, task });

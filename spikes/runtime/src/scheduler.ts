@@ -5,7 +5,7 @@
  * Node built-ins enter the runtime only through this file.
  */
 import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
-import { appendFileSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
@@ -25,6 +25,7 @@ export {
   readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   timingSafeEqual,
   writeFileSync,
 };

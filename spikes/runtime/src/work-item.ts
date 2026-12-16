@@ -1,4 +1,4 @@
-import { mkdirSync, path, readFileSync, renameSync, writeFileSync } from "./scheduler.js";
+import { mkdirSync, path, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "./scheduler.js";
 
 import {
   isWorkState,
@@ -41,7 +41,7 @@ export function slug(why: string): string {
 }
 
 export function specRelativePath(item: Pick<WorkItem, "team" | "identifier" | "name">): string {
-  return path.posix.join("specs", item.team, `${item.identifier}-${item.name}.md`);
+  return path.posix.join("specs", item.team, `${item.identifier}.md`);
 }
 
 export function renderWorkItem(item: WorkItem): string {
@@ -135,6 +135,12 @@ export function writeWorkItem(root: string, item: WorkItem): string {
   const temporary = `${absolute}.tmp`;
   writeFileSync(temporary, renderWorkItem(item), "utf8");
   renameSync(temporary, absolute);
+  for (const name of readdirSync(path.dirname(absolute))) {
+    if (!name.endsWith(".md") || name === `${item.identifier}.md`) continue;
+    const candidate = path.join(path.dirname(absolute), name);
+    if (field(readFileSync(candidate, "utf8"), "identifier") !== item.identifier) continue;
+    rmSync(candidate);
+  }
   return absolute;
 }
 

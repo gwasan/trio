@@ -194,7 +194,7 @@ Count of moves: Requested 2, Spec drafted 2, Waiting for owner's yes 3, Building
 
 **Enforcement in code.**
 
-- The work item is a file, `specs/<team>/<identifier>-<name>.md`, with a typed `state` field in its header. Only the agent runtime writes that field, one commit per move, with the message `move <identifier>: <from> -> <to>`.
+- The work item is a file, `specs/<team>/<identifier>.md`, named from the work item id and not from a slug, with a typed `state` field in its header. Only the agent runtime writes that field, one commit per move, with the message `move <identifier>: <from> -> <to>`. A second spec with the same work item id fails the gate.
 - The transition table is one typed constant in `platform/agent-runtime`. The gate script rejects any change to the state field that is not in the table, or whose conditions do not hold. Example: Building needs a merged spec pull request.
 - `config/transitions.yaml` is the list of states and moves. A test checks that it equals the table in code. The Mermaid block in this file is generated from that file. A check fails with a diff if that block, the TLA+ `Next` actions, and the yaml file do not list the same states and moves.
 - After the spec pull request merges, the acceptance check text is locked. A build pull request that edits it fails the gate. Changing a check needs a new spec pull request.
@@ -348,7 +348,7 @@ Unverified: that Mem0 keeps teams apart reliably. S8 tests it. If S8 fails, each
 - Allow-list matching is exact: a listed package does not allow a deeper path, so node:fs/promises and @playwright/test/lib/internal are rejected unless that exact path is listed.
 - Team folders accept only .ts and .tsx source. Data files may use .json or .yaml. Any other extension is rejected.
 - The only way to bring code into a team folder is a static import or export from declaration with a string literal. require, module, exports, process, globalThis, global, Function, and eval are rejected. Property or element access named constructor is rejected. An element access key must be a string or number literal, and a string key is checked against that ban.
-- The engineer writes the tests. The tester checks each acceptance check independently from the spec text, so weakened tests are caught.
+- The engineer writes the tests. When a change touches `apis/<team>/src` or `screens/<team>/src`, it must add or change a test for that team, or the gate fails. The tester checks each acceptance check independently from the spec text, so weakened tests are caught. The engineer brief is `platform/agent-runtime/briefs/engineer.md`.
 - The tester works in a throwaway sandbox at one exact commit, with test data. It posts a verdict naming that commit: pass or fail per check, plus screenshots and a Playwright trace as evidence.
 - Evidence is kept as GitHub Actions artifacts and linked from the work page. Retention length is unverified.
 - Gate checks run without a model, so they cost nothing.

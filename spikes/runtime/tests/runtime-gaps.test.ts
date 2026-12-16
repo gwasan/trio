@@ -278,7 +278,7 @@ test("a tester verdict for a different commit does not advance, and the file mat
     assert.ok(memoryItem);
     assert.equal(memoryItem.stalled, true);
     assert.notEqual(memoryItem.state, "WaitingDeployYes");
-    const file = readWorkItem(path.join(workRoot, "specs", "payments", `${memoryItem.identifier}-${memoryItem.name}.md`));
+    const file = readWorkItem(path.join(workRoot, "specs", "payments", `${memoryItem.identifier}.md`));
     assert.equal(file.state, memoryItem.state);
     assert.equal(file.stalled, memoryItem.stalled);
     assert.equal(file.commit, memoryItem.commit);
