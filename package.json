@@ -39,6 +39,7 @@
     "boundaries": "depcruise --config platform/lint/dependency-cruiser.cjs --output-type err-long platform packages && node --experimental-strip-types platform/gate/src/check-dynamic.ts",
     "test": "node --experimental-strip-types platform/gate/src/run-tests.ts",
     "test:smoke": "node --experimental-strip-types platform/gate/src/run-playwright.ts",
+    "test:smoke:mcp": "node --experimental-strip-types platform/gate/src/run-mcp.ts",
     "config:check": "node --experimental-strip-types platform/gate/src/check-config.ts",
     "ownership": "node --experimental-strip-types platform/gate/src/check-ownership.ts",
     "evidence": "node --experimental-strip-types platform/gate/src/check-evidence.ts",
@@ -49,9 +50,12 @@
     "gate": "node --experimental-strip-types packages/cli/src/check.ts"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@playwright/mcp": "0.0.87",
     "@playwright/test": "^1.57.0",
     "@types/node": "^22.19.0",
     "dependency-cruiser": "^16.10.4",
+    "playwright": "1.66.0",
     "typescript": "^5.9.3",
     "yaml": "^2.8.1"
   }
