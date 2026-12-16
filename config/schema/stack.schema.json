@@ -15,6 +15,8 @@
     "builtins",
     "compiler_options",
     "test",
+    "lint",
+    "typecheck",
     "build"
   ],
   "properties": {
@@ -81,6 +83,8 @@
       }
     },
     "test": { "$ref": "#/$defs/command" },
+    "lint": { "$ref": "#/$defs/command" },
+    "typecheck": { "$ref": "#/$defs/command" },
     "build": { "$ref": "#/$defs/command" }
   },
   "$defs": {

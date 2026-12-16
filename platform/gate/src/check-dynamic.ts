@@ -42,7 +42,7 @@ function stackLookup(root: string): (fileRel: string) => string {
 function walk(dir: string, root: string, files: string[], stackFor: (fileRel: string) => string): void {
   if (!existsSync(dir)) return;
   for (const name of readdirSync(dir)) {
-    if (name === "node_modules") continue;
+    if (name === "node_modules" || name === ".turbo") continue;
     const path = join(dir, name);
     const rel = relative(root, path).replaceAll("\\", "/");
     if (rel === "platform/gate/fixtures" || rel.startsWith("platform/gate/fixtures/")) continue;

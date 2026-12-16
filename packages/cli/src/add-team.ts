@@ -1,9 +1,9 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { parse, stringify } from "yaml";
 
-import { stackProfiles, stacksDirectory } from "../../../platform/gate/src/stack-profile.ts";
+import { areaRules, commandScript, stackProfiles, stacksDirectory } from "../../../platform/gate/src/stack-profile.ts";
 import { TEAM_NAME } from "../../../platform/gate/src/teams.ts";
 
 const reserved = new Set(["platform", "fixtures", "node_modules", "dist"]);
@@ -189,12 +189,42 @@ export function addTeam(name: string | undefined, root: string, stack = "plain")
   }
   const profile = stackProfiles().get(stack);
   if (profile !== undefined && profile.area !== "both") copyScaffold(scaffold, join(root, profile.area, name), name);
+  applyScripts(root, name, stack);
+  if (ensureTurbo(root) !== 0) return 1;
   const login = ownerLogin(root);
   addCodeowners(root, name, login);
   addPassword(root, name);
   addLink(root, name);
   addHelm(root, name);
   console.log(`added team ${name}; password reference secret://team-${name}-password (AWS Secrets Manager at deploy, not git)`);
+  return 0;
+}
+
+function applyScripts(root: string, name: string, stack: string): void {
+  for (const area of ["apis", "screens"] as const) {
+    const file = join(root, area, name, "package.json");
+    if (!existsSync(file)) continue;
+    const pkg = JSON.parse(readFileSync(file, "utf8")) as { scripts?: Record<string, string> };
+    const rules = areaRules(stack, area);
+    const scripts = { ...(pkg.scripts ?? {}) };
+    scripts.test = commandScript(rules.test);
+    scripts.lint = commandScript(rules.lint);
+    scripts.typecheck = commandScript(rules.typecheck);
+    scripts.build = commandScript(rules.build);
+    pkg.scripts = scripts;
+    writeFileSync(file, `${JSON.stringify(pkg, null, 2)}\n`);
+  }
+}
+
+function ensureTurbo(root: string): number {
+  const destination = join(root, "turbo.json");
+  if (existsSync(destination)) return 0;
+  const source = join(dirname(dirname(stacksDirectory())), "template/app/turbo.json");
+  if (!existsSync(source)) {
+    console.error("Fix: template/app/turbo.json is missing. create-trio and add-team keep a turbo.json with build, test, lint, and typecheck.");
+    return 1;
+  }
+  writeFileSync(destination, readFileSync(source, "utf8"));
   return 0;
 }
 

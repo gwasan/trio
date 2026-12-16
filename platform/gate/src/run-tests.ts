@@ -229,9 +229,16 @@ export function runNodeTests(
   args.push(...files);
   const result = spawnSync(process.execPath, args, { encoding: "utf8", env: testEnv() });
   const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
+  const problems = nodeTestOutputProblems(output);
+  const childStatus = result.status ?? 1;
+  if (problems.length === 0) return { status: childStatus, output };
+  return { status: childStatus === 0 ? 1 : childStatus, output: `${output}${problems.join("\n")}\n` };
+}
+
+export function nodeTestOutputProblems(output: string): string[] {
   const problems: string[] = [];
-  const skipped = Number(/^# skipped (\d+)$/m.exec(output)?.[1] ?? "0");
-  if (skipped > 0 || /^ok .+ # SKIP$/m.test(output)) {
+  const skipped = [...output.matchAll(/^# skipped (\d+)$/gm)].some((match) => Number(match[1]) > 0);
+  if (skipped || /^ok .+ # SKIP$/m.test(output)) {
     problems.push(
       "Fix: a test was skipped. Remove test.skip, it.skip, and describe.skip. The gate does not allow a skipped test.",
     );
@@ -239,13 +246,11 @@ export function runNodeTests(
   if (output.includes("'only' and 'runOnly' require the --test-only command-line option.")) {
     problems.push("Fix: remove test.only, it.only, and describe.only. The gate does not allow a focused test.");
   }
-  const todo = Number(/^# todo (\d+)$/m.exec(output)?.[1] ?? "0");
-  if (todo > 0 || /^ok .+ # TODO$/m.test(output)) {
+  const todo = [...output.matchAll(/^# todo (\d+)$/gm)].some((match) => Number(match[1]) > 0);
+  if (todo || /^ok .+ # TODO$/m.test(output)) {
     problems.push("Fix: a test is still a todo. Remove test.todo. The gate does not allow a todo test.");
   }
-  const childStatus = result.status ?? 1;
-  if (problems.length === 0) return { status: childStatus, output };
-  return { status: childStatus === 0 ? 1 : childStatus, output: `${output}${problems.join("\n")}\n` };
+  return problems;
 }
 
 if (isDirectRun(import.meta.url)) {

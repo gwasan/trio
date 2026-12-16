@@ -41,6 +41,8 @@ export type AreaRules = {
   readonly builtins: readonly BuiltinRule[];
   readonly compilerOptions: readonly CompilerOption[];
   readonly test: StackCommand;
+  readonly lint: StackCommand;
+  readonly typecheck: StackCommand;
   readonly build: StackCommand;
 };
 
@@ -135,8 +137,10 @@ export function parseStackProfile(
     importPrefixes: stringList(imports, "prefixes", file),
     builtins: builtinList(record.builtins, file),
     compilerOptions: compilerList(record.compiler_options, file),
-    test: commandOf(record.test, file, true),
-    build: commandOf(record.build, file, false),
+    test: commandOf(record.test, file, "test"),
+    lint: commandOf(record.lint, file, "lint"),
+    typecheck: commandOf(record.typecheck, file, "typecheck"),
+    build: commandOf(record.build, file, "build"),
   };
   for (const path of [...rules.entries.required, ...rules.builtins.flatMap((rule) => rule.files)]) {
     if (path.includes("..")) throw new Error(`Fix: ${file} path ${path} must stay inside the team folder.`);
@@ -328,10 +332,23 @@ function compilerList(value: unknown, file: string): CompilerOption[] {
   });
 }
 
-function commandOf(value: unknown, file: string, globs: boolean): StackCommand {
-  const record = mapping(value, file, globs ? "test" : "build");
+function commandOf(value: unknown, file: string, label: string): StackCommand {
+  const record = mapping(value, file, label);
   const command = requiredString(record, "command", file);
   const args = stringList(record, "args", file);
-  const patterns = globs ? ("globs" in record ? stringList(record, "globs", file) : []) : [];
+  const patterns = "globs" in record ? stringList(record, "globs", file) : [];
   return { command, args, globs: patterns };
+}
+
+export function commandScript(command: StackCommand): string {
+  if (command.globs.length === 0) return [command.command, ...command.args].join(" ");
+  const program = [
+    'import { globSync } from "node:fs";',
+    'import { spawnSync } from "node:child_process";',
+    `const files = ${JSON.stringify([...command.globs])}.flatMap((pattern) => globSync(pattern));`,
+    'if (files.length === 0) { console.error("Fix: the test runner found no test files."); process.exit(1); }',
+    `const result = spawnSync(${JSON.stringify(command.command)}, ${JSON.stringify([...command.args])}.concat(files), { stdio: "inherit" });`,
+    "process.exit(result.status ?? 1);",
+  ].join(" ");
+  return `node --input-type=module -e ${JSON.stringify(program)}`;
 }

@@ -43,7 +43,7 @@ export function createApp(dir: string | undefined): number {
   replaceVersion(dir, version);
   const dotfiles: ReadonlyArray<readonly [string, string]> = [
     [".npmrc", "engine-strict=true\n"],
-    [".gitignore", "node_modules/\n.venv/\ndist/\ntest-results/\n*.tsbuildinfo\n"],
+    [".gitignore", "node_modules/\n.venv/\ndist/\n.turbo/\ntest-results/\n*.tsbuildinfo\n"],
   ];
   for (const [name, contents] of dotfiles) {
     const path = join(dir, name);

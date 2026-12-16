@@ -10,7 +10,7 @@ pnpm gate
 pnpm dev
 ```
 
-`pnpm gate` runs `trio check`, the same gate as `.github/workflows/gate.yml`.
+`pnpm gate` runs `trio check`, the same gate as `.github/workflows/gate.yml`. This app is a Turborepo workspace. The gate runs each package's `build`, `test`, `lint`, and `typecheck` through Turborepo and keeps the cache local.
 
 `region` defaults to `ap-southeast-2` (Sydney). The `aws` block is deploy settings. `deploy/aws` ships inside the `trio` package and the runtime release, so this app can deploy without copying the module. Passwords stay `secret://` references.
 

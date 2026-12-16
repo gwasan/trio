@@ -21,7 +21,13 @@ test("plain stays the default and an unknown stack is refused", async () => {
   const dir = tempDir();
   try {
     assert.equal(createApp(dir), 0);
+    assert.equal(existsSync(join(dir, "turbo.json")), true);
+    const turboBefore = readFileSync(join(dir, "turbo.json"), "utf8");
     assert.equal(addTeam("payments", dir), 0);
+    assert.equal(readFileSync(join(dir, "turbo.json"), "utf8"), turboBefore);
+    rmSync(join(dir, "turbo.json"));
+    assert.equal(addTeam("ledger", dir), 0);
+    assert.equal(readFileSync(join(dir, "turbo.json"), "utf8"), turboBefore);
     const team = readFileSync(join(dir, "config/teams/payments/team.yaml"), "utf8");
     assert.match(team, /^team: payments\n/);
     assert.equal(team.includes("stack:"), false);
@@ -42,6 +48,7 @@ test("a nextjs screen and a nestjs api pass the gate, and a boundary or cross-te
     mkdirSync(join(dir, "node_modules/@types"), { recursive: true });
     symlinkSync(trio, link, "dir");
     symlinkSync(join(trio, "node_modules/@types/node"), types, "dir");
+    assert.equal(addTeam("payments", dir), 0);
     assert.equal(await main(["add-team", "ledger", "--stack", "nextjs", "--dir", dir]), 0);
     assert.equal(await main(["add", "team", "billing", "--stack", "nestjs", "--dir", dir]), 0);
     assert.equal(existsSync(join(dir, "screens/ledger/app/page.tsx")), true);
@@ -54,9 +61,30 @@ test("a nextjs screen and a nestjs api pass the gate, and a boundary or cross-te
     assert.match(readFileSync(join(dir, "config/teams/billing/team.yaml"), "utf8"), /stack: nestjs/);
     assert.match(readFileSync(join(dir, "apis/billing/openapi.yaml"), "utf8"), /\/health/);
     assert.equal(readFileSync(join(dir, "screens/ledger/src/index.ts"), "utf8").includes("{{team}}"), false);
+    const tasks = JSON.parse(readFileSync(join(dir, "turbo.json"), "utf8")) as { tasks?: Record<string, unknown> };
+    for (const task of ["build", "test", "lint", "typecheck"]) assert.ok(tasks.tasks?.[task], task);
+    const plainApi = JSON.parse(readFileSync(join(dir, "apis/payments/package.json"), "utf8")) as { scripts: Record<string, string> };
+    assert.match(plainApi.scripts.build ?? "", /^tsc --noEmit/);
+    const nextScreen = JSON.parse(readFileSync(join(dir, "screens/ledger/package.json"), "utf8")) as { scripts: Record<string, string> };
+    assert.equal(nextScreen.scripts["build:framework"], "next build");
+    assert.match(nextScreen.scripts.build ?? "", /^tsc --noEmit/);
+    const nestApi = JSON.parse(readFileSync(join(dir, "apis/billing/package.json"), "utf8")) as { scripts: Record<string, string> };
+    assert.equal(nestApi.scripts["build:framework"], "nest build");
     const schema = join(trio, ".venv/bin/check-jsonschema");
     if (existsSync(schema)) process.env.TRIO_JSONSCHEMA_BIN = schema;
-    assert.equal(check(dir), 0);
+    const lines: string[] = [];
+    const log = console.log;
+    console.log = (...args: unknown[]) => {
+      lines.push(args.map((arg) => String(arg)).join(" "));
+      log(...args);
+    };
+    try {
+      assert.equal(check(dir), 0);
+    } finally {
+      console.log = log;
+    }
+    assert.ok(lines.some((line) => line.startsWith("turbo: test lint typecheck build")), lines.join("\n"));
+    assert.ok(lines.includes("turbo: ok"));
 
     const page = join(dir, "screens/ledger/app/page.tsx");
     const original = readFileSync(page, "utf8");

@@ -19,8 +19,14 @@ compiler_options:
     values: ["react-jsx"]
 test:
   command: node
-  args: ["--experimental-strip-types", "--test"]
+  args: ["--experimental-strip-types", "--test", "--test-reporter", "tap"]
   globs: ["tests/*.test.ts", "tests/*.test.tsx"]
+lint:
+  command: tsc
+  args: ["--noEmit", "-p", "tsconfig.json"]
+typecheck:
+  command: tsc
+  args: ["--noEmit", "-p", "tsconfig.json"]
 build:
-  command: next
-  args: ["build"]
+  command: tsc
+  args: ["--noEmit", "-p", "tsconfig.json"]

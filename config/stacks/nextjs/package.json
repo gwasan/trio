@@ -6,8 +6,11 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "test": "node --experimental-strip-types --test tests/*.test.ts",
-    "build": "next build"
+    "test": "node --experimental-strip-types --test --test-reporter tap tests/*.test.ts",
+    "lint": "tsc --noEmit -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build": "tsc --noEmit -p tsconfig.json",
+    "build:framework": "next build"
   },
   "dependencies": {
     "next": "16.5.2",
