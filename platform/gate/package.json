@@ -1,13 +1,16 @@
 {
   "name": "@trio/gate",
-  "private": true,
+  "version": "0.1.0",
+  "private": false,
+  "license": "MIT",
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
   },
+  "files": ["src", "requirements.txt"],
   "dependencies": {
     "@stoplight/spectral-cli": "6.15.0",
-    "@trio/agent-runtime": "workspace:*",
+    "@trio/runtime": "workspace:*",
     "yaml": "^2.8.1"
   },
   "devDependencies": {

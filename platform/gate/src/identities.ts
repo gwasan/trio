@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { parse } from "yaml";
@@ -9,7 +9,13 @@ const secretReference = /^secret:\/\/[a-z0-9][a-z0-9._/-]{0,127}$/;
 const envReference = /^env:[A-Z_][A-Z0-9_]*$/;
 
 export function loadIdentities(root: string): readonly OwnedIdentity[] {
-  const document = parse(readFileSync(join(root, "config/base.yaml"), "utf8")) as unknown;
+  const base = join(root, "config/base.yaml");
+  const app = join(root, "trio.config.yaml");
+  const file = existsSync(base) ? base : app;
+  if (!existsSync(file)) {
+    throw new Error("Fix: config/base.yaml needs an identities list.");
+  }
+  const document = parse(readFileSync(file, "utf8")) as unknown;
   if (typeof document !== "object" || document === null || !("identities" in document)) {
     throw new Error("Fix: config/base.yaml needs an identities list.");
   }

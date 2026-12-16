@@ -1,10 +1,19 @@
-const { readdirSync, statSync } = require("node:fs");
+const { existsSync, readdirSync, statSync } = require("node:fs");
 const { join, resolve } = require("node:path");
 
-const root = resolve(__dirname, "../..");
-const teams = readdirSync(join(root, "apis")).filter((name) =>
-  statSync(join(root, "apis", name)).isDirectory(),
-);
+function teamNames(dir) {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir).filter((name) => {
+    try {
+      return statSync(join(dir, name)).isDirectory();
+    } catch {
+      return false;
+    }
+  });
+}
+
+const scanRoot = process.env.TRIO_CHECK_ROOT ? resolve(process.env.TRIO_CHECK_ROOT) : process.cwd();
+const teams = [...new Set([...teamNames(join(scanRoot, "apis")), ...teamNames(join(scanRoot, "screens"))])];
 
 const publicEntry = "^(apis|screens)/[^/]+/src/index\\.ts$";
 const fix =

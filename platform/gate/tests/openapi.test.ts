@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { gateSteps } from "../../../packages/cli/src/gate-steps.ts";
 import { breakingProblems, openApiProblems, specFileProblems, spectralProblems } from "../src/check-openapi.ts";
 import { repoRoot } from "../src/repo-root.ts";
 import { createTempDir, deleteTempDir } from "../src/temp-dir.ts";
@@ -131,8 +132,17 @@ test("openapi.json is rejected", () => {
 });
 
 test("the gate runs the OpenAPI check", () => {
-  const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { scripts: { gate: string } };
-  assert.match(pkg.scripts.gate, /openapi:check/);
+  const commands = gateSteps.map((step) => [step.command, ...step.args].join(" "));
+  const openapi = commands.findIndex((command) => command === "pnpm openapi:check");
+  const secrets = commands.findIndex((command) => command === "pnpm config:check");
+  const ownership = commands.findIndex((command) => command === "pnpm ownership");
+  assert.ok(openapi > secrets && openapi < ownership);
+  const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
+    scripts: { gate: string; "openapi:check": string };
+  };
+  assert.match(pkg.scripts.gate, /packages\/cli\/src\/check\.ts/);
+  assert.match(pkg.scripts["openapi:check"], /check-openapi\.ts/);
   const workflow = readFileSync(join(root, ".github/workflows/gate.yml"), "utf8");
-  assert.match(workflow, /pnpm openapi:check/);
+  assert.match(workflow, /run: pnpm gate/);
+  assert.match(workflow, /BASE_SHA:/);
 });

@@ -1,8 +1,10 @@
 # trio
 
-Each team gets an always-on trio of agents: chief of staff, engineer and tester. Open source, configuration-driven monorepo prototype.
+Open-source framework for a team of agents: chief of staff, engineer, and tester. Configuration stays in YAML. This repository is the framework. Application teams live in a repository created with `create-trio`.
 
-This repository is the platform foundation. Agents are not connected yet. The payments team has one small API and one screen, seeded with fake fares. The other four teams are valid empty placeholders.
+## Install
+
+Node.js 22.18 or newer and pnpm 10.33.4.
 
 ## How work moves
 
@@ -43,22 +45,54 @@ There are eleven states and twenty-four moves. The retry limit is 2. A failed ga
 
 ## Run
 
-Install dependencies, then start the portal:
+From a GitHub release tarball (no npm publish):
 
 ```sh
+pnpm add https://github.com/gwasan/trio/releases/download/v0.1.0/trio-0.1.0.tgz
+```
+
+Or from the tag, after that tag exists:
+
+```sh
+pnpm add github:gwasan/trio#v0.1.0
+```
+
+`@trio/runtime` and `@trio/gate` are attached to the same release as `trio-runtime-0.1.0.tgz` and `trio-gate-0.1.0.tgz`. The release job builds `dist/` and the runtime tarball. `dist/` is not committed. The runtime tarball contains the state machine, the agent runtime, and `deploy/aws`. The `trio` tarball also contains `deploy/aws`. This workflow does not publish to npm.
+
+## New application
+
+```sh
+pnpm exec create-trio ../trio-demo
+cd ../trio-demo
 pnpm install
+pnpm exec trio add team payments
+pnpm gate
 pnpm dev
 ```
 
-Open <http://127.0.0.1:8080/team/payments>. The page lists the seeded payments and shows the in-portal chat panel. No agent is connected in this step, and the composer is disabled.
+`trio new <dir>` is the same generator. The template writes `trio.config.yaml` (`extends: trio/defaults`), empty `apis/`, `screens/`, `specs/`, and `config/teams/`, `CODEOWNERS`, Docker Compose, Helm values, and `.github/workflows/gate.yml`. That workflow calls `gwasan/trio/.github/workflows/gate-reusable.yml` pinned to the trio version. An application cannot replace the gate steps.
 
-`pnpm gate` runs lint, typecheck, boundary rules, tests, configuration checks, the OpenAPI check, ownership, and the Playwright smoke test. The first configuration check creates `.venv` and installs `check-jsonschema` from `platform/gate/requirements.txt`. The OpenAPI check lints every `apis/<team>/openapi.yaml` with Spectral and compares it to the base commit with oasdiff. The smoke test needs Chromium:
+`trio add team <name>` creates the four team folders, the CODEOWNERS lines, the portal link, and `secret://team-<name>-password`. The password is stored in AWS Secrets Manager at deploy time. Helm values store the secret id only. Nothing in git is the password.
+
+`trio check` runs the same checks CI runs. `trio upgrade [version]` moves the pin and applies files in `migrations/`.
+
+Require the `gate` status check on `main`. On this repository the check name is `gate`. A generated app calls the reusable workflow, so GitHub reports that app's check as `gate / gate`. See `template/app/BRANCH_PROTECTION.md`.
+
+Team names come from `config/teams/*/team.yaml` or the `teams` list in `trio.config.yaml`. There is no hard-coded team list. `region` is configuration. The default is `ap-southeast-2` (Sydney).
+
+## Framework gate
 
 ```sh
+pnpm install
+python3 -m venv .venv
+.venv/bin/pip install -r platform/gate/requirements.txt
 pnpm exec playwright install chromium
+pnpm gate
 ```
 
-With Docker installed, `make start` builds and starts the same portal with Compose and waits until `/health` succeeds. `make stop` shuts it down. Nothing in this step calls a paid service. `docker compose -f deploy/compose.yaml --profile otel up` also starts the optional OpenTelemetry collector. Traces stay off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
+`pnpm gate` and `trio check` run one step list (`packages/cli/src/gate-steps.ts`): lint, the dynamic-import check, typecheck, boundaries, tests, the configuration secret check, the OpenAPI check, ownership, evidence, the timer check, the runtime spike, the payments screen smoke test, the AWS module check, and the work-item model with TLC. The OpenAPI check lints every `apis/<team>/openapi.yaml` with Spectral and compares it to the base commit with oasdiff. On a pull request the same command then runs the cross-team scope check. Pushing this repository's `main` branch does not run scope. CI runs `pnpm gate`, so it cannot drift from `trio check`.
+
+The payments, orders, catalog, accounts, and support trees are fixtures under `template/fixtures/demo/` so the framework tests still have a complete team. They are not application code on `main`. `docker compose -f deploy/compose.yaml --profile otel up` starts the optional OpenTelemetry collector. Traces stay off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
 
 ## Deploy to AWS
 
@@ -74,32 +108,21 @@ bash deploy/aws/trio-deploy.sh destroy
 
 ## Add a team
 
-Copy an existing team and add one config overlay.
+Inside an application:
 
-1. Copy `apis/orders`, `screens/orders`, and `specs/orders` to the new team name. Set the package name and the `team` export.
-2. Copy `config/teams/orders` to `config/teams/<team>/` and set `team:`.
-3. Add `<team>` to `REQUIRED_TEAMS` in `platform/gate/src/teams.ts` and to `TEAMS` in `platform/portal/src/teams.ts`, in the same order.
-4. Add `secrets.team_passwords.<team>: secret://team-<team>-password` to `config/base.yaml`. The value is a reference. The password stays outside the repository.
-5. Add the CODEOWNERS lines the ownership check prints if you skip them: `/apis/<team>/`, `/screens/<team>/`, `/specs/<team>/`, and `/config/teams/<team>/`.
+```sh
+trio add team billing
+```
 
-`@gwasan` is the placeholder owner. A GitHub App can be added later as a `kind: github_app` identity in `config/base.yaml`. The gate already accepts an approval from `<slug>[bot]`. Do not create the app until the owner says so.
-
-Then run `pnpm gate`.
-
-## Branch protection
-
-The gate workflow's job is named `gate` (`.github/workflows/gate.yml`). Require that status check on `main`. If GitHub lists it as `gate / gate`, select that one.
-
-This repository is public. GitHub Free includes branch protection and required code owner review on public repositories, so no plan upgrade is required for those features. Private personal repositories on the free plan do not include them. The token used from this environment could not read the current protection setting (HTTP 403), and this pull request does not change repository settings.
-
-The cross-team check runs in that same `gate` job. A pull request that touches a second team's folders fails unless an owner of that team approves. The author's own review does not count. Someone who owns every team they touch, which is the placeholder owner today, is not blocked.
+That writes `apis/billing`, `screens/billing`, `specs/billing`, `config/teams/billing`, four CODEOWNERS lines, a portal link, and the secret reference.
 
 ## Licences
 
-Runtime and gate dependencies are open source: Node.js, TypeScript (Apache-2.0), pnpm (MIT), dependency-cruiser (MIT), Playwright (Apache-2.0), the `yaml` package (ISC), `@types/node` (MIT), check-jsonschema (Apache-2.0), Spectral 6.15.0 (Apache-2.0), oasdiff 1.45.0 (Apache-2.0), `@modelcontextprotocol/sdk` (MIT), `@opentelemetry/api`, `@opentelemetry/sdk-trace` and `@opentelemetry/exporter-trace-otlp-http` (Apache-2.0), the OpenTelemetry collector 0.167.0 (Apache-2.0), OpenTofu 1.13.11 (MPL-2.0), tflint 0.66.0 (MPL-2.0), tflint-ruleset-aws 0.50.0 (MPL-2.0), the AWS provider 6.75.0 (MPL-2.0), the random provider 3.9.1 (MPL-2.0), Caddy 2.11.9 (Apache-2.0), and Docker Compose 5.8.1 (Apache-2.0). The AWS module check downloads OpenTofu and tflint. The OpenAPI check downloads oasdiff. Neither check calls a paid service.
+Runtime and gate dependencies are open source: Node.js, TypeScript (Apache-2.0), pnpm (MIT), dependency-cruiser (MIT), Playwright (Apache-2.0), the `yaml` package (ISC), `@types/node` (MIT), check-jsonschema (Apache-2.0), Spectral 6.15.0 (Apache-2.0), oasdiff 1.45.0 (Apache-2.0), `@modelcontextprotocol/sdk` (MIT), `@opentelemetry/api`, `@opentelemetry/sdk-trace` and `@opentelemetry/exporter-trace-otlp-http` (Apache-2.0), the OpenTelemetry collector 0.167.0 (Apache-2.0), OpenTofu 1.13.11 (MPL-2.0), tflint 0.66.0 (MPL-2.0), tflint-ruleset-aws 0.50.0 (MPL-2.0), the AWS provider 6.75.0 (MPL-2.0), the random provider 3.9.1 (MPL-2.0), Caddy 2.11.9 (Apache-2.0), and Docker Compose 5.8.1 (Apache-2.0). This repository is MIT. The AWS module check downloads OpenTofu and tflint. The OpenAPI check downloads oasdiff. Neither check calls a paid service.
 
-These are not open-source dependencies of the running app, and this pull request does not call them:
+These are not open-source libraries, and this repository does not call them:
 
-- GitHub Actions, the hosted service that runs `.github/workflows/gate.yml`, is not open source. The spec names it as the gate. `actions/checkout`, `actions/setup-node`, `actions/setup-java`, `actions/cache`, and `pnpm/action-setup` are MIT. The Actions runner is MIT.
+- GitHub Actions, the hosted service that runs the workflows, is not open source. `actions/checkout`, `actions/setup-node`, `actions/setup-java`, `actions/cache`, and `pnpm/action-setup` are MIT. The Actions runner is MIT.
 - The gate downloads TLA+ tools (`tla2tools.jar`, MIT) at the pinned release v1.8.0 and runs TLC on Eclipse Temurin (GPLv2 with the Classpath Exception). Those are check tools, not runtime dependencies.
 - Amazon Bedrock is named in configuration as the later model host. It is a hosted service. The model ids are data. No model call is made here.
+- AWS Secrets Manager is the deploy-time store for a team's portal password. Helm and Compose record a secret id. The released runtime package declares `@aws-sdk/client-bedrock-runtime` for the agent runtime. The gate does not call Bedrock or Secrets Manager.
