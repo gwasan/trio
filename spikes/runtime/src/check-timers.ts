@@ -130,9 +130,10 @@ interface Inspection {
 
 /**
  * Folds a string constant, including `"con" + "structor"` and a const
- * initialized to one. A key that does not fold, such as `items[i]`, stays
- * unresolved. The team scan rejects only the resolved escape, so an ordinary
- * index stays legal.
+ * initialized to one. A later assignment is folded too. A name that is
+ * assigned `"constructor"` at any write stays a constructor key. A key that
+ * does not fold, such as `items[i]`, stays unresolved. The team scan rejects
+ * only the resolved escape, so an ordinary index stays legal.
  */
 function foldString(node: ts.Node | undefined, constants: ReadonlyMap<string, string>): string | undefined {
   if (!node) return undefined;
@@ -165,17 +166,87 @@ function foldString(node: ts.Node | undefined, constants: ReadonlyMap<string, st
   return undefined;
 }
 
-function constStrings(source: ts.SourceFile): Map<string, string> {
+function constStrings(source: ts.SourceFile): { constants: Map<string, string>; constructorKeys: Set<string> } {
   const constants = new Map<string, string>();
+  const constructorKeys = new Set<string>();
+  const note = (name: string, value: string | undefined): void => {
+    if (value === "constructor") constructorKeys.add(name);
+    if (value === undefined) {
+      constants.delete(name);
+      return;
+    }
+    const previous = constants.get(name);
+    if (previous !== undefined && previous !== value) {
+      constants.delete(name);
+      return;
+    }
+    constants.set(name, value);
+  };
   const visit = (node: ts.Node): void => {
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
-      const value = foldString(node.initializer, constants);
-      if (value !== undefined) constants.set(node.name.text, value);
+      note(node.name.text, foldString(node.initializer, constants));
+    }
+    if (
+      ts.isBinaryExpression(node) &&
+      node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      ts.isIdentifier(node.left)
+    ) {
+      note(node.left.text, foldString(node.right, constants));
     }
     ts.forEachChild(node, visit);
   };
   visit(source);
-  return constants;
+  return { constants, constructorKeys };
+}
+
+const CONSTRUCTOR_OBJECTS = new Set(["process", "globalThis", "global", "module", "exports"]);
+
+function constructorObject(expression: ts.Expression): string | undefined {
+  let current: ts.Expression = expression;
+  while (
+    ts.isParenthesizedExpression(current) ||
+    ts.isAsExpression(current) ||
+    ts.isSatisfiesExpression(current) ||
+    ts.isTypeAssertionExpression(current) ||
+    ts.isNonNullExpression(current)
+  ) {
+    current = current.expression;
+  }
+  return ts.isIdentifier(current) && CONSTRUCTOR_OBJECTS.has(current.text) ? current.text : undefined;
+}
+
+function foldedKey(
+  expression: ts.Expression | undefined,
+  constants: ReadonlyMap<string, string>,
+  constructorKeys: ReadonlySet<string>,
+): string | undefined {
+  if (expression !== undefined && ts.isIdentifier(expression) && constructorKeys.has(expression.text)) return "constructor";
+  return foldString(expression, constants);
+}
+
+function bindingConstructor(
+  element: ts.BindingElement,
+  constants: ReadonlyMap<string, string>,
+  constructorKeys: ReadonlySet<string>,
+): boolean {
+  if (!ts.isObjectBindingPattern(element.parent)) return false;
+  const prop = element.propertyName;
+  const key =
+    prop !== undefined && ts.isComputedPropertyName(prop)
+      ? foldedKey(prop.expression, constants, constructorKeys)
+      : prop !== undefined && (ts.isIdentifier(prop) || ts.isStringLiteral(prop) || ts.isNumericLiteral(prop))
+        ? prop.text
+        : ts.isIdentifier(element.name)
+          ? element.name.text
+          : undefined;
+  return key === "constructor";
+}
+
+function scriptKind(fileName: string): ts.ScriptKind {
+  if (fileName.endsWith(".tsx")) return ts.ScriptKind.TSX;
+  if (fileName.endsWith(".jsx")) return ts.ScriptKind.JSX;
+  if (fileName.endsWith(".js") || fileName.endsWith(".mjs") || fileName.endsWith(".cjs")) return ts.ScriptKind.JS;
+  return ts.ScriptKind.TS;
 }
 
 function isTimerName(name: string): boolean {
@@ -223,11 +294,11 @@ export function inspectTimerSource(
   fileName: string,
   scope: "runtime" | "team" = "runtime",
 ): Inspection {
-  const source = ts.createSourceFile(fileName, sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const source = ts.createSourceFile(fileName, sourceText, ts.ScriptTarget.Latest, true, scriptKind(fileName));
   const hits: TimerHit[] = [];
   let allowedFunctions = 0;
   const allowedFile = fileName.replaceAll("\\", "/") === ALLOWED_FILE;
-  const constants = constStrings(source);
+  const { constants, constructorKeys } = constStrings(source);
 
   const record = (node: ts.Node, text: string): void => {
     const position = source.getLineAndCharacterOfPosition(node.getStart(source));
@@ -288,8 +359,14 @@ export function inspectTimerSource(
       record(node, node.text);
     }
 
+    if (ts.isBindingElement(node) && bindingConstructor(node, constants, constructorKeys)) {
+      record(node, "constructor");
+    }
+
     if (ts.isPropertyAccessExpression(node) && node.name.text === "constructor") {
       record(node, "constructor");
+      const object = constructorObject(node.expression);
+      if (object !== undefined) record(node, `${object}.constructor`);
     }
 
     if (scope === "runtime" && !allowed && ts.isPropertyAccessExpression(node) && node.name.text === "nextTick") {
@@ -302,7 +379,7 @@ export function inspectTimerSource(
     }
 
     if (ts.isElementAccessExpression(node)) {
-      const key = foldString(node.argumentExpression, constants);
+      const key = foldedKey(node.argumentExpression, constants, constructorKeys);
       const numeric =
         !!node.argumentExpression &&
         (ts.isNumericLiteral(node.argumentExpression) || ts.isBigIntLiteral(node.argumentExpression));
@@ -374,8 +451,10 @@ export function scanTimerSources(root: string): TimerHit[] {
   return hits;
 }
 
+const teamSourceName = /\.(?:ts|tsx|js|jsx|cjs|mjs|mts|cts)$/;
+
 export function scanConstructorSources(root: string): TimerHit[] {
-  const files = sourceFiles(root, (name) => name.endsWith(".ts") || name.endsWith(".tsx"));
+  const files = sourceFiles(root, (name) => teamSourceName.test(name));
   const hits: TimerHit[] = [];
   for (const file of files.sort()) {
     const relative = path.relative(root, file).replaceAll("\\", "/");

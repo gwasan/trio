@@ -21,11 +21,13 @@ import { checkScope, type Identity, type OwnedIdentity } from "./check-scope.ts"
 import { approvalsFromReviews } from "./check-scope-cli.ts";
 import { overlayProblems } from "./check-config.ts";
 import {
+  changeBase,
   duplicateSpecProblems,
   hasRealTestCall,
   missingTeamTestProblems,
   parseNameStatus,
 } from "./check-evidence.ts";
+import { constructorHitNames } from "./constructor-scan.ts";
 import { checkOwnership } from "./check-ownership.ts";
 import { diffModels, workItemDrift } from "./check-work-item.ts";
 import { findSecretValues } from "./identities.ts";
@@ -101,51 +103,13 @@ function make<T>(
   return { name, origin, known: false, run: () => prove(runs, arbitrary, current, prefix) };
 }
 
-const spikeDir = join(root, "spikes/runtime");
-const spikeModule = join(spikeDir, "dist/src/check-timers.js");
-let spikeBuilt = false;
 let spikeScannerChecked = false;
 const spikeHits = new Map<string, readonly string[]>();
-
-function buildSpikeScanner(): void {
-  if (spikeBuilt) return;
-  // scanConstructorSources is check-timers.ts plus the two modules it imports.
-  // Those compile without the spike's third-party packages. The timers step
-  // still compiles the whole package after that install.
-  const tsc = join(root, "node_modules/typescript/bin/tsc");
-  const result = spawnSync(process.execPath, [tsc, "-p", "tsconfig.scanner.json"], {
-    cwd: spikeDir,
-    encoding: "utf8",
-    timeout: 120000,
-  });
-  if (result.status !== 0) throw new Error(`spike build failed. ${result.stdout ?? ""}${result.stderr ?? ""}`);
-  spikeBuilt = true;
-}
-
-function scanSpikeTeam(source: string): readonly string[] {
-  buildSpikeScanner();
-  const dir = createTempDir("trio-spike-scan-");
-  writeText(dir, "orders/src/index.ts", source);
-  const result = spawnSync(
-    process.execPath,
-    [
-      "--input-type=module",
-      "-e",
-      `import { scanConstructorSources } from ${JSON.stringify(pathToFileURL(spikeModule).href)};
-       const hits = scanConstructorSources(process.env.SPIKE_ROOT);
-       process.stdout.write(JSON.stringify(hits.map((hit) => hit.text)));`,
-    ],
-    { encoding: "utf8", timeout: 20000, env: { ...process.env, SPIKE_ROOT: dir } },
-  );
-  deleteTempDir(dir);
-  if (result.status !== 0) throw new Error(`spike team scan failed. ${result.stderr ?? ""}`);
-  return JSON.parse(result.stdout) as string[];
-}
 
 function spikeTeamHits(source: string): readonly string[] {
   const seen = spikeHits.get(source);
   if (seen !== undefined) return seen;
-  const hits = scanSpikeTeam(source);
+  const hits = constructorHitNames([{ fileRel: "orders/src/index.ts", text: source }]).get("orders/src/index.ts") ?? [];
   if (!spikeScannerChecked) {
     spikeScannerChecked = true;
     if (source.includes("[k]") || source.includes("+")) {
@@ -1000,6 +964,62 @@ export const bugCases: readonly BugCase[] = [
     fc.constantFrom('const k = "constructor";\nf[k];\n', 'f["con" + "structor"];\n'),
     (source) => spikeTeamHits(source).includes("constructor"),
     (source) => source.includes(".constructor") || source.includes('["constructor"]') || source.includes("['constructor']"),
+  ),
+  make(
+    "bug: constructor destructure or reassigned key",
+    "follow-up",
+    4,
+    fc.constantFrom(
+      'const { constructor: c } = obj;\nexport const x = c;\n',
+      'let k = "safe";\nk = "constructor";\nexport const x = f[k];\n',
+    ),
+    (source) =>
+      spikeTeamHits(source).includes("constructor") &&
+      teamSourceFindings(source, "apis/orders/src/index.ts", []).includes("constructor"),
+    (source) => source.includes(".constructor") || source.includes('["constructor"]') || source.includes("['constructor']"),
+  ),
+  make(
+    "bug: comment-only copy is not a new test",
+    "follow-up",
+    5,
+    fc.record({
+      name: fc.constantFrom("a", "b", "c"),
+      kind: fc.constantFrom("comment" as const, "newline" as const),
+    }),
+    (sample) => {
+      const original =
+        'import { test } from "node:test";\nimport assert from "node:assert/strict";\ntest("pay", () => { assert.equal(1, 1); });\n';
+      const body = sample.kind === "comment" ? `// ${sample.name}\n${original}` : `${original}\n`;
+      const dest = `apis/payments/tests/${sample.name}.test.ts`;
+      const old = "apis/payments/tests/old.test.ts";
+      const parsed = parseNameStatus(`C099\t${old}\t${dest}`);
+      const base = changeBase(parsed, dest);
+      return (
+        base === old &&
+        missingTeamTestProblems([`apis/payments/src/${sample.name}.ts`, dest], {
+          renameOnly: parsed.renameOnly,
+          read: () => body,
+          readBase: (path) => (changeBase(parsed, path) === old ? original : ""),
+          previous: (path) => (changeBase(parsed, path) === old ? original : undefined),
+        }).length > 0
+      );
+    },
+    (sample) => {
+      const original =
+        'import { test } from "node:test";\nimport assert from "node:assert/strict";\ntest("pay", () => { assert.equal(1, 1); });\n';
+      const body = sample.kind === "comment" ? `// ${sample.name}\n${original}` : `${original}\n`;
+      const dest = `apis/payments/tests/${sample.name}.test.ts`;
+      const parsed = parseNameStatus(`C099\tapis/payments/tests/old.test.ts\t${dest}`);
+      const ignored = parsed.renamedFrom[dest] ?? dest;
+      return (
+        ignored !== dest ||
+        missingTeamTestProblems([`apis/payments/src/${sample.name}.ts`, dest], {
+          renameOnly: parsed.renameOnly,
+          read: () => body,
+          readBase: () => "",
+        }).length > 0
+      );
+    },
   ),
   spendBug(),
 ];

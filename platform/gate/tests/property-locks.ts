@@ -48,6 +48,9 @@ export const counterexamples: Record<string, string> = {
   "bug: R099 rename still counts as a test": '[{"name":"a","kind":"comment"}]',
   "bug: aliased test import should count": '["check"]',
   "bug: issue 8 computed constructor": '["const k = \\"constructor\\";\\nf[k];\\n"]',
+  "bug: constructor destructure or reassigned key":
+    '["const { constructor: c } = obj;\\nexport const x = c;\\n"]',
+  "bug: comment-only copy is not a new test": '[{"name":"a","kind":"comment"}]',
   "bug: PR15 spend never decreases": '{"outcome":"missing"}',
 };
 
@@ -63,9 +66,10 @@ export const parallelPropertyFiles: Record<string, readonly string[]> = {
   ],
 };
 
-// Measured 7.8s for bug-properties.test.ts with seed 20261216 and 100 runs.
-// 30s is about four times that measurement and stays under 60s. The same budget
-// covers the property files that run beside it.
+// Measured 12.2s for bug-properties.test.ts with seed 20261216 and 100 runs.
+// That includes one compile of the constructor scanner. 30s is more than twice
+// that measurement and stays under 60s. The same budget covers the property
+// files that run beside it.
 export const PROPERTY_FILE_BUDGET_MS = 30_000;
 
 export function watchPropertyFile(): void {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -102,7 +102,7 @@ test("a real round fails when the AWS profile is unset", () => {
   }
 });
 
-test("deploy fails on a generated identities list and does not skip", () => {
+test("deploy fails when the AWS profile round-test is missing and does not skip", () => {
   const bin = createTempDir("trio-round-deploy-");
   const awsCalled = join(bin, "aws-called");
   const evidencePath = join(root, "evidence/round-3.json");
@@ -124,6 +124,47 @@ test("deploy fails on a generated identities list and does not skip", () => {
     assert.match(deploy?.detail ?? "", /deploy failed: Error: failed to get shared config profile, round-test/);
     assert.ok(evidence.steps.every((step) => step.status !== "skip"));
   } finally {
+    rmSync(evidencePath, { force: true });
+    deleteTempDir(bin);
+  }
+});
+
+test("read-config rejects an empty teams list and the round records that message", { timeout: 180_000 }, () => {
+  const bin = createTempDir("trio-round-read-config-");
+  const evidencePath = join(root, "evidence/round-4.json");
+  const config = join(root, "template/app/trio.config.yaml");
+  const tfvars = join(root, "deploy/aws/.generated/terraform.tfvars.json");
+  const sentinel = "sentinel-round-read-config\n";
+  const previous = existsSync(tfvars) ? readFileSync(tfvars) : undefined;
+  try {
+    mkdirSync(join(tfvars, ".."), { recursive: true });
+    writeFileSync(tfvars, sentinel);
+    stub(bin, "aws", join(bin, "aws-called"));
+    stub(bin, "docker", join(bin, "docker-called"));
+    const result = spawnSync("bash", [script, "4"], {
+      cwd: root,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        PATH: `${bin}:${process.env.PATH ?? ""}`,
+        TRIO_AWS_PROFILE: "round-test",
+        TRIO_DEPLOY_CONFIG: config,
+      },
+    });
+    assert.notEqual(result.status, 0, result.stderr);
+    const evidence = JSON.parse(readFileSync(evidencePath, "utf8")) as {
+      status: string;
+      steps: { name: string; status: string; detail: string }[];
+    };
+    const deploy = evidence.steps.find((step) => step.name === "deploy");
+    assert.equal(deploy?.status, "fail");
+    assert.match(deploy?.detail ?? "", /deploy failed: Fix: teams must be a non-empty list\./);
+    assert.equal((deploy?.detail ?? "").includes("failed to get shared config profile"), false);
+    assert.equal(readFileSync(tfvars, "utf8"), sentinel);
+    assert.ok(evidence.steps.every((step) => step.status !== "skip"));
+  } finally {
+    if (previous === undefined) rmSync(tfvars, { force: true });
+    else writeFileSync(tfvars, previous);
     rmSync(evidencePath, { force: true });
     deleteTempDir(bin);
   }

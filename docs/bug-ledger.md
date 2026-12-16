@@ -43,12 +43,14 @@ Each row is a bug that was fixed on `main`. The property test generates many inp
 | An aliased `test` import counts as a real call | PR 13 | `bug: PR13 aliased test import is a real call` | Alias `check`. The pre-fix check returned false for `import { test as check }` and then `check()`. |
 | An aliased `test` import should count | PR 13 QA | `bug: aliased test import should count` | Alias `check`. The same pre-fix check ignored the alias. |
 | A rename plus a comment or trailing whitespace still counts as a changed test (`R099`) | PR 13 QA | `bug: R099 rename still counts as a test` | Name `a`, a comment added above the test, git status `R099`. The destination is not rename-only. It counts only when the file adds an assertion the base does not have. A comment or trailing whitespace does not. |
-| The spike team scan misses a constructor hidden in a variable or built by joining strings | issue #8 | `bug: issue 8 computed constructor` | `const k = "constructor"; f[k]`. The scan now reports that key, and `f["con" + "structor"]`, because the key folds. A literal `f["constructor"]` was already reported. |
+| The spike team scan misses a constructor hidden in a variable or built by joining strings | issue #8 | `bug: issue 8 computed constructor` | `const k = "constructor"; f[k]`. The scan now reports that key, and `f["con" + "structor"]`, because the key folds. A literal `f["constructor"]` was already reported. The imports check uses this same scan. |
+| A constructor read through destructuring or a reassigned let is missed | follow-up | `bug: constructor destructure or reassigned key` | `const { constructor: c } = obj`. The scan reports that binding, and `let k = "safe"; k = "constructor"; f[k]`. The imports check reports the same hit. |
+| A copied test file that only adds a comment counts as a new test | follow-up | `bug: comment-only copy is not a new test` | Name `a` with a comment added, git status `C099`. The copy counts only when it adds an assertion the source file does not have. |
 | Dropping a spike guard leaves the from/to diff empty | PR 16 | `bug: PR16 spike guard is compared` | Delete `"tester_fail", `. The from/to table is unchanged, and the guard on `testing -> building` becomes `missing`. |
 | Widening the spike retry bound leaves the diff empty | PR 16 | `bug: PR16 spike retry bound is compared` | `retryLimit > 4`. The pre-fix diff has no `retry-bound` line. |
 | A mutated tree still exits 0 | PR 16 QA | `bug: PR16 mutated tree exits 1` | Delete `"tester_fail", ` and run the work-item command. The pre-fix command prints `work-item: ok` and exits 0. |
 
-43 properties above hold on this tree. Seed `20261216`. Each property runs 100 times. The slow property files run as separate test files so the runner executes them concurrently. The CODEOWNERS and work-item properties copy only the files those checks read.
+45 properties above hold on this tree. Seed `20261216`. Each property runs 100 times. The slow property files run as separate test files so the runner executes them concurrently. The CODEOWNERS and work-item properties copy only the files those checks read.
 
 ## Known counterexamples
 

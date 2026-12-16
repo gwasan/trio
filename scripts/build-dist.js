@@ -14,8 +14,14 @@ const roots = [
   "migrations",
 ];
 
-// team-source.ts imports this file. The packed CLI resolves it under dist/.
-const extraFiles = ["spikes/runtime/src/banned-identifiers.ts", "spikes/runtime/src/config-error.ts"];
+// The packed CLI loads these compiled files from dist/. Spike sources stay out of the tarball.
+const extraFiles = [
+  "spikes/runtime/src/banned-identifiers.ts",
+  "spikes/runtime/src/config-error.ts",
+  "spikes/runtime/src/scheduler.ts",
+  "spikes/runtime/src/check-timers.ts",
+  "spikes/runtime/src/check-timers-cli.ts",
+];
 // The schema worker spawns this script beside the compiled thread.
 const copiedFiles = ["platform/gate/src/spec-schema-worker.py"];
 

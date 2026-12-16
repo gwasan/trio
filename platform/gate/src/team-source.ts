@@ -1,5 +1,7 @@
 import ts from "typescript";
 
+import { constructorHitNames } from "./constructor-scan.ts";
+
 /**
  * Team folders are checked by structure, not by a scan for banned words.
  *
@@ -11,6 +13,8 @@ import ts from "typescript";
  * One rule stays because the compiler cannot resolve it. A computed element
  * access has no literal key, so the property it reads is unknown. That access
  * is rejected. A class constructor declaration is not an element access.
+ * Constructor reads are reported by scanConstructorSources, the same function
+ * the timer scan runs.
  *
  * spikes/runtime still names setTimeout in its own scanner. That scan allows
  * the call only inside nodeSchedule in scheduler.ts, and the runtime tree is
@@ -108,33 +112,42 @@ function isNumericKey(node: ts.Expression | undefined): boolean {
   return node !== undefined && (ts.isNumericLiteral(node) || ts.isBigIntLiteral(node));
 }
 
-function teamOf(fileRel: string): string | undefined {
+function locateTeam(fileRel: string): { prefix: string; area: string; team: string } | undefined {
   const parts = fileRel.split("/");
-  const area = parts[0];
-  const team = parts[1];
-  if ((area === "apis" || area === "screens") && team !== undefined && team !== "") return `${area}/${team}`;
-  if (area === "config" && team === "teams" && parts[2] !== undefined && parts[2] !== "") {
-    return `config/teams/${parts[2]}`;
+  for (let index = 0; index < parts.length - 1; index += 1) {
+    const area = parts[index];
+    const team = parts[index + 1];
+    if ((area === "apis" || area === "screens") && team !== undefined && team !== "" && team !== "src" && team !== "tests") {
+      return { prefix: parts.slice(0, index).join("/"), area, team };
+    }
+    const owned = parts[index + 2];
+    if (area === "config" && team === "teams" && owned !== undefined && owned !== "") {
+      return { prefix: parts.slice(0, index).join("/"), area: "config/teams", team: owned };
+    }
   }
   return undefined;
 }
 
 function relativeStaysInTeam(fileRel: string, specifier: string): boolean {
-  const team = teamOf(fileRel);
-  if (team === undefined) return false;
+  const here = locateTeam(fileRel);
+  if (here === undefined) return false;
   const parts = fileRel.split("/");
   parts.pop();
   for (const segment of specifier.replaceAll("\\", "/").split("/")) {
     if (segment === "" || segment === ".") continue;
     if (segment === "..") {
+      if (parts.length === 0) return false;
       parts.pop();
       continue;
     }
     parts.push(segment);
   }
   if (parts.includes("..") || parts.includes("")) return false;
-  const resolved = parts.join("/");
-  return resolved === team || resolved.startsWith(`${team}/`);
+  const there = locateTeam(parts.join("/"));
+  if (there === undefined) return false;
+  if (here.prefix === there.prefix && here.area === there.area && here.team === there.team) return true;
+  // A prefixed fixture may let a screen import its own team's API by a relative path.
+  return here.prefix !== "" && here.prefix === there.prefix && here.team === there.team;
 }
 
 function specifierAllowed(fileRel: string, specifier: string, allowed: readonly string[]): boolean {
@@ -474,18 +487,12 @@ function visit(session: Session, node: ts.Node): void {
     if (cap?.name === "Function") add(session, "io", "Function(");
   }
 
-  if (ts.isPropertyAccessExpression(node) && node.name.text === "constructor") {
-    add(session, "constructor", "constructor");
-    const object = resolveExpression(session, node.expression, new Set());
-    if (object?.kind === "io") add(session, "constructor", `${object.name}.constructor`);
-  }
   if (ts.isPropertyAccessExpression(node) && node.name.text === "resolve" && isImportMeta(node.expression)) {
     add(session, "meta-resolve", "import.meta.resolve");
   }
 
   if (ts.isElementAccessExpression(node)) {
     const key = foldString(node.argumentExpression, session.constants);
-    if (key === "constructor") add(session, "constructor", "constructor");
     if (key !== undefined && ESCAPE_METHODS.has(key)) add(session, "io", key);
     if (key !== undefined && TIMER_NAMES.has(key)) add(session, "timers", key);
     if (isImportMeta(node.expression)) {
@@ -552,6 +559,7 @@ export function analyzeTeamFiles(
   const fileNames = new Set(texts.keys());
   const disabledSet = new Set(disabled);
   const out = new Map<string, readonly string[]>();
+  const constructorHits = constructorHitNames(files);
 
   for (const file of files) {
     const found = new Map<string, Finding>();
@@ -566,6 +574,7 @@ export function analyzeTeamFiles(
       found,
       constants: source === undefined ? new Map() : constStrings(source),
     };
+    for (const name of constructorHits.get(file.fileRel) ?? []) add(session, "constructor", name);
     if (!sourceExtensions.has(extension)) {
       add(session, "source-extension", extension === "" ? "an extensionless file" : `a ${extension} file`);
     }

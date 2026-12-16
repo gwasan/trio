@@ -445,6 +445,44 @@ test("runtime, gate, and trio share one version", () => {
   }
 });
 
+test("packed trio check passes on a generated app with a team", () => {
+  const packed = tempDir();
+  const runner = tempDir();
+  const app = tempDir();
+  try {
+    execFileSync("pnpm", ["pack", "--pack-destination", packed], { cwd: trio, stdio: "pipe" });
+    const tarball = join(packed, "trio-0.1.0.tgz");
+    writeFileSync(join(runner, "package.json"), `${JSON.stringify({ name: "trio-runner", private: true })}\n`);
+    execFileSync("pnpm", ["add", tarball], { cwd: runner, stdio: "pipe" });
+    execFileSync("pnpm", ["exec", "create-trio", app], { cwd: runner, stdio: "pipe" });
+    execFileSync("pnpm", ["exec", "trio", "add", "team", "payments", "--dir", app], { cwd: runner, stdio: "pipe" });
+    const appPackage = JSON.parse(readFileSync(join(app, "package.json"), "utf8")) as {
+      dependencies: Record<string, string>;
+    };
+    delete appPackage.dependencies.trio;
+    writeFileSync(join(app, "package.json"), `${JSON.stringify(appPackage, null, 2)}\n`);
+    execFileSync("pnpm", ["add", "-w", tarball], { cwd: app, stdio: "pipe" });
+    const installed = realpathSync(join(app, "node_modules"));
+    const scanner = realpathSync(join(app, "node_modules/trio/dist/platform/gate/src/constructor-scan.js"));
+    assert.ok(scanner.startsWith(`${installed}/`), scanner);
+    assert.equal(existsSync(join(app, "node_modules/trio/spikes/runtime/src/check-timers.ts")), false);
+    assert.equal(existsSync(join(app, "node_modules/trio/dist/spikes/runtime/src/check-timers.js")), true);
+    const schema = join(trio, ".venv/bin/check-jsonschema");
+    const env = { ...process.env };
+    if (existsSync(schema)) env.TRIO_JSONSCHEMA_BIN = schema;
+    const result = spawnSync("pnpm", ["exec", "trio", "check"], { cwd: app, encoding: "utf8", env, timeout: 90_000 });
+    assert.equal(result.status, 0, `${result.stdout ?? ""}\n${result.stderr ?? ""}`);
+    assert.match(result.stdout ?? "", /imports: ok/);
+    assert.match(result.stdout ?? "", /check: ok/);
+  } finally {
+    rmSync(packed, { recursive: true, force: true });
+    unlinkInstalledTrio(runner);
+    rmSync(runner, { recursive: true, force: true });
+    unlinkInstalledTrio(app);
+    rmSync(app, { recursive: true, force: true });
+  }
+});
+
 test("trio check passes on a scaffolded team", () => {
   const dir = tempDir();
   const link = join(dir, "node_modules/trio");
