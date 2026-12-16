@@ -23,7 +23,7 @@ An organisation that adopts trio accepts the conditions below. Each one is marke
 - **Region. Default you can change.** The default is `ap-southeast-2` (Sydney). Any AWS region name is accepted.
 - **AWS budget. Default you can change.** The monthly budget is on by default at 50 US dollars, and can be set from 1 to 1000 or turned off.
 - **Install from GitHub. Hard limit.** trio is installed from a GitHub release tarball or a GitHub tag. It is not published to npm.
-- **Memory. Not built yet.** `config/base.yaml` still requires the memory backend `mem0` and a memory service, although the runtime stores memory in SQLite ([issue 49](https://github.com/gwasan/trio/issues/49)).
+- **Memory: SQLite. Hard limit.** `config/base.yaml` sets the memory backend to `sqlite`, and `config/schema/base.schema.json` accepts only `sqlite`.
 - **Limits. Not built yet.** The defaults allow 3 open work items per team and 30 sandbox minutes. An app cannot change them, and no code enforces them yet ([issue 53](https://github.com/gwasan/trio/issues/53)).
 - **Portal chat. Not built yet.** The portal chat panel is not connected to an agent.
 
