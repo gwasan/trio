@@ -121,7 +121,7 @@ test("an alternate CODEOWNERS file is rejected", () => {
   const dir = copyRepo();
   try {
     writeFileSync(join(dir, ".github/CODEOWNERS"), "* @other\n");
-    mkdirSync(join(dir, "docs"));
+    mkdirSync(join(dir, "docs"), { recursive: true });
     writeFileSync(join(dir, "docs/CODEOWNERS"), "* @other\n");
     const problems = checkOwnership(dir).join("\n");
     assert.match(problems, /Fix:/);
