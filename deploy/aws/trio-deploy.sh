@@ -36,6 +36,11 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if [[ "$cmd" == "destroy" && ! -f terraform.tfstate && ! -f backend.s3.tf ]]; then
+  echo "No local state and no backend.s3.tf. Nothing to destroy."
+  exit 0
+fi
+
 if [[ ! -f "$CONFIG" ]]; then
   echo "Fix: $CONFIG does not exist. Set TRIO_CONFIG or pass --config." >&2
   exit 1
@@ -58,11 +63,6 @@ if [[ "$cmd" == "deploy" ]]; then
   "$TOFU" output -no-color
   echo
   echo "Passwords were not printed. Run one password_commands entry to read a single team password."
-  exit 0
-fi
-
-if [[ ! -f terraform.tfstate && ! -f backend.s3.tf ]]; then
-  echo "No local state and no backend.s3.tf. Nothing to destroy."
   exit 0
 fi
 

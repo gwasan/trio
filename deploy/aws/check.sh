@@ -39,6 +39,13 @@ if ! grep -q 'docker", "compose"' ./user-data.sh.tftpl; then
   echo "Fix: user-data must run docker compose." >&2
   exit 1
 fi
+nothing_line="$(grep -n 'Nothing to destroy' ./trio-deploy.sh | head -1 | cut -d: -f1)"
+install_line="$(grep -n 'install_aws_tools' ./trio-deploy.sh | head -1 | cut -d: -f1)"
+init_line="$(grep -n 'init -input=false' ./trio-deploy.sh | head -1 | cut -d: -f1)"
+if [[ -z "$nothing_line" || -z "$install_line" || -z "$init_line" || "$nothing_line" -ge "$install_line" || "$nothing_line" -ge "$init_line" ]]; then
+  echo "Fix: a destroy with no state must exit before installing tools or running tofu init." >&2
+  exit 1
+fi
 if grep -nE 'setInterval|setTimeout|bedrock|openai\.com' ./agent.mjs ./memory.mjs; then
   echo "Fix: the agent and memory processes must not poll or call a model host." >&2
   exit 1

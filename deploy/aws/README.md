@@ -16,7 +16,7 @@ bash deploy/aws/trio-deploy.sh destroy
 
 `deploy` prints each team's `https://…/team/<team>` URL and a `password_commands` entry. Run that command to read one password. The deploy command does not print the password.
 
-`destroy` is safe to run again. With no state file and no `backend.s3.tf`, it exits without calling AWS. Otherwise it deletes the instance, the root disk, the elastic IP, the secrets, the log group, the budget, the SNS topic, and the stop schedule. A stopped instance is not enough: the disk and the elastic IP would still be billed. Destroy is what leaves nothing billable.
+`destroy` is safe to run again. With no state file and no `backend.s3.tf`, it exits before installing OpenTofu and before calling AWS. Otherwise it deletes the instance, the root disk, the elastic IP, the secrets, the log group, the budget, the SNS topic, and the stop schedule. A stopped instance is not enough: the disk and the elastic IP would still be billed. Destroy is what leaves nothing billable.
 
 `TRIO_CONFIG` or `--config` selects the YAML file. The default is `trio.config.yaml` at the repository root.
 
