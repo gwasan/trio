@@ -232,7 +232,7 @@ Example (illustrative format):
 ```yaml
 # config/base.yaml
 version: 1
-environment: free-box          # free-box or demo-server
+environment: free-box          # free-box, demo-server, or kubernetes
 agents:
   chief_of_staff:
     framework: google-adk

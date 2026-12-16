@@ -1,0 +1,6 @@
+apiVersion: v2
+name: trio
+description: Portal, memory, and one chief of staff, engineer, and tester per team.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
