@@ -5,10 +5,10 @@ data_extensions: [".json", ".yaml"]
 asset_extensions: []
 root_extensions: []
 entries:
-  required: ["src/index.ts", "src/main.ts"]
+  required: ["src/index.ts", "src/main.ts", "src/public.ts"]
   one_of_directories: []
 public_entries:
-  files: ["src/main.ts", "src/index.ts"]
+  files: ["src/public.ts"]
   directories: []
 imports:
   exact: []

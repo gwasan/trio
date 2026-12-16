@@ -63,7 +63,7 @@ function publicPattern() {
     for (const area of ["api", "web"]) {
       if (!existsSync(join(scanRoot, "apps", team, area))) continue;
       const profile = rulesFor(teamStack(team), area);
-      const entries = profile.public_entries ?? { files: ["src/index.ts"], directories: [] };
+      const entries = profile.public_entries ?? { files: ["src/public.ts"], directories: [] };
       const base = `apps/${team}/${area}`;
       for (const file of entries.files ?? []) parts.push(`^${escapeRegExp(`${base}/${file}`)}$`);
       for (const dir of entries.directories ?? []) parts.push(`^${escapeRegExp(`${base}/${dir}`)}(?:/|$)`);
@@ -74,7 +74,7 @@ function publicPattern() {
 
 const teams = teamNames();
 const publicEntry = publicPattern();
-const fix = "Fix: import the other team only through the public entry its stack profile lists.";
+const fix = "Fix: import the other team only through src/public.ts. That is the only public file its stack profile lists.";
 
 const forbidden = teams.map((team) => ({
   name: "no-cross-team-internal",

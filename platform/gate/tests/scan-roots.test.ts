@@ -36,18 +36,22 @@ test("a fixture screen may import its own api and another team's public entry", 
     writeFileSync(join(repo, "config/scan-roots.txt"), "template/fixtures/demo/apps\n");
     const own = join(repo, "template/fixtures/demo/apps/payments/web/src/own.ts");
     const pub = join(repo, "template/fixtures/demo/apps/payments/web/src/public.ts");
+    const deep = join(repo, "template/fixtures/demo/apps/payments/web/src/deep.ts");
     const other = join(repo, "template/fixtures/demo/apps/payments/web/src/other.ts");
     mkdirSync(join(own, ".."), { recursive: true });
     writeFileSync(own, 'import { value } from "../../api/src/index.ts";\nexport const used = value;\n');
-    writeFileSync(pub, 'import { value } from "../../../orders/api/src/index.ts";\nexport const used = value;\n');
+    writeFileSync(pub, 'import { value } from "../../../orders/api/src/public.ts";\nexport const used = value;\n');
+    writeFileSync(deep, 'import { value } from "../../../orders/api/src/index.ts";\nexport const used = value;\n');
     writeFileSync(other, 'import { value } from "../../../orders/api/src/env.ts";\nexport const used = value;\n');
     mkdirSync(join(repo, "template/fixtures/demo/apps/payments/api/src"), { recursive: true });
     mkdirSync(join(repo, "template/fixtures/demo/apps/orders/api/src"), { recursive: true });
     writeFileSync(join(repo, "template/fixtures/demo/apps/payments/api/src/index.ts"), "export const value = 1;\n");
     writeFileSync(join(repo, "template/fixtures/demo/apps/orders/api/src/index.ts"), "export const value = 1;\n");
+    writeFileSync(join(repo, "template/fixtures/demo/apps/orders/api/src/public.ts"), "export const value = 1;\n");
     writeFileSync(join(repo, "template/fixtures/demo/apps/orders/api/src/env.ts"), "export const value = 1;\n");
     const problems = dynamicBypassProblems(repo).join("\n");
     assert.match(problems, /other\.ts uses \.\.\/\.\.\/\.\.\/orders\/api\/src\/env\.ts/);
+    assert.match(problems, /deep\.ts uses \.\.\/\.\.\/\.\.\/orders\/api\/src\/index\.ts/);
     assert.equal(problems.includes("own.ts uses"), false);
     assert.equal(problems.includes("public.ts uses"), false);
   } finally {

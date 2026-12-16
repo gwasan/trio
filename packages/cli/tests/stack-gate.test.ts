@@ -113,7 +113,7 @@ test("a nextjs screen and a nestjs api pass the gate, and a boundary or cross-te
     );
     const cruiseOutput = `${cruise.stdout ?? ""}\n${cruise.stderr ?? ""}`;
     assert.notEqual(cruise.status, 0, cruiseOutput);
-    assert.match(cruiseOutput, /public entry/);
+    assert.match(cruiseOutput, /Fix: import the other team only through src\/public\.ts/);
     writeFileSync(page, `${original}\n// hand edited\n`);
     const comments = commentProblems(dir);
     assert.ok(comments.some((line) => line.startsWith("Fix:") && line.includes("has a comment")), comments.join("\n"));

@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, unl
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { relocatedPath } from "../../../migrations/0.1.0.ts";
 import { compareSemver, parseSemver } from "./semver.ts";
 import { trioRootFrom, trioVersion } from "./version.ts";
 
@@ -12,17 +13,37 @@ export type Migration = {
 
 const skip = new Set(["node_modules", ".git", ".venv", "dist", "test-results"]);
 
-function textFiles(root: string, dir: string, files: Map<string, string>): void {
+function textFiles(root: string, dir: string, files: Map<string, string>, binary: Map<string, Buffer>): void {
   for (const name of readdirSync(dir)) {
     if (skip.has(name)) continue;
     const path = join(dir, name);
     if (statSync(path).isDirectory()) {
-      textFiles(root, path, files);
+      textFiles(root, path, files, binary);
       continue;
     }
     const text = readFileSync(path);
-    if (text.includes(0)) continue;
-    files.set(path.slice(root.length + 1), text.toString("utf8"));
+    const relative = path.slice(root.length + 1);
+    if (text.includes(0)) binary.set(relative, text);
+    else files.set(relative, text.toString("utf8"));
+  }
+}
+
+function moveBinaries(root: string, binary: ReadonlyMap<string, Buffer>): void {
+  for (const [relative, bytes] of binary) {
+    const dest = relocatedPath(relative);
+    const path = join(root, relative);
+    if (dest === undefined || dest === relative) {
+      if (dest === undefined && existsSync(path)) {
+        unlinkSync(path);
+        removeEmpty(root, relative);
+      }
+      continue;
+    }
+    const target = join(root, dest);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, bytes);
+    if (existsSync(path)) unlinkSync(path);
+    removeEmpty(root, relative);
   }
 }
 
@@ -74,8 +95,10 @@ export async function upgrade(version: string | undefined, root: string): Promis
   }
   const current = pin(root);
   const before = new Map<string, string>();
-  textFiles(root, root, before);
+  const binary = new Map<string, Buffer>();
+  textFiles(root, root, before, binary);
   let files = new Map(before);
+  let moveOldBinaries = false;
   const dir = join(trio, "migrations");
   const names = existsSync(dir) ? readdirSync(dir).filter((name) => name.endsWith(".ts")).sort() : [];
   for (const name of names) {
@@ -89,6 +112,7 @@ export async function upgrade(version: string | undefined, root: string): Promis
     }
     if (compareSemver(current, loaded.to) < 0 && compareSemver(loaded.to, target) <= 0) {
       files = loaded.migrate(files);
+      if (name === "0.1.0.ts") moveOldBinaries = true;
     }
   }
   for (const relative of before.keys()) {
@@ -103,6 +127,7 @@ export async function upgrade(version: string | undefined, root: string): Promis
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, next);
   }
+  if (moveOldBinaries) moveBinaries(root, binary);
   writePin(root, target);
   console.log(`upgraded ${current} -> ${target}`);
   return 0;

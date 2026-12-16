@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -60,8 +60,10 @@ test("trio add team payments writes the layout and a secret reference", () => {
     assert.match(owners, /\/config\/teams\/payments\/ @gwasan/);
     for (const relative of [
       "apps/payments/api/src/index.ts",
+      "apps/payments/api/src/public.ts",
       "apps/payments/api/tests/entry.test.ts",
       "apps/payments/web/src/index.ts",
+      "apps/payments/web/src/public.ts",
       "apps/payments/web/tests/entry.test.ts",
       "specs/payments/.gitkeep",
       "config/teams/payments/team.yaml",
@@ -450,6 +452,24 @@ test("upgrade moves apis and screens into apps and bumps the pin", async () => {
     assert.match(moved.get("pnpm-workspace.yaml") ?? "", /apps\/\*\/\*/);
     assert.match(moved.get("pnpm-workspace.yaml") ?? "", /allowBuilds:\n {2}trio: true/);
     assert.equal(moved.get("CODEOWNERS"), "/apps/payments/api/ @gwasan\n/apps/payments/web/ @gwasan\n");
+    const ledger = 'import { health } from "../../../apis/billing/src/public.ts";\nexport const probe = health;\n';
+    const internal = 'import { health } from "../../../apis/billing/src/index.ts";\nexport const probe = health;\n';
+    const imports = migrate(
+      new Map([
+        ["screens/ledger/src/index.ts", ledger],
+        ["screens/ledger/src/other.ts", internal],
+        ["apis/billing/src/public.ts", "export {};\n"],
+        ["apis/billing/src/index.ts", 'export function health(): { readonly status: "ok" } {\n  return { status: "ok" };\n}\n'],
+      ]),
+    );
+    assert.equal(
+      imports.get("apps/ledger/web/src/index.ts"),
+      'import { health } from "../../../billing/api/src/public.ts";\nexport const probe = health;\n',
+    );
+    const other = imports.get("apps/ledger/web/src/other.ts") ?? "";
+    assert.match(other, /from "\.\.\/\.\.\/\.\.\/billing\/api\/src\/index\.ts"/);
+    assert.match(other, /Fix: change \.\.\/\.\.\/\.\.\/billing\/api\/src\/index\.ts to \.\.\/\.\.\/\.\.\/billing\/api\/src\/public\.ts/);
+    assert.equal(other.includes("apps/billing"), false);
     assert.equal(await upgrade("0.1.0", dir), 0);
     assert.equal(readFileSync(join(dir, "KEEP.txt"), "utf8"), "keep\n");
     assert.equal(readFileSync(join(dir, "apps/payments/api/src/index.ts"), "utf8"), source);
@@ -467,6 +487,78 @@ test("upgrade moves apis and screens into apps and bumps the pin", async () => {
     assert.match(readFileSync(config, "utf8"), /trio: "0\.1\.0"/);
     assert.match(readFileSync(workflow, "utf8"), /@v0\.1\.0/);
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a plain package typechecks every stack public file", () => {
+  const dir = tempDir();
+  const link = join(dir, "node_modules/trio");
+  const types = join(dir, "node_modules/@types/node");
+  try {
+    assert.equal(createApp(dir), 0);
+    assert.equal(addTeam("payments", dir), 0);
+    assert.equal(addTeam("billing", dir, "nestjs"), 0);
+    assert.equal(addTeam("catalog", dir, "nextjs"), 0);
+    mkdirSync(join(dir, "node_modules/@types"), { recursive: true });
+    symlinkSync(trio, link, "dir");
+    symlinkSync(join(trio, "node_modules/@types/node"), types, "dir");
+    const entry = join(dir, "apps/payments/web/src/index.ts");
+    writeFileSync(
+      entry,
+      `import "../../../billing/api/src/public.ts";\nimport "../../../catalog/web/src/public.ts";\n${readFileSync(entry, "utf8")}`,
+    );
+    const result = spawnSync(join(trio, "node_modules/.bin/tsc"), ["--noEmit", "-p", join(dir, "apps/payments/web/tsconfig.json")], {
+      cwd: dir,
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0, `${result.stdout ?? ""}\n${result.stderr ?? ""}`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("upgrade recomputes a cross-team import, moves a binary, and the gate passes", { timeout: 180_000 }, async () => {
+  const dir = tempDir();
+  const link = join(dir, "node_modules/trio");
+  const types = join(dir, "node_modules/@types/node");
+  const previous = process.env.TRIO_JSONSCHEMA_BIN;
+  try {
+    assert.equal(createApp(dir), 0);
+    mkdirSync(join(dir, "node_modules/@types"), { recursive: true });
+    symlinkSync(trio, link, "dir");
+    symlinkSync(join(trio, "node_modules/@types/node"), types, "dir");
+    assert.equal(addTeam("billing", dir), 0);
+    assert.equal(addTeam("ledger", dir, "nextjs"), 0);
+    mkdirSync(join(dir, "apis"), { recursive: true });
+    mkdirSync(join(dir, "screens"), { recursive: true });
+    renameSync(join(dir, "apps/billing/api"), join(dir, "apis/billing"));
+    renameSync(join(dir, "apps/billing/web"), join(dir, "screens/billing"));
+    renameSync(join(dir, "apps/ledger/api"), join(dir, "apis/ledger"));
+    renameSync(join(dir, "apps/ledger/web"), join(dir, "screens/ledger"));
+    const entry = join(dir, "screens/ledger/src/index.ts");
+    writeFileSync(entry, `import "../../../apis/billing/src/public.ts";\n${readFileSync(entry, "utf8")}`);
+    const icon = readFileSync(join(dir, "screens/ledger/public/favicon.ico"));
+    assert.ok(icon.includes(0));
+    const config = join(dir, "trio.config.yaml");
+    writeFileSync(config, readFileSync(config, "utf8").replaceAll("0.1.0", "0.0.0"));
+    const workflow = join(dir, ".github/workflows/gate.yml");
+    writeFileSync(workflow, readFileSync(workflow, "utf8").replaceAll("@v0.1.0", "@v0.0.0"));
+    assert.equal(await upgrade("0.1.0", dir), 0);
+    const upgraded = readFileSync(join(dir, "apps/ledger/web/src/index.ts"), "utf8");
+    assert.match(upgraded, /import "\.\.\/\.\.\/\.\.\/billing\/api\/src\/public\.ts"/);
+    assert.equal(upgraded.includes("apis/"), false);
+    assert.equal(upgraded.includes("apps/billing"), false);
+    assert.equal(existsSync(join(dir, "screens")), false);
+    assert.equal(existsSync(join(dir, "apis")), false);
+    assert.ok(readFileSync(join(dir, "apps/ledger/web/public/favicon.ico")).equals(icon));
+    assert.equal(existsSync(join(dir, "apps/ledger/web/public/icon.png")), true);
+    const schema = join(trio, ".venv/bin/check-jsonschema");
+    if (existsSync(schema)) process.env.TRIO_JSONSCHEMA_BIN = schema;
+    assert.equal(check(dir), 0);
+  } finally {
+    if (previous === undefined) delete process.env.TRIO_JSONSCHEMA_BIN;
+    else process.env.TRIO_JSONSCHEMA_BIN = previous;
     rmSync(dir, { recursive: true, force: true });
   }
 });

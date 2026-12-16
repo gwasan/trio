@@ -5,11 +5,11 @@ data_extensions: [".json", ".yaml"]
 asset_extensions: [".css", ".module.css", ".svg", ".png", ".ico", ".woff2"]
 root_extensions: [".js", ".mjs"]
 entries:
-  required: ["src/index.ts"]
+  required: ["src/index.ts", "src/public.ts"]
   one_of_directories: ["app", "pages"]
 public_entries:
-  files: []
-  directories: ["app", "pages"]
+  files: ["src/public.ts"]
+  directories: []
 imports:
   exact: []
   prefixes: ["next", "react", "react-dom"]

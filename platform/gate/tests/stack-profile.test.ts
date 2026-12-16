@@ -17,6 +17,7 @@ import {
   stacksDirectory,
   teamStackProblems,
 } from "../src/stack-profile.ts";
+import { dynamicBypassProblems } from "../src/check-dynamic.ts";
 import { teamSourceFindings } from "../src/team-source.ts";
 
 const root = repoRoot(import.meta.url);
@@ -45,7 +46,7 @@ test("profiles load from config/stacks and the file name is the id", () => {
   const nest = profiles.get("nestjs");
   assert.equal(nest?.area, "api");
   assert.deepEqual(nest?.rules.assetExtensions, []);
-  assert.deepEqual(nest?.rules.entries.required, ["src/index.ts", "src/main.ts"]);
+  assert.deepEqual(nest?.rules.entries.required, ["src/index.ts", "src/main.ts", "src/public.ts"]);
   assert.equal(areaRules("nextjs", "api").rootExtensions.length, 0);
   assert.equal(areaRules("nestjs", "web").builtins.length, 0);
   assert.equal(areaRules("missing", "web").assetExtensions.length, 0);
@@ -53,6 +54,15 @@ test("profiles load from config/stacks and the file name is the id", () => {
   assert.equal(prefixMatches("react/jsx-runtime", "react"), true);
   assert.equal(prefixMatches("react-dom", "react"), false);
   assert.equal(prefixMatches("@nestjs/common", "@nestjs/"), true);
+});
+
+test("a profile cannot widen the public file", () => {
+  const plain = readFileSync(join(stacksDirectory(), "plain.yaml"), "utf8");
+  const widened = plain.replace('files: ["src/public.ts"]', 'files: ["src/index.ts"]').replace("directories: []", 'directories: ["app"]');
+  assert.throws(
+    () => parseStackProfile("plain.yaml", widened),
+    /Fix: plain\.yaml public_entries must list exactly src\/public\.ts/,
+  );
 });
 
 test("a profile that names an unknown adapter is refused", () => {
@@ -169,7 +179,10 @@ test("nestjs allows Reflect metadata only with the import, and no extra extensio
   assert.ok(findings('import { Controller } from "@nestjs/common";\nexport const marker = Controller;\n', "apps/billing/web/src/index.ts", nest).includes("@nestjs/common"));
 });
 
-test("a cross-team import of a public entry passes and a deep import fails", () => {
+test("each stack exposes only src/public.ts", () => {
+  for (const profile of stackProfiles().values()) {
+    assert.deepEqual(profile.rules.publicEntries, { files: ["src/public.ts"], directories: [] }, profile.id);
+  }
   const stackFor = (file: string): string => {
     if (file.includes("/billing/")) return "nestjs";
     if (file.includes("/payments/")) return "nextjs";
@@ -177,25 +190,66 @@ test("a cross-team import of a public entry passes and a deep import fails", () 
   };
   const from = "apps/ledger/web/src/index.ts";
   const pass = [
-    "../../../catalog/api/src/index.ts",
-    "../../../billing/api/src/index.ts",
-    "../../../billing/api/src/main.ts",
-    "../../../payments/web/app/page.tsx",
-    "../../../payments/web/pages/index.tsx",
+    "../../../catalog/api/src/public.ts",
+    "../../../catalog/web/src/public.ts",
+    "../../../billing/api/src/public.ts",
+    "../../../billing/web/src/public.ts",
+    "../../../payments/api/src/public.ts",
+    "../../../payments/web/src/public.ts",
   ];
   const fail = [
-    "../../../catalog/api/src/env.ts",
-    "../../../billing/api/src/env.ts",
+    "../../../payments/web/app/lib/secret.ts",
+    "../../../payments/web/app/api/admin/route.ts",
+    "../../../payments/web/pages/admin.tsx",
+    "../../../billing/api/src/main.ts",
     "../../../billing/api/src/app.module.ts",
-    "../../../payments/web/src/index.ts",
+    "../../../catalog/api/src/index.ts",
   ];
   for (const specifier of pass) {
-    const names = teamSourceFindings(`import { health } from "${specifier}";\nexport const probe = health;\n`, from, [], [], stackFor);
+    const names = teamSourceFindings(`import {} from "${specifier}";\nexport const probe = 1;\n`, from, [], [], stackFor);
     assert.equal(names.includes(specifier), false, specifier);
   }
   for (const specifier of fail) {
-    const names = teamSourceFindings(`import { health } from "${specifier}";\nexport const probe = health;\n`, from, [], [], stackFor);
+    const names = teamSourceFindings(`import { hidden } from "${specifier}";\nexport const probe = hidden;\n`, from, [], [], stackFor);
     assert.equal(names.includes(specifier), true, specifier);
+  }
+});
+
+test("a deep import of app internals, main.ts, or app.module.ts fails with a Fix", () => {
+  const dir = temp();
+  try {
+    writeTeam(dir, "ledger", undefined);
+    writeTeam(dir, "payments", "nextjs");
+    writeTeam(dir, "billing", "nestjs");
+    const from = join(dir, "apps/ledger/web/src/index.ts");
+    mkdirSync(join(from, ".."), { recursive: true });
+    writeFileSync(
+      from,
+      [
+        'import {} from "../../../payments/web/src/public.ts";',
+        'import {} from "../../../billing/api/src/public.ts";',
+        'import {} from "../../../catalog/api/src/public.ts";',
+        'import { hidden } from "../../../payments/web/app/lib/secret.ts";',
+        'import { hidden } from "../../../payments/web/app/api/admin/route.ts";',
+        'import { hidden } from "../../../billing/api/src/main.ts";',
+        'import { hidden } from "../../../billing/api/src/app.module.ts";',
+        "export const probe = hidden;",
+        "",
+      ].join("\n"),
+    );
+    const problems = dynamicBypassProblems(dir);
+    const text = problems.join("\n");
+    for (const specifier of [
+      "../../../payments/web/app/lib/secret.ts",
+      "../../../payments/web/app/api/admin/route.ts",
+      "../../../billing/api/src/main.ts",
+      "../../../billing/api/src/app.module.ts",
+    ]) {
+      assert.match(text, new RegExp(`Fix:.*${specifier.replaceAll(".", "\\.")}`), specifier);
+    }
+    assert.equal(problems.some((line) => /uses \S*src\/public\.ts/.test(line)), false);
+  } finally {
+    deleteTempDir(dir);
   }
 });
 

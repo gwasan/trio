@@ -96,10 +96,12 @@ trio/
   Makefile                       # make start, make gate TEAM=<team>, make gate-all
   apps/<team>/api/                   # team-owned: OpenAPI file, source, tests
     openapi.yaml
-    src/index.ts                 # public entry. a nestjs stack also has src/main.ts
+    src/index.ts                 # implementation entry. a nestjs stack also has src/main.ts
+    src/public.ts                # the one file another team may import
     tests/
   apps/<team>/web/                # team-owned: the team's screen and its Playwright tests
-    src/index.ts                 # public entry. a nextjs stack also has app or pages
+    src/index.ts                 # implementation entry. a nextjs stack also has app or pages
+    src/public.ts                # the one file another team may import
     tests/
   specs/
     platform/                    # shared design, platform-owned (this file lives here)

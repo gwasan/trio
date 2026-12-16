@@ -61,7 +61,7 @@ function walk(dir: string, root: string, files: string[], stackFor: (fileRel: st
 }
 
 function fix(display: string, name: string, hint: string | undefined): string {
-  const base = `Fix: ${display} uses ${name}. That can load another team's internal file without a static import. This ban applies to team folders only (apps/<team>/api, apps/<team>/web, and config/teams/), not platform/. Use the public entry the team's stack profile lists.`;
+  const base = `Fix: ${display} uses ${name}. That can load another team's internal file without a static import. This ban applies to team folders only (apps/<team>/api, apps/<team>/web, and config/teams/), not platform/. Change the import to src/public.ts. That is the only public file the team's stack profile lists.`;
   return hint === undefined ? base : `${base} ${hint}`;
 }
 

@@ -25,7 +25,7 @@ test("an import of another team's internal file fails and names the fix", () => 
   assert.match(flat, /no-cross-team-internal/);
   assert.match(
     flat,
-    /Fix: import the other team only through the public entry its stack profile lists\./,
+    /Fix: import the other team only through src\/public\.ts\. That is the only public file its stack profile lists\./,
   );
 });
 

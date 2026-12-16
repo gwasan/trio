@@ -156,6 +156,10 @@ export function parseStackProfile(
   for (const path of [...rules.entries.required, ...rules.builtins.flatMap((rule) => rule.files)]) {
     if (path.includes("..")) throw new Error(`Fix: ${file} path ${path} must stay inside the team folder.`);
   }
+  const publicFiles = rules.publicEntries.files;
+  if (publicFiles.length !== 1 || publicFiles[0] !== "src/public.ts" || rules.publicEntries.directories.length !== 0) {
+    throw new Error(`Fix: ${file} public_entries must list exactly src/public.ts and no directories. Every package exposes that one file.`);
+  }
   return { id, area, adapter, rules };
 }
 
