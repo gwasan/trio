@@ -6,7 +6,8 @@
   "description": "Local risk-reducing spike for the trio agent runtime. Not the platform.",
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "tsc -p tsconfig.json && node --test dist/tests/*.test.js"
+    "test": "tsc -p tsconfig.json && node scripts/run-tests.mjs",
+    "timers": "tsc -p tsconfig.json && node dist/src/check-timers-cli.js && node --test --test-timeout=20000 --test-force-exit dist/tests/timers.test.js"
   },
   "dependencies": {
     "@aws-sdk/client-bedrock-runtime": "^3.1191.0",

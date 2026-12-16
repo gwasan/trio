@@ -84,11 +84,14 @@ test("the gate runs the runtime spike tests on Node 22", () => {
   const workflow = readFileSync(join(root, ".github/workflows/gate.yml"), "utf8");
   assert.match(workflow, /node-version:\s*22/);
   assert.match(workflow, /working-directory: spikes\/runtime\n {8}run: npm ci && npm test/);
+  assert.match(workflow, /name: No timers\n {8}working-directory: spikes\/runtime\n {8}run: npm ci && npx tsc -p tsconfig.json && node dist\/src\/check-timers-cli\.js && node --test --test-timeout=20000 --test-force-exit dist\/tests\/timers\.test\.js/);
   const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
-    scripts: { gate: string; "test:spike"?: string };
+    scripts: { gate: string; "test:spike"?: string; "test:timers"?: string };
   };
+  assert.match(pkg.scripts.gate, /test:timers/);
   assert.match(pkg.scripts.gate, /test:spike/);
   assert.match(pkg.scripts["test:spike"] ?? "", /spikes\/runtime/);
+  assert.match(pkg.scripts["test:timers"] ?? "", /spikes\/runtime/);
 });
 
 test("playwright does not retry in CI", () => {

@@ -62,6 +62,10 @@ jobs:
         working-directory: spikes/runtime
         run: npm ci && npm test
 
+      - name: No timers
+        working-directory: spikes/runtime
+        run: npm ci && npx tsc -p tsconfig.json && node dist/src/check-timers-cli.js && node --test --test-timeout=20000 --test-force-exit dist/tests/timers.test.js
+
       - name: Configuration
         run: pnpm config:check
 

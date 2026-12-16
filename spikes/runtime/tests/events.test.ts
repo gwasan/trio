@@ -6,6 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { scanTimerSources } from "../src/check-timers.js";
 import { ChiefRuntime } from "../src/chief/runtime.js";
 import { loadConfig } from "../src/config.js";
 import { parseGithubWebhook, verifyGithubSignature } from "../src/github.js";
@@ -145,18 +146,7 @@ test("runtime source does not poll with setInterval and does not use a model gat
   walkConfig(configRoot);
   const configSource = configFiles.map((file) => readFileSync(file, "utf8")).join("\n");
   const combined = `${source}\n${configSource}`;
-  for (const file of files) {
-    const text = readFileSync(file, "utf8");
-    const calls = text.match(/\bsetTimeout\s*\(/g) ?? [];
-    if (file.endsWith(`${path.sep}scheduler.ts`)) {
-      assert.deepEqual(calls, ["setTimeout("], file);
-      const dueScheduler = text.split("export class DueScheduler")[1] ?? "";
-      assert.equal(/\bsetTimeout\s*\(/.test(dueScheduler), false);
-    } else {
-      assert.deepEqual(calls, [], file);
-    }
-  }
-  assert.equal(source.includes("setInterval"), false);
+  assert.deepEqual(scanTimerSources(srcDir), []);
   for (const host of ["openrouter", "portkey", "litellm", "openai.com", "groq.com", "together.ai", "together.xyz"]) {
     assert.equal(combined.includes(host), false, host);
   }
