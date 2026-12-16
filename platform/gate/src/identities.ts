@@ -6,6 +6,7 @@ import { parse } from "yaml";
 import type { OwnedIdentity } from "./check-scope.ts";
 
 const secretReference = /^secret:\/\/[a-z0-9][a-z0-9._/-]{0,127}$/;
+const envReference = /^env:[A-Z_][A-Z0-9_]*$/;
 
 export function loadIdentities(root: string): readonly OwnedIdentity[] {
   const document = parse(readFileSync(join(root, "config/base.yaml"), "utf8")) as unknown;
@@ -63,9 +64,10 @@ export function findSecretValues(value: unknown, path: string, problems: string[
     for (const [key, child] of Object.entries(value)) {
       const childPath = path === "" ? key : `${path}.${key}`;
       if (secretKey.test(key)) {
-        if (typeof child !== "string" || !secretReference.test(child)) {
+        const allowed = typeof child === "string" && (secretReference.test(child) || envReference.test(child));
+        if (!allowed) {
           problems.push(
-            `Fix: ${childPath} must be a secret:// reference such as secret://team-payments-password. Do not commit the value.`,
+            `Fix: ${childPath} must be a secret:// reference such as secret://team-payments-password, or an env:NAME reference. Do not commit the value.`,
           );
         }
       }

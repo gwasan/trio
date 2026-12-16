@@ -31,8 +31,8 @@ export async function traceProviderCall(
       span.setStatus({ code: SpanStatusCode.OK });
       return response;
     } catch (error) {
-      const message = error instanceof Error ? error.message : "model call failed";
-      span.setStatus({ code: SpanStatusCode.ERROR, message });
+      // Fixed text. The provider error can carry an API key and the prompt, and a truncated copy of that text can still export either one.
+      span.setStatus({ code: SpanStatusCode.ERROR, message: "model call failed" });
       throw error;
     } finally {
       span.end();
@@ -48,8 +48,7 @@ export async function traceHandoff(agent: string, call: () => Promise<string>): 
       span.setStatus({ code: SpanStatusCode.OK });
       return body;
     } catch (error) {
-      const message = error instanceof Error ? error.message : "handoff failed";
-      span.setStatus({ code: SpanStatusCode.ERROR, message });
+      span.setStatus({ code: SpanStatusCode.ERROR, message: "handoff failed" });
       throw error;
     } finally {
       span.end();

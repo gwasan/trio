@@ -100,6 +100,23 @@ test("tools lists Model Context Protocol servers per agent", () => {
   assert.match(rejected.message, /Fix:/);
 });
 
+test("env:NAME is accepted for a secret-like Model Context Protocol key", () => {
+  assert.deepEqual(secretProblems(join(fixtures, "mcp-tools.yaml")), []);
+  const raw = secretProblems(join(fixtures, "mcp-tools-raw-env.yaml"));
+  assert.match(raw.join("\n"), /secret:\/\//);
+  const problems: string[] = [];
+  findSecretValues(
+    {
+      API_KEY: "env:TRIO_MCP_KEY",
+      SECRET: "env:TRIO_MCP_SECRET",
+      PASSWORD: "env:TRIO_MCP_PASSWORD",
+    },
+    "overlay",
+    problems,
+  );
+  assert.deepEqual(problems, []);
+});
+
 test("the default model ladder is those three Bedrock models in that order", () => {
   const document = parse(readFileSync(join(root, "config/base.yaml"), "utf8")) as {
     agents: Record<string, { model_ladder: { provider: string; name: string }[] }>;

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { breakingProblems, openApiProblems, spectralProblems } from "../src/check-openapi.ts";
+import { breakingProblems, openApiProblems, specFileProblems, spectralProblems } from "../src/check-openapi.ts";
 import { repoRoot } from "../src/repo-root.ts";
 import { createTempDir, deleteTempDir } from "../src/temp-dir.ts";
 
@@ -102,6 +102,32 @@ test("a removed response field is allowed when the major version increases", () 
 
 test("the committed OpenAPI documents pass Spectral and oasdiff", () => {
   assert.deepEqual(openApiProblems(root, process.env), []);
+});
+
+test("deleting a team's openapi.yaml fails the gate", () => {
+  const dir = createTempDir("trio-openapi-missing-");
+  try {
+    mkdirSync(join(dir, "apis", "payments"), { recursive: true });
+    const problems = openApiProblems(dir, {});
+    assert.match(problems.join("\n"), /apis\/payments\/openapi\.yaml/);
+  } finally {
+    deleteTempDir(dir);
+  }
+});
+
+test("openapi.json is rejected", () => {
+  const dir = createTempDir("trio-openapi-json-");
+  try {
+    const team = join(dir, "apis", "payments");
+    mkdirSync(team, { recursive: true });
+    writeFileSync(join(team, "openapi.yaml"), "openapi: 3.0.3\n");
+    writeFileSync(join(team, "openapi.json"), "{}\n");
+    const problems = specFileProblems(dir);
+    assert.match(problems.join("\n"), /remove apis\/payments\/openapi\.json/);
+    assert.equal(problems.some((problem) => problem.includes("add apis/payments/openapi.yaml")), false);
+  } finally {
+    deleteTempDir(dir);
+  }
 });
 
 test("the gate runs the OpenAPI check", () => {

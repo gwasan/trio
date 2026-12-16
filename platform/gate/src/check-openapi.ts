@@ -16,6 +16,7 @@ import { dirname, join, relative } from "node:path";
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
 import { createTempDir, deleteTempDir } from "./temp-dir.ts";
+import { REQUIRED_TEAMS } from "./teams.ts";
 
 const OASDIFF_VERSION = "1.45.0";
 
@@ -47,6 +48,27 @@ function ruleset(root: string): string {
     throw new Error("Fix: platform/gate/openapi.spectral.yaml is missing. The OpenAPI check fails closed.");
   }
   return file;
+}
+
+export function specFileProblems(root: string): string[] {
+  const problems: string[] = [];
+  const apis = join(root, "apis");
+  if (!existsSync(apis)) {
+    return ["Fix: apis/ is missing. The OpenAPI check fails closed."];
+  }
+  for (const team of REQUIRED_TEAMS) {
+    if (!existsSync(join(apis, team, "openapi.yaml"))) {
+      problems.push(`Fix: add apis/${team}/openapi.yaml. Deleting a team's OpenAPI document fails the gate.`);
+    }
+  }
+  for (const name of readdirSync(apis)) {
+    if (existsSync(join(apis, name, "openapi.json"))) {
+      problems.push(
+        `Fix: remove apis/${name}/openapi.json. The gate reads apis/${name}/openapi.yaml and rejects openapi.json.`,
+      );
+    }
+  }
+  return problems;
 }
 
 export function openApiFiles(root: string): string[] {
@@ -165,9 +187,11 @@ function baseText(root: string, rev: string, file: string): { readonly text: str
 }
 
 export function openApiProblems(root: string, env: NodeJS.ProcessEnv = process.env): string[] {
-  const problems: string[] = [];
+  const problems = specFileProblems(root);
+  const files = openApiFiles(root);
+  if (files.length === 0) return problems;
   const base = resolveBase(root, env);
-  for (const file of openApiFiles(root)) {
+  for (const file of files) {
     problems.push(...spectralProblems(root, file));
     const rel = relative(root, file).replaceAll("\\", "/");
     const previous = baseText(root, base, rel);
