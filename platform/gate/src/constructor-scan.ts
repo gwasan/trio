@@ -1,15 +1,41 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { repoRoot } from "./repo-root.ts";
 import { createTempDir, deleteTempDir } from "./temp-dir.ts";
 
 const scannableName = /\.(?:ts|tsx|js|jsx|cjs|mjs|mts|cts)$/;
 
 let scannerModule: string | undefined;
 const hitCache = new Map<string, ReadonlyMap<string, readonly string[]>>();
+
+/** Directory that contains spikes/runtime, in this repo or in the packed trio package. */
+function scannerRoot(): string {
+  let dir = dirname(fileURLToPath(import.meta.url));
+  for (let hop = 0; hop < 8; hop += 1) {
+    if (existsSync(join(dir, "spikes/runtime/tsconfig.scan.json"))) return dir;
+    const parent = dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  throw new Error("constructor scan needs spikes/runtime/tsconfig.scan.json next to the gate.");
+}
+
+/** The typescript install that this module resolves, including a pnpm layout. */
+function typescriptBin(): string {
+  const entry = fileURLToPath(import.meta.resolve("typescript"));
+  let dir = dirname(entry);
+  for (let hop = 0; hop < 5; hop += 1) {
+    const bin = join(dir, "bin/tsc");
+    if (existsSync(bin)) return bin;
+    const parent = dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  throw new Error("constructor scan needs the typescript package.");
+}
 
 /**
  * Compiles the timer scanner without the rest of spikes/runtime.
@@ -19,15 +45,15 @@ const hitCache = new Map<string, ReadonlyMap<string, readonly string[]>>();
  */
 export function buildConstructorScanner(): string {
   if (scannerModule !== undefined && existsSync(scannerModule)) return scannerModule;
-  const root = repoRoot(import.meta.url);
-  const tsc = join(root, "node_modules/typescript/bin/tsc");
-  if (!existsSync(tsc)) {
-    throw new Error("constructor scan needs node_modules/typescript. Run pnpm install.");
-  }
-  const outDir = join(root, "node_modules/.cache", `trio-constructor-scan-${process.pid}`);
+  const spike = join(scannerRoot(), "spikes/runtime");
+  const tsc = typescriptBin();
+  const modules = dirname(dirname(dirname(tsc)));
+  const outDir = join(tmpdir(), `trio-constructor-scan-${process.pid}`);
   mkdirSync(outDir, { recursive: true });
+  const linked = join(outDir, "node_modules");
+  if (!existsSync(linked)) symlinkSync(modules, linked, "dir");
   const result = spawnSync(process.execPath, [tsc, "-p", "tsconfig.scan.json", "--outDir", outDir], {
-    cwd: join(root, "spikes/runtime"),
+    cwd: spike,
     encoding: "utf8",
     timeout: 120_000,
   });
