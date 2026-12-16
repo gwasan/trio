@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { basename, join, relative } from "node:path";
+import { basename, isAbsolute, join, relative } from "node:path";
 import { MessageChannel, Worker, receiveMessageOnPort, type MessagePort } from "node:worker_threads";
 
 import { parse } from "yaml";
@@ -111,6 +111,32 @@ export function specFrontMatterProblems(root: string, schemaRoot: string = root)
     }
     if (typeof doc.team === "string" && doc.team !== team) {
       problems.push(`Fix: ${rel} team must equal ${team}.`);
+    }
+    problems.push(...missingCitedFiles(root, rel, doc));
+  }
+  return problems;
+}
+
+function isRepoFile(root: string, ref: string): boolean {
+  if (ref === "" || ref.startsWith("/") || ref.includes("\\") || ref.split("/").includes("..")) return false;
+  const absolute = join(root, ref);
+  const fromRoot = relative(root, absolute);
+  if (fromRoot.startsWith("..") || isAbsolute(fromRoot)) return false;
+  return existsSync(absolute) && statSync(absolute).isFile();
+}
+
+function missingCitedFiles(root: string, rel: string, doc: Record<string, unknown>): string[] {
+  const problems: string[] = [];
+  if (Array.isArray(doc.evidence)) {
+    for (const item of doc.evidence) {
+      if (!isRecord(item) || item.kind !== "test" || typeof item.ref !== "string" || item.ref === "") continue;
+      if (!isRepoFile(root, item.ref)) problems.push(`Fix: ${rel} evidence ref ${item.ref} does not exist.`);
+    }
+  }
+  if (Array.isArray(doc.checks)) {
+    for (const item of doc.checks) {
+      if (!isRecord(item) || item.screen !== true || typeof item.path !== "string" || item.path.startsWith("/")) continue;
+      if (!isRepoFile(root, item.path)) problems.push(`Fix: ${rel} screen path ${item.path} does not exist.`);
     }
   }
   return problems;

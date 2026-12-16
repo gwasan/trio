@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -7,6 +7,7 @@ import fc from "fast-check";
 import { parse, stringify } from "yaml";
 
 import { addTeam } from "../../../packages/cli/src/add-team.ts";
+import { check } from "../../../packages/cli/src/check.ts";
 import { gateSteps } from "../../../packages/cli/src/gate-steps.ts";
 import { createApp } from "../../../packages/cli/src/new-app.ts";
 import { specFrontMatterProblems } from "../src/check-spec.ts";
@@ -32,15 +33,21 @@ function place(dir: string, team: string, name: string, text: string): string {
   return `specs/${team}/${name}`;
 }
 
-function problemsFor(text: string, team = "payments", name = "pay-1.md"): string[] {
+function problemsFor(text: string, team = "payments", name = "pay-1.md", files: readonly string[] = []): string[] {
   const dir = createTempDir("trio-spec-");
   try {
     place(dir, team, name, text);
+    for (const file of files) {
+      mkdirSync(join(dir, file, ".."), { recursive: true });
+      writeFileSync(join(dir, file), "export {}\n");
+    }
     return specFrontMatterProblems(dir, root);
   } finally {
     deleteTempDir(dir);
   }
 }
+
+const fareTest = "screens/payments/tests/fare.spec.ts";
 
 test("a spec with no front matter fails", () => {
   const rel = "specs/payments/pay-1.md";
@@ -143,12 +150,70 @@ evidence:
 
 Why: show the fare.
 `;
-  assert.deepEqual(problemsFor(listed), []);
+  assert.deepEqual(problemsFor(listed, "payments", "pay-1.md", [fareTest]), []);
   const missing = listed.replace(", ref: screens/payments/tests/fare.spec.ts", "");
   const problems = problemsFor(missing);
   assert.equal(problems.length, 1);
   assert.match(problems[0] ?? "", /^Fix: specs\/payments\/pay-1\.md /);
   assert.match(problems[0] ?? "", /'ref' is a required property/);
+});
+
+test("an evidence item with an empty ref fails", () => {
+  const listed = `---
+identifier: pay-1
+team: payments
+state: spec-drafted
+checks:
+  - number: 1
+    says: show the fare
+    test: screens/payments/tests/fare.spec.ts
+    screen: false
+evidence:
+  - { kind: test, ref: screens/payments/tests/fare.spec.ts }
+---
+
+Why: show the fare.
+`;
+  assert.deepEqual(problemsFor(listed, "payments", "pay-1.md", [fareTest]), []);
+  const empty = listed.replace("ref: screens/payments/tests/fare.spec.ts", 'ref: ""');
+  const problems = problemsFor(empty, "payments", "pay-1.md", [fareTest]);
+  assert.equal(problems.length, 1);
+  assert.match(problems[0] ?? "", /^Fix: specs\/payments\/pay-1\.md /);
+  assert.match(problems[0] ?? "", /should be non-empty/);
+});
+
+test("an evidence ref or screen path that is not a file fails", () => {
+  const screen = "screens/payments/src/App.tsx";
+  const listed = `---
+identifier: pay-1
+team: payments
+state: spec-drafted
+checks:
+  - number: 1
+    says: show the fare
+    test: screens/payments/tests/fare.spec.ts
+    screen: true
+    path: screens/payments/src/App.tsx
+    see:
+      - { text: fare }
+evidence:
+  - { kind: test, ref: screens/payments/tests/fare.spec.ts }
+---
+
+Why: show the fare.
+`;
+  const files = [fareTest, screen];
+  assert.deepEqual(problemsFor(listed, "payments", "pay-1.md", files), []);
+  const missingRef = listed.replace("ref: screens/payments/tests/fare.spec.ts", "ref: screens/payments/tests/missing.spec.ts");
+  const refProblems = problemsFor(missingRef, "payments", "pay-1.md", files);
+  assert.equal(refProblems.length, 1);
+  assert.match(refProblems[0] ?? "", /^Fix: specs\/payments\/pay-1\.md /);
+  assert.match(refProblems[0] ?? "", /evidence ref screens\/payments\/tests\/missing\.spec\.ts does not exist/);
+  const missingPath = listed.replace("path: screens/payments/src/App.tsx", "path: screens/payments/src/Missing.tsx");
+  const pathProblems = problemsFor(missingPath, "payments", "pay-1.md", files);
+  assert.equal(pathProblems.length, 1);
+  assert.match(pathProblems[0] ?? "", /^Fix: specs\/payments\/pay-1\.md /);
+  assert.match(pathProblems[0] ?? "", /screen path screens\/payments\/src\/Missing\.tsx does not exist/);
 });
 
 test("an evidence list is kind and ref, and an unknown kind fails", () => {
@@ -157,9 +222,9 @@ test("an evidence list is kind and ref, and an unknown kind fails", () => {
 ---
 
 Why:`)}`;
-  assert.deepEqual(problemsFor(listed), []);
+  assert.deepEqual(problemsFor(listed, "payments", "pay-1.md", [fareTest]), []);
   const unknown = listed.replace("kind: test", "kind: note");
-  const problems = problemsFor(unknown);
+  const problems = problemsFor(unknown, "payments", "pay-1.md", [fareTest]);
   assert.equal(problems.length, 1);
   assert.match(problems[0] ?? "", /^Fix: specs\/payments\/pay-1\.md /);
   assert.match(problems[0] ?? "", /note/);
@@ -173,6 +238,9 @@ test("demo fixture specs pass", () => {
     const folder = join(dir, "template/fixtures/demo/specs/payments");
     mkdirSync(folder, { recursive: true });
     writeFileSync(join(folder, "payments-20261217-02.md"), demo);
+    const evidence = "template/fixtures/demo/screens/payments/tests/payments.spec.ts";
+    mkdirSync(join(dir, evidence, ".."), { recursive: true });
+    writeFileSync(join(dir, evidence), "export {}\n");
     assert.deepEqual(specFrontMatterProblems(dir, root), []);
     writeFileSync(join(folder, "payments-20261217-02.md"), "Why: missing.\n");
     assert.deepEqual(specFrontMatterProblems(dir, root), [`Fix: ${demoRel} has no front matter.`]);
@@ -190,6 +258,36 @@ test("create-trio and trio add team write no failing spec", () => {
     assert.deepEqual(specFrontMatterProblems(dir, root), []);
   } finally {
     deleteTempDir(dir);
+  }
+});
+
+test("a planted bad spec fails trio check in a generated app", () => {
+  const dir = createTempDir("trio-spec-check-");
+  const link = join(dir, "node_modules/trio");
+  const types = join(dir, "node_modules/@types/node");
+  const errors: string[] = [];
+  const report = console.error;
+  console.error = (...args: unknown[]) => {
+    errors.push(args.map((item) => String(item)).join(" "));
+  };
+  try {
+    assert.equal(createApp(dir), 0);
+    mkdirSync(join(dir, "node_modules/@types"), { recursive: true });
+    symlinkSync(root, link, "dir");
+    symlinkSync(join(root, "node_modules/@types/node"), types, "dir");
+    assert.equal(addTeam("payments", dir), 0);
+    writeFileSync(join(dir, "specs/payments/pay-1.md"), "Why: there is no yaml block.\n");
+    const schema = join(root, ".venv/bin/check-jsonschema");
+    if (existsSync(schema)) process.env.TRIO_JSONSCHEMA_BIN = schema;
+    const status = check(dir);
+    assert.notEqual(status, 0);
+    assert.match(errors.join("\n"), /Fix: specs\/payments\/pay-1\.md has no front matter\./);
+  } finally {
+    console.error = report;
+    rmSync(link, { force: true });
+    rmSync(types, { force: true });
+    deleteTempDir(dir);
+    delete process.env.TRIO_JSONSCHEMA_BIN;
   }
 });
 
