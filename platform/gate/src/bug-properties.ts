@@ -876,12 +876,12 @@ export const bugCases: readonly BugCase[] = [
       }),
   ),
   make(
-    "bug: PR13 aliased test import is not a real call",
+    "bug: PR13 aliased test import is a real call",
     "PR 13",
     8,
     fc.constantFrom("check", "verify", "gate", "spec"),
+    (alias) => hasRealTestCall(`import { test as ${alias} } from "node:test";\n${alias}("x", () => {});\n`),
     (alias) => !hasRealTestCall(`import { test as ${alias} } from "node:test";\n${alias}("x", () => {});\n`),
-    () => false,
   ),
   make(
     "bug: PR16 spike guard is compared",
@@ -946,13 +946,13 @@ export const bugCases: readonly BugCase[] = [
       );
     },
   ),
-  makeKnown(
+  make(
     "bug: aliased test import should count",
     "PR 13 QA",
-    "the pull request that makes an aliased test import count as a real test() call",
     6,
     fc.constantFrom("check", "verify", "gate", "spec"),
     (alias) => hasRealTestCall(`import { test as ${alias} } from "node:test";\n${alias}("x", () => {});\n`),
+    (alias) => !hasRealTestCall(`import { test as ${alias} } from "node:test";\n${alias}("x", () => {});\n`),
   ),
   makeKnown(
     "bug: issue 8 computed constructor",
