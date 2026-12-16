@@ -1,10 +1,10 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
+import { createTempDir, deleteTempDir } from "./temp-dir.ts";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -56,7 +56,7 @@ export function runPlaywright(
   args: readonly string[],
   cwd = repoRoot(import.meta.url),
 ): { readonly status: number; readonly output: string } {
-  const dir = mkdtempSync(join(tmpdir(), "trio-playwright-"));
+  const dir = createTempDir("trio-playwright-");
   try {
     const reportPath = join(dir, "report.json");
     const env = { ...process.env, PLAYWRIGHT_JSON_OUTPUT_FILE: reportPath };
@@ -73,7 +73,7 @@ export function runPlaywright(
     if (problems.length === 0) return { status: child, output };
     return { status: child === 0 ? 1 : child, output };
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    deleteTempDir(dir);
   }
 }
 

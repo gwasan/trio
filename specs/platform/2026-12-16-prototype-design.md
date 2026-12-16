@@ -337,6 +337,9 @@ Unverified: that Mem0 keeps teams apart reliably. S8 tests it. If S8 fails, each
 - Deleting or gutting an individual test is caught by required code-owner review, not by the gate.
 - The dynamic-load ban applies to team folders only (apis/, screens/, and config/teams/), not to platform/.
 - Team folders may import a relative path only when it stays inside that team's own folder, or a package named in config/allowed-imports.txt. Any node: builtin or other package that is not on that list is rejected.
+- Allow-list matching is exact: a listed package does not allow a deeper path, so node:fs/promises and @playwright/test/lib/internal are rejected unless that exact path is listed.
+- Team folders accept only .ts and .tsx source. Data files may use .json or .yaml. Any other extension is rejected.
+- The only way to bring code into a team folder is a static import or export from declaration with a string literal. require, module, exports, process, globalThis, global, Function, and eval are rejected. Property or element access named constructor is rejected. An element access key must be a string or number literal, and a string key is checked against that ban.
 - The engineer writes the tests. The tester checks each acceptance check independently from the spec text, so weakened tests are caught.
 - The tester works in a throwaway sandbox at one exact commit, with test data. It posts a verdict naming that commit: pass or fail per check, plus screenshots and a Playwright trace as evidence.
 - Evidence is kept as GitHub Actions artifacts and linked from the work page. Retention length is unverified.

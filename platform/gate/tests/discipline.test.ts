@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 import { dynamicBypassProblems } from "../src/check-dynamic.ts";
@@ -17,6 +16,11 @@ import {
   unrunTestProblems,
 } from "../src/run-tests.ts";
 import { repoRoot } from "../src/repo-root.ts";
+import { createTempDir, deleteTempDir, deleteTrackedTempDirs } from "../src/temp-dir.ts";
+
+after(() => {
+  deleteTrackedTempDirs();
+});
 
 const root = repoRoot(import.meta.url);
 const nodeFixtures = join(root, "platform/gate/fixtures/node-tests");
@@ -171,8 +175,10 @@ test("a template import() is rejected", () => {
   assert.match(problems, /computed import/);
 });
 
-test("a plain string import() is allowed", () => {
-  assert.doesNotMatch(dynamicText(), /plain\.ts/);
+test("a plain string import() is rejected", () => {
+  const problems = dynamicText();
+  assert.match(problems, /plain\.ts/);
+  assert.match(problems, /dynamic import/);
 });
 
 test("process bracket getBuiltinModule is rejected", () => {
@@ -267,12 +273,12 @@ test("a computed require is rejected", () => {
   assert.match(problems, /Fix:/);
 });
 
-test("a plain string require is allowed", () => {
-  assert.doesNotMatch(dynamicText(), /plain-require\.cjs/);
+test("a plain string require is rejected", () => {
+  assert.match(dynamicText(), /plain-require\.cjs/);
 });
 
-test("a plain node:fs require is allowed", () => {
-  assert.doesNotMatch(dynamicText(), /plain-node-fs\.cjs/);
+test("a plain node:fs require is rejected", () => {
+  assert.match(dynamicText(), /plain-node-fs\.cjs/);
 });
 
 test("node:process is rejected in every import form", () => {
@@ -306,6 +312,44 @@ test("node:process is rejected in every import form", () => {
   assert.doesNotMatch(list, /^node:vm$/m);
   assert.doesNotMatch(list, /^node:child_process$/m);
   assert.doesNotMatch(list, /^node:worker_threads$/m);
+});
+
+test("a team folder cannot express require, constructor, or a non-ts file", () => {
+  const problems = dynamicText();
+  for (const file of [
+    "module-require.cjs",
+    "module-require-child.cjs",
+    "module-bracket-require.cjs",
+    "alias-require.cjs",
+    "destructure-require.cjs",
+    "require-main.cjs",
+    "function-constructor.cjs",
+    "element-constructor.cjs",
+    "computed-element.cjs",
+    "extension.cjs",
+    "import-node-fs-promises.ts",
+    "import-playwright-internal.ts",
+  ]) {
+    assert.match(problems, new RegExp(file.replaceAll(".", "\\.")));
+  }
+  assert.match(problems, /module-require\.cjs uses require/);
+  assert.match(problems, /module-require\.cjs uses node:process/);
+  assert.match(problems, /module-require-child\.cjs uses node:child_process/);
+  assert.match(problems, /module-bracket-require\.cjs uses require/);
+  assert.match(problems, /alias-require\.cjs uses require/);
+  assert.match(problems, /destructure-require\.cjs uses require/);
+  assert.match(problems, /require-main\.cjs uses require/);
+  assert.match(problems, /function-constructor\.cjs uses constructor/);
+  assert.match(problems, /element-constructor\.cjs uses constructor/);
+  assert.match(problems, /computed-element\.cjs uses a computed element access/);
+  assert.match(problems, /extension\.cjs uses a \.cjs file/);
+  assert.match(problems, /import-node-fs-promises\.ts uses node:fs\/promises/);
+  assert.match(problems, /import-playwright-internal\.ts uses @playwright\/test\/lib\/internal/);
+  assert.doesNotMatch(problems, /class-constructor\.ts/);
+  assert.doesNotMatch(problems, /index-access\.ts/);
+  assert.match(problems, /Fix:/);
+  assert.match(problems, /team folders/);
+  assert.match(problems, /not platform/);
 });
 
 test("a type assertion does not hide process, globalThis, or module.constructor", () => {
@@ -438,7 +482,7 @@ test("a spread, a computed key, and an alias cannot turn retries on", () => {
 });
 
 test("a manifest directory fails with a Fix message", () => {
-  const dir = mkdtempSync(join(tmpdir(), "trio-manifest-dir-"));
+  const dir = createTempDir("trio-manifest-dir-");
   try {
     mkdirSync(join(dir, "platform/gate/test-manifest.txt"), { recursive: true });
     const problems = repoTestManifestProblems(dir).join("\n");
@@ -446,12 +490,12 @@ test("a manifest directory fails with a Fix message", () => {
     assert.match(problems, /test-manifest/);
     assert.doesNotMatch(problems, /EISDIR/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    deleteTempDir(dir);
   }
 });
 
 test("a missing manifest fails with a Fix message", () => {
-  const dir = mkdtempSync(join(tmpdir(), "trio-manifest-"));
+  const dir = createTempDir("trio-manifest-");
   try {
     mkdirSync(join(dir, "apis/payments/tests"), { recursive: true });
     writeFileSync(join(dir, "apis/payments/tests/pay.test.ts"), "import { test } from 'node:test';\ntest('ok', () => {});\n");
@@ -460,12 +504,12 @@ test("a missing manifest fails with a Fix message", () => {
     assert.match(problems, /test-manifest/);
     assert.doesNotMatch(problems, /ENOENT/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    deleteTempDir(dir);
   }
 });
 
 test("a nested test file is part of the run", () => {
-  const dir = mkdtempSync(join(tmpdir(), "trio-nested-"));
+  const dir = createTempDir("trio-nested-");
   try {
     const rel = "apis/payments/tests/nested/more.test.ts";
     mkdirSync(join(dir, "apis/payments/tests/nested"), { recursive: true });
@@ -474,12 +518,12 @@ test("a nested test file is part of the run", () => {
     writeFileSync(join(dir, "platform/gate/test-manifest.txt"), `${rel}\n`);
     assert.deepEqual(repoTestManifestProblems(dir), []);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    deleteTempDir(dir);
   }
 });
 
 test("a spec the playwright run does not include is rejected", () => {
-  const dir = mkdtempSync(join(tmpdir(), "trio-spec-"));
+  const dir = createTempDir("trio-spec-");
   try {
     mkdirSync(join(dir, "apis/payments/tests"), { recursive: true });
     mkdirSync(join(dir, "screens/payments/tests/nested"), { recursive: true });
@@ -497,7 +541,7 @@ test("a spec the playwright run does not include is rejected", () => {
     assert.match(problems, /screens\/payments\/tests\/nested\/extra\.spec\.ts/);
     assert.doesNotMatch(problems, /payments\.spec\.ts/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    deleteTempDir(dir);
   }
 });
 
@@ -523,10 +567,22 @@ test("deleting or gutting one test is a code-owner review", () => {
     spec,
     /Team folders may import a relative path only when it stays inside that team's own folder, or a package named in config\/allowed-imports\.txt\. Any node: builtin or other package that is not on that list is rejected\./,
   );
+  assert.match(
+    spec,
+    /Allow-list matching is exact: a listed package does not allow a deeper path, so node:fs\/promises and @playwright\/test\/lib\/internal are rejected unless that exact path is listed\./,
+  );
+  assert.match(
+    spec,
+    /Team folders accept only \.ts and \.tsx source\. Data files may use \.json or \.yaml\. Any other extension is rejected\./,
+  );
+  assert.match(
+    spec,
+    /The only way to bring code into a team folder is a static import or export from declaration with a string literal\. require, module, exports, process, globalThis, global, Function, and eval are rejected\. Property or element access named constructor is rejected\. An element access key must be a string or number literal, and a string key is checked against that ban\./,
+  );
 });
 
 test("the test runner main checks the manifest and retries", () => {
-  const dir = mkdtempSync(join(tmpdir(), "trio-main-"));
+  const dir = createTempDir("trio-main-");
   try {
     mkdirSync(join(dir, "platform/gate/src"), { recursive: true });
     for (const file of ["run-tests.ts", "is-main.ts", "repo-root.ts"]) {
@@ -555,12 +611,12 @@ test("the test runner main checks the manifest and retries", () => {
     assert.match(output, /retries/);
     assert.doesNotMatch(output, /ENOENT/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    deleteTempDir(dir);
   }
 });
 
 test("the test runner main rejects a spec it does not run", () => {
-  const dir = mkdtempSync(join(tmpdir(), "trio-unrun-"));
+  const dir = createTempDir("trio-unrun-");
   try {
     mkdirSync(join(dir, "platform/gate/src"), { recursive: true });
     for (const file of ["run-tests.ts", "is-main.ts", "repo-root.ts"]) {
@@ -585,6 +641,39 @@ test("the test runner main rejects a spec it does not run", () => {
     assert.match(output, /Fix:/);
     assert.match(output, /apis\/payments\/tests\/flow\.spec\.ts/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    deleteTempDir(dir);
   }
+});
+
+test("trio temp directories are removed", () => {
+  const schedule = createTempDir("trio-schedule-");
+  const timers = createTempDir("trio-timers-");
+  assert.equal(existsSync(schedule), true);
+  assert.equal(existsSync(timers), true);
+  deleteTempDir(schedule);
+  deleteTempDir(timers);
+  assert.equal(existsSync(schedule), false);
+  assert.equal(existsSync(timers), false);
+});
+
+test("gate code creates temp directories only through the helper", () => {
+  const token = "mkdtemp" + "Sync(";
+  const files: string[] = [];
+  const walk = (dir: string): void => {
+    for (const name of readdirSync(dir)) {
+      if (name === "node_modules" || name === "fixtures") continue;
+      const path = join(dir, name);
+      if (statSync(path).isDirectory()) {
+        walk(path);
+        continue;
+      }
+      if (name.endsWith(".ts")) files.push(path);
+    }
+  };
+  walk(join(root, "platform/gate"));
+  const offenders = files.filter((file) => {
+    if (file.endsWith(`${join("src", "temp-dir.ts")}`)) return false;
+    return readFileSync(file, "utf8").includes(token);
+  });
+  assert.deepEqual(offenders, []);
 });

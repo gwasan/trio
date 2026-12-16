@@ -1,19 +1,23 @@
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 
 import { checkOwnership } from "../src/check-ownership.ts";
 import { repoRoot } from "../src/repo-root.ts";
 import { REQUIRED_TEAMS } from "../src/teams.ts";
+import { createTempDir, deleteTempDir, deleteTrackedTempDirs } from "../src/temp-dir.ts";
+
+after(() => {
+  deleteTrackedTempDirs();
+});
 
 const root = repoRoot(import.meta.url);
 
 const skipCopy = new Set(["node_modules", ".git", ".venv", "test-results", "playwright-report"]);
 
 function copyRepo(): string {
-  const dir = mkdtempSync(join(tmpdir(), "trio-ownership-"));
+  const dir = createTempDir("trio-ownership-");
   cpSync(root, dir, {
     recursive: true,
     filter: (source) => {
@@ -30,6 +34,13 @@ test("CODEOWNERS matches the approved teams and the placeholder owner", () => {
   assert.deepEqual(checkOwnership(root), []);
 });
 
+test("config and the gate scripts have a code owner", () => {
+  const text = readFileSync(join(root, "CODEOWNERS"), "utf8");
+  assert.match(text, /^\/config\/ @gwasan$/m);
+  assert.match(text, /^\/platform\/gate\/ @gwasan$/m);
+  assert.deepEqual(checkOwnership(root), []);
+});
+
 test("an extra CODEOWNERS line is rejected", () => {
   const dir = copyRepo();
   try {
@@ -40,7 +51,7 @@ test("an extra CODEOWNERS line is rejected", () => {
     assert.match(problems, /CODEOWNERS/);
     assert.match(problems, /\* @other|line \*/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    deleteTempDir(dir);
   }
 });
 
@@ -54,7 +65,7 @@ test("a repeated CODEOWNERS pattern is rejected", () => {
     assert.match(problems, /\/apis\/payments\//);
     assert.match(problems, /more than once/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    deleteTempDir(dir);
   }
 });
 
@@ -65,7 +76,7 @@ test("a new team folder with no CODEOWNERS line is rejected", () => {
     const problems = checkOwnership(dir).join("\n");
     assert.match(problems, /billing is not an approved team/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    deleteTempDir(dir);
   }
 });
 
@@ -76,7 +87,7 @@ test("a new api folder with no CODEOWNERS line is rejected", () => {
     const problems = checkOwnership(dir).join("\n");
     assert.match(problems, /billing is not an approved team/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    deleteTempDir(dir);
   }
 });
 
@@ -91,7 +102,7 @@ test("an alternate CODEOWNERS file is rejected", () => {
     assert.match(problems, /\.github\/CODEOWNERS/);
     assert.match(problems, /docs\/CODEOWNERS/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    deleteTempDir(dir);
   }
 });
 
@@ -105,7 +116,7 @@ test("a platform or dot folder under a team root is rejected", () => {
     assert.match(problems, /apis\/\.hidden/);
     assert.match(problems, /Fix:/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    deleteTempDir(dir);
   }
 });
 

@@ -37,10 +37,12 @@ export function parseCodeowners(text: string): readonly CodeownerLine[] {
 
 const platformPatterns = [
   "/platform/",
+  "/platform/gate/",
   "/deploy/",
   "/config/base.yaml",
   "/config/schema/",
   "/config/transitions.yaml",
+  "/config/",
   "/specs/platform/",
   "/.github/",
   "/CODEOWNERS",

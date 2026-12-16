@@ -1,25 +1,11 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, extname, join, normalize, relative } from "node:path";
-import ts from "typescript";
+import { dirname, join, relative } from "node:path";
 
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
+import { dataExtensions, teamSourceFindings } from "./team-source.ts";
 
 const areas = ["apis", "screens", "config/teams"];
-const extensions = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs"]);
-const bannedIdentifierStrings = new Set(["getBuiltinModule", "createRequire", "eval"]);
-const bannedIdentifiers = new Set([
-  ...bannedIdentifierStrings,
-  "Function",
-  "process",
-  "globalThis",
-  "global",
-]);
-const bannedMembers: Readonly<Record<string, readonly string[]>> = {
-  process: ["binding", "dlopen", "mainModule"],
-  module: ["constructor"],
-  globalThis: ["require"],
-};
 
 function readAllowedImports(start: string): readonly string[] {
   let dir = start;
@@ -38,138 +24,6 @@ function readAllowedImports(start: string): readonly string[] {
   return [];
 }
 
-function teamOf(fileRel: string): string | undefined {
-  const parts = fileRel.split("/");
-  const area = parts[0];
-  const team = parts[1];
-  if ((area === "apis" || area === "screens") && team !== undefined && team !== "") return `${area}/${team}`;
-  if (area === "config" && team === "teams" && parts[2] !== undefined && parts[2] !== "") {
-    return `config/teams/${parts[2]}`;
-  }
-  return undefined;
-}
-
-function relativeStaysInTeam(fileRel: string, specifier: string): boolean {
-  const team = teamOf(fileRel);
-  if (team === undefined) return false;
-  const resolved = normalize(join(dirname(fileRel), specifier)).replaceAll("\\", "/");
-  if (resolved.split("/").includes("..")) return false;
-  return resolved === team || resolved.startsWith(`${team}/`);
-}
-
-function specifierAllowed(fileRel: string, specifier: string, allowed: readonly string[]): boolean {
-  if (specifier.startsWith(".")) return relativeStaysInTeam(fileRel, specifier);
-  return allowed.some((entry) => specifier === entry || specifier.startsWith(`${entry}/`));
-}
-
-function scriptKind(file: string): ts.ScriptKind {
-  if (file.endsWith(".tsx")) return ts.ScriptKind.TSX;
-  if (file.endsWith(".jsx")) return ts.ScriptKind.JSX;
-  if (file.endsWith(".js") || file.endsWith(".mjs") || file.endsWith(".cjs")) return ts.ScriptKind.JS;
-  return ts.ScriptKind.TS;
-}
-
-function unwrap(expression: ts.Expression): ts.Expression {
-  let current = expression;
-  for (;;) {
-    if (
-      ts.isParenthesizedExpression(current) ||
-      ts.isAsExpression(current) ||
-      ts.isSatisfiesExpression(current) ||
-      ts.isTypeAssertionExpression(current) ||
-      ts.isNonNullExpression(current)
-    ) {
-      current = current.expression;
-      continue;
-    }
-    return current;
-  }
-}
-
-function isMetaTarget(expression: ts.Expression): boolean {
-  const target = unwrap(expression);
-  if (target.kind === ts.SyntaxKind.MetaProperty) return true;
-  if (ts.isIdentifier(target)) return target.text === "meta";
-  return ts.isPropertyAccessExpression(target) && target.name.text === "meta";
-}
-
-function moduleSpecifier(node: ts.Node): string | undefined {
-  if (
-    (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
-    node.moduleSpecifier !== undefined &&
-    ts.isStringLiteral(node.moduleSpecifier)
-  ) {
-    return node.moduleSpecifier.text;
-  }
-  if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
-    const expression = node.moduleReference.expression;
-    if (ts.isStringLiteral(expression)) return expression.text;
-  }
-  if (ts.isCallExpression(node)) {
-    const called = unwrap(node.expression);
-    if (ts.isIdentifier(called) && called.text === "require") {
-      const argument = node.arguments[0];
-      if (node.arguments.length === 1 && argument !== undefined && ts.isStringLiteral(argument)) return argument.text;
-    }
-  }
-  return undefined;
-}
-
-function memberText(node: ts.PropertyAccessExpression | ts.ElementAccessExpression): string | undefined {
-  if (ts.isPropertyAccessExpression(node)) return node.name.text;
-  const argument = node.argumentExpression;
-  if (argument === undefined) return undefined;
-  if (ts.isStringLiteral(argument) || ts.isNoSubstitutionTemplateLiteral(argument)) return argument.text;
-  return undefined;
-}
-
-function bannedMember(node: ts.Node): string | undefined {
-  if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return undefined;
-  const object = unwrap(node.expression);
-  if (!ts.isIdentifier(object)) return undefined;
-  const members = bannedMembers[object.text];
-  if (members === undefined) return undefined;
-  const name = memberText(node);
-  if (name === undefined || !members.includes(name)) return undefined;
-  return `${object.text}.${name}`;
-}
-
-function collect(node: ts.Node, fileRel: string, allowed: readonly string[], found: Set<string>): void {
-  if (ts.isIdentifier(node) && bannedIdentifiers.has(node.text)) found.add(node.text);
-  if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) && bannedIdentifierStrings.has(node.text)) {
-    found.add(node.text);
-  }
-  if ((ts.isCallExpression(node) || ts.isNewExpression(node)) && node.expression !== undefined) {
-    const called = unwrap(node.expression);
-    if (ts.isIdentifier(called) && called.text === "Function") found.add("Function(");
-  }
-  if (ts.isCallExpression(node)) {
-    const called = unwrap(node.expression);
-    if (ts.isIdentifier(called) && called.text === "require") {
-      const argument = node.arguments[0];
-      const plain = node.arguments.length === 1 && argument !== undefined && ts.isStringLiteral(argument);
-      if (!plain) found.add("a computed require()");
-    }
-  }
-  if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
-    const argument = node.arguments[0];
-    if (node.arguments.length !== 1 || argument === undefined || !ts.isStringLiteral(argument)) {
-      found.add("a computed import()");
-    } else if (!specifierAllowed(fileRel, argument.text, allowed)) {
-      found.add(argument.text);
-    }
-  }
-  const specifier = moduleSpecifier(node);
-  if (specifier !== undefined && !specifierAllowed(fileRel, specifier, allowed)) found.add(specifier);
-  if (ts.isPropertyAccessExpression(node) && node.name.text === "resolve" && isMetaTarget(node.expression)) {
-    found.add("import.meta.resolve");
-  }
-  if (ts.isElementAccessExpression(node) && isMetaTarget(node.expression)) found.add("meta[");
-  const member = bannedMember(node);
-  if (member !== undefined) found.add(member);
-  ts.forEachChild(node, (child) => collect(child, fileRel, allowed, found));
-}
-
 function walk(dir: string, root: string, files: string[]): void {
   if (!existsSync(dir)) return;
   for (const name of readdirSync(dir)) {
@@ -181,8 +35,15 @@ function walk(dir: string, root: string, files: string[]): void {
       walk(path, root, files);
       continue;
     }
-    if (extensions.has(extname(name))) files.push(path);
+    if (dataExtensions.has(extnameOf(name))) continue;
+    files.push(path);
   }
+}
+
+function extnameOf(name: string): string {
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0) return "";
+  return name.slice(dot);
 }
 
 function fix(display: string, name: string): string {
@@ -195,12 +56,10 @@ export function dynamicBypassProblems(root: string): string[] {
   const allowed = readAllowedImports(root);
   const problems: string[] = [];
   for (const file of files) {
-    const text = readFileSync(file, "utf8");
-    const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKind(file));
-    const found = new Set<string>();
     const display = relative(root, file).replaceAll("\\", "/");
-    collect(source, display, allowed, found);
-    for (const name of found) problems.push(fix(display, name));
+    for (const name of teamSourceFindings(readFileSync(file, "utf8"), display, allowed)) {
+      problems.push(fix(display, name));
+    }
   }
   return problems;
 }

@@ -1,9 +1,10 @@
-# Packages a team folder may import. A listed name also allows its subpaths.
+# Packages a team folder may import. Matching is exact: a listed name does not allow a deeper path.
 # A relative import is allowed only when it stays inside that team's own folder.
 # Any other package, including every node: builtin that is not listed, is rejected.
 @playwright/test
 @trio/payments-api
 fs
 node:assert
+node:assert/strict
 node:fs
 node:test
