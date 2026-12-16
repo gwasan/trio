@@ -107,3 +107,10 @@ export class DueScheduler {
     }, delay);
   }
 }
+
+/** Reads one environment value. Other runtime files must not name `process`. */
+export function runtimeEnv(name: string): string | undefined {
+  const value = readAt<string | undefined>(process.env, name);
+  if (value === undefined || value === "") return undefined;
+  return value;
+}
