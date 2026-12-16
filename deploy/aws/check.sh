@@ -69,6 +69,10 @@ echo "validate"
 "$TOFU" validate -no-color
 
 echo "tflint"
+# Plugin install calls the GitHub API. tflint reads GITHUB_TOKEN. The gate job passes that token as GH_TOKEN.
+if [[ -z "${GITHUB_TOKEN:-}" && -n "${GH_TOKEN:-}" ]]; then
+  export GITHUB_TOKEN="$GH_TOKEN"
+fi
 "$TFLINT" --init
 "$TFLINT" --chdir "$PWD"
 

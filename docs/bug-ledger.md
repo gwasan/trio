@@ -14,7 +14,7 @@ Each row is a bug that was fixed on `main`. The property test generates many inp
 | A token-shaped string is committed | PR 4 | `bug: PR4 raw token in config` | `AKIA0000000000000000`. |
 | An overlay reorders the model ladder | PR 4 | `bug: PR4 model ladder order` | qwen, then gpt-oss-20b, then gpt-oss-120b. |
 | An overlay sets approval rules | PR 4 | `bug: PR4 overlay cannot set approvals` | A team file sets `approvals`. |
-| `createRequire` loads another team's file | PR 4 | `bug: PR4 createRequire cannot cross a team` | `import { createRequire } from "node:module"`. |
+| `createRequire` loads another team's file | PR 4 | `bug: PR4 createRequire cannot cross a team` | `import { createRequire } from "node:module"`. A local function named `createRequire` is not that binding and is not a finding. |
 | `test.only` focuses a run | PR 4 | `bug: PR4 test.only fails the gate` | A file that calls `test.only`. |
 | `test.skip` is allowed | PR 4 | `bug: PR4 skipped node test` | A file that calls `test.skip`. |
 | `test.todo` is allowed | PR 5 | `bug: PR5 test.todo fails the gate` | A file that calls `test.todo`. |
@@ -42,11 +42,13 @@ Each row is a bug that was fixed on `main`. The property test generates many inp
 | `writeSpec` leaves a same-id copy in another team | PR 13 | `bug: PR13 writeSpec removes cross-team copies` | Id `a` also at `specs/orders/a-copy.md`. |
 | An aliased `test` import counts as a real call | PR 13 | `bug: PR13 aliased test import is a real call` | Alias `check`. The pre-fix check returned false for `import { test as check }` and then `check()`. |
 | An aliased `test` import should count | PR 13 QA | `bug: aliased test import should count` | Alias `check`. The same pre-fix check ignored the alias. |
+| A rename plus a comment or trailing whitespace still counts as a changed test (`R099`) | PR 13 QA | `bug: R099 rename still counts as a test` | Name `a`, a comment added above the test, git status `R099`. The destination is not rename-only. It counts only when the file adds an assertion the base does not have. A comment or trailing whitespace does not. |
+| The spike team scan misses a constructor hidden in a variable or built by joining strings | issue #8 | `bug: issue 8 computed constructor` | `const k = "constructor"; f[k]`. The scan now reports that key, and `f["con" + "structor"]`, because the key folds. A literal `f["constructor"]` was already reported. |
 | Dropping a spike guard leaves the from/to diff empty | PR 16 | `bug: PR16 spike guard is compared` | Delete `"tester_fail", `. The from/to table is unchanged, and the guard on `testing -> building` becomes `missing`. |
 | Widening the spike retry bound leaves the diff empty | PR 16 | `bug: PR16 spike retry bound is compared` | `retryLimit > 4`. The pre-fix diff has no `retry-bound` line. |
 | A mutated tree still exits 0 | PR 16 QA | `bug: PR16 mutated tree exits 1` | Delete `"tester_fail", ` and run the work-item command. The pre-fix command prints `work-item: ok` and exits 0. |
 
-41 properties above hold on this tree. Seed `20261216`. Each property runs 100 times. The slow property files run as separate test files so the runner executes them concurrently. The CODEOWNERS and work-item properties copy only the files those checks read.
+43 properties above hold on this tree. Seed `20261216`. Each property runs 100 times. The slow property files run as separate test files so the runner executes them concurrently. The CODEOWNERS and work-item properties copy only the files those checks read.
 
 ## Known counterexamples
 
@@ -54,8 +56,6 @@ These properties state the behaviour we want. Each one fails on this tree. The t
 
 | Bug | Origin | Property test | Counterexample | Fix |
 | --- | --- | --- | --- | --- |
-| A rename plus a comment or trailing whitespace still counts as a changed test (`R099`) | PR 13 QA | `bug: R099 rename still counts as a test` | Name `a`, a comment added above the test, git status `R099`. The destination is not rename-only, so the source change looks tested. | The structural gate pull request, which is fixing this rename check. |
-| The spike team scan misses a constructor hidden in a variable or built by joining strings | issue #8 | `bug: issue 8 computed constructor` | `const k = "constructor"; f[k]`. The same scan also misses `f["con" + "structor"]` and still reports `f["constructor"]`. | The structural gate pull request, which is fixing this scan. [Issue #8](https://github.com/gwasan/trio/issues/8). |
 | Spend can fall, and nothing stops a call at the cap | PR 15 | `bug: PR15 spend never decreases` | Outcome `missing`. There is no spend meter, so the property does not pretend a charge failed. A present meter that does not charge is a different failure. | [Pull request 15](https://github.com/gwasan/trio/pull/15). |
 
 ## Pending

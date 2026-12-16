@@ -10,7 +10,9 @@ import { applyMove } from "../../agent-runtime/src/state-machine.ts";
 import { bugCases, PROPERTY_RUNS, PROPERTY_SEED, retriesStayBounded, withOwnershipCheck } from "../src/bug-properties.ts";
 import { createTempDir, deleteTempDir } from "../src/temp-dir.ts";
 import { repoRoot } from "../src/repo-root.ts";
-import { counterexamples, parallelPropertyFiles } from "./property-locks.ts";
+import { counterexamples, parallelPropertyFiles, watchPropertyFile } from "./property-locks.ts";
+
+watchPropertyFile();
 
 const parallelNames = new Set(Object.values(parallelPropertyFiles).flat());
 

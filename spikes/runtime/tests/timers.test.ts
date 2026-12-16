@@ -186,6 +186,32 @@ test("a second file referencing globalThis is rejected", () => {
   );
 });
 
+test("a computed constructor key is rejected and an ordinary index is not", () => {
+  const word = "constructor";
+  const lines = ["declare const obj: any;"];
+  for (let split = 1; split < word.length; split += 1) {
+    const name = `key${split}`;
+    lines.push(`const ${name} = ${JSON.stringify(word.slice(0, split))} + ${JSON.stringify(word.slice(split))};`);
+    lines.push(`obj[${name}];`);
+    lines.push(`obj[${JSON.stringify(word.slice(0, split))} + ${JSON.stringify(word.slice(split))}];`);
+  }
+  lines.push('const renamed = "constructor";', "obj[renamed];");
+  const root = mkdtempSync(path.join(tmpdir(), "trio-ctor-key-"));
+  writeFileSync(path.join(root, "escape.ts"), `${lines.join("\n")}\n`, "utf8");
+  writeFileSync(
+    path.join(root, "items.ts"),
+    "declare const items: string[];\ndeclare const i: number;\nexport const value = items[i];\n",
+    "utf8",
+  );
+  const hits = scanConstructorSources(root);
+  const constructors = hits.filter((hit) => hit.file === "escape.ts" && hit.text === "constructor");
+  assert.ok(constructors.length >= (word.length - 1) * 2 + 1, hits.map((hit) => hit.text).join(", "));
+  assert.equal(
+    hits.some((hit) => hit.file === "items.ts"),
+    false,
+  );
+});
+
 test("a constructor property reaches Function and is rejected", () => {
   const found = texts("constructor-access.ts");
   assert.ok(found.includes("constructor"), found.join(", "));
