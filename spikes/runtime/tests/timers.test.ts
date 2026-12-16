@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { findTimerUses, scanTimerSources } from "../src/check-timers.js";
+import { ALLOWED_FILE, findTimerUses, scanTimerSources } from "../src/check-timers.js";
 
 const fixtureDir = fileURLToPath(new URL("../../tests/fixtures/timers/", import.meta.url));
 const srcDir = fileURLToPath(new URL("../../src/", import.meta.url));
@@ -53,12 +53,53 @@ test("queueMicrotask is rejected", () => {
 
 test("a computed globalThis bracket is rejected", () => {
   const found = texts("computed-plus.ts");
-  assert.ok(found.includes("computed"), found.join(", "));
+  assert.ok(found.includes("globalThis"), found.join(", "));
 });
 
 test("a computed globalThis template bracket is rejected", () => {
   const found = texts("computed-template.ts");
-  assert.ok(found.includes("computed"), found.join(", "));
+  assert.ok(found.includes("globalThis"), found.join(", "));
+});
+
+test("a cast globalThis concatenation is rejected", () => {
+  const found = texts("cast-plus.ts");
+  assert.ok(found.includes("globalThis"), found.join(", "));
+});
+
+test("a cast globalThis template is rejected", () => {
+  const found = texts("cast-template.ts");
+  assert.ok(found.includes("globalThis"), found.join(", "));
+});
+
+test("a cast globalThis key is rejected", () => {
+  const found = texts("cast-key.ts");
+  assert.ok(found.includes("globalThis"), found.join(", "));
+});
+
+test("an alias of globalThis is rejected", () => {
+  const found = texts("alias-global.ts");
+  assert.ok(found.includes("globalThis"), found.join(", "));
+});
+
+test("a cast process bracket is rejected", () => {
+  const found = texts("cast-process.ts");
+  assert.ok(found.includes("process"), found.join(", "));
+});
+
+test("a second file referencing globalThis is rejected", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "trio-globals-"));
+  writeFileSync(
+    path.join(root, ALLOWED_FILE),
+    "export function nodeSchedule(): void { globalThis.setTimeout(() => undefined, 0); }\n",
+    "utf8",
+  );
+  writeFileSync(path.join(root, "github.ts"), "const hidden = globalThis;\n", "utf8");
+  const hits = scanTimerSources(root);
+  assert.ok(hits.some((hit) => hit.file === "github.ts" && hit.text === "globalThis"));
+  assert.equal(
+    hits.some((hit) => hit.file === ALLOWED_FILE && hit.text === "globalThis"),
+    false,
+  );
 });
 
 test("indirect eval is rejected", () => {

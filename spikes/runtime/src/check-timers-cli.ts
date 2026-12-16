@@ -6,10 +6,10 @@ const srcDir = fileURLToPath(new URL("../../src/", import.meta.url));
 const hits = scanTimerSources(srcDir);
 if (hits.length > 0) {
   for (const hit of hits) {
-    process.stderr.write(`${hit.file}:${hit.line}:${hit.column} ${hit.text}\n`);
+    console.error(`${hit.file}:${hit.line}:${hit.column} ${hit.text}`);
   }
-  process.stderr.write(
-    "Fix: timer APIs are allowed only inside function nodeSchedule in spikes/runtime/src/scheduler.ts.\n",
+  console.error(
+    "Fix: timer APIs are allowed only inside function nodeSchedule in spikes/runtime/src/scheduler.ts. globalThis, global, process, window, self, eval, and Function are allowed only in that same file.",
   );
-  process.exit(1);
+  throw new Error("timer scan failed");
 }

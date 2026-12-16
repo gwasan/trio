@@ -5,7 +5,9 @@ import ts from "typescript";
 
 const TIMER_NAMES = new Set(["setTimeout", "setInterval", "setImmediate", "queueMicrotask"]);
 const TIMER_MODULES = new Set(["node:timers", "timers", "node:timers/promises", "timers/promises"]);
-const ALLOWED_FILE = "scheduler.ts";
+const BANNED_GLOBALS = new Set(["globalThis", "global", "process", "window", "self", "eval", "Function"]);
+/** The one file allowed to name a global. Timer checks still apply inside it. */
+export const ALLOWED_FILE = "scheduler.ts";
 const ALLOWED_FUNCTION = "nodeSchedule";
 
 export interface TimerHit {
@@ -28,19 +30,6 @@ function literalText(node: ts.Node | undefined): string | undefined {
 
 function isTimerName(name: string): boolean {
   return TIMER_NAMES.has(name) || name === "nextTick";
-}
-
-function isPlainStringLiteral(node: ts.Node | undefined): boolean {
-  return node !== undefined && ts.isStringLiteral(node);
-}
-
-function isGlobalOrProcess(expression: ts.Expression): boolean {
-  if (ts.isParenthesizedExpression(expression)) return isGlobalOrProcess(expression.expression);
-  if (ts.isIdentifier(expression)) return expression.text === "globalThis" || expression.text === "process";
-  if (ts.isPropertyAccessExpression(expression)) {
-    return expression.name.text === "globalThis" || expression.name.text === "process";
-  }
-  return false;
 }
 
 /**
@@ -92,10 +81,13 @@ export function inspectTimerSource(sourceText: string, fileName: string): Inspec
       if (specifier && TIMER_MODULES.has(specifier)) record(node.arguments[0]!, specifier);
     }
 
-    if (ts.isIdentifier(node) && (node.text === "eval" || node.text === "Function")) {
-      record(node, node.text);
-    } else if (!allowed && ts.isIdentifier(node) && isTimerName(node.text)) {
-      record(node, node.text);
+    if (ts.isIdentifier(node)) {
+      const name = node.text;
+      if (BANNED_GLOBALS.has(name)) {
+        if (!allowedFile) record(node, name);
+      } else if (!allowed && isTimerName(name)) {
+        record(node, name);
+      }
     }
 
     if (!allowed && ts.isPropertyAccessExpression(node) && node.name.text === "nextTick") {
@@ -107,13 +99,9 @@ export function inspectTimerSource(sourceText: string, fileName: string): Inspec
       if (objectName === "process") record(node, "process.nextTick");
     }
 
-    if (ts.isElementAccessExpression(node)) {
-      if (isGlobalOrProcess(node.expression) && !isPlainStringLiteral(node.argumentExpression)) {
-        record(node, "computed");
-      } else if (!allowed) {
-        const key = literalText(node.argumentExpression);
-        if (key && isTimerName(key)) record(node, `["${key}"]`);
-      }
+    if (!allowed && ts.isElementAccessExpression(node)) {
+      const key = literalText(node.argumentExpression);
+      if (key && isTimerName(key)) record(node, `["${key}"]`);
     }
 
     ts.forEachChild(node, (child) => visit(child, allowed));
