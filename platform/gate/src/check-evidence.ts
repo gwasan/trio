@@ -154,6 +154,7 @@ export function missingTeamTestProblems(files: readonly string[], options: TeamC
   const tested = new Set<string>();
   for (const file of files) {
     const path = normalise(file);
+    if (path === "platform/gate/fixtures" || path.startsWith("platform/gate/fixtures/")) continue;
     const source = sourceFile.exec(path);
     const team = source?.[1];
     if (team !== undefined && !deleted.has(path) && !renameOnly.has(path)) {

@@ -34,6 +34,13 @@ test("a team source change with a test for that team passes", () => {
   assert.deepEqual(missingTeamTestProblems(changed("payments-src-with-test.txt")), []);
 });
 
+test("a gate mutation fixture is not a team source change", () => {
+  assert.deepEqual(
+    missingTeamTestProblems(["platform/gate/fixtures/mutations/apis/payments/src/timer-import.ts"]),
+    [],
+  );
+});
+
 test("team source under the runtime spike still needs a test", () => {
   const problems = missingTeamTestProblems(changed("spike-src-no-test.txt")).join("\n");
   assert.match(problems, /Fix:/);
