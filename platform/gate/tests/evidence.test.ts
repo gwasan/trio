@@ -3,7 +3,13 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { duplicateSpecProblems, hasRealTestCall, missingTeamTestProblems, parseNameStatus } from "../src/check-evidence.ts";
+import {
+  duplicateSpecProblems,
+  hasNewAssertion,
+  hasRealTestCall,
+  missingTeamTestProblems,
+  parseNameStatus,
+} from "../src/check-evidence.ts";
 import { repoRoot } from "../src/repo-root.ts";
 
 const root = repoRoot(import.meta.url);
@@ -71,6 +77,8 @@ test("the platform model is not a work-item spec", () => {
 });
 
 const realTest = "import { test } from 'node:test';\ntest('the fare is shown', () => {});\n";
+const assertedTest =
+  "import assert from 'node:assert/strict';\nimport { test } from 'node:test';\ntest('the fare is shown', () => { assert.equal(1, 1); });\n";
 const commentOnly = "// test('the fare is shown', () => {})\n/* it('hidden', () => {}) */\nconst sample = \"test('nope', () => {})\";\n";
 
 test("a deleted test does not count as a changed test", () => {
@@ -90,7 +98,7 @@ test("a deleted test plus a real new test passes", () => {
       ["apis/payments/src/index.ts", "apis/payments/tests/fare.test.ts", "apis/payments/tests/fare-next.test.ts"],
       {
         deleted: ["apis/payments/tests/fare.test.ts"],
-        read: (path) => (path.endsWith("fare-next.test.ts") ? realTest : undefined),
+        read: (path) => (path.endsWith("fare-next.test.ts") ? assertedTest : undefined),
       },
     ),
     [],
@@ -110,8 +118,11 @@ test("an empty or comment-only test file does not count", () => {
 });
 
 test("a file with a real test call counts", () => {
+  assert.equal(hasRealTestCall(realTest), true);
   assert.deepEqual(
-    missingTeamTestProblems(["apis/payments/src/index.ts", "apis/payments/tests/fare.test.ts"], { read: () => realTest }),
+    missingTeamTestProblems(["apis/payments/src/index.ts", "apis/payments/tests/fare.test.ts"], {
+      read: () => assertedTest,
+    }),
     [],
   );
 });
@@ -133,6 +144,79 @@ test("a pure rename of source and its test does not demand a new test", () => {
     ),
     [],
   );
+});
+
+test("an aliased test import counts as a real test call", () => {
+  for (const alias of ["check", "verify", "gate", "spec"]) {
+    const called = `import { test as ${alias} } from 'node:test';\n${alias}('fare', () => {});\n`;
+    const rebound = `import { test as ${alias} } from "node:test";\nconst run = ${alias};\nrun('fare', () => {});\n`;
+    assert.equal(hasRealTestCall(called), true, alias);
+    assert.equal(hasRealTestCall(rebound), true, alias);
+  }
+  const counted =
+    "import assert from 'node:assert/strict';\nimport { test as check } from 'node:test';\ncheck('fare', () => { assert.equal(1, 1); });\n";
+  assert.deepEqual(
+    missingTeamTestProblems(["apis/payments/src/index.ts", "apis/payments/tests/fare.test.ts"], {
+      read: () => counted,
+      readBase: () => "",
+    }),
+    [],
+  );
+  assert.equal(hasRealTestCall('import { mock as check } from "node:test";\ncheck("fare", () => {});\n'), false);
+  assert.equal(hasRealTestCall("function check() {}\ncheck();\n"), false);
+  assert.equal(
+    hasRealTestCall('import { type test as check } from "node:test";\ncheck("fare", () => {});\n'),
+    false,
+  );
+});
+
+test("a 99 percent rename without a new assertion does not count", () => {
+  const base = "import assert from 'node:assert/strict';\nimport { test } from 'node:test';\ntest('fare', () => { assert.equal(1, 1); });\n";
+  const renamed = "import assert from 'node:assert/strict';\nimport { test } from 'node:test';\ntest('fare', () => { assert.equal(1, /* same */ 1); });\n";
+  const parsed = parseNameStatus(
+    ["R099\tapis/payments/tests/a.test.ts\tapis/payments/tests/b.test.ts", "M\tapis/payments/src/index.ts"].join("\n"),
+  );
+  assert.equal(parsed.renameOnly.includes("apis/payments/tests/b.test.ts"), false);
+  assert.equal(parsed.renames[0]?.score, 99);
+  assert.equal(parsed.renames[0]?.from, "apis/payments/tests/a.test.ts");
+  assert.equal(hasNewAssertion(renamed, base), false);
+  const problems = missingTeamTestProblems(["apis/payments/src/index.ts", "apis/payments/tests/b.test.ts"], {
+    read: () => renamed,
+    readBase: () => base,
+  }).join("\n");
+  assert.match(problems, /Fix:/);
+  assert.match(problems, /apis\/payments\/src\/index\.ts/);
+  assert.match(problems, /assertion/);
+});
+
+test("a rename that adds an assertion counts", () => {
+  const base = "import assert from 'node:assert/strict';\nimport { test } from 'node:test';\ntest('fare', () => { assert.equal(1, 1); });\n";
+  const next = "import assert from 'node:assert/strict';\nimport { test } from 'node:test';\ntest('fare', () => { assert.equal(1, 1); assert.equal(2, 2); });\n";
+  assert.equal(hasNewAssertion(next, base), true);
+  assert.deepEqual(
+    missingTeamTestProblems(["apis/payments/src/index.ts", "apis/payments/tests/b.test.ts"], {
+      read: () => next,
+      readBase: () => base,
+    }),
+    [],
+  );
+});
+
+test("property: whitespace and comments do not make a new assertion", () => {
+  const base = "import assert from 'node:assert/strict';\nimport { test } from 'node:test';\ntest('fare', () => { assert.equal(1, 1); });\n";
+  for (const gap of [" ", "  ", "\n", "\t", " /* note */ "]) {
+    const next = `import assert from 'node:assert/strict';\nimport { test } from 'node:test';\ntest('fare', () => { assert.equal(${gap}1,${gap}1); });\n`;
+    assert.equal(hasNewAssertion(next, base), false, JSON.stringify(gap));
+  }
+});
+
+test("a new file with no assertion does not satisfy the base check", () => {
+  const problems = missingTeamTestProblems(["apis/payments/src/index.ts", "apis/payments/tests/fare.test.ts"], {
+    read: () => realTest,
+    readBase: () => undefined,
+  }).join("\n");
+  assert.match(problems, /Fix:/);
+  assert.match(problems, /assertion/);
 });
 
 test("a rename-only test change does not count", () => {

@@ -1,4 +1,5 @@
 node_modules/
+evidence/round-*.json
 dist/
 .venv/
 *.tsbuildinfo
