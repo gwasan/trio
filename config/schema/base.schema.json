@@ -19,7 +19,7 @@
   ],
   "properties": {
     "version": { "const": 1 },
-    "environment": { "enum": ["free-box", "demo-server"] },
+    "environment": { "enum": ["free-box", "demo-server", "kubernetes"] },
     "region": { "type": "string", "pattern": "^[a-z]{2}(-[a-z0-9]+)+$" },
     "portal": {
       "type": "object",

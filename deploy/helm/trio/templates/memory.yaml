@@ -1,0 +1,66 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-memory
+  labels:
+    app.kubernetes.io/name: trio
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: memory
+    trio.io/environment: {{ .Values.environment }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: trio
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: memory
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: trio
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/component: memory
+        trio.io/environment: {{ .Values.environment }}
+    spec:
+      containers:
+        - name: memory
+          image: {{ .Values.images.memory | quote }}
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: {{ .Values.ports.memory }}
+          env:
+            - name: PORT
+              value: {{ .Values.ports.memory | quote }}
+            - name: MEMORY_FILE
+              value: /data/memory.json
+            - name: TRIO_ENVIRONMENT
+              value: {{ .Values.environment | quote }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+      volumes:
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-memory
+  labels:
+    app.kubernetes.io/name: trio
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: memory
+spec:
+  selector:
+    app.kubernetes.io/name: trio
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: memory
+  ports:
+    - name: http
+      port: {{ .Values.ports.memory }}
+      targetPort: http
