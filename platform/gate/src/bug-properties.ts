@@ -106,6 +106,16 @@ function make<T>(
 
 let spikeScannerChecked = false;
 const spikeHits = new Map<string, readonly string[]>();
+const teamFindingCache = new Map<string, readonly string[]>();
+
+function cachedTeamFindings(text: string, fileRel: string): readonly string[] {
+  const key = `${fileRel}\0${text}`;
+  const seen = teamFindingCache.get(key);
+  if (seen !== undefined) return seen;
+  const found = teamSourceFindings(text, fileRel, []);
+  teamFindingCache.set(key, found);
+  return found;
+}
 
 function spikeTeamHits(source: string): readonly string[] {
   const seen = spikeHits.get(source);
@@ -570,7 +580,7 @@ export const bugCases: readonly BugCase[] = [
       "export const name = createRequire;\n",
     ),
     (text) => {
-      const flagged = teamSourceFindings(text, "apis/payments/src/leak.ts", []).includes("createRequire");
+      const flagged = cachedTeamFindings(text, "apis/payments/src/leak.ts").includes("createRequire");
       // A local function of this name is not the node:module binding.
       if (text.startsWith("const createRequire")) return !flagged;
       return flagged;
@@ -672,7 +682,7 @@ export const bugCases: readonly BugCase[] = [
     "PR 5",
     6,
     fc.constantFrom('(process as any).binding("fs")', 'process!.binding("fs")', "(process as any).exit(1)"),
-    (text) => teamSourceFindings(`${text}\n`, "apis/payments/src/leak.ts", []).length > 0,
+    (text) => cachedTeamFindings(`${text}\n`, "apis/payments/src/leak.ts").length > 0,
     (text) => /\bprocess\.binding\b/.test(text),
   ),
   make(
@@ -680,7 +690,7 @@ export const bugCases: readonly BugCase[] = [
     "PR 5",
     8,
     fc.constantFrom(".cjs", ".mjs", ".js", ".jsx"),
-    (ext) => teamSourceFindings("export const n = 1;\n", `apis/payments/src/leak${ext}`, []).length > 0,
+    (ext) => cachedTeamFindings("export const n = 1;\n", `apis/payments/src/leak${ext}`).length > 0,
     () => false,
   ),
   make(
@@ -688,7 +698,7 @@ export const bugCases: readonly BugCase[] = [
     "PR 5",
     6,
     fc.constantFrom('import("node:" + "fs");\n', 'import("node:" + "vm");\n', "import(moduleName);\n"),
-    (text) => teamSourceFindings(text, "apis/payments/src/leak.ts", []).includes("a computed import()"),
+    (text) => cachedTeamFindings(text, "apis/payments/src/leak.ts").includes("a computed import()"),
     (text) => /import\(\s*"[^"]+"\s*\)/.test(text),
   ),
   make(
@@ -981,7 +991,7 @@ export const bugCases: readonly BugCase[] = [
     ),
     (source) =>
       spikeTeamHits(source).includes("constructor") &&
-      teamSourceFindings(source, "apis/orders/src/index.ts", []).includes("constructor"),
+      cachedTeamFindings(source, "apis/orders/src/index.ts").includes("constructor"),
     (source) => source.includes(".constructor") || source.includes('["constructor"]') || source.includes("['constructor']"),
   ),
   make(
@@ -1107,10 +1117,15 @@ function envRoundTrip(token: string): boolean {
   }
 }
 
+const paymentsScreenSpec = readFileSync(
+  join(root, "template/fixtures/demo/specs/payments/payments-20261217-02.md"),
+  "utf8",
+);
+
 function chatPanelMatches(token: string): boolean {
   const team = `p${token}`;
   const html = renderPage(team, "<h1>Payments</h1>", [team]);
-  const spec = readFileSync(join(root, "template/fixtures/demo/specs/payments/payments-20261217-02.md"), "utf8");
+  const spec = paymentsScreenSpec;
   return (
     html.includes(`Message the chief of staff for ${team}.`) &&
     !html.includes("No agent is connected") &&
@@ -1119,12 +1134,15 @@ function chatPanelMatches(token: string): boolean {
   );
 }
 
+const runtimeTsconfig = JSON.parse(readFileSync(join(root, "spikes/runtime/tsconfig.json"), "utf8")) as {
+  compilerOptions?: { paths?: { "@trio/runtime"?: readonly string[] } };
+};
+const runtimePath = runtimeTsconfig.compilerOptions?.paths?.["@trio/runtime"]?.[0] ?? "";
+const packReleaseSource = readFileSync(join(root, "scripts/pack-release.ts"), "utf8");
+
 function packedSpikeSeesRuntime(token: string): boolean {
-  const tsconfig = JSON.parse(readFileSync(join(root, "spikes/runtime/tsconfig.json"), "utf8")) as {
-    compilerOptions?: { paths?: { "@trio/runtime"?: readonly string[] } };
-  };
-  const mapped = tsconfig.compilerOptions?.paths?.["@trio/runtime"]?.[0] ?? "";
-  const packer = readFileSync(join(root, "scripts/pack-release.ts"), "utf8");
+  const mapped = runtimePath;
+  const packer = packReleaseSource;
   return (
     token.length > 0 &&
     existsSync(join(root, "spikes/runtime", mapped)) &&

@@ -64,6 +64,16 @@ export const parallelPropertyFiles: Record<string, readonly string[]> = {
   "bug-properties-skip.test.ts": ["bug: PR4 skipped node test"],
   "bug-properties-todo.test.ts": ["bug: PR5 test.todo fails the gate"],
   "bug-properties-cli.test.ts": ["bug: PR16 mutated tree exits 1"],
+  "bug-properties-scan.test.ts": [
+    "bug: PR4 createRequire cannot cross a team",
+    "bug: PR5 cast still bans process",
+    "bug: PR5 team file must be TypeScript",
+    "bug: PR5 computed import",
+  ],
+  "bug-properties-constructor.test.ts": [
+    "bug: issue 8 computed constructor",
+    "bug: constructor destructure or reassigned key",
+  ],
   "bug-properties-owners.test.ts": [
     "bug: PR4 extra CODEOWNERS line",
     "bug: PR4 repeated CODEOWNERS line",
@@ -72,9 +82,9 @@ export const parallelPropertyFiles: Record<string, readonly string[]> = {
 };
 
 // Measured 12.2s for bug-properties.test.ts with seed 20261216 and 100 runs.
-// That includes one compile of the constructor scanner. 30s is more than twice
-// that measurement and stays under 60s. The same budget covers the property
-// files that run beside it.
+// The TypeScript binder and the constructor scanner each start a compiler, so
+// those properties run in their own files. 30s is more than twice the main
+// file and stays under 60s. The same budget covers the property files beside it.
 export const PROPERTY_FILE_BUDGET_MS = 30_000;
 
 export function watchPropertyFile(): void {
