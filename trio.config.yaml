@@ -24,5 +24,6 @@ aws:
   hostname: ""
   budget_enabled: true
   budget_usd: 50
-  auto_stop: ""
+  auto_stop: "cron(0 13 * * ? *)"
+  budget_email: ""
   acme_email: ""

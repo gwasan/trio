@@ -21,6 +21,8 @@ export const gateSteps: readonly GateStep[] = [
   { name: "spike", command: "pnpm", args: ["test:spike"] },
   { name: "smoke", command: "pnpm", args: ["test:smoke"] },
   { name: "aws", command: "bash", args: ["deploy/aws/check.sh"] },
+  { name: "helm", command: "bash", args: ["deploy/helm/check.sh"] },
+  { name: "compose", command: "bash", args: ["deploy/compose-check.sh"] },
   {
     name: "work-item",
     command: "node",

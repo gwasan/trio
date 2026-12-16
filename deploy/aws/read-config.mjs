@@ -141,6 +141,10 @@ export function loadConfig(text) {
   if (autoStop !== "" && !/^(cron|rate)\([^)]+\)$/.test(autoStop)) {
     fail("aws.auto_stop must be empty or a cron(...) or rate(...) expression.");
   }
+  const budgetEmail = asString(aws.budget_email, "aws.budget_email");
+  if (budgetEmail !== "" && !/^[^\s@]+@[^\s@]+$/.test(budgetEmail)) {
+    fail("aws.budget_email must be empty or an email address. Do not commit an address.");
+  }
   const acme = asString(aws.acme_email, "aws.acme_email");
   if (acme !== "" && !/^[^\s@]+@[^\s@]+$/.test(acme)) fail("aws.acme_email must be empty or an email address.");
   return {
@@ -159,6 +163,7 @@ export function loadConfig(text) {
     budget_enabled: aws.budget_enabled,
     budget_usd: budgetUsd,
     auto_stop: autoStop,
+    budget_email: budgetEmail,
     acme_email: acme,
   };
 }
