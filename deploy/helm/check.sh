@@ -7,16 +7,31 @@ cd "$ROOT"
 # shellcheck disable=SC1091
 source "$HERE/versions.env"
 
+tools_dir="${HELM_TOOLS_DIR:-$HERE/.tools}"
+
+fetch_archive() {
+  local dest="$1"
+  if [[ -n "${HELM_ARCHIVE_FILE:-}" ]]; then
+    cp "$HELM_ARCHIVE_FILE" "$dest"
+    return
+  fi
+  curl -fsSL -o "$dest" "https://get.helm.sh/helm-v${HELM_VERSION}-linux-amd64.tar.gz"
+}
+
 install_helm() {
-  local dest="$HERE/.tools/helm"
+  local dest="$tools_dir/helm"
   if [[ -x "$dest" ]] && "$dest" version --short | grep -q "^v${HELM_VERSION}"; then
     return 0
   fi
-  mkdir -p "$HERE/.tools"
+  mkdir -p "$tools_dir"
   local tmp
   tmp="$(mktemp -d)"
-  curl -fsSL -o "$tmp/helm.tar.gz" "https://get.helm.sh/helm-v${HELM_VERSION}-linux-amd64.tar.gz"
-  echo "${HELM_SHA256}  $tmp/helm.tar.gz" | sha256sum -c -
+  fetch_archive "$tmp/helm.tar.gz"
+  if ! echo "${HELM_SHA256}  $tmp/helm.tar.gz" | sha256sum -c - >/dev/null 2>&1; then
+    rm -rf "$tmp"
+    echo "Fix: the Helm archive does not match the pinned SHA-256." >&2
+    exit 1
+  fi
   tar -xzf "$tmp/helm.tar.gz" -C "$tmp"
   install -m 0755 "$tmp/linux-amd64/helm" "$dest"
   rm -rf "$tmp"

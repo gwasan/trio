@@ -42,8 +42,8 @@ export class ModelAdapter {
     if (settings.modelLadder.length === 0) {
       throw new Error("Model ladder is empty");
     }
-    if (region !== "ap-southeast-2") {
-      throw new Error(`Refusing to call Bedrock outside ap-southeast-2 (got ${region})`);
+    if (!/^[a-z]{2}(-[a-z0-9]+)+$/.test(region)) {
+      throw new Error(`region must look like ap-southeast-2 (got ${region})`);
     }
     if (!Number.isInteger(failureCount) || failureCount < 0) {
       throw new Error("Failure count must be a non-negative integer");

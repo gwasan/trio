@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
-import { REQUIRED_TEAMS } from "./teams.ts";
+import { approvedTeams } from "./teams.ts";
 
 const required = [
   "apis/{team}/package.json",
@@ -18,13 +18,11 @@ const required = [
 
 export function layoutProblems(root: string): string[] {
   const problems: string[] = [];
-  for (const team of REQUIRED_TEAMS) {
+  for (const team of approvedTeams(root)) {
     for (const pattern of required) {
       const relative = pattern.replaceAll("{team}", team);
       if (!existsSync(join(root, relative))) {
-        problems.push(
-          `Fix: ${relative} is missing. Copy the orders team folder and add config/teams/${team}.`,
-        );
+        problems.push(`Fix: ${relative} is missing. Run trio add team ${team}.`);
       }
     }
   }

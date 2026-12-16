@@ -31,10 +31,12 @@ function walk(dir: string, root: string, files: string[]): void {
     const path = join(dir, name);
     const rel = relative(root, path);
     if (rel === "platform/gate/fixtures" || rel.startsWith("platform/gate/fixtures/")) continue;
-    if (statSync(path).isDirectory()) {
+    const info = statSync(path);
+    if (info.isDirectory()) {
       walk(path, root, files);
       continue;
     }
+    if (name === ".gitkeep" && info.size === 0) continue;
     if (dataExtensions.has(extnameOf(name))) continue;
     files.push(path);
   }
@@ -50,10 +52,10 @@ function fix(display: string, name: string): string {
   return `Fix: ${display} uses ${name}. That can load another team's internal file without a static import. This ban applies to team folders only (apis/, screens/, and config/teams/), not platform/. Use the public entry point (apis/<team>/src/index.ts or screens/<team>/src/index.ts).`;
 }
 
-export function dynamicBypassProblems(root: string): string[] {
+export function dynamicBypassProblems(root: string, allowRoot = root): string[] {
   const files: string[] = [];
   for (const area of areas) walk(join(root, area), root, files);
-  const allowed = readAllowedImports(root);
+  const allowed = readAllowedImports(allowRoot);
   const problems: string[] = [];
   for (const file of files) {
     const display = relative(root, file).replaceAll("\\", "/");

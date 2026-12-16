@@ -21,7 +21,15 @@ test("compose starts the portal, memory, and the three runtime roles from config
   assert.match(compose, /dockerfile: deploy\/Dockerfile/);
   assert.match(compose, /dockerfile: deploy\/aws\/memory\.Dockerfile/);
   assert.match(compose, /dockerfile: deploy\/runtime\/Dockerfile/);
-  for (const port of [8080, 8000, 8091, 8092, 8093]) {
-    assert.match(compose, new RegExp(`127\\.0\\.0\\.1:${port}/health`));
+  for (const [name, port] of [
+    ["portal", 8080],
+    ["memory", 8000],
+    ["chief-of-staff", 8091],
+    ["engineer", 8092],
+    ["tester", 8093],
+  ]) {
+    const exact = `fetch('http://127.0.0.1:${port}/health')`;
+    assert.ok(compose.includes(exact), `${name} healthcheck must request /health exactly`);
+    assert.equal(compose.includes(`127.0.0.1:${port}/healthz`), false, `${name} must not use /healthz`);
   }
 });

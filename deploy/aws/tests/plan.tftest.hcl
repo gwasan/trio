@@ -257,3 +257,31 @@ run "budget_alerts" {
     error_message = "the budget emails the configured address at 80 percent actual and 100 percent forecast"
   }
 }
+
+run "custom_stop" {
+  command = plan
+
+  variables {
+    app_name         = "trio"
+    region           = "ap-southeast-2"
+    git_url          = "https://github.com/gwasan/trio.git"
+    git_ref          = "main"
+    teams            = ["payments"]
+    model_ids        = ["openai.gpt-oss-20b-1:0"]
+    instance_type    = "t4g.medium"
+    architecture     = "arm64"
+    root_volume_gb   = 30
+    subnet_id        = "subnet-test"
+    hostname_service = "sslip.io"
+    hostname         = ""
+    budget_enabled   = false
+    budget_usd       = 50
+    auto_stop        = "cron(15 4 * * ? *)"
+    acme_email       = ""
+  }
+
+  assert {
+    condition     = aws_scheduler_schedule.stop[0].schedule_expression == "cron(15 4 * * ? *)" && output.auto_stop == "cron(15 4 * * ? *)"
+    error_message = "auto-stop must use the configured expression, not a hardcoded clock"
+  }
+}
