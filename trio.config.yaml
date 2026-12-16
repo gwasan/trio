@@ -1,0 +1,28 @@
+# Deploy settings for this repository. Team passwords are generated in AWS
+# at apply time. Do not put a password, key, or account id in this file.
+app: trio
+region: ap-southeast-2
+git:
+  url: https://github.com/gwasan/trio.git
+  ref: main
+teams:
+  - payments
+  - orders
+  - catalog
+  - accounts
+  - support
+models:
+  - openai.gpt-oss-20b-1:0
+  - qwen.qwen3-coder-30b-a3b-v1:0
+  - openai.gpt-oss-120b-1:0
+aws:
+  instance_type: t4g.medium
+  architecture: arm64
+  root_volume_gb: 30
+  subnet_id: ""
+  hostname_service: sslip.io
+  hostname: ""
+  budget_enabled: true
+  budget_usd: 50
+  auto_stop: ""
+  acme_email: ""

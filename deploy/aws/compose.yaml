@@ -1,0 +1,147 @@
+# Started on the EC2 instance by user-data. Local `make start` uses deploy/compose.yaml.
+name: ${TRIO_APP:?set TRIO_APP}
+
+x-logging: &logging
+  driver: awslogs
+  options:
+    awslogs-group: ${TRIO_APP:?set TRIO_APP}
+    awslogs-region: ${AWS_REGION:?set AWS_REGION}
+    awslogs-create-group: "false"
+    awslogs-stream-prefix: trio
+
+services:
+  portal:
+    build:
+      context: ../..
+      dockerfile: deploy/Dockerfile
+    environment:
+      PORT: "8080"
+      TRIO_TEAM_PASSWORDS_FILE: /run/trio/passwords.json
+      AWS_REGION: ${AWS_REGION}
+      AWS_DEFAULT_REGION: ${AWS_REGION}
+    volumes:
+      - /var/lib/trio/passwords.json:/run/trio/passwords.json:ro
+    restart: unless-stopped
+    logging: *logging
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8080/health').then((response) => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  memory:
+    build:
+      context: ../..
+      dockerfile: deploy/aws/memory.Dockerfile
+    environment:
+      PORT: "8000"
+      MEMORY_FILE: /data/memory.json
+    volumes:
+      - memory:/data
+    restart: unless-stopped
+    logging: *logging
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8000/health').then((response) => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+
+  agent-chief-of-staff:
+    build:
+      context: ../..
+      dockerfile: deploy/aws/agent.Dockerfile
+    environment:
+      PORT: "8091"
+      TRIO_ROLE: chief-of-staff
+    restart: unless-stopped
+    logging: *logging
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8091/health').then((response) => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+
+  agent-engineer:
+    build:
+      context: ../..
+      dockerfile: deploy/aws/agent.Dockerfile
+    environment:
+      PORT: "8092"
+      TRIO_ROLE: engineer
+    restart: unless-stopped
+    logging: *logging
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8092/health').then((response) => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+
+  agent-tester:
+    build:
+      context: ../..
+      dockerfile: deploy/aws/agent.Dockerfile
+    environment:
+      PORT: "8093"
+      TRIO_ROLE: tester
+    restart: unless-stopped
+    logging: *logging
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8093/health').then((response) => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+
+  caddy:
+    image: caddy:2.11.9
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - /var/lib/trio/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      portal:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *logging
+
+volumes:
+  memory:
+  caddy-data:
+  caddy-config:

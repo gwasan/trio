@@ -47,6 +47,7 @@ const platformPatterns = [
   "/.github/",
   "/CODEOWNERS",
   "/Makefile",
+  "/trio.config.yaml",
 ] as const;
 
 export function checkOwnership(root: string): readonly string[] {

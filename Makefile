@@ -1,4 +1,4 @@
-.PHONY: dev start stop gate gate-all
+.PHONY: dev start stop gate gate-all aws-check
 
 dev:
 	pnpm dev
@@ -13,3 +13,6 @@ gate:
 	pnpm gate
 
 gate-all: gate
+
+aws-check:
+	bash deploy/aws/check.sh

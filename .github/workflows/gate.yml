@@ -87,6 +87,10 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: pnpm evidence
 
+      - name: AWS module
+        timeout-minutes: 20
+        run: bash deploy/aws/check.sh
+
       - name: Install Playwright
         run: pnpm exec playwright install --with-deps chromium
 

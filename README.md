@@ -60,6 +60,18 @@ pnpm exec playwright install chromium
 
 With Docker installed, `make start` builds and starts the same portal with Compose and waits until `/health` succeeds. `make stop` shuts it down. Nothing in this step calls a paid service.
 
+## Deploy to AWS
+
+`deploy/aws/` is an OpenTofu module for one app. The gate checks it and does not call AWS. Deploy and destroy run on your machine with your AWS CLI profile:
+
+```sh
+export AWS_PROFILE=your-profile
+bash deploy/aws/trio-deploy.sh deploy
+bash deploy/aws/trio-deploy.sh destroy
+```
+
+`deploy` prints each team's HTTPS URL and a command that reads that team's password. It does not print the password. `destroy` deletes the instance, disk, address, secrets, logs, budget, and schedule. Settings come from `trio.config.yaml`. The S3 state option and the note for wiring `trio deploy aws` are in `deploy/aws/README.md`.
+
 ## Add a team
 
 Copy an existing team and add one config overlay.
@@ -84,7 +96,7 @@ The cross-team check runs in that same `gate` job. A pull request that touches a
 
 ## Licences
 
-Runtime and gate dependencies are open source: Node.js, TypeScript (Apache-2.0), pnpm (MIT), dependency-cruiser (MIT), Playwright (Apache-2.0), the `yaml` package (ISC), `@types/node` (MIT), and check-jsonschema (Apache-2.0).
+Runtime and gate dependencies are open source: Node.js, TypeScript (Apache-2.0), pnpm (MIT), dependency-cruiser (MIT), Playwright (Apache-2.0), the `yaml` package (ISC), `@types/node` (MIT), check-jsonschema (Apache-2.0), OpenTofu 1.13.11 (MPL-2.0), tflint 0.66.0 (MPL-2.0), tflint-ruleset-aws 0.50.0 (MPL-2.0), the AWS provider 6.75.0 (MPL-2.0), the random provider 3.9.1 (MPL-2.0), Caddy 2.11.9 (Apache-2.0), and Docker Compose 5.8.1 (Apache-2.0). The AWS module check downloads OpenTofu and tflint. It does not call AWS.
 
 These are not open-source dependencies of the running app, and this pull request does not call them:
 
