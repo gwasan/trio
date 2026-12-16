@@ -8,8 +8,6 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { pathToFileURL } from "node:url";
-
 import fc from "fast-check";
 import ts from "typescript";
 
@@ -18,6 +16,7 @@ import { parseConfigText, unknownKeyErrors } from "../../agent-runtime/src/confi
 import { routineSettingsError } from "../../agent-runtime/src/routines.ts";
 import { applyMove, TransitionConditionError, type WorkItem } from "../../agent-runtime/src/state-machine.ts";
 import { writeSpec } from "../../agent-runtime/src/spec-file.ts";
+import { renderPage } from "../../portal/src/page.ts";
 import { areaForPath } from "./areas.ts";
 import { checkScope, type Identity, type OwnedIdentity } from "./check-scope.ts";
 import { approvalsFromReviews } from "./check-scope-cli.ts";
@@ -1061,6 +1060,14 @@ export const bugCases: readonly BugCase[] = [
     (token) => packedSpikeSeesRuntime(token),
     () => !existsSync(join(root, "platform/agent-runtime/index.d.ts")),
   ),
+  make(
+    "bug: the payments screen check matches the chat panel",
+    "PR 19 merge",
+    100,
+    fc.string({ minLength: 1, maxLength: 6, unit: fc.constantFrom(..."abcdef") }),
+    (token) => chatPanelMatches(token),
+    (token) => "<p>No agent is connected in this step.</p>".includes(`Message the chief of staff for p${token}.`),
+  ),
 ];
 
 function envDeclarations(): number {
@@ -1098,6 +1105,18 @@ function envRoundTrip(token: string): boolean {
     if (previous === undefined) delete process.env[key];
     else process.env[key] = previous;
   }
+}
+
+function chatPanelMatches(token: string): boolean {
+  const team = `p${token}`;
+  const html = renderPage(team, "<h1>Payments</h1>", [team]);
+  const spec = readFileSync(join(root, "template/fixtures/demo/specs/payments/payments-20261217-02.md"), "utf8");
+  return (
+    html.includes(`Message the chief of staff for ${team}.`) &&
+    !html.includes("No agent is connected") &&
+    spec.includes("Message the chief of staff for payments.") &&
+    !spec.includes("No agent is connected")
+  );
 }
 
 function packedSpikeSeesRuntime(token: string): boolean {

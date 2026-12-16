@@ -54,8 +54,9 @@ Each row is a bug that was fixed on `main`. The property test generates many inp
 | An unknown configuration key is printed back, including a secret-like value | PR 15 merge | `bug: unknown config key stays structural` | Token `a`. The pre-fix message is `Unknown keys: qqa` and contains the key. |
 | A routine error repeats the routine name | PR 19 merge | `bug: a routine error does not repeat the entry` | Token `a`. The pre-fix message is `Routine a needs a cron schedule`. |
 | The packed spike compile cannot see the runtime package | PR 19 merge | `bug: the packed spike compile can see the runtime package` | Token `a`. The scratch kept the spike's `../../platform/agent-runtime` path. |
+| The payments screen check still looks for the disconnected-agent sentence | PR 19 merge | `bug: the payments screen check matches the chat panel` | Token `a`. The old panel says `No agent is connected in this step.` |
 
-50 properties above hold on this tree. Seed `20261216`. Each property runs 100 times. The slow property files run as separate test files so the runner executes them concurrently. The CODEOWNERS and work-item properties copy only the files those checks read.
+51 properties above hold on this tree. Seed `20261216`. Each property runs 100 times. The slow property files run as separate test files so the runner executes them concurrently. The CODEOWNERS and work-item properties copy only the files those checks read.
 
 ## Known counterexamples
 

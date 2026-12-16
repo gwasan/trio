@@ -56,6 +56,7 @@ export const counterexamples: Record<string, string> = {
   "bug: unknown config key stays structural": '["a"]',
   "bug: a routine error does not repeat the entry": '["a"]',
   "bug: the packed spike compile can see the runtime package": '["a"]',
+  "bug: the payments screen check matches the chat panel": '["a"]',
 };
 
 export const parallelPropertyFiles: Record<string, readonly string[]> = {
