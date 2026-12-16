@@ -15,7 +15,8 @@
     "approvals",
     "checks",
     "limits",
-    "secrets"
+    "secrets",
+    "browser"
   ],
   "properties": {
     "version": { "const": 1 },
@@ -112,6 +113,14 @@
             "pattern": "^secret://team-[a-z0-9-]+-password$"
           }
         }
+      }
+    },
+    "browser": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["driver"],
+      "properties": {
+        "driver": { "enum": ["playwright", "playwright-mcp"] }
       }
     }
   },

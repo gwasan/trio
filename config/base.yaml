@@ -74,3 +74,6 @@ secrets:
     catalog: secret://team-catalog-password
     accounts: secret://team-accounts-password
     support: secret://team-support-password
+# playwright decides a verdict. playwright-mcp is only for exploring and drafting a test.
+browser:
+  driver: playwright

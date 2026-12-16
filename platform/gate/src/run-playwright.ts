@@ -1,7 +1,8 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { repoBrowserEvidenceProblems } from "./check-browser.ts";
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
 import { createTempDir, deleteTempDir } from "./temp-dir.ts";
@@ -55,16 +56,20 @@ export function playwrightRetryProblems(report: unknown): string[] {
 export function runPlaywright(
   args: readonly string[],
   cwd = repoRoot(import.meta.url),
+  keepEvidence = false,
 ): { readonly status: number; readonly output: string } {
   const dir = createTempDir("trio-playwright-");
   try {
     const reportPath = join(dir, "report.json");
     const env = { ...process.env, PLAYWRIGHT_JSON_OUTPUT_FILE: reportPath };
-    const result = spawnSync(
-      "pnpm",
-      ["exec", "playwright", "test", "--add-reporter=json", "--output", join(dir, "output"), ...args],
-      { cwd, encoding: "utf8", env },
-    );
+    const command = ["exec", "playwright", "test", "--add-reporter=json"];
+    if (!keepEvidence) command.push("--output", join(dir, "output"));
+    command.push(...args);
+    const result = spawnSync("pnpm", command, { cwd, encoding: "utf8", env });
+    if (keepEvidence && existsSync(reportPath)) {
+      mkdirSync(join(cwd, "test-results"), { recursive: true });
+      copyFileSync(reportPath, join(cwd, "test-results", "playwright.json"));
+    }
     const problems = existsSync(reportPath)
       ? playwrightRetryProblems(JSON.parse(readFileSync(reportPath, "utf8")) as unknown)
       : ["Fix: the Playwright run did not write a JSON report. The gate cannot check retries."];
@@ -78,7 +83,17 @@ export function runPlaywright(
 }
 
 if (isDirectRun(import.meta.url)) {
-  const result = runPlaywright([], repoRoot(import.meta.url));
+  const root = repoRoot(import.meta.url);
+  const result = runPlaywright([], root, true);
   process.stdout.write(result.output);
-  process.exit(result.status);
+  let evidence: string[] = [];
+  try {
+    evidence = repoBrowserEvidenceProblems(root);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "browser evidence check failed";
+    evidence = [message.startsWith("Fix:") ? message : `Fix: ${message}`];
+  }
+  if (evidence.length > 0) process.stderr.write(`${evidence.join("\n")}\n`);
+  if (result.status !== 0) process.exit(result.status);
+  process.exit(evidence.length > 0 ? 1 : 0);
 }

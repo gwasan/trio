@@ -10,8 +10,8 @@ on:
   push:
     branches: [main]
 
-# The scope check reads the diff and reviews. This job does not cancel
-# workflow runs or upload artifacts, so it does not grant actions write.
+# The scope check reads the diff and reviews. Browser evidence is uploaded
+# with the Actions runtime token. This job does not grant actions write.
 # The TLA+ jar is restored from ~/.cache/trio when the cache hits, and the
 # work-item check downloads it otherwise and refuses a file whose SHA-256
 # is not the pinned digest. A cache save the token cannot perform warns
@@ -96,6 +96,14 @@ jobs:
 
       - name: Payments screen
         run: pnpm test:smoke
+
+      - name: Upload browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: test-results/
+          if-no-files-found: error
 
       - name: Cross-team scope
         if: github.event_name == 'pull_request' || github.event_name == 'pull_request_review'

@@ -1,6 +1,6 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./browser-evidence.ts";
 
-test("the payments screen shows the seeded fare and the chat panel", async ({ page }) => {
+test("AC1", async ({ page }) => {
   await page.goto("/team/payments");
   await expect(page.getByRole("heading", { name: "Payments" })).toBeVisible();
   await expect(page.getByRole("cell", { name: "pay_test_1001" })).toBeVisible();

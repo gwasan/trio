@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -8,6 +8,7 @@ import { parse } from "yaml";
 import { findSecretValues } from "../src/identities.ts";
 import { checkJsonschemaBin, overlayProblems, secretProblems, transitionDrift, validateSchema } from "../src/check-config.ts";
 import { repoRoot } from "../src/repo-root.ts";
+import { createTempDir } from "../src/temp-dir.ts";
 
 const root = repoRoot(import.meta.url);
 const bin = checkJsonschemaBin(root);
@@ -102,4 +103,21 @@ test("the default model ladder is those three Bedrock models in that order", () 
     );
     for (const step of ladder) assert.equal(step.provider, "bedrock");
   }
+});
+
+test("browser.driver is playwright or playwright-mcp", () => {
+  const text = readFileSync(join(root, "config/base.yaml"), "utf8");
+  const document = parse(text) as { browser: { driver: string } };
+  assert.equal(document.browser.driver, "playwright");
+  const schema = join(root, "config/schema/base.schema.json");
+  const dir = createTempDir("trio-browser-");
+  const mcp = join(dir, "mcp.yaml");
+  const other = join(dir, "other.yaml");
+  writeFileSync(mcp, text.replace("driver: playwright", "driver: playwright-mcp"));
+  writeFileSync(other, text.replace("driver: playwright", "driver: other"));
+  const allowed = validateSchema(bin, schema, mcp);
+  assert.equal(allowed.ok, true, allowed.message);
+  const rejected = validateSchema(bin, schema, other);
+  assert.equal(rejected.ok, false);
+  assert.match(rejected.message, /Fix:/);
 });
