@@ -1,5 +1,29 @@
+# One command starts the portal, memory, and the three runtime roles.
+# Image names are environment overrides so the runtime image can move
+# without editing this file. The default provider is fake.
+name: trio
+
+x-runtime: &runtime
+  build:
+    context: ..
+    dockerfile: deploy/runtime/Dockerfile
+  volumes:
+    - ../config/base.yaml:/config/base.yaml:ro
+  environment: &runtime-env
+    TRIO_CONFIG: /config/base.yaml
+    TRIO_PROVIDER: ${TRIO_PROVIDER:-fake}
+    TRIO_MODEL: ${TRIO_MODEL:-}
+    TRIO_BASE_URL: ${TRIO_BASE_URL:-}
+    TRIO_API_KEY: ${TRIO_API_KEY:-}
+    TRIO_API_KEY_ENV: ${TRIO_API_KEY_ENV:-}
+    TRIO_PROVIDER_PATH: ${TRIO_PROVIDER_PATH:-}
+    TRIO_PROVIDER_HEADERS: ${TRIO_PROVIDER_HEADERS:-}
+    AWS_REGION: ${AWS_REGION:-}
+    TRIO_REGION: ${TRIO_REGION:-}
+
 services:
   portal:
+    image: ${TRIO_PORTAL_IMAGE:-trio-portal:local}
     build:
       context: ..
       dockerfile: deploy/Dockerfile
@@ -19,3 +43,97 @@ services:
       timeout: 5s
       retries: 30
       start_period: 5s
+
+  memory:
+    image: ${TRIO_MEMORY_IMAGE:-trio-memory:local}
+    build:
+      context: ..
+      dockerfile: deploy/aws/memory.Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      PORT: "8000"
+      MEMORY_FILE: /data/memory.json
+    volumes:
+      - memory:/data
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8000/health').then((response) => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+      start_period: 5s
+
+  chief-of-staff:
+    <<: *runtime
+    image: ${TRIO_RUNTIME_IMAGE:-trio-runtime-chief:local}
+    ports:
+      - "8091:8091"
+    environment:
+      <<: *runtime-env
+      PORT: "8091"
+      TRIO_ROLE: chief-of-staff
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8091/health').then((response) => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+      start_period: 5s
+
+  engineer:
+    <<: *runtime
+    image: ${TRIO_RUNTIME_IMAGE:-trio-runtime-engineer:local}
+    ports:
+      - "8092:8092"
+    environment:
+      <<: *runtime-env
+      PORT: "8092"
+      TRIO_ROLE: engineer
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8092/health').then((response) => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+      start_period: 5s
+
+  tester:
+    <<: *runtime
+    image: ${TRIO_RUNTIME_IMAGE:-trio-runtime-tester:local}
+    ports:
+      - "8093:8093"
+    environment:
+      <<: *runtime-env
+      PORT: "8093"
+      TRIO_ROLE: tester
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8093/health').then((response) => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+      start_period: 5s
+
+volumes:
+  memory:

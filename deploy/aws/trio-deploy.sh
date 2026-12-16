@@ -57,6 +57,12 @@ app="$(node -e 'const fs=require("fs"); process.stdout.write(JSON.parse(fs.readF
 "$TOFU" init -input=false -no-color
 
 if [[ "$cmd" == "deploy" ]]; then
+  stop="$(node -e 'const fs=require("fs"); const config=JSON.parse(fs.readFileSync(".generated/terraform.tfvars.json","utf8")); process.stdout.write(String(config.auto_stop ?? ""))')"
+  if [[ -n "$stop" ]]; then
+    echo "The instance stops on this UTC schedule: $stop"
+  else
+    echo "Auto-stop is disabled. The instance keeps running until you destroy it."
+  fi
   echo "Applying $app. This creates billable resources: the instance, its disk, and an elastic IP."
   "$TOFU" apply -input=false -auto-approve -lock-timeout=30s -var-file=.generated/terraform.tfvars.json -no-color
   echo
