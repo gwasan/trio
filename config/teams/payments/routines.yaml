@@ -1,2 +1,5 @@
 team: payments
-routines: []
+routines:
+  - name: weekly-cleanup
+    schedule: "0 9 * * 1"
+    says: "Weekly cleanup is due."

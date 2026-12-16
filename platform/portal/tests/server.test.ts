@@ -25,7 +25,18 @@ test("the portal serves seeded payments and the chat panel", async () => {
     assert.match(html, /pay_test_1001/);
     assert.match(html, /Test fare, harbour ferry/);
     assert.match(html, /id="chat"/);
-    assert.match(html, /No agent is connected in this step/);
+    assert.equal(html.includes("disabled"), false);
+    assert.match(html, /Message the chief of staff for payments/);
+
+    const posted = await fetch(`http://127.0.0.1:${port}/team/payments/chat`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: "message=Refund+the+fare",
+    });
+    assert.equal(posted.status, 200);
+    const chat = await posted.text();
+    assert.match(chat, /id="reply"/);
+    assert.match(chat, /Chief of staff \(payments\): Refund the fare/);
 
     const orders = await fetch(`http://127.0.0.1:${port}/team/orders`);
     assert.match(await orders.text(), /No screen in this step/);

@@ -10,6 +10,8 @@ import { renderScreen as renderOrders } from "@trio/orders-screen";
 import { renderPaymentsMain } from "@trio/payments-screen";
 import { renderScreen as renderSupport } from "@trio/support-screen";
 
+import { acceptTeamChat } from "@trio/agent-runtime";
+
 import { renderIndex, renderPage } from "./page.ts";
 import { loadPasswordFile, passwordMatches, presentedPassword, type TeamPasswords } from "./passwords.ts";
 
@@ -39,12 +41,59 @@ function denied(team: string, req: IncomingMessage, res: ServerResponse, passwor
   return true;
 }
 
-export function handle(req: IncomingMessage, res: ServerResponse, passwords: TeamPasswords | null = null): void {
+function readBody(req: IncomingMessage): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > 8_000) {
+        reject(new Error("Fix: the chat message is too long."));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("error", reject);
+  });
+}
+
+function teamMain(team: string): string | undefined {
+  if (team === "payments") return renderPaymentsMain(payments);
+  const render = placeholders[team];
+  return render === undefined ? undefined : render();
+}
+
+export async function handle(req: IncomingMessage, res: ServerResponse, passwords: TeamPasswords | null = null): Promise<void> {
+  const path = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
+  if (req.method === "POST") {
+    const team = /^\/team\/([a-z]+)\/chat$/.exec(path)?.[1];
+    const main = team === undefined ? undefined : teamMain(team);
+    if (team === undefined || main === undefined) {
+      send(res, 404, "text/plain; charset=utf-8", "Not found");
+      return;
+    }
+    if (denied(team, req, res, passwords)) return;
+    let raw = "";
+    try {
+      raw = await readBody(req);
+    } catch (error) {
+      send(res, 400, "text/plain; charset=utf-8", error instanceof Error ? error.message : "Fix: the chat message could not be read.");
+      return;
+    }
+    const message = new URLSearchParams(raw).get("message") ?? "";
+    try {
+      const reply = acceptTeamChat(team, message);
+      send(res, 200, "text/html; charset=utf-8", renderPage(team, main, reply));
+    } catch (error) {
+      send(res, 400, "text/plain; charset=utf-8", error instanceof Error ? error.message : "Fix: the chat message was refused.");
+    }
+    return;
+  }
   if (req.method !== "GET" && req.method !== "HEAD") {
     send(res, 405, "text/plain; charset=utf-8", "Method not allowed");
     return;
   }
-  const path = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
   if (path === "/health") {
     send(res, 200, "application/json; charset=utf-8", JSON.stringify(health()));
     return;
@@ -80,7 +129,11 @@ function send(res: ServerResponse, status: number, contentType: string, body: st
 
 export function start(port: number, passwords: TeamPasswords | null = null): Server {
   const server = createServer((req, res) => {
-    handle(req, res, passwords);
+    void handle(req, res, passwords).catch((error: unknown) => {
+      if (res.headersSent) return;
+      const message = error instanceof Error ? error.message : "Fix: the portal request failed.";
+      send(res, 500, "text/plain; charset=utf-8", message);
+    });
   });
   server.listen(port, "0.0.0.0");
   return server;

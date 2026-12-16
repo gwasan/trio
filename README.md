@@ -50,7 +50,7 @@ pnpm install
 pnpm dev
 ```
 
-Open <http://127.0.0.1:8080/team/payments>. The page lists the seeded payments and shows the in-portal chat panel. No agent is connected in this step, and the composer is disabled.
+Open <http://127.0.0.1:8080/team/payments>. The page lists the seeded payments and the chat panel posts to that team's chief of staff. The portal does not call a model.
 
 `pnpm gate` runs lint, typecheck, boundary rules, tests, configuration checks, ownership, and the Playwright smoke test. The first configuration check creates `.venv` and installs `check-jsonschema` from `platform/gate/requirements.txt`. The smoke test needs Chromium:
 

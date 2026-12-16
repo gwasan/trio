@@ -5,24 +5,32 @@ export interface OpenHandsLaunch {
   args: string[];
   env: Record<string, string>;
   prompt: string;
+  container: string;
 }
 
+const TASK_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+
 /**
- * Headless OpenHands on Bedrock. No Docker. The model rung and the AWS
- * profile come from configuration. The binary is not required to describe
- * the launch.
+ * One throwaway container per task. The container is removed when the
+ * task ends. The model rung, the AWS profile, and a scoped token come
+ * from configuration. Docker is not started by tests.
  */
 export function openHandsLaunch(options: {
   model: string;
   profile: string;
   region: string;
   promptFile: string;
-  bin?: string;
   taskFile: string;
   team: string;
   lastFailure: string;
+  taskId: string;
+  repositoryDir: string;
+  token: string;
 }): OpenHandsLaunch {
-  const bin = options.bin ?? "openhands";
+  if (!TASK_ID.test(options.taskId)) {
+    throw new Error("Fix: the task id must be a plain name so each task gets its own container.");
+  }
+  const container = `trio-task-${options.taskId}`;
   const failure = options.lastFailure.trim();
   const prompt = [
     ENGINEER_BRIEF,
@@ -33,15 +41,44 @@ export function openHandsLaunch(options: {
     .filter((line) => line !== "")
     .join("\n");
   return {
-    command: bin,
-    args: ["--headless", "--json", "--override-with-envs", "-f", options.promptFile],
+    command: "docker",
+    args: [
+      "run",
+      "--rm",
+      "--name",
+      container,
+      "-v",
+      `${options.repositoryDir}:/workspace`,
+      "-e",
+      "LLM_MODEL",
+      "-e",
+      "AWS_PROFILE",
+      "-e",
+      "AWS_REGION",
+      "-e",
+      "AWS_REGION_NAME",
+      "-e",
+      "LLM_API_KEY",
+      "-e",
+      "GH_TOKEN",
+      "-w",
+      "/workspace",
+      "ghcr.io/all-hands-ai/openhands:0.39",
+      "--headless",
+      "--json",
+      "--override-with-envs",
+      "-f",
+      options.promptFile,
+    ],
     env: {
       LLM_MODEL: `bedrock/converse/${options.model}`,
       AWS_PROFILE: options.profile,
       AWS_REGION: options.region,
       AWS_REGION_NAME: options.region,
       LLM_API_KEY: "unused",
+      GH_TOKEN: options.token,
     },
     prompt,
+    container,
   };
 }

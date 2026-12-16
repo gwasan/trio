@@ -1,6 +1,25 @@
 import { TEAMS } from "./teams.ts";
 
-export function renderPage(team: string, main: string): string {
+const TEAM_NAMES: readonly string[] = TEAMS;
+
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+export function renderPage(team: string, main: string, reply = ""): string {
+  const chat = TEAM_NAMES.includes(team)
+    ? `<p>Message the chief of staff for ${escapeHtml(team)}.</p>
+    ${reply === "" ? "" : `<p id="reply">${escapeHtml(reply)}</p>`}
+    <form method="post" action="/team/${escapeHtml(team)}/chat">
+      <label for="message">Message</label>
+      <textarea id="message" name="message"></textarea>
+      <button type="submit">Send</button>
+    </form>`
+    : `<p>Pick a team to message its chief of staff.</p>`;
   const links = TEAMS.map(
     (name) => `<li><a href="/team/${name}">${name}</a></li>`,
   ).join("");
@@ -30,11 +49,7 @@ export function renderPage(team: string, main: string): string {
   <main>${main}</main>
   <aside id="chat" aria-label="Chat with the chief of staff">
     <h2>Chief of staff</h2>
-    <p>No agent is connected in this step.</p>
-    <form>
-      <label for="message">Message</label>
-      <textarea id="message" name="message" disabled></textarea>
-    </form>
+    ${chat}
   </aside>
 </body>
 </html>`;

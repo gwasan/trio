@@ -54,10 +54,10 @@
     "memory": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["backend", "endpoint"],
+      "required": ["backend", "file"],
       "properties": {
-        "backend": { "const": "mem0" },
-        "endpoint": { "type": "string", "pattern": "^https?://[a-z0-9.-]+(:[0-9]+)?$" }
+        "backend": { "const": "sqlite" },
+        "file": { "type": "string", "pattern": "^[a-z0-9./_-]+$" }
       }
     },
     "state_machine": {
@@ -72,12 +72,14 @@
     "approvals": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["spec", "deploy", "cross_team", "spend"],
+      "required": ["spec", "deploy", "cross_team", "spend", "send", "delete"],
       "properties": {
         "spec": { "const": "owner" },
         "deploy": { "const": "owner" },
         "cross_team": { "const": "owner" },
-        "spend": { "const": "owner" }
+        "spend": { "const": "owner" },
+        "send": { "const": "owner" },
+        "delete": { "const": "owner" }
       }
     },
     "checks": {

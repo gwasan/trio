@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@trio/agent-runtime": "workspace:*",
     "@trio/accounts-screen": "workspace:*",
     "@trio/catalog-screen": "workspace:*",
     "@trio/orders-screen": "workspace:*",
