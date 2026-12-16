@@ -1,8 +1,7 @@
 /**
- * The 11-state work machine from the prototype spec.
- * 24 moves: 17 forward, back, and escalation moves, plus 7 cancellations
- * from every state before Deployed. Escalated -> Cancelled is one of
- * Escalated's two moves.
+ * Work-item states and moves. The names are the PascalCase form of
+ * config/transitions.yaml. That file is the list. The gate diffs this
+ * table against it and fails when they differ.
  */
 
 import { readAt } from "./scheduler.js";

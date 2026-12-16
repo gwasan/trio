@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import {
@@ -12,6 +13,22 @@ import {
   type WorkItem,
 } from "../src/state-machine.ts";
 
+function transitionsFile(): { retry: number; states: string[]; moves: { from: string; to: string; when: string }[] } {
+  const text = readFileSync(new URL("../../../config/transitions.yaml", import.meta.url), "utf8");
+  const retryRaw = /^retry_limit:\s*(\d+)\s*$/m.exec(text)?.[1];
+  if (retryRaw === undefined) throw new Error("config/transitions.yaml needs retry_limit");
+  const statesBlock = text.split("transitions:")[0] ?? "";
+  const names = [...statesBlock.matchAll(/^ {2}- ([a-z0-9-]+)\s*$/gm)].map((match) => match[1]);
+  const moves = [...text.matchAll(/\{ from: ([a-z0-9-]+), to: ([a-z0-9-]+), when: ([a-z0-9-]+) \}/g)].map((match) => {
+    const from = match[1];
+    const to = match[2];
+    const when = match[3];
+    if (from === undefined || to === undefined || when === undefined) throw new Error("transition is incomplete");
+    return { from, to, when };
+  });
+  return { retry: Number(retryRaw), states: names.filter((name): name is string => name !== undefined), moves };
+}
+
 function item(state: State, retries: number): WorkItem {
   return {
     identifier: "payments-test",
@@ -22,13 +39,15 @@ function item(state: State, retries: number): WorkItem {
   };
 }
 
-test("the machine has 11 states and 24 moves", () => {
-  assert.equal(states.length, 11);
-  assert.equal(new Set(states).size, 11);
-  assert.equal(moveRules.length, 24);
-  const pairs = new Set(moveRules.map((rule) => `${rule.from}->${rule.to}`));
-  assert.equal(pairs.size, 24);
-  assert.equal(defaultRetryLimit, 2);
+test("the machine has the states, moves, and retry limit in config/transitions.yaml", () => {
+  const listed = transitionsFile();
+  assert.deepEqual([...states], listed.states);
+  assert.equal(new Set(states).size, listed.states.length);
+  assert.deepEqual(
+    moveRules.map((rule) => ({ from: rule.from, to: rule.to, when: rule.when })),
+    listed.moves,
+  );
+  assert.equal(defaultRetryLimit, listed.retry);
 });
 
 test("verified and cancelled are the only states with no outgoing move", () => {

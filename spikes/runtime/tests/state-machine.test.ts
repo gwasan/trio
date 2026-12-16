@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { parse } from "yaml";
 
 import {
   IllegalMoveError,
@@ -12,32 +16,42 @@ import {
   type WorkState,
 } from "../src/state-machine.js";
 
-const EXPECTED = new Set<string>([
-  "Requested->SpecDrafted",
-  "Requested->Cancelled",
-  "SpecDrafted->WaitingOwnerYes",
-  "SpecDrafted->Cancelled",
-  "WaitingOwnerYes->Building",
-  "WaitingOwnerYes->SpecDrafted",
-  "WaitingOwnerYes->Cancelled",
-  "Building->GateChecks",
-  "Building->Cancelled",
-  "GateChecks->Testing",
-  "GateChecks->Building",
-  "GateChecks->Escalated",
-  "GateChecks->Cancelled",
-  "Testing->WaitingDeployYes",
-  "Testing->Building",
-  "Testing->Escalated",
-  "Testing->Cancelled",
-  "WaitingDeployYes->Deployed",
-  "WaitingDeployYes->Building",
-  "WaitingDeployYes->Cancelled",
-  "Deployed->Verified",
-  "Deployed->Escalated",
-  "Escalated->Building",
-  "Escalated->Cancelled",
-]);
+function pascalState(name: string): string {
+  return name
+    .split("-")
+    .map((part) => (part.length === 0 ? "" : part.charAt(0).toUpperCase() + part.slice(1)))
+    .join("");
+}
+
+function transitionsFile(): { states: string[]; moves: Set<string> } {
+  let dir = path.dirname(fileURLToPath(import.meta.url));
+  for (let hop = 0; hop < 8; hop += 1) {
+    const candidate = path.join(dir, "config", "transitions.yaml");
+    if (existsSync(candidate) && existsSync(path.join(dir, "pnpm-workspace.yaml"))) {
+      const document = parse(readFileSync(candidate, "utf8")) as { states?: unknown; transitions?: unknown };
+      if (!Array.isArray(document.states) || !Array.isArray(document.transitions)) {
+        throw new Error("config/transitions.yaml needs a states list and a transitions list");
+      }
+      const states = document.states.map((state) => {
+        if (typeof state !== "string" || state === "") throw new Error("each state must be a non-empty string");
+        return pascalState(state);
+      });
+      const moves = new Set<string>();
+      for (const entry of document.transitions) {
+        if (typeof entry !== "object" || entry === null) throw new Error("each transition must be a mapping");
+        const from = "from" in entry ? entry.from : undefined;
+        const to = "to" in entry ? entry.to : undefined;
+        if (typeof from !== "string" || typeof to !== "string") throw new Error("each transition needs from and to");
+        moves.add(`${pascalState(from)}->${pascalState(to)}`);
+      }
+      return { states, moves };
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  throw new Error("config/transitions.yaml was not found from the state-machine test");
+}
 
 function item(state: WorkState, retryCount = 0): WorkItem {
   return {
@@ -54,19 +68,19 @@ function item(state: WorkState, retryCount = 0): WorkItem {
 }
 
 describe("work state machine", () => {
-  test("has 11 states and only the 24 listed moves", () => {
-    assert.equal(STATES.length, 11);
-    assert.equal(EXPECTED.size, 24);
-    assert.equal(transitionCount(), 24);
+  test("uses the states and moves in config/transitions.yaml", () => {
+    const listed = transitionsFile();
+    assert.deepEqual([...STATES], listed.states);
+    assert.equal(transitionCount(), listed.moves.size);
     let allowed = 0;
     for (const from of STATES) {
       for (const to of STATES) {
         const ok = tryMove(from, to);
         if (ok) allowed += 1;
-        assert.equal(ok, EXPECTED.has(`${from}->${to}`), `${from} -> ${to}`);
+        assert.equal(ok, listed.moves.has(`${from}->${to}`), `${from} -> ${to}`);
       }
     }
-    assert.equal(allowed, 24);
+    assert.equal(allowed, listed.moves.size);
   });
 
   test("refuses a move that is not in the table and leaves the item unchanged", () => {

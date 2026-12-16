@@ -1,7 +1,8 @@
 /**
  * config/transitions.yaml is the work-item list. This check generates the
- * statechart from it and diffs that list against the TLA+ Next actions.
- * A mismatch prints a diff and fails. TLC is a separate step (--tlc).
+ * statechart from it and diffs that list against the TLA+ Next actions and
+ * both runtime state machines. A mismatch prints a diff and fails.
+ * --tlc also runs TLC.
  */
 
 import { spawnSync } from "node:child_process";
@@ -21,6 +22,8 @@ const SPEC_PATH = "specs/platform/2026-12-16-prototype-design.md";
 const README_PATH = "README.md";
 const TLA_PATH = "specs/platform/model/WorkItem.tla";
 const CFG_PATH = "specs/platform/model/WorkItem.cfg";
+const SPIKE_PATH = "spikes/runtime/src/state-machine.ts";
+const RUNTIME_PATH = "platform/agent-runtime/src/state-machine.ts";
 
 const TLA_VERSION = "1.8.0";
 const TLA_URL = `https://github.com/tlaplus/tlaplus/releases/download/v${TLA_VERSION}/tla2tools.jar`;
@@ -46,6 +49,100 @@ function pascalState(name: string): string {
     .split("-")
     .map((part) => (part.length === 0 ? "" : part.charAt(0).toUpperCase() + part.slice(1)))
     .join("");
+}
+
+function kebabState(name: string): string {
+  if (!/^[A-Z][A-Za-z0-9]*$/.test(name)) {
+    fail(`${SPIKE_PATH} state ${name} is not PascalCase, so it cannot be compared with config/transitions.yaml.`);
+  }
+  return name.replace(/[A-Z]/g, (letter, index) => (index === 0 ? letter.toLowerCase() : `-${letter.toLowerCase()}`));
+}
+
+function extractDelimited(text: string, openIndex: number, open: string, close: string, file: string, label: string): string {
+  let depth = 0;
+  let quote = false;
+  for (let index = openIndex; index < text.length; index += 1) {
+    const char = text[index];
+    if (quote) {
+      if (char === "\\") {
+        index += 1;
+        continue;
+      }
+      if (char === '"') quote = false;
+      continue;
+    }
+    if (char === '"') {
+      quote = true;
+      continue;
+    }
+    if (char === open) depth += 1;
+    else if (char === close) {
+      depth -= 1;
+      if (depth === 0) return text.slice(openIndex + 1, index);
+    }
+  }
+  fail(`${file} ${label} is missing its closing ${close}.`);
+}
+
+function bodyAfter(text: string, marker: RegExp, open: "[" | "{", file: string, label: string): string {
+  const match = marker.exec(text);
+  if (match === null || match.index === undefined) fail(`${file} must declare ${label}.`);
+  const start = text.indexOf(open, match.index + match[0].length);
+  if (start === -1) fail(`${file} ${label} has no ${open}.`);
+  return extractDelimited(text, start, open, open === "[" ? "]" : "}", file, label);
+}
+
+function listedFromMoves(states: readonly string[], transitions: readonly Move[], retry: number): Listed {
+  const start = states[0];
+  if (start === undefined) fail("a state machine needs a start state. The first state is where a work item begins.");
+  return { retry, init: start, states, stutter: terminals(states, transitions), transitions };
+}
+
+function parseSpikeMachine(text: string): Listed {
+  const states = quoted(bodyAfter(text, /export const STATES\s*=/, "[", SPIKE_PATH, "STATES")).map(kebabState);
+  const body = bodyAfter(text, /export const TRANSITIONS\b/, "{", SPIKE_PATH, "TRANSITIONS");
+  const entries = [...body.matchAll(/([A-Za-z][A-Za-z0-9]*)\s*:\s*\[([^\]]*)\]/g)];
+  if (entries.length === 0) fail(`${SPIKE_PATH} TRANSITIONS has no entries.`);
+  const transitions: Move[] = [];
+  for (const entry of entries) {
+    const from = entry[1];
+    const list = entry[2];
+    if (from === undefined || list === undefined) continue;
+    for (const to of quoted(list)) transitions.push({ from: kebabState(from), to: kebabState(to), when: "" });
+  }
+  return listedFromMoves(states, transitions, 0);
+}
+
+function parseRuntimeMachine(text: string): Listed {
+  const states = quoted(bodyAfter(text, /export const states\s*=/, "[", RUNTIME_PATH, "states"));
+  const retryMatch = /export const defaultRetryLimit\s*=\s*(\d+)/.exec(text);
+  const raw = retryMatch?.[1];
+  if (raw === undefined) fail(`${RUNTIME_PATH} must set defaultRetryLimit to an integer.`);
+  const body = bodyAfter(text, /export const moveRules\s*=/, "[", RUNTIME_PATH, "moveRules");
+  const transitions: Move[] = [];
+  for (const entry of body.matchAll(/from:\s*"([^"]+)"\s*,\s*to:\s*"([^"]+)"\s*,\s*when:\s*"([^"]+)"/g)) {
+    const from = entry[1];
+    const to = entry[2];
+    const when = entry[3];
+    if (from === undefined || to === undefined || when === undefined) continue;
+    transitions.push({ from, to, when });
+  }
+  if (transitions.length === 0) fail(`${RUNTIME_PATH} moveRules has no moves.`);
+  return listedFromMoves(states, transitions, Number(raw));
+}
+
+function graphText(model: Listed, withWhen: boolean): string {
+  const moves = model.transitions.map((move) =>
+    withWhen ? `transition ${move.from} -> ${move.to} ${move.when}` : `transition ${move.from} -> ${move.to}`,
+  );
+  const lines = [
+    ...(withWhen ? [`retry ${model.retry}`] : []),
+    `init ${model.init}`,
+    ...[...model.states].sort().map((state) => `state ${state}`),
+    ...[...new Set(model.stutter)].sort().map((state) => `stutter ${state}`),
+    ...moves.sort(),
+  ];
+  return `${lines.join("\n")}\n`;
 }
 
 function readYamlText(text: string): { readonly retry: number; readonly states: readonly string[]; readonly transitions: readonly Move[] } {
@@ -298,11 +395,14 @@ function readRequired(root: string, relative: string): string {
 export function workItemDrift(root: string): string {
   try {
     const yamlText = readRequired(root, YAML_PATH);
+    const yamlModel = fromYaml(yamlText);
     const diagram = mermaidDiagram(yamlText);
     const parts = [
       diffModels(yamlText, readRequired(root, TLA_PATH), readRequired(root, CFG_PATH)),
       unifiedDiff("generated from config/transitions.yaml", diagram, SPEC_PATH, mermaidFence(readRequired(root, SPEC_PATH), SPEC_PATH)),
       unifiedDiff("generated from config/transitions.yaml", diagram, README_PATH, mermaidFence(readRequired(root, README_PATH), README_PATH)),
+      unifiedDiff(YAML_PATH, graphText(yamlModel, false), SPIKE_PATH, graphText(parseSpikeMachine(readRequired(root, SPIKE_PATH)), false)),
+      unifiedDiff(YAML_PATH, graphText(yamlModel, true), RUNTIME_PATH, graphText(parseRuntimeMachine(readRequired(root, RUNTIME_PATH)), true)),
     ];
     return parts.filter((part) => part !== "").join("\n");
   } catch (error) {
