@@ -37,6 +37,36 @@ Next == Go \/ End
 
 const matchingCfg = "CONSTANTS\n  MaxRetries = 2\n";
 
+const matchingSpike = `export const STATES = [
+  "Requested",
+  "Cancelled",
+] as const;
+
+export const TRANSITIONS: Record<WorkState, readonly WorkState[]> = {
+  Requested: ["Cancelled"],
+  Cancelled: [],
+};
+`;
+
+const matchingRuntime = `export const states = [
+  "requested",
+  "cancelled",
+] as const;
+
+export const defaultRetryLimit = 2;
+
+export const moveRules = [
+  { from: "requested", to: "cancelled", when: "always" },
+] as const satisfies readonly RuleShape[];
+`;
+
+function writeMachines(dir: string, spike: string, runtime: string): void {
+  mkdirSync(join(dir, "spikes/runtime/src"), { recursive: true });
+  mkdirSync(join(dir, "platform/agent-runtime/src"), { recursive: true });
+  writeFileSync(join(dir, "spikes/runtime/src/state-machine.ts"), spike);
+  writeFileSync(join(dir, "platform/agent-runtime/src/state-machine.ts"), runtime);
+}
+
 test("a TLA move outside the yaml list fails with a diff", () => {
   const tla = String.raw`
 States == {"requested","cancelled","building"}
@@ -98,6 +128,7 @@ test("a hand-edited statechart fails with a diff", () => {
     const page = `\`\`\`mermaid\n${diagram}\`\`\`\n`;
     writeFileSync(join(dir, "specs/platform/2026-12-16-prototype-design.md"), page);
     writeFileSync(join(dir, "README.md"), page);
+    writeMachines(dir, matchingSpike, matchingRuntime);
     assert.equal(workItemDrift(dir), "");
     writeFileSync(join(dir, "README.md"), page.replace(": always", ": never"));
     const drift = workItemDrift(dir);
@@ -111,6 +142,64 @@ test("a hand-edited statechart fails with a diff", () => {
 
 test("the repository copies list the same states and transitions", () => {
   assert.equal(workItemDrift(root), "");
+});
+
+test("a runtime move outside the yaml list fails with a diff", () => {
+  const dir = createTempDir("trio-runtime-");
+  try {
+    mkdirSync(join(dir, "config"), { recursive: true });
+    mkdirSync(join(dir, "specs/platform/model"), { recursive: true });
+    writeFileSync(join(dir, "config/transitions.yaml"), yaml);
+    writeFileSync(join(dir, "specs/platform/model/WorkItem.tla"), matchingTla);
+    writeFileSync(join(dir, "specs/platform/model/WorkItem.cfg"), matchingCfg);
+    const diagram = mermaidDiagram(yaml);
+    const page = `\`\`\`mermaid\n${diagram}\`\`\`\n`;
+    writeFileSync(join(dir, "specs/platform/2026-12-16-prototype-design.md"), page);
+    writeFileSync(join(dir, "README.md"), page);
+    writeMachines(dir, matchingSpike, matchingRuntime);
+    assert.equal(workItemDrift(dir), "");
+    writeMachines(dir, matchingSpike.replace('Requested: ["Cancelled"]', 'Requested: ["Cancelled", "Building"]'), matchingRuntime);
+    const drift = workItemDrift(dir);
+    assert.match(drift, /spikes\/runtime\/src\/state-machine\.ts/);
+    assert.match(drift, /\+transition requested -> building/);
+  } finally {
+    deleteTempDir(dir);
+  }
+});
+
+test("a runtime condition or retry limit outside the yaml list fails with a diff", () => {
+  const dir = createTempDir("trio-runtime-when-");
+  try {
+    mkdirSync(join(dir, "config"), { recursive: true });
+    mkdirSync(join(dir, "specs/platform/model"), { recursive: true });
+    writeFileSync(join(dir, "config/transitions.yaml"), yaml);
+    writeFileSync(join(dir, "specs/platform/model/WorkItem.tla"), matchingTla);
+    writeFileSync(join(dir, "specs/platform/model/WorkItem.cfg"), matchingCfg);
+    const diagram = mermaidDiagram(yaml);
+    const page = `\`\`\`mermaid\n${diagram}\`\`\`\n`;
+    writeFileSync(join(dir, "specs/platform/2026-12-16-prototype-design.md"), page);
+    writeFileSync(join(dir, "README.md"), page);
+    writeMachines(dir, matchingSpike, matchingRuntime.replace('when: "always"', 'when: "owner-no"'));
+    const drift = workItemDrift(dir);
+    assert.match(drift, /platform\/agent-runtime\/src\/state-machine\.ts/);
+    assert.match(drift, /-transition requested -> cancelled always/);
+    assert.match(drift, /\+transition requested -> cancelled owner-no/);
+    writeMachines(dir, matchingSpike, matchingRuntime.replace("defaultRetryLimit = 2", "defaultRetryLimit = 3"));
+    const retry = workItemDrift(dir);
+    assert.match(retry, /-retry 2/);
+    assert.match(retry, /\+retry 3/);
+  } finally {
+    deleteTempDir(dir);
+  }
+});
+
+test("the local gate runs TLC the same way CI does", () => {
+  const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { scripts: { gate: string } };
+  const workflow = readFileSync(join(root, ".github/workflows/gate.yml"), "utf8");
+  assert.match(pkg.scripts.gate, /check-work-item\.ts --tlc/);
+  assert.match(workflow, /check-work-item\.ts --tlc/);
+  const permissions = workflow.match(/permissions:\n(?:[ \t]+.+\n)+/)?.[0] ?? "";
+  assert.doesNotMatch(permissions, /actions:\s*write/);
 });
 
 test("an undeclared deadlock fails and a named one does not", () => {

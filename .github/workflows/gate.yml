@@ -10,10 +10,15 @@ on:
   push:
     branches: [main]
 
+# The scope check reads the diff and reviews. This job does not cancel
+# workflow runs or upload artifacts, so it does not grant actions write.
+# The TLA+ jar is restored from ~/.cache/trio when the cache hits, and the
+# work-item check downloads it otherwise and refuses a file whose SHA-256
+# is not the pinned digest. A cache save the token cannot perform warns
+# and does not fail the job.
 permissions:
   contents: read
   pull-requests: read
-  actions: write
 
 jobs:
   gate:

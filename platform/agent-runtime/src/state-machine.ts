@@ -1,7 +1,7 @@
 /**
- * The work state machine. Eleven states, twenty-four moves, retry limit 2.
- * Types are derived from `moveRules`. `config/transitions.yaml` and the
- * Mermaid block in the platform spec must match this list.
+ * The work state machine. Types are derived from `moveRules`.
+ * `config/transitions.yaml` is the list of states, moves, and the retry
+ * limit. The gate diffs this file against that list and fails when they differ.
  */
 
 export const states = [
