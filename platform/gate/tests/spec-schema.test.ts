@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -7,7 +8,6 @@ import fc from "fast-check";
 import { parse, stringify } from "yaml";
 
 import { addTeam } from "../../../packages/cli/src/add-team.ts";
-import { check } from "../../../packages/cli/src/check.ts";
 import { gateSteps } from "../../../packages/cli/src/gate-steps.ts";
 import { createApp } from "../../../packages/cli/src/new-app.ts";
 import { specFrontMatterProblems } from "../src/check-spec.ts";
@@ -91,7 +91,8 @@ test("a spec state must be one of config/transitions.yaml", () => {
   const problems = problemsFor(text);
   assert.equal(problems.length, 1);
   assert.match(problems[0] ?? "", /^Fix: specs\/payments\/pay-1\.md /);
-  assert.match(problems[0] ?? "", /not-a-state/);
+  assert.match(problems[0] ?? "", /\$\.state: is not an allowed value/);
+  assert.equal((problems[0] ?? "").includes("not-a-state"), false);
 });
 
 test("a screen check without a path fails", () => {
@@ -184,7 +185,8 @@ Why: show the fare.
 
 test("an evidence ref or screen path that is not a file fails", () => {
   const screen = "screens/payments/src/App.tsx";
-  const listed = `---
+  const files = [fareTest, screen];
+  const listedFor = (kind: string) => `---
 identifier: pay-1
 team: payments
 state: spec-drafted
@@ -197,23 +199,33 @@ checks:
     see:
       - { text: fare }
 evidence:
-  - { kind: test, ref: screens/payments/tests/fare.spec.ts }
+  - { kind: ${kind}, ref: screens/payments/tests/fare.spec.ts }
 ---
 
 Why: show the fare.
 `;
-  const files = [fareTest, screen];
-  assert.deepEqual(problemsFor(listed, "payments", "pay-1.md", files), []);
-  const missingRef = listed.replace("ref: screens/payments/tests/fare.spec.ts", "ref: screens/payments/tests/missing.spec.ts");
-  const refProblems = problemsFor(missingRef, "payments", "pay-1.md", files);
-  assert.equal(refProblems.length, 1);
-  assert.match(refProblems[0] ?? "", /^Fix: specs\/payments\/pay-1\.md /);
-  assert.match(refProblems[0] ?? "", /evidence ref screens\/payments\/tests\/missing\.spec\.ts does not exist/);
-  const missingPath = listed.replace("path: screens/payments/src/App.tsx", "path: screens/payments/src/Missing.tsx");
+  for (const kind of ["file", "screenshot", "test"]) {
+    const listed = listedFor(kind);
+    assert.deepEqual(problemsFor(listed, "payments", "pay-1.md", files), [], kind);
+    const missingRef = listed.replace(
+      "ref: screens/payments/tests/fare.spec.ts",
+      "ref: screens/payments/tests/missing.spec.ts",
+    );
+    const refProblems = problemsFor(missingRef, "payments", "pay-1.md", files);
+    assert.equal(refProblems.length, 1, kind);
+    assert.match(refProblems[0] ?? "", /^Fix: specs\/payments\/pay-1\.md /);
+    assert.match(refProblems[0] ?? "", /evidence ref is not a file in the repo/);
+    assert.equal((refProblems[0] ?? "").includes("missing.spec.ts"), false);
+  }
+  const missingPath = listedFor("test").replace(
+    "path: screens/payments/src/App.tsx",
+    "path: screens/payments/src/Missing.tsx",
+  );
   const pathProblems = problemsFor(missingPath, "payments", "pay-1.md", files);
   assert.equal(pathProblems.length, 1);
   assert.match(pathProblems[0] ?? "", /^Fix: specs\/payments\/pay-1\.md /);
-  assert.match(pathProblems[0] ?? "", /screen path screens\/payments\/src\/Missing\.tsx does not exist/);
+  assert.match(pathProblems[0] ?? "", /screen path is not a file in the repo/);
+  assert.equal((pathProblems[0] ?? "").includes("Missing.tsx"), false);
 });
 
 test("an evidence list is kind and ref, and an unknown kind fails", () => {
@@ -227,7 +239,8 @@ Why:`)}`;
   const problems = problemsFor(unknown, "payments", "pay-1.md", [fareTest]);
   assert.equal(problems.length, 1);
   assert.match(problems[0] ?? "", /^Fix: specs\/payments\/pay-1\.md /);
-  assert.match(problems[0] ?? "", /note/);
+  assert.match(problems[0] ?? "", /\$\.evidence\[0\]\.kind: is not an allowed value/);
+  assert.equal((problems[0] ?? "").includes("note"), false);
 });
 
 test("demo fixture specs pass", () => {
@@ -265,29 +278,36 @@ test("a planted bad spec fails trio check in a generated app", () => {
   const dir = createTempDir("trio-spec-check-");
   const link = join(dir, "node_modules/trio");
   const types = join(dir, "node_modules/@types/node");
-  const errors: string[] = [];
-  const report = console.error;
-  console.error = (...args: unknown[]) => {
-    errors.push(args.map((item) => String(item)).join(" "));
-  };
+  const built = spawnSync(process.execPath, [join(root, "scripts/build-dist.js")], {
+    cwd: root,
+    encoding: "utf8",
+  });
+  assert.equal(built.status, 0, built.stderr);
+  const env = { ...process.env };
+  const schema = join(root, ".venv/bin/check-jsonschema");
+  if (existsSync(schema)) env.TRIO_JSONSCHEMA_BIN = schema;
+  const cli = join(root, "packages/cli/bin/trio.js");
+  const runCheck = () =>
+    spawnSync(process.execPath, [cli, "check", "--dir", dir], { encoding: "utf8", env });
   try {
     assert.equal(createApp(dir), 0);
     mkdirSync(join(dir, "node_modules/@types"), { recursive: true });
     symlinkSync(root, link, "dir");
     symlinkSync(join(root, "node_modules/@types/node"), types, "dir");
-    assert.equal(addTeam("payments", dir), 0);
+    for (const team of ["payments", "orders", "catalog"]) assert.equal(addTeam(team, dir), 0);
+    writeFileSync(join(dir, "specs/payments/pay-1.md"), specFile("payments", "pay-1.md", validCheck));
+    const good = runCheck();
+    assert.equal(good.status, 0, `${good.stdout}\n${good.stderr}`);
+    assert.match(good.stdout, /specs: ok/);
+    assert.match(good.stdout, /check: ok/);
     writeFileSync(join(dir, "specs/payments/pay-1.md"), "Why: there is no yaml block.\n");
-    const schema = join(root, ".venv/bin/check-jsonschema");
-    if (existsSync(schema)) process.env.TRIO_JSONSCHEMA_BIN = schema;
-    const status = check(dir);
-    assert.notEqual(status, 0);
-    assert.match(errors.join("\n"), /Fix: specs\/payments\/pay-1\.md has no front matter\./);
+    const bad = runCheck();
+    assert.notEqual(bad.status, 0);
+    assert.match(`${bad.stdout}\n${bad.stderr}`, /Fix: specs\/payments\/pay-1\.md has no front matter\./);
   } finally {
-    console.error = report;
     rmSync(link, { force: true });
     rmSync(types, { force: true });
     deleteTempDir(dir);
-    delete process.env.TRIO_JSONSCHEMA_BIN;
   }
 });
 
@@ -383,4 +403,37 @@ test("any valid generated spec passes and a spec with a required key removed fai
   } finally {
     deleteTempDir(dir);
   }
+});
+
+test("a spec error does not contain the planted value", () => {
+  const options = { seed: 20261216, numRuns: 100 };
+  assert.equal(options.seed, 20261216);
+  assert.ok(options.numRuns >= 100);
+  const alphabet = fc.constantFrom(..."abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789");
+  const secret = fc.array(alphabet, { minLength: 20, maxLength: 24 }).map((chars) => `ghp_${chars.join("")}`);
+  const spot = fc.constantFrom("state", "identifier", "team", "kind", "ref", "path", "extra");
+  fc.assert(
+    fc.property(secret, spot, (value, where) => {
+      const doc: Record<string, unknown> = {
+        identifier: "pay-1",
+        team: "payments",
+        state: "spec-drafted",
+        checks: [{ number: 1, says: "show the fare", test: fareTest, screen: false }],
+      };
+      if (where === "state") doc.state = value;
+      if (where === "identifier") doc.identifier = value;
+      if (where === "team") doc.team = value;
+      if (where === "kind") doc.evidence = [{ kind: value, ref: fareTest }];
+      if (where === "ref") doc.evidence = [{ kind: "file", ref: value }];
+      if (where === "path") {
+        doc.checks = [
+          { number: 1, says: "show the fare", test: fareTest, screen: true, path: value, see: [{ text: "fare" }] },
+        ];
+      }
+      if (where === "extra") doc[value] = "planted";
+      const problems = problemsFor(`---\n${stringify(doc)}---\n\nWhy: generated.\n`, "payments", "pay-1.md", [fareTest]);
+      return problems.length > 0 && problems.every((problem) => problem.startsWith("Fix:") && !problem.includes(value));
+    }),
+    options,
+  );
 });

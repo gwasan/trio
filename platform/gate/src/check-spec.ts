@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { basename, isAbsolute, join, relative } from "node:path";
+import { basename, dirname, isAbsolute, join, relative } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { MessageChannel, Worker, receiveMessageOnPort, type MessagePort } from "node:worker_threads";
 
 import { parse } from "yaml";
@@ -47,12 +48,22 @@ type SchemaClient = {
 
 let schemaClient: SchemaClient | undefined;
 
+function schemaWorkerUrl(): URL {
+  // The source tree runs the TypeScript worker. The dist build emits the JavaScript worker.
+  const here = fileURLToPath(import.meta.url);
+  const dir = dirname(here);
+  const preferred = here.endsWith(".ts") ? "spec-schema-thread.ts" : "spec-schema-thread.js";
+  const alternate = preferred.endsWith(".ts") ? "spec-schema-thread.js" : "spec-schema-thread.ts";
+  const file = existsSync(join(dir, preferred)) ? join(dir, preferred) : join(dir, alternate);
+  return pathToFileURL(file);
+}
+
 function schemaClientFor(): SchemaClient {
   if (schemaClient !== undefined) return schemaClient;
   const sab = new SharedArrayBuffer(4);
   const flag = new Int32Array(sab);
   const { port1, port2 } = new MessageChannel();
-  const worker = new Worker(new URL("./spec-schema-thread.ts", import.meta.url), {
+  const worker = new Worker(schemaWorkerUrl(), {
     execArgv: ["--experimental-strip-types"],
     workerData: { sab, port: port2 },
     transferList: [port2],
@@ -125,18 +136,21 @@ function isRepoFile(root: string, ref: string): boolean {
   return existsSync(absolute) && statSync(absolute).isFile();
 }
 
+const fileEvidenceKinds = new Set(["file", "screenshot", "test"]);
+
 function missingCitedFiles(root: string, rel: string, doc: Record<string, unknown>): string[] {
   const problems: string[] = [];
   if (Array.isArray(doc.evidence)) {
     for (const item of doc.evidence) {
-      if (!isRecord(item) || item.kind !== "test" || typeof item.ref !== "string" || item.ref === "") continue;
-      if (!isRepoFile(root, item.ref)) problems.push(`Fix: ${rel} evidence ref ${item.ref} does not exist.`);
+      if (!isRecord(item) || typeof item.kind !== "string" || !fileEvidenceKinds.has(item.kind)) continue;
+      if (typeof item.ref !== "string" || item.ref === "") continue;
+      if (!isRepoFile(root, item.ref)) problems.push(`Fix: ${rel} evidence ref is not a file in the repo.`);
     }
   }
   if (Array.isArray(doc.checks)) {
     for (const item of doc.checks) {
       if (!isRecord(item) || item.screen !== true || typeof item.path !== "string" || item.path.startsWith("/")) continue;
-      if (!isRepoFile(root, item.path)) problems.push(`Fix: ${rel} screen path ${item.path} does not exist.`);
+      if (!isRepoFile(root, item.path)) problems.push(`Fix: ${rel} screen path is not a file in the repo.`);
     }
   }
   return problems;
