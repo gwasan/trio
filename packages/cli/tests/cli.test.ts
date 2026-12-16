@@ -91,6 +91,7 @@ test("the release builds dist and ships the runtime and deploy module", () => {
     scripts: { prepare: string };
   };
   assert.ok(pkg.files.includes("deploy"));
+  assert.ok(pkg.files.includes("config/allowed-imports.txt"));
   assert.equal(pkg.scripts.prepare, "node scripts/build-dist.js");
   const release = readFileSync(join(trio, ".github/workflows/release.yml"), "utf8");
   assert.match(release, /pack-release\.ts/);

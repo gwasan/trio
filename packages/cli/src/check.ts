@@ -367,7 +367,7 @@ function checkApp(appRoot: string): number {
     if (status !== 0) return status;
   }
 
-  if (pullRequest()) {
+  if (pullRequest() && gitWorkTree(appRoot)) {
     const scope = runScopeCheck(appRoot, process.env);
     if (scope.length > 0) {
       for (const problem of scope) console.error(problem);
@@ -379,9 +379,13 @@ function checkApp(appRoot: string): number {
   return 0;
 }
 
-function evidenceEnv(root: string): NodeJS.ProcessEnv {
+function gitWorkTree(root: string): boolean {
   const probe = spawnSync("git", ["rev-parse", "--is-inside-work-tree"], { cwd: root, encoding: "utf8" });
-  if (probe.status === 0 && probe.stdout.trim() === "true") return process.env;
+  return probe.status === 0 && probe.stdout.trim() === "true";
+}
+
+function evidenceEnv(root: string): NodeJS.ProcessEnv {
+  if (gitWorkTree(root)) return process.env;
   const env = { ...process.env };
   delete env.BASE_SHA;
   delete env.HEAD_SHA;

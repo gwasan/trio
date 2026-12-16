@@ -19,6 +19,7 @@
     "packages/cli/package.json",
     "template/app",
     "migrations",
+    "config/allowed-imports.txt",
     "config/base.yaml",
     "config/schema",
     "config/transitions.yaml",
