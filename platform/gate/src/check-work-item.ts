@@ -6,14 +6,15 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir, homedir } from "node:os";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { parse } from "yaml";
 
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
+import { createTempDir, deleteTempDir } from "./temp-dir.ts";
 
 const YAML_PATH = "config/transitions.yaml";
 const SPEC_PATH = "specs/platform/2026-12-16-prototype-design.md";
@@ -253,7 +254,7 @@ function canonical(model: Listed): string {
 
 function unifiedDiff(leftLabel: string, left: string, rightLabel: string, right: string): string {
   if (left === right) return "";
-  const dir = mkdtempSync(join(tmpdir(), "trio-diff-"));
+  const dir = createTempDir("trio-diff-");
   try {
     const leftPath = join(dir, "left");
     const rightPath = join(dir, "right");
@@ -266,7 +267,7 @@ function unifiedDiff(leftLabel: string, left: string, rightLabel: string, right:
     if (result.status === 1) return result.stdout;
     fail(`diff failed while comparing ${leftLabel} and ${rightLabel}. ${result.stderr}`);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    deleteTempDir(dir);
   }
 }
 
@@ -393,7 +394,7 @@ function tlaJar(): string {
   const cache = join(homedir(), ".cache", "trio", `tla2tools-${TLA_VERSION}.jar`);
   if (existsSync(cache) && sha256File(cache) === TLA_SHA256) return cache;
   if (existsSync(cache)) rmSync(cache);
-  const dir = mkdtempSync(join(tmpdir(), "trio-tla-download-"));
+  const dir = createTempDir("trio-tla-download-");
   try {
     const partial = join(dir, "tla2tools.jar");
     const result = spawnSync("curl", ["-fsSL", "--retry", "3", "--retry-delay", "2", "-o", partial, TLA_URL], {
@@ -408,14 +409,14 @@ function tlaJar(): string {
     copyFileSync(partial, cache);
     return cache;
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    deleteTempDir(dir);
   }
 }
 
 export function runTlc(root: string): { readonly output: string; readonly problem: string | undefined } {
   const model = join(root, "specs/platform/model");
   const jar = tlaJar();
-  const work = mkdtempSync(join(tmpdir(), "trio-tlc-"));
+  const work = createTempDir("trio-tlc-");
   try {
     mkdirSync(join(work, "io"));
     mkdirSync(join(work, "meta"));
@@ -432,7 +433,7 @@ export function runTlc(root: string): { readonly output: string; readonly proble
     const intended = intendedDeadlocks(readFileSync(join(work, "WorkItem.tla"), "utf8"));
     return { output, problem: tlcVerdict(output, status, intended) };
   } finally {
-    rmSync(work, { recursive: true, force: true });
+    deleteTempDir(work);
   }
 }
 

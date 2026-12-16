@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -13,6 +12,7 @@ import {
   workItemDrift,
 } from "../src/check-work-item.ts";
 import { repoRoot } from "../src/repo-root.ts";
+import { createTempDir, deleteTempDir } from "../src/temp-dir.ts";
 
 const root = repoRoot(import.meta.url);
 
@@ -87,7 +87,7 @@ test("the generated chart lists the yaml moves", () => {
 });
 
 test("a hand-edited statechart fails with a diff", () => {
-  const dir = mkdtempSync(join(tmpdir(), "trio-chart-"));
+  const dir = createTempDir("trio-chart-");
   try {
     mkdirSync(join(dir, "config"), { recursive: true });
     mkdirSync(join(dir, "specs/platform/model"), { recursive: true });
@@ -105,7 +105,7 @@ test("a hand-edited statechart fails with a diff", () => {
     assert.match(drift, /always/);
     assert.match(drift, /never/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    deleteTempDir(dir);
   }
 });
 
