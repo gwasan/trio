@@ -50,7 +50,7 @@ function stageGate(dir: string): void {
     const file = join(target, name);
     if (!name.endsWith(".js")) continue;
     const text = readFileSync(file, "utf8");
-    const next = text.replaceAll("../../agent-runtime/src/index.js", "@trio/runtime");
+    const next = text.replaceAll(/(\.\.\/)+agent-runtime\/src\/[A-Za-z0-9_-]+\.js/g, "@trio/runtime");
     if (next !== text) writeFileSync(file, next);
   }
   writeJson(join(dir, "package.json"), {

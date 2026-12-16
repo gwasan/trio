@@ -6,14 +6,14 @@ import { parse } from "yaml";
 
 import {
   defaultRetryLimit,
-  loadTeamRoutines,
   mermaidEdges,
   moveRules,
   retryLimitMax,
   retryLimitMin,
   stateFromMermaidName,
   states,
-} from "../../agent-runtime/src/index.ts";
+} from "../../agent-runtime/src/state-machine.ts";
+import { loadTeamRoutines } from "../../agent-runtime/src/start.ts";
 
 import { findSecretValues } from "./identities.ts";
 import { isDirectRun } from "./is-main.ts";
