@@ -11,4 +11,6 @@ pnpm dev
 
 `pnpm gate` runs `trio check`, the same gate as `.github/workflows/gate.yml`.
 
+`region` defaults to `ap-southeast-2` (Sydney). The `aws` block is deploy settings. `deploy/aws` ships inside the `trio` package and the runtime release, so this app can deploy without copying the module. Passwords stay `secret://` references.
+
 Team portal passwords are `secret://team-<name>-password`. Put the value in AWS Secrets Manager at deploy time. Do not commit it. Helm values record the secret id only.

@@ -34,6 +34,15 @@ export interface RuntimeConfig {
   team: string;
 }
 
+const AWS_REGION = /^[a-z]{2}(-[a-z0-9]+)+$/;
+
+function configuredRegion(value: unknown): string {
+  if (typeof value !== "string" || !AWS_REGION.test(value)) {
+    throw new Error("region must look like ap-southeast-2. The default is Sydney.");
+  }
+  return value;
+}
+
 const BASE_KEYS = new Set([
   "version",
   "environment",
@@ -167,9 +176,7 @@ export function loadConfig(configDir: string, team: string): RuntimeConfig {
     throw new Error(`Unknown configuration keys: ${extra.join(", ")}`);
   }
   if (!isRecord(base.bedrock)) throw new Error("bedrock settings are missing");
-  if (base.bedrock.region !== "ap-southeast-2") {
-    throw new Error("This spike calls Bedrock in ap-southeast-2");
-  }
+  const region = configuredRegion(base.bedrock.region);
   if (base.bedrock.mode !== "fake" && base.bedrock.mode !== "aws") {
     throw new Error("bedrock.mode must be fake or aws");
   }
@@ -254,7 +261,7 @@ export function loadConfig(configDir: string, team: string): RuntimeConfig {
   return {
     version: 1,
     environment: String(base.environment),
-    region: "ap-southeast-2",
+    region,
     bedrockMode: base.bedrock.mode,
     bedrockProfile: typeof base.bedrock.profile === "string" ? base.bedrock.profile : undefined,
     agents,

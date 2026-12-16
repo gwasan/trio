@@ -20,7 +20,7 @@
   "properties": {
     "version": { "const": 1 },
     "environment": { "enum": ["free-box", "demo-server"] },
-    "region": { "const": "ap-southeast-2" },
+    "region": { "type": "string", "pattern": "^[a-z]{2}(-[a-z0-9]+)+$" },
     "portal": {
       "type": "object",
       "additionalProperties": false,

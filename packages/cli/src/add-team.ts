@@ -116,6 +116,10 @@ function addPassword(root: string, name: string): void {
   current[name] = `secret://team-${name}-password`;
   block.team_passwords = current;
   document.secrets = block;
+  const teams = Array.isArray(document.teams) ? document.teams.filter((item): item is string => typeof item === "string") : [];
+  if (!teams.includes(name)) teams.push(name);
+  teams.sort();
+  document.teams = teams;
   writeFileSync(file, stringify(document));
 }
 

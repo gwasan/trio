@@ -6,6 +6,7 @@ import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 import { dynamicBypassProblems } from "../src/check-dynamic.ts";
+import { gateSteps } from "../../../packages/cli/src/gate-steps.ts";
 import { gateStatus } from "../src/fail-on-skip-reporter.ts";
 import { playwrightRetryProblems, runPlaywright } from "../src/run-playwright.ts";
 import { configuredRetryProblems, runNodeTests, unrunTestProblems } from "../src/run-tests.ts";
@@ -77,18 +78,34 @@ test("test files are discovered without a hand-edited manifest", () => {
 
 test("the gate runs the runtime spike tests on Node 22", () => {
   const caller = readFileSync(join(root, ".github/workflows/gate.yml"), "utf8");
-  assert.match(caller, /uses: \.\/\.github\/workflows\/gate-reusable\.yml/);
   const workflow = readFileSync(join(root, ".github/workflows/gate-reusable.yml"), "utf8");
-  assert.match(workflow, /node-version:\s*22/);
-  assert.match(workflow, /working-directory: spikes\/runtime\n {8}run: npm ci && npm test/);
-  assert.match(workflow, /name: No timers\n {8}working-directory: spikes\/runtime\n {8}run: npm ci && npx tsc -p tsconfig.json && node dist\/src\/check-timers-cli\.js && node --test --test-timeout=20000 --test-force-exit dist\/tests\/timers\.test\.js/);
+  assert.match(caller, /node-version:\s*22/);
+  assert.match(caller, /run: pnpm gate/);
+  assert.match(caller, /uses: \.\/\.github\/workflows\/gate-reusable\.yml/);
+  assert.doesNotMatch(caller, /actions:\s*write/);
+  assert.doesNotMatch(workflow, /actions:\s*write/);
+  const commands = gateSteps.map((step) => [step.command, ...step.args].join(" ")).join("\n");
+  assert.match(commands, /platform\/gate\/src\/check-dynamic\.ts/);
+  assert.ok(commands.indexOf("check-dynamic.ts") < commands.indexOf("typecheck"));
+  assert.match(commands, /pnpm test:timers/);
+  assert.match(commands, /pnpm test:spike/);
+  assert.match(commands, /check-work-item\.ts --tlc/);
+  assert.match(commands, /pnpm evidence/);
+  assert.match(commands, /pnpm config:check/);
   const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
     scripts: { gate: string; "test:spike"?: string; "test:timers"?: string };
   };
-  assert.match(pkg.scripts.gate, /test:timers/);
-  assert.match(pkg.scripts.gate, /test:spike/);
+  assert.match(pkg.scripts.gate, /packages\/cli\/src\/check\.ts/);
+  const spike = JSON.parse(readFileSync(join(root, "spikes/runtime/package.json"), "utf8")) as {
+    scripts: { timers: string; test: string };
+  };
   assert.match(pkg.scripts["test:spike"] ?? "", /spikes\/runtime/);
   assert.match(pkg.scripts["test:timers"] ?? "", /spikes\/runtime/);
+  assert.match(spike.scripts.test, /spikes\/runtime|npm test|run-tests/);
+  assert.match(
+    spike.scripts.timers,
+    /check-timers-cli\.js && node --test --test-timeout=20000 --test-force-exit dist\/tests\/timers\.test\.js/,
+  );
 });
 
 test("playwright does not retry in CI", () => {
@@ -247,12 +264,12 @@ test("Reflect and property descriptors are rejected in a team folder", () => {
 test("a JSX file reports its forbidden import", () => {
   const problems = dynamicText();
   assert.match(problems, /jsx-import\.tsx uses node:vm/);
-  const workflow = readFileSync(join(root, ".github/workflows/gate-reusable.yml"), "utf8");
-  const importAt = workflow.indexOf("check-dynamic.ts");
-  const typecheckAt = workflow.indexOf("name: Typecheck");
-  assert.ok(importAt !== -1 && typecheckAt !== -1 && importAt < typecheckAt, workflow);
-  const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { scripts: { gate: string } };
-  assert.ok(pkg.scripts.gate.indexOf("check-dynamic.ts") < pkg.scripts.gate.indexOf("pnpm typecheck"));
+  const commands = gateSteps.map((step) => [step.command, ...step.args].join(" ")).join("\n");
+  const importAt = commands.indexOf("check-dynamic.ts");
+  const typecheckAt = commands.indexOf("typecheck");
+  assert.ok(importAt !== -1 && typecheckAt !== -1 && importAt < typecheckAt, commands);
+  const checkSource = readFileSync(join(root, "packages/cli/src/check.ts"), "utf8");
+  assert.match(checkSource, /for \(const step of gateSteps\)/);
 });
 
 test("an mts file in a team folder is scanned", () => {

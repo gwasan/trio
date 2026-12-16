@@ -46,6 +46,7 @@ test("trio add team payments writes the layout and a secret reference", () => {
     assert.equal(addTeam("Platform", dir), 1);
     const config = readFileSync(join(dir, "trio.config.yaml"), "utf8");
     assert.match(config, /secret:\/\/team-payments-password/);
+    assert.match(config, /payments/);
     assert.doesNotMatch(readFileSync(join(dir, "deploy/helm/values.yaml"), "utf8"), /BEGIN |AKIA|ghp_|sk-/);
     const owners = readFileSync(join(dir, "CODEOWNERS"), "utf8");
     assert.match(owners, /\/apis\/payments\/ @gwasan/);
@@ -66,6 +67,40 @@ test("trio add team payments writes the layout and a secret reference", () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("an app can set an aws block and cannot put a token in it", () => {
+  const dir = tempDir();
+  try {
+    assert.equal(createApp(dir), 0);
+    const file = join(dir, "trio.config.yaml");
+    const text = readFileSync(file, "utf8");
+    assert.match(text, /region: ap-southeast-2/);
+    assert.match(text, /^aws:/m);
+    assert.deepEqual(appOverlayProblems(trio, dir), []);
+    writeFileSync(file, text.replace('acme_email: ""', "acme_email: AKIAIOSFODNN7EXAMPLE"));
+    assert.match(appOverlayProblems(trio, dir).join("\n"), /key or token/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the release builds dist and ships the runtime and deploy module", () => {
+  const pkg = JSON.parse(readFileSync(join(trio, "package.json"), "utf8")) as {
+    files: string[];
+    scripts: { prepare: string };
+  };
+  assert.ok(pkg.files.includes("deploy"));
+  assert.equal(pkg.scripts.prepare, "node scripts/build-dist.js");
+  const release = readFileSync(join(trio, ".github/workflows/release.yml"), "utf8");
+  assert.match(release, /pack-release\.ts/);
+  assert.match(release, /does not publish to npm/);
+  assert.doesNotMatch(release, /npm publish/);
+  const pack = readFileSync(join(trio, "scripts/pack-release.ts"), "utf8");
+  assert.match(pack, /spikes\/runtime/);
+  assert.match(pack, /"\.\/agent": "\.\/agent\/index\.js"/);
+  assert.match(pack, /deploy\/aws/);
+  assert.match(readFileSync(join(trio, ".gitignore"), "utf8"), /^dist\//m);
 });
 
 test("an app cannot replace platform checks", () => {

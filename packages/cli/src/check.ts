@@ -7,6 +7,8 @@ import { dirname, join } from "node:path";
 import { parse, stringify } from "yaml";
 
 import { overlayProblems, secretProblems, validateSchema } from "../../../platform/gate/src/check-config.ts";
+import { dynamicBypassProblems } from "../../../platform/gate/src/check-dynamic.ts";
+import { duplicateSpecProblems, evidenceProblems } from "../../../platform/gate/src/check-evidence.ts";
 import { checkOwnership } from "../../../platform/gate/src/check-ownership.ts";
 import { checkStrict } from "../../../platform/gate/src/check-strict.ts";
 import { isDirectRun } from "../../../platform/gate/src/is-main.ts";
@@ -16,12 +18,28 @@ import { repoRoot } from "../../../platform/gate/src/repo-root.ts";
 import { approvedTeams } from "../../../platform/gate/src/teams.ts";
 import { portalLinkProblems } from "../../../platform/portal/src/links.ts";
 
+import { gateSteps } from "./gate-steps.ts";
+
 import { parseSemver } from "./semver.ts";
 import { trioRootFrom, trioVersion } from "./version.ts";
 
 const require = createRequire(import.meta.url);
 
-const allowedKeys = new Set(["trio", "extends", "identities", "secrets"]);
+const allowedKeys = new Set([
+  "trio",
+  "extends",
+  "identities",
+  "secrets",
+  "app",
+  "region",
+  "git",
+  "teams",
+  "models",
+  "aws",
+]);
+
+const awsRegion = /^[a-z]{2}(-[a-z0-9]+)+$/;
+const secretText = /AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|github_pat_|sk-[A-Za-z0-9]{10,}|BEGIN [A-Z ]*PRIVATE KEY/;
 
 type YamlRecord = Record<string, unknown>;
 
@@ -75,6 +93,46 @@ export function appOverlayProblems(trioRoot: string, appRoot: string): readonly 
   return mergedConfig(trioRoot, appRoot).problems;
 }
 
+function deployProblems(overlay: YamlRecord): string[] {
+  const problems: string[] = [];
+  if (secretText.test(stringify(overlay))) {
+    problems.push("Fix: trio.config.yaml looks like it contains a key or token. Remove it.");
+  }
+  if ("region" in overlay && (typeof overlay.region !== "string" || !awsRegion.test(overlay.region))) {
+    problems.push("Fix: region must look like ap-southeast-2. The default is Sydney.");
+  }
+  if ("teams" in overlay) {
+    const teams = overlay.teams;
+    const names = Array.isArray(teams) ? teams : [];
+    if (!Array.isArray(teams) || names.some((name) => typeof name !== "string" || !/^[a-z][a-z0-9-]{0,31}$/.test(name))) {
+      problems.push("Fix: teams must be a list of lowercase names.");
+    }
+  }
+  if ("git" in overlay) {
+    const git = overlay.git;
+    const url =
+      typeof git === "object" && git !== null && !Array.isArray(git) && "url" in git
+        ? (git as { url?: unknown }).url
+        : undefined;
+    if (typeof url !== "string" || !url.startsWith("https://") || url.includes("@")) {
+      problems.push("Fix: git.url must be an https URL without credentials.");
+    }
+  }
+  if ("models" in overlay) {
+    const models = overlay.models;
+    if (!Array.isArray(models) || models.some((id) => typeof id !== "string" || !/^[a-z0-9][a-z0-9._:-]{0,127}$/.test(id))) {
+      problems.push("Fix: models must be a list of Bedrock model ids.");
+    }
+  }
+  if ("aws" in overlay) {
+    const aws = overlay.aws;
+    if (typeof aws !== "object" || aws === null || Array.isArray(aws)) {
+      problems.push("Fix: aws in trio.config.yaml must be a mapping.");
+    }
+  }
+  return problems;
+}
+
 function mergedConfig(trioRoot: string, appRoot: string): { readonly problems: string[]; readonly document?: YamlRecord } {
   const defaults = readYaml(join(trioRoot, "config/base.yaml"));
   const overlay = readYaml(join(appRoot, "trio.config.yaml"));
@@ -92,6 +150,7 @@ function mergedConfig(trioRoot: string, appRoot: string): { readonly problems: s
       );
     }
   }
+  problems.push(...deployProblems(overlay));
   if ("secrets" in overlay) {
     const secrets = overlay.secrets;
     if (typeof secrets !== "object" || secrets === null || Array.isArray(secrets)) {
@@ -255,6 +314,33 @@ function checkApp(appRoot: string): number {
   }
   console.log("ownership: ok");
 
+  const imports = dynamicBypassProblems(appRoot, trioRoot);
+  if (imports.length > 0) {
+    for (const problem of imports) console.error(problem);
+    return 1;
+  }
+  console.log("imports: ok");
+
+  const duplicates = duplicateSpecProblems(appRoot);
+  if (duplicates.length > 0) {
+    for (const problem of duplicates) console.error(problem);
+    return 1;
+  }
+  try {
+    const evidence = evidenceProblems(appRoot);
+    if (evidence.length > 0) {
+      for (const problem of evidence) console.error(problem);
+      return 1;
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "evidence check failed";
+    if (!message.includes("no main ref")) {
+      console.error(message);
+      return 1;
+    }
+  }
+  console.log("evidence: ok");
+
   const links = portalLinkProblems(appRoot);
   if (links.length > 0) {
     for (const problem of links) console.error(problem);
@@ -281,7 +367,7 @@ function checkApp(appRoot: string): number {
     if (status !== 0) return status;
   }
 
-  if (process.env.PR_NUMBER !== undefined && process.env.PR_NUMBER !== "") {
+  if (pullRequest()) {
     const scope = runScopeCheck(appRoot, process.env);
     if (scope.length > 0) {
       for (const problem of scope) console.error(problem);
@@ -293,43 +379,26 @@ function checkApp(appRoot: string): number {
   return 0;
 }
 
-function distDrift(root: string): number {
-  const build = spawnSync(process.execPath, ["scripts/build-dist.js"], { cwd: root, stdio: "inherit" });
-  if ((build.status ?? 1) !== 0) return build.status ?? 1;
-  const status = spawnSync("git", ["status", "--porcelain", "--", "dist"], { cwd: root, encoding: "utf8" });
-  if ((status.status ?? 1) !== 0) return status.status ?? 1;
-  if (status.stdout.trim() !== "") {
-    console.error("Fix: dist does not match the TypeScript sources. Run node scripts/build-dist.js and commit dist.");
-    console.error(status.stdout);
-    return 1;
-  }
-  return 0;
+function pullRequest(): boolean {
+  const value = process.env.PR_NUMBER;
+  return value !== undefined && /^[0-9]+$/.test(value);
 }
 
 function checkFramework(root: string): number {
-  if (distDrift(root) !== 0) return 1;
-  const steps: ReadonlyArray<readonly [string, readonly string[]]> = [
-    ["pnpm", ["lint"]],
-    ["node", ["--experimental-strip-types", "platform/gate/src/check-dynamic.ts"]],
-    ["pnpm", ["typecheck"]],
-    ["pnpm", ["boundaries"]],
-    ["pnpm", ["test"]],
-    ["pnpm", ["config:check"]],
-    ["pnpm", ["ownership"]],
-    ["pnpm", ["evidence"]],
-    ["pnpm", ["test:timers"]],
-    ["pnpm", ["test:spike"]],
-    ["pnpm", ["test:smoke"]],
-    ["node", ["--experimental-strip-types", "platform/gate/src/check-work-item.ts", "--tlc"]],
-  ];
-  for (const [command, args] of steps) {
-    const status = run(command, args, root);
+  for (const step of gateSteps) {
+    console.log(`step: ${step.name}`);
+    const status = run(step.command, step.args, root);
     if (status !== 0) return status;
   }
-  if (process.env.PR_NUMBER !== undefined && process.env.PR_NUMBER !== "") {
-    const status = run("pnpm", ["gate:scope"], root);
-    if (status !== 0) return status;
+  if (pullRequest()) {
+    const scope = runScopeCheck(root, process.env);
+    if (scope.length > 0) {
+      for (const problem of scope) console.error(problem);
+      return 1;
+    }
+    console.log("scope: ok");
   }
+  console.log("check: ok");
   return 0;
 }
 

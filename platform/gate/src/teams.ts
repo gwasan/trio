@@ -1,9 +1,9 @@
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-export const TEAM_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+import { parse } from "yaml";
 
-export const REQUIRED_TEAMS = ["payments", "orders", "catalog", "accounts", "support"] as const;
+export const TEAM_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 
 export const TEAM_AREAS = ["apis", "screens", "specs", "config/teams"] as const;
 
@@ -51,6 +51,20 @@ export function approvedTeams(root: string): string[] {
   }
   names.sort();
   return names;
+}
+
+export function configuredTeams(root: string): string[] {
+  const names = new Set<string>(approvedTeams(root));
+  const file = join(root, "trio.config.yaml");
+  if (!existsSync(file)) return [...names].sort();
+  const document = parse(readFileSync(file, "utf8")) as { teams?: unknown } | null;
+  if (typeof document !== "object" || document === null || !("teams" in document)) return [...names].sort();
+  const teams = document.teams;
+  if (!Array.isArray(teams)) return [...names].sort();
+  for (const name of teams) {
+    if (typeof name === "string" && TEAM_NAME.test(name)) names.add(name);
+  }
+  return [...names].sort();
 }
 
 export function discoverTeamDirs(root: string): string[] {

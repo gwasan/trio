@@ -17,14 +17,27 @@ function writeJson(file: string, value: unknown): void {
 }
 
 function stageRuntime(dir: string): void {
-  const source = join(root, "dist/platform/agent-runtime/src");
-  cpSync(source, dir, { recursive: true });
+  run("npm", ["ci"], join(root, "spikes/runtime"));
+  run("npx", ["tsc", "-p", "tsconfig.json"], join(root, "spikes/runtime"));
+  cpSync(join(root, "dist/platform/agent-runtime/src"), dir, { recursive: true });
+  cpSync(join(root, "spikes/runtime/dist/src"), join(dir, "agent"), { recursive: true });
+  cpSync(join(root, "deploy/aws"), join(dir, "deploy/aws"), {
+    recursive: true,
+    filter: (source) => !source.includes(`${join("deploy", "aws")}/.`) && !source.endsWith(".tfstate"),
+  });
+  const spike = JSON.parse(readFileSync(join(root, "spikes/runtime/package.json"), "utf8")) as {
+    dependencies?: Record<string, string>;
+  };
   writeJson(join(dir, "package.json"), {
     name: "@trio/runtime",
     version,
     license: "MIT",
     type: "module",
-    exports: { ".": "./index.js" },
+    exports: {
+      ".": "./index.js",
+      "./agent": "./agent/index.js",
+    },
+    dependencies: spike.dependencies ?? {},
   });
 }
 

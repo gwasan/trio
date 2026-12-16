@@ -1,4 +1,5 @@
-import { PLATFORM_FILES, PLATFORM_PREFIXES, REQUIRED_TEAMS } from "./teams.ts";
+import { repoRoot } from "./repo-root.ts";
+import { configuredTeams, PLATFORM_FILES, PLATFORM_PREFIXES } from "./teams.ts";
 
 export type Area =
   | { readonly kind: "team"; readonly team: string }
@@ -6,7 +7,7 @@ export type Area =
 
 export function areaForPath(
   file: string,
-  approved: readonly string[] = REQUIRED_TEAMS,
+  approved: readonly string[] = configuredTeams(repoRoot(import.meta.url)),
 ): Area | { readonly kind: "unknown"; readonly file: string } | null {
   const normalised = file.replaceAll("\\", "/").replace(/^\.\//, "");
   if (normalised === "" || normalised.endsWith("/")) return null;
@@ -31,7 +32,7 @@ export function areaForPath(
 
 export function teamsTouched(
   files: readonly string[],
-  approved: readonly string[] = REQUIRED_TEAMS,
+  approved: readonly string[] = configuredTeams(repoRoot(import.meta.url)),
 ): { teams: string[]; unknown: string[] } {
   const teams = new Set<string>();
   const unknown: string[] = [];

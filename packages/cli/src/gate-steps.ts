@@ -1,0 +1,29 @@
+// One step list for `pnpm gate` and `trio check` in this repository.
+// An application runs the same modules for the checks that exist in an app.
+// Scope runs after this list only when PR_NUMBER is a pull request number.
+
+export type GateStep = {
+  readonly name: string;
+  readonly command: string;
+  readonly args: readonly string[];
+};
+
+export const gateSteps: readonly GateStep[] = [
+  { name: "lint", command: "pnpm", args: ["lint"] },
+  { name: "imports", command: "node", args: ["--experimental-strip-types", "platform/gate/src/check-dynamic.ts"] },
+  { name: "typecheck", command: "pnpm", args: ["typecheck"] },
+  { name: "boundaries", command: "pnpm", args: ["boundaries"] },
+  { name: "tests", command: "pnpm", args: ["test"] },
+  { name: "secrets", command: "pnpm", args: ["config:check"] },
+  { name: "ownership", command: "pnpm", args: ["ownership"] },
+  { name: "evidence", command: "pnpm", args: ["evidence"] },
+  { name: "timers", command: "pnpm", args: ["test:timers"] },
+  { name: "spike", command: "pnpm", args: ["test:spike"] },
+  { name: "smoke", command: "pnpm", args: ["test:smoke"] },
+  { name: "aws", command: "bash", args: ["deploy/aws/check.sh"] },
+  {
+    name: "work-item",
+    command: "node",
+    args: ["--experimental-strip-types", "platform/gate/src/check-work-item.ts", "--tlc"],
+  },
+];

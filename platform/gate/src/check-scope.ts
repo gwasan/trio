@@ -1,5 +1,6 @@
 import { teamsTouched } from "./areas.ts";
-import { REQUIRED_TEAMS } from "./teams.ts";
+import { repoRoot } from "./repo-root.ts";
+import { configuredTeams } from "./teams.ts";
 
 export type Identity =
   | { readonly kind: "user"; readonly login: string }
@@ -54,7 +55,10 @@ function ownersOf(identities: readonly OwnedIdentity[], team: string): readonly 
  * The author's own review never counts. A GitHub App is an identity kind
  * in config, so it can be added later without changing this check.
  */
-export function checkScope(input: ScopeInput, approved: readonly string[] = REQUIRED_TEAMS): ScopeResult {
+export function checkScope(
+  input: ScopeInput,
+  approved: readonly string[] = configuredTeams(repoRoot(import.meta.url)),
+): ScopeResult {
   const { teams, unknown } = teamsTouched(input.files, approved);
   if (unknown.length > 0) {
     return {

@@ -57,7 +57,7 @@ Or from the tag, after that tag exists:
 pnpm add github:gwasan/trio#v0.1.0
 ```
 
-`@trio/runtime` and `@trio/gate` are attached to the same release as `trio-runtime-0.1.0.tgz` and `trio-gate-0.1.0.tgz`.
+`@trio/runtime` and `@trio/gate` are attached to the same release as `trio-runtime-0.1.0.tgz` and `trio-gate-0.1.0.tgz`. The release job builds `dist/` and the runtime tarball. `dist/` is not committed. The runtime tarball contains the state machine, the agent runtime, and `deploy/aws`. The `trio` tarball also contains `deploy/aws`. This workflow does not publish to npm.
 
 ## New application
 
@@ -76,7 +76,9 @@ pnpm dev
 
 `trio check` runs the same checks CI runs. `trio upgrade [version]` moves the pin and applies files in `migrations/`.
 
-Require the `gate` status check on `main`. See `template/app/BRANCH_PROTECTION.md` for the text the generator writes. On this framework repository the check is `gate / gate`.
+Require the `gate` status check on `main`. On this repository the check name is `gate`. A generated app calls the reusable workflow, so GitHub reports that app's check as `gate / gate`. See `template/app/BRANCH_PROTECTION.md`.
+
+Team names come from `config/teams/*/team.yaml` or the `teams` list in `trio.config.yaml`. There is no hard-coded team list. `region` is configuration. The default is `ap-southeast-2` (Sydney).
 
 ## Framework gate
 
@@ -88,7 +90,7 @@ pnpm exec playwright install chromium
 pnpm gate
 ```
 
-`pnpm gate` runs lint, the dynamic-import check, typecheck, boundaries, tests, configuration, ownership, evidence, the runtime spike, the timer check, and the payments screen smoke test. The workflow also runs the AWS module check and the work-item model. On a pull request it runs the cross-team scope check. Pushing this repository's `main` branch does not run scope.
+`pnpm gate` and `trio check` run one step list (`packages/cli/src/gate-steps.ts`): lint, the dynamic-import check, typecheck, boundaries, tests, the configuration secret check, ownership, evidence, the timer check, the runtime spike, the payments screen smoke test, the AWS module check, and the work-item model with TLC. On a pull request the same command then runs the cross-team scope check. Pushing this repository's `main` branch does not run scope. CI runs `pnpm gate`, so it cannot drift from `trio check`.
 
 The payments, orders, catalog, accounts, and support trees are fixtures under `template/fixtures/demo/` so the framework tests still have a complete team. They are not application code on `main`.
 
@@ -123,4 +125,4 @@ These are not open-source libraries, and this repository does not call them:
 - GitHub Actions, the hosted service that runs the workflows, is not open source. `actions/checkout`, `actions/setup-node`, `actions/setup-java`, `actions/cache`, and `pnpm/action-setup` are MIT. The Actions runner is MIT.
 - The gate downloads TLA+ tools (`tla2tools.jar`, MIT) at the pinned release v1.8.0 and runs TLC on Eclipse Temurin (GPLv2 with the Classpath Exception). Those are check tools, not runtime dependencies.
 - Amazon Bedrock is named in configuration as the later model host. It is a hosted service. The model ids are data. No model call is made here.
-- AWS Secrets Manager is the deploy-time store for a team's portal password. Helm and Compose record a secret id. No AWS SDK is installed.
+- AWS Secrets Manager is the deploy-time store for a team's portal password. Helm and Compose record a secret id. The released runtime package declares `@aws-sdk/client-bedrock-runtime` for the agent runtime. The gate does not call Bedrock or Secrets Manager.
