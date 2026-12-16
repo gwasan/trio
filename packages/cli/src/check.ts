@@ -196,13 +196,14 @@ function configGate(trioRoot: string, appRoot: string): number {
   }
   const teams = approvedTeams(appRoot);
   const passwords = (merged.document.secrets as { team_passwords: Record<string, string> }).team_passwords;
+  const overlayPasswords = appPasswords(appRoot);
   for (const team of teams) {
     const expected = `secret://team-${team}-password`;
     if (passwords[team] !== expected) {
       problems.push(`Fix: set secrets.team_passwords.${team} to ${expected} in trio.config.yaml. Do not commit the password.`);
     }
   }
-  for (const name of Object.keys(passwords)) {
+  for (const name of Object.keys(overlayPasswords)) {
     if (!teams.includes(name)) {
       problems.push(`Fix: secrets.team_passwords.${name} has no team. Remove it or run trio add team ${name}.`);
     }
@@ -382,6 +383,19 @@ function checkApp(appRoot: string): number {
 function gitWorkTree(root: string): boolean {
   const probe = spawnSync("git", ["rev-parse", "--is-inside-work-tree"], { cwd: root, encoding: "utf8" });
   return probe.status === 0 && probe.stdout.trim() === "true";
+}
+
+function appPasswords(root: string): Record<string, string> {
+  const overlay = readYaml(join(root, "trio.config.yaml"));
+  const secrets = overlay.secrets;
+  if (typeof secrets !== "object" || secrets === null || Array.isArray(secrets)) return {};
+  const passwords = (secrets as Record<string, unknown>).team_passwords;
+  if (typeof passwords !== "object" || passwords === null || Array.isArray(passwords)) return {};
+  const values: Record<string, string> = {};
+  for (const [key, value] of Object.entries(passwords)) {
+    if (typeof value === "string") values[key] = value;
+  }
+  return values;
 }
 
 function evidenceEnv(root: string): NodeJS.ProcessEnv {
