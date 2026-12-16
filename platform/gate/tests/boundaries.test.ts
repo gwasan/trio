@@ -10,7 +10,7 @@ const bin = join(root, "node_modules/.bin/depcruise");
 const config = join(root, "platform/lint/dependency-cruiser.cjs");
 
 function cruise(fixture: string) {
-  return spawnSync(bin, ["--config", config, "--output-type", "err-long", "apis"], {
+  return spawnSync(bin, ["--config", config, "--output-type", "err-long", "apps"], {
     cwd: join(root, "platform/lint/fixtures", fixture),
     encoding: "utf8",
     env: { ...process.env, NODE_PATH: join(root, "node_modules") },
@@ -25,7 +25,7 @@ test("an import of another team's internal file fails and names the fix", () => 
   assert.match(flat, /no-cross-team-internal/);
   assert.match(
     flat,
-    /Fix: import the other team only through its public entry point \(apis\/<team>\/src\/index\.ts or screens\/<team>\/src\/index\.ts\)\./,
+    /Fix: import the other team only through the public entry its stack profile lists\./,
   );
 });
 

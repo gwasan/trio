@@ -12,7 +12,7 @@ watchPropertyFile();
 const SEED = 20261216;
 const RUNS = 100;
 
-type Area = "apis" | "screens";
+type Area = "api" | "web";
 type Use = "none" | "process.env" | "process.exit" | "Reflect.metadata" | "Reflect.get" | "setTimeout" | "globalThis";
 
 type Sample = {
@@ -36,7 +36,7 @@ test("stack profile accepts a path only when the profile lists it", () => {
     .map(([folder, name, extension]) => (folder === "" ? `${name}${extension}` : `${folder}/${name}${extension}`));
   const sample = fc.record({
     stack: fc.constantFrom(...profiles.keys()),
-    area: fc.constantFrom("apis" as const, "screens" as const),
+    area: fc.constantFrom("api" as const, "web" as const),
     relative: fc.oneof(
       fc.constantFrom(
         "src/env.ts",
@@ -74,7 +74,7 @@ test("stack profile accepts a path only when the profile lists it", () => {
   assert.equal(drawn.length, RUNS);
   const stackByFile = new Map<string, string>();
   const files = drawn.map((value, index) => {
-    const fileRel = `${value.area}/c${index}/${value.relative}`;
+    const fileRel = `apps/c${index}/${value.area}/${value.relative}`;
     stackByFile.set(fileRel, value.stack);
     return { fileRel, text: textFor(value) };
   });

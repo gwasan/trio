@@ -12,76 +12,76 @@ import {
   type WorkspacePackage,
 } from "../src/turbo-filter.ts";
 
-function pkg(name: string, team: string, area: "apis" | "screens", dependencies: readonly string[] = []): WorkspacePackage {
-  return { name, team, area, dir: `${area}/${team}`, dependencies };
+function pkg(name: string, team: string, area: "api" | "web", dependencies: readonly string[] = []): WorkspacePackage {
+  return { name, team, area, dir: `apps/${team}/${area}`, dependencies };
 }
 
-function writePackage(root: string, area: "apis" | "screens", team: string, dependencies: Record<string, string> = {}): void {
-  const dir = join(root, area, team);
+function writePackage(root: string, area: "api" | "web", team: string, dependencies: Record<string, string> = {}): void {
+  const dir = join(root, "apps", team, area);
   mkdirSync(dir, { recursive: true });
   writeFileSync(
     join(dir, "package.json"),
-    `${JSON.stringify({ name: `@app/${team}-${area === "apis" ? "api" : "screen"}`, private: true, dependencies }, null, 2)}\n`,
+    `${JSON.stringify({ name: `@app/${team}-${area}`, private: true, dependencies }, null, 2)}\n`,
   );
 }
 
 test("a changed team is selected with its dependants and not its dependencies", () => {
   const packages = [
-    pkg("@app/billing-api", "billing", "apis"),
-    pkg("@app/billing-screen", "billing", "screens"),
-    pkg("@app/ledger-api", "ledger", "apis", ["@app/billing-api"]),
-    pkg("@app/ledger-screen", "ledger", "screens"),
-    pkg("@app/payments-api", "payments", "apis"),
-    pkg("@app/payments-screen", "payments", "screens", ["@app/outside"]),
+    pkg("@app/billing-api", "billing", "api"),
+    pkg("@app/billing-web", "billing", "web"),
+    pkg("@app/ledger-api", "ledger", "api", ["@app/billing-api"]),
+    pkg("@app/ledger-web", "ledger", "web"),
+    pkg("@app/payments-api", "payments", "api"),
+    pkg("@app/payments-web", "payments", "web", ["@app/outside"]),
   ];
-  assert.deepEqual(affectedPackages(["apis/billing/src/index.ts"], packages), [
+  assert.deepEqual(affectedPackages(["apps/billing/api/src/index.ts"], packages), [
     "@app/billing-api",
-    "@app/billing-screen",
+    "@app/billing-web",
     "@app/ledger-api",
   ]);
-  assert.deepEqual(affectedPackages(["screens/payments/src/index.ts"], packages), [
+  assert.deepEqual(affectedPackages(["apps/payments/web/src/index.ts"], packages), [
     "@app/payments-api",
-    "@app/payments-screen",
+    "@app/payments-web",
   ]);
-  assert.deepEqual(affectedPackages(["apis/ab/src/index.ts"], [
-    pkg("@app/a-api", "a", "apis"),
-    pkg("@app/a-screen", "a", "screens"),
-    pkg("@app/ab-api", "ab", "apis"),
-    pkg("@app/ab-screen", "ab", "screens"),
-  ]), ["@app/ab-api", "@app/ab-screen"]);
+  assert.deepEqual(affectedPackages(["apps/ab/api/src/index.ts"], [
+    pkg("@app/a-api", "a", "api"),
+    pkg("@app/a-web", "a", "web"),
+    pkg("@app/ab-api", "ab", "api"),
+    pkg("@app/ab-web", "ab", "web"),
+  ]), ["@app/ab-api", "@app/ab-web"]);
   assert.deepEqual(affectedPackages(["README.md", "platform/gate/src/check.ts"], packages), []);
   assert.deepEqual(affectedPackages(["config/teams/billing/team.yaml"], packages), [
     "@app/billing-api",
-    "@app/billing-screen",
+    "@app/billing-web",
     "@app/ledger-api",
   ]);
   assert.deepEqual(affectedPackages(["specs/payments/story.md"], packages), [
     "@app/payments-api",
-    "@app/payments-screen",
+    "@app/payments-web",
   ]);
 });
 
 test("dependants follow a chain and a cycle", () => {
   const chain = [
-    pkg("@app/a-api", "a", "apis"),
-    pkg("@app/b-api", "b", "apis", ["@app/a-api"]),
-    pkg("@app/c-api", "c", "apis", ["@app/b-api"]),
+    pkg("@app/a-api", "a", "api"),
+    pkg("@app/b-api", "b", "api", ["@app/a-api"]),
+    pkg("@app/c-api", "c", "api", ["@app/b-api"]),
   ];
-  assert.deepEqual(affectedPackages(["apis/a/src/index.ts"], chain), ["@app/a-api", "@app/b-api", "@app/c-api"]);
-  assert.deepEqual(affectedPackages(["apis/c/src/index.ts"], chain), ["@app/c-api"]);
+  assert.deepEqual(affectedPackages(["apps/a/api/src/index.ts"], chain), ["@app/a-api", "@app/b-api", "@app/c-api"]);
+  assert.deepEqual(affectedPackages(["apps/c/api/src/index.ts"], chain), ["@app/c-api"]);
   const cycle = [
-    pkg("@app/a-api", "a", "apis", ["@app/b-api"]),
-    pkg("@app/b-api", "b", "apis", ["@app/a-api"]),
+    pkg("@app/a-api", "a", "api", ["@app/b-api"]),
+    pkg("@app/b-api", "b", "api", ["@app/a-api"]),
   ];
-  assert.deepEqual(affectedPackages(["apis/a/src/index.ts"], cycle), ["@app/a-api", "@app/b-api"]);
+  assert.deepEqual(affectedPackages(["apps/a/api/src/index.ts"], cycle), ["@app/a-api", "@app/b-api"]);
 });
 
 test("package task filters run every package unless a pull request names changed files", () => {
   const dir = createTempDir("trio-turbo-filter-");
   try {
-    writePackage(dir, "apis", "billing");
-    writePackage(dir, "screens", "billing");
-    writePackage(dir, "apis", "ledger", { "@app/billing-api": "workspace:*" });
+    writePackage(dir, "api", "billing");
+    writePackage(dir, "web", "billing");
+    writePackage(dir, "api", "ledger", { "@app/billing-api": "workspace:*" });
     assert.equal(packageTaskFilters(dir, {}), undefined);
     assert.equal(packageTaskFilters(dir, { PR_NUMBER: "4" }), undefined);
     const gitEnv = {
@@ -107,17 +107,17 @@ test("package task filters run every package unless a pull request names changed
       packageTaskFilters(dir, { PR_NUMBER: "4", BASE_SHA: base.stdout.trim(), HEAD_SHA: docsHead.stdout.trim() }),
       [],
     );
-    writeFileSync(join(dir, "apis/billing/note.ts"), "export const marker = 1;\n");
-    git(["add", "apis/billing/note.ts"]);
+    writeFileSync(join(dir, "apps/billing/api/note.ts"), "export const marker = 1;\n");
+    git(["add", "apps/billing/api/note.ts"]);
     git(["commit", "-m", "billing"]);
     const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8", env: gitEnv });
     assert.deepEqual(
       packageTaskFilters(dir, { PR_NUMBER: "4", BASE_SHA: base.stdout.trim(), HEAD_SHA: head.stdout.trim() }),
-      ["@app/billing-api", "@app/billing-screen", "@app/ledger-api"],
+      ["@app/billing-api", "@app/billing-web", "@app/ledger-api"],
     );
     assert.deepEqual(readWorkspacePackages(dir).map((item) => item.name), [
       "@app/billing-api",
-      "@app/billing-screen",
+      "@app/billing-web",
       "@app/ledger-api",
     ]);
   } finally {

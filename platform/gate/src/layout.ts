@@ -1,24 +1,26 @@
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 import { areaRules, readTeamStack } from "./stack-profile.ts";
 import { approvedTeams } from "./teams.ts";
 
 const required = [
-  "apis/{team}/package.json",
-  "apis/{team}/tsconfig.json",
-  "apis/{team}/openapi.yaml",
-  "apis/{team}/src/index.ts",
-  "screens/{team}/package.json",
-  "screens/{team}/tsconfig.json",
-  "screens/{team}/src/index.ts",
+  "apps/{team}/api/package.json",
+  "apps/{team}/api/tsconfig.json",
+  "apps/{team}/api/openapi.yaml",
+  "apps/{team}/api/src/index.ts",
+  "apps/{team}/web/package.json",
+  "apps/{team}/web/tsconfig.json",
+  "apps/{team}/web/src/index.ts",
   "config/teams/{team}/team.yaml",
   "config/teams/{team}/routines.yaml",
   "specs/{team}/.gitkeep",
 ];
 
+const packages = ["api", "web"] as const;
+
 export function layoutProblems(root: string): string[] {
-  const problems: string[] = [];
+  const problems: string[] = [...legacyLayoutProblems(root)];
   for (const team of approvedTeams(root)) {
     for (const pattern of required) {
       const relative = pattern.replaceAll("{team}", team);
@@ -27,11 +29,11 @@ export function layoutProblems(root: string): string[] {
       }
     }
     const stack = readTeamStack(root, team);
-    for (const area of ["apis", "screens"] as const) {
+    for (const area of packages) {
       const rules = areaRules(stack, area);
       for (const entry of rules.entries.required) {
         if (entry === "src/index.ts") continue;
-        const relative = `${area}/${team}/${entry}`;
+        const relative = `apps/${team}/${area}/${entry}`;
         if (!existsSync(join(root, relative))) {
           problems.push(
             `Fix: ${relative} is missing. The ${stack} profile requires it. Run trio add team ${team} --stack ${stack}.`,
@@ -39,12 +41,32 @@ export function layoutProblems(root: string): string[] {
         }
       }
       if (rules.entries.oneOf.length === 0) continue;
-      const present = rules.entries.oneOf.some((dir) => existsSync(join(root, area, team, dir)));
+      const present = rules.entries.oneOf.some((dir) => existsSync(join(root, "apps", team, area, dir)));
       if (!present) {
         problems.push(
-          `Fix: ${area}/${team} needs one of ${rules.entries.oneOf.join(", ")}. The ${stack} profile requires that directory. Run trio add team ${team} --stack ${stack}.`,
+          `Fix: apps/${team}/${area} needs one of ${rules.entries.oneOf.join(", ")}. The ${stack} profile requires that directory. Run trio add team ${team} --stack ${stack}.`,
         );
       }
+    }
+  }
+  return problems;
+}
+
+function legacyLayoutProblems(root: string): string[] {
+  const problems: string[] = [];
+  for (const legacy of [
+    { dir: "apis", dest: "api" },
+    { dir: "screens", dest: "web" },
+  ] as const) {
+    const base = join(root, legacy.dir);
+    if (!existsSync(base) || !statSync(base).isDirectory()) continue;
+    const names = readdirSync(base).filter((name) => !name.startsWith("."));
+    if (names.length === 0) {
+      problems.push(`Fix: ${legacy.dir}/ is the old layout. Move each team to apps/<team>/${legacy.dest}.`);
+      continue;
+    }
+    for (const name of names.sort()) {
+      problems.push(`Fix: ${legacy.dir}/${name} is the old layout. Move it to apps/${name}/${legacy.dest}.`);
     }
   }
   return problems;

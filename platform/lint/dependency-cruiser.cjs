@@ -1,31 +1,88 @@
-const { existsSync, readdirSync, statSync } = require("node:fs");
+const { existsSync, readdirSync, readFileSync, statSync } = require("node:fs");
 const { join, resolve } = require("node:path");
+const { parse } = require("yaml");
 
-function teamNames(dir) {
-  if (!existsSync(dir)) return [];
-  return readdirSync(dir).filter((name) => {
+const trioRoot = resolve(__dirname, "../..");
+const scanRoot = process.env.TRIO_CHECK_ROOT ? resolve(process.env.TRIO_CHECK_ROOT) : process.cwd();
+
+function readYaml(file) {
+  return parse(readFileSync(file, "utf8"));
+}
+
+function loadProfiles() {
+  const dir = join(trioRoot, "config/stacks");
+  const map = new Map();
+  for (const name of readdirSync(dir)) {
+    if (!name.endsWith(".yaml")) continue;
+    const doc = readYaml(join(dir, name));
+    map.set(doc.id, doc);
+  }
+  return map;
+}
+
+const profiles = loadProfiles();
+
+function rulesFor(stackId, area) {
+  const plain = profiles.get("plain");
+  const profile = profiles.get(stackId) ?? plain;
+  if (profile.area === "both" || profile.area === area) return profile;
+  return plain;
+}
+
+function teamStack(team) {
+  const file = join(scanRoot, "config/teams", team, "team.yaml");
+  if (!existsSync(file)) return "plain";
+  try {
+    const doc = readYaml(file);
+    if (doc && typeof doc.stack === "string" && profiles.has(doc.stack)) return doc.stack;
+  } catch {
+    return "plain";
+  }
+  return "plain";
+}
+
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function teamNames() {
+  const apps = join(scanRoot, "apps");
+  if (!existsSync(apps)) return [];
+  return readdirSync(apps).filter((name) => {
     try {
-      return statSync(join(dir, name)).isDirectory();
+      return statSync(join(apps, name)).isDirectory();
     } catch {
       return false;
     }
   });
 }
 
-const scanRoot = process.env.TRIO_CHECK_ROOT ? resolve(process.env.TRIO_CHECK_ROOT) : process.cwd();
-const teams = [...new Set([...teamNames(join(scanRoot, "apis")), ...teamNames(join(scanRoot, "screens"))])];
+function publicPattern() {
+  const parts = [];
+  for (const team of teamNames()) {
+    for (const area of ["api", "web"]) {
+      if (!existsSync(join(scanRoot, "apps", team, area))) continue;
+      const profile = rulesFor(teamStack(team), area);
+      const entries = profile.public_entries ?? { files: ["src/index.ts"], directories: [] };
+      const base = `apps/${team}/${area}`;
+      for (const file of entries.files ?? []) parts.push(`^${escapeRegExp(`${base}/${file}`)}$`);
+      for (const dir of entries.directories ?? []) parts.push(`^${escapeRegExp(`${base}/${dir}`)}(?:/|$)`);
+    }
+  }
+  return parts.length === 0 ? "(?!)" : parts.join("|");
+}
 
-const publicEntry = "^(apis|screens)/[^/]+/src/index\\.ts$";
-const fix =
-  "Fix: import the other team only through its public entry point (apis/<team>/src/index.ts or screens/<team>/src/index.ts).";
+const teams = teamNames();
+const publicEntry = publicPattern();
+const fix = "Fix: import the other team only through the public entry its stack profile lists.";
 
 const forbidden = teams.map((team) => ({
   name: "no-cross-team-internal",
   comment: fix,
   severity: "error",
-  from: { path: `^(apis|screens)/${team}/` },
+  from: { path: `^apps/${team}/` },
   to: {
-    path: `^(apis|screens)/(?!${team}/)`,
+    path: `^apps/(?!${team}/)`,
     pathNot: publicEntry,
   },
 }));
@@ -36,19 +93,19 @@ forbidden.push({
   severity: "error",
   from: { path: "^platform/" },
   to: {
-    path: "^(apis|screens)/",
+    path: "^apps/",
     pathNot: publicEntry,
   },
 });
 
 const createRequireFix =
-  "Fix: do not use createRequire. Importing node:module lets a file load another team's internal module and skip the public entry point (apis/<team>/src/index.ts or screens/<team>/src/index.ts).";
+  "Fix: do not use createRequire. Importing node:module lets a file load another team's internal module and skip the public entry point.";
 
 forbidden.push({
   name: "no-create-require",
   comment: createRequireFix,
   severity: "error",
-  from: { path: "^(apis|screens|platform)/" },
+  from: { path: "^(apps|platform)/" },
   to: {
     path: "^module$",
     dependencyTypes: ["core"],

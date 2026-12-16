@@ -12,7 +12,7 @@ const SEED = 20261216;
 const RUNS = 100;
 const TEAMS = ["a", "ab", "pay", "payment", "ledger", "billing"] as const;
 
-type Area = "apis" | "screens";
+type Area = "api" | "web";
 
 function oracleTeam(file: string): string | undefined {
   const relative = file.replaceAll("\\", "/").replace(/^\.\//, "");
@@ -20,13 +20,8 @@ function oracleTeam(file: string): string | undefined {
   if (parts[0] === "config" && parts[1] === "teams" && parts[2] !== undefined && /^[a-z][a-z0-9-]{0,31}$/.test(parts[2])) {
     return parts[2];
   }
-  if (
-    (parts[0] === "apis" || parts[0] === "screens" || parts[0] === "specs") &&
-    parts[1] !== undefined &&
-    /^[a-z][a-z0-9-]{0,31}$/.test(parts[1])
-  ) {
-    return parts[1];
-  }
+  if (parts[0] === "apps" && parts[1] !== undefined && /^[a-z][a-z0-9-]{0,31}$/.test(parts[1])) return parts[1];
+  if (parts[0] === "specs" && parts[1] !== undefined && /^[a-z][a-z0-9-]{0,31}$/.test(parts[1])) return parts[1];
   return undefined;
 }
 
@@ -52,14 +47,14 @@ function oracle(changed: readonly string[], packages: readonly WorkspacePackage[
 }
 
 function changedPool(teams: readonly string[]): string[] {
-  const files = ["README.md", "docs/guide.md", "platform/gate/src/check.ts", "apis/not-a-team/src/index.ts"];
+  const files = ["README.md", "docs/guide.md", "platform/gate/src/check.ts", "apps/not-a-team/api/src/index.ts"];
   for (const team of teams) {
     files.push(
-      `apis/${team}/src/index.ts`,
-      `screens/${team}/app/page.tsx`,
+      `apps/${team}/api/src/index.ts`,
+      `apps/${team}/web/app/page.tsx`,
       `specs/${team}/story.md`,
       `config/teams/${team}/team.yaml`,
-      `apis/${team}`,
+      `apps/${team}/api`,
     );
   }
   return files;
@@ -70,12 +65,12 @@ test("turbo filtering never skips a team whose files changed", () => {
   assert.ok(RUNS >= 100);
   const scenario = fc.uniqueArray(fc.constantFrom(...TEAMS), { minLength: 1, maxLength: 4 }).chain((teams) => {
     const bases = teams.flatMap((team) => {
-      const areas: readonly Area[] = ["apis", "screens"];
+      const areas: readonly Area[] = ["api", "web"];
       return areas.map((area) => ({
-        name: `@app/${team}-${area === "apis" ? "api" : "screen"}`,
+        name: `@app/${team}-${area}`,
         team,
         area,
-        dir: `${area}/${team}`,
+        dir: `apps/${team}/${area}`,
       }));
     });
     const names = bases.map((pkg) => pkg.name);

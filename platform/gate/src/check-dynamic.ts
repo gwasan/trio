@@ -5,6 +5,7 @@ import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
 import { readScanRoots } from "./scan-roots.ts";
 import { builtinHint, readTeamStack } from "./stack-profile.ts";
+import { commentProblems } from "./check-comments.ts";
 import { analyzeTeamFiles, locateTeam, rulesForTeamFile, teamFileClass, type TeamFile } from "./team-source.ts";
 
 function readAllowedImports(start: string): readonly string[] {
@@ -28,7 +29,7 @@ function stackLookup(root: string): (fileRel: string) => string {
   const cache = new Map<string, string>();
   return (fileRel) => {
     const located = locateTeam(fileRel);
-    if (located === undefined || (located.area !== "apis" && located.area !== "screens")) return "plain";
+    if (located === undefined || (located.area !== "api" && located.area !== "web")) return "plain";
     const key = `${located.prefix}\0${located.team}`;
     const hit = cache.get(key);
     if (hit !== undefined) return hit;
@@ -59,7 +60,7 @@ function walk(dir: string, root: string, files: string[], stackFor: (fileRel: st
 }
 
 function fix(display: string, name: string, hint: string | undefined): string {
-  const base = `Fix: ${display} uses ${name}. That can load another team's internal file without a static import. This ban applies to team folders only (apis/, screens/, and config/teams/), not platform/. Use the public entry point (apis/<team>/src/index.ts or screens/<team>/src/index.ts).`;
+  const base = `Fix: ${display} uses ${name}. That can load another team's internal file without a static import. This ban applies to team folders only (apps/<team>/api, apps/<team>/web, and config/teams/), not platform/. Use the public entry the team's stack profile lists.`;
   return hint === undefined ? base : `${base} ${hint}`;
 }
 
@@ -100,7 +101,7 @@ export function dynamicBypassProblems(root: string, allowRoot = root, disabled: 
 }
 
 if (isDirectRun(import.meta.url)) {
-  const problems = dynamicBypassProblems(repoRoot(import.meta.url));
+  const problems = [...dynamicBypassProblems(repoRoot(import.meta.url)), ...commentProblems(repoRoot(import.meta.url))];
   if (problems.length === 0) {
     console.log("dynamic: ok");
   } else {

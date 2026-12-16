@@ -173,7 +173,7 @@ test("chief drafts a spec, hands it to the engineer and tester over A2A, and dri
     assert.equal(runtime.currentItem()?.branch, `work/payments/${identifierOf()}`);
     assert.match(runtime.currentItem()?.pullRequest ?? "", /^https:\/\/github\.com\/gwasan\/trio\/pull\/\d+$/);
     assert.equal(runtime.currentItem()?.checksLocked, true);
-    assert.throws(() => runtime.updateChecks([{ number: 1, says: "weaker", test: "apis/payments/tests/check-1.test.ts" }]), /locked/);
+    assert.throws(() => runtime.updateChecks([{ number: 1, says: "weaker", test: "apps/payments/api/tests/check-1.test.ts" }]), /locked/);
 
     const failedGate = await github("gate-fail-1", {
       action: "completed",

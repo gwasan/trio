@@ -7,6 +7,9 @@ root_extensions: []
 entries:
   required: ["src/index.ts"]
   one_of_directories: []
+public_entries:
+  files: ["src/index.ts"]
+  directories: []
 imports:
   exact: []
   prefixes: []

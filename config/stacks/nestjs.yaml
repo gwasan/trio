@@ -1,5 +1,5 @@
 id: nestjs
-area: apis
+area: api
 source_extensions: [".ts", ".tsx"]
 data_extensions: [".json", ".yaml"]
 asset_extensions: []
@@ -7,6 +7,9 @@ root_extensions: []
 entries:
   required: ["src/index.ts", "src/main.ts"]
   one_of_directories: []
+public_entries:
+  files: ["src/main.ts", "src/index.ts"]
+  directories: []
 imports:
   exact: []
   prefixes: ["@nestjs/", "reflect-metadata", "rxjs"]
@@ -44,3 +47,5 @@ typecheck:
 build:
   command: tsc
   args: ["--noEmit", "-p", "tsconfig.json"]
+extra_scripts:
+  build:framework: nest build

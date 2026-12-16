@@ -5,12 +5,13 @@ import { parse } from "yaml";
 
 export const TEAM_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 
-export const TEAM_AREAS = ["apis", "screens", "specs", "config/teams"] as const;
+export const TEAM_AREAS = ["apps", "specs", "config/teams"] as const;
 
 export const PLATFORM_PREFIXES = [
   "platform/",
   "deploy/",
   "config/schema/",
+  "config/stacks/",
   "specs/platform/",
   ".github/",
   "packages/",
@@ -26,6 +27,7 @@ export const PLATFORM_FILES = [
   "package.json",
   "pnpm-workspace.yaml",
   "pnpm-lock.yaml",
+  "turbo.json",
   "tsconfig.json",
   "playwright.config.ts",
   "README.md",

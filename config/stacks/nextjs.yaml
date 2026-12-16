@@ -1,5 +1,5 @@
 id: nextjs
-area: screens
+area: web
 source_extensions: [".ts", ".tsx"]
 data_extensions: [".json", ".yaml"]
 asset_extensions: [".css", ".module.css", ".svg", ".png", ".ico", ".woff2"]
@@ -7,6 +7,9 @@ root_extensions: [".js", ".mjs"]
 entries:
   required: ["src/index.ts"]
   one_of_directories: ["app", "pages"]
+public_entries:
+  files: []
+  directories: ["app", "pages"]
 imports:
   exact: []
   prefixes: ["next", "react", "react-dom"]
@@ -30,3 +33,5 @@ typecheck:
 build:
   command: tsc
   args: ["--noEmit", "-p", "tsconfig.json"]
+extra_scripts:
+  build:framework: next build

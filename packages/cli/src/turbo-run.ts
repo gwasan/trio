@@ -58,7 +58,7 @@ export function runPackageTasks(appRoot: string, trioRoot: string): number {
   console.log(`turbo: test lint typecheck build${listed}`);
   const result = spawnSync(turbo, args, {
     cwd: appRoot,
-    env: toolEnv(appRoot, trioRoot),
+    env: packageTaskEnv(appRoot, trioRoot),
     encoding: "utf8",
     maxBuffer: 20 * 1024 * 1024,
   });
@@ -85,11 +85,13 @@ function turboBinary(appRoot: string, trioRoot: string): string | undefined {
   return undefined;
 }
 
-function toolEnv(appRoot: string, trioRoot: string): NodeJS.ProcessEnv {
+export function packageTaskEnv(appRoot: string, trioRoot: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
   const prefix = [join(appRoot, "node_modules", ".bin"), join(trioRoot, "node_modules", ".bin")].join(":");
   env.PATH = env.PATH === undefined || env.PATH === "" ? prefix : `${prefix}:${env.PATH}`;
   for (const key of REMOTE_CACHE_ENV) delete env[key];
+  env.TURBO_TELEMETRY_DISABLED = "1";
+  env.DO_NOT_TRACK = "1";
   return env;
 }
 
@@ -114,9 +116,9 @@ function appTestFiles(appRoot: string): { readonly files: string[]; readonly sta
   const files = new Set<string>();
   for (const team of approvedTeams(appRoot)) {
     const stack = readTeamStack(appRoot, team);
-    for (const area of ["apis", "screens"] as const) {
+    for (const area of ["api", "web"] as const) {
       const rules = areaRules(stack, area);
-      const dir = join(appRoot, area, team);
+      const dir = join(appRoot, "apps", team, area);
       if (!existsSync(dir)) continue;
       if (rules.test.command === "node" && rules.test.args.includes("--test")) {
         for (const pattern of rules.test.globs) {

@@ -1,5 +1,5 @@
 {
-  "name": "@app/{{team}}-screen",
+  "name": "@app/{{team}}-web",
   "private": true,
   "type": "module",
   "exports": {

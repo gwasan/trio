@@ -1,5 +1,5 @@
 {
-  "extends": "../../node_modules/trio/platform/tsconfig/base.json",
+  "extends": "../../../node_modules/trio/platform/tsconfig/base.json",
   "compilerOptions": {
     "types": ["node"],
     "experimentalDecorators": true,

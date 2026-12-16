@@ -11,6 +11,7 @@
     "asset_extensions",
     "root_extensions",
     "entries",
+    "public_entries",
     "imports",
     "builtins",
     "compiler_options",
@@ -21,7 +22,7 @@
   ],
   "properties": {
     "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$" },
-    "area": { "enum": ["apis", "screens", "both"] },
+    "area": { "enum": ["api", "web", "both"] },
     "adapter": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$" },
     "source_extensions": { "$ref": "#/$defs/extensions" },
     "data_extensions": { "$ref": "#/$defs/extensions" },
@@ -44,6 +45,25 @@
           "items": { "type": "string", "pattern": "^[a-z0-9_-]+$" }
         }
       }
+    },
+    "public_entries": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["files", "directories"],
+      "properties": {
+        "files": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^[a-zA-Z0-9_./-]+$" }
+        },
+        "directories": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^[a-z0-9_-]+$" }
+        }
+      }
+    },
+    "extra_scripts": {
+      "type": "object",
+      "additionalProperties": { "type": "string", "minLength": 1 }
     },
     "imports": {
       "type": "object",

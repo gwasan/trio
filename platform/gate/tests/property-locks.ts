@@ -23,7 +23,7 @@ export const counterexamples: Record<string, string> = {
   "bug: PR5 Playwright skip fails the run": "[1]",
   "bug: PR5 shadow CODEOWNERS file": '[".github/CODEOWNERS"]',
   "bug: PR5 dot folder under a team root": '[".hidden"]',
-  "bug: PR5 path with dotdot": '["apis/payments/../orders/src/index.ts"]',
+  "bug: PR5 path with dotdot": '["apps/payments/api/../orders/src/index.ts"]',
   "bug: PR5 cast still bans process": '["(process as any).binding(\\"fs\\")"]',
   "bug: PR5 team file must be TypeScript": '[".cjs"]',
   "bug: PR5 computed import": '["import(\\"node:\\" + \\"fs\\");\\n"]',

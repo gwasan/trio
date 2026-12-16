@@ -36,6 +36,11 @@ export type AreaRules = {
     readonly required: readonly string[];
     readonly oneOf: readonly string[];
   };
+  readonly publicEntries: {
+    readonly files: readonly string[];
+    readonly directories: readonly string[];
+  };
+  readonly extraScripts: Readonly<Record<string, string>>;
   readonly importExact: readonly string[];
   readonly importPrefixes: readonly string[];
   readonly builtins: readonly BuiltinRule[];
@@ -48,7 +53,7 @@ export type AreaRules = {
 
 export type StackProfile = {
   readonly id: string;
-  readonly area: "apis" | "screens" | "both";
+  readonly area: "api" | "web" | "both";
   readonly adapter: string | undefined;
   readonly rules: AreaRules;
 };
@@ -113,8 +118,8 @@ export function parseStackProfile(
     throw new Error(`Fix: ${file} id must be ${id}. The file name is the profile id.`);
   }
   const area = requiredString(record, "area", file);
-  if (area !== "apis" && area !== "screens" && area !== "both") {
-    throw new Error(`Fix: ${file} area must be apis, screens, or both.`);
+  if (area !== "api" && area !== "web" && area !== "both") {
+    throw new Error(`Fix: ${file} area must be api, web, or both.`);
   }
   const adapter = optionalString(record, "adapter", file);
   if (adapter !== undefined && adapters[adapter] === undefined) {
@@ -124,6 +129,7 @@ export function parseStackProfile(
   }
   const imports = mapping(record.imports, file, "imports");
   const entries = mapping(record.entries, file, "entries");
+  const publicEntries = mapping(record.public_entries, file, "public_entries");
   const rules: AreaRules = {
     sourceExtensions: stringList(record, "source_extensions", file),
     dataExtensions: stringList(record, "data_extensions", file),
@@ -133,6 +139,11 @@ export function parseStackProfile(
       required: stringList(entries, "required", file),
       oneOf: stringList(entries, "one_of_directories", file),
     },
+    publicEntries: {
+      files: stringList(publicEntries, "files", file),
+      directories: stringList(publicEntries, "directories", file),
+    },
+    extraScripts: extraScripts(record.extra_scripts, file),
     importExact: stringList(imports, "exact", file),
     importPrefixes: stringList(imports, "prefixes", file),
     builtins: builtinList(record.builtins, file),
@@ -148,7 +159,7 @@ export function parseStackProfile(
   return { id, area, adapter, rules };
 }
 
-export function areaRules(stackId: string, area: "apis" | "screens"): AreaRules {
+export function areaRules(stackId: string, area: "api" | "web"): AreaRules {
   const profiles = stackProfiles();
   const plain = profiles.get("plain");
   if (plain === undefined) throw new Error("Fix: config/stacks/plain.yaml is missing.");
@@ -332,6 +343,22 @@ function compilerList(value: unknown, file: string): CompilerOption[] {
   });
 }
 
+function extraScripts(value: unknown, file: string): Readonly<Record<string, string>> {
+  if (value === undefined) return {};
+  const record = mapping(value, file, "extra_scripts");
+  const scripts: Record<string, string> = {};
+  for (const [key, script] of Object.entries(record)) {
+    if (!/^[a-z][a-z0-9:-]*$/.test(key)) {
+      throw new Error(`Fix: ${file} extra_scripts key ${key} is not a script name.`);
+    }
+    if (typeof script !== "string" || script === "") {
+      throw new Error(`Fix: ${file} extra_scripts.${key} must be a string.`);
+    }
+    scripts[key] = script;
+  }
+  return scripts;
+}
+
 function commandOf(value: unknown, file: string, label: string): StackCommand {
   const record = mapping(value, file, label);
   const command = requiredString(record, "command", file);
@@ -351,4 +378,14 @@ export function commandScript(command: StackCommand): string {
     "process.exit(result.status ?? 1);",
   ].join(" ");
   return `node --input-type=module -e ${JSON.stringify(program)}`;
+}
+
+export function expectedScripts(rules: AreaRules): Readonly<Record<string, string>> {
+  return {
+    test: commandScript(rules.test),
+    lint: commandScript(rules.lint),
+    typecheck: commandScript(rules.typecheck),
+    build: commandScript(rules.build),
+    ...rules.extraScripts,
+  };
 }

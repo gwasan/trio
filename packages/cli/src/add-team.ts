@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 
 import { parse, stringify } from "yaml";
 
-import { areaRules, commandScript, stackProfiles, stacksDirectory } from "../../../platform/gate/src/stack-profile.ts";
+import { areaRules, expectedScripts, stackProfiles, stacksDirectory } from "../../../platform/gate/src/stack-profile.ts";
 import { TEAM_NAME } from "../../../platform/gate/src/teams.ts";
 
 const reserved = new Set(["platform", "fixtures", "node_modules", "dist"]);
@@ -32,14 +32,14 @@ function teamFiles(name: string, stack: string): ReadonlyArray<readonly [string,
   const title = name;
   return [
     [
-      `apis/${name}/package.json`,
+      `apps/${name}/api/package.json`,
       `${JSON.stringify({ name: `@app/${name}-api`, private: true, type: "module", exports: { ".": "./src/index.ts" } }, null, 2)}\n`,
     ],
     [
-      `apis/${name}/tsconfig.json`,
+      `apps/${name}/api/tsconfig.json`,
       `${JSON.stringify(
         {
-          extends: "../../node_modules/trio/platform/tsconfig/base.json",
+          extends: "../../../node_modules/trio/platform/tsconfig/base.json",
           compilerOptions: { types: ["node"] },
           include: ["src", "tests"],
         },
@@ -48,23 +48,23 @@ function teamFiles(name: string, stack: string): ReadonlyArray<readonly [string,
       )}\n`,
     ],
     [
-      `apis/${name}/openapi.yaml`,
+      `apps/${name}/api/openapi.yaml`,
       `openapi: 3.0.3\ninfo:\n  title: ${title}\n  version: 0.0.1\npaths: {}\n`,
     ],
-    [`apis/${name}/src/index.ts`, `export const team = "${name}" as const;\n\nexport function health(): { readonly status: "ok" } {\n  return { status: "ok" };\n}\n`],
+    [`apps/${name}/api/src/index.ts`, `export const team = "${name}" as const;\n\nexport function health(): { readonly status: "ok" } {\n  return { status: "ok" };\n}\n`],
     [
-      `apis/${name}/tests/entry.test.ts`,
+      `apps/${name}/api/tests/entry.test.ts`,
       `import assert from "node:assert/strict";\nimport { test } from "node:test";\n\nimport { health, team } from "../src/index.ts";\n\ntest("the public entry point names the team", () => {\n  assert.equal(team, "${name}");\n  assert.deepEqual(health(), { status: "ok" });\n});\n`,
     ],
     [
-      `screens/${name}/package.json`,
-      `${JSON.stringify({ name: `@app/${name}-screen`, private: true, type: "module", exports: { ".": "./src/index.ts" } }, null, 2)}\n`,
+      `apps/${name}/web/package.json`,
+      `${JSON.stringify({ name: `@app/${name}-web`, private: true, type: "module", exports: { ".": "./src/index.ts" } }, null, 2)}\n`,
     ],
     [
-      `screens/${name}/tsconfig.json`,
+      `apps/${name}/web/tsconfig.json`,
       `${JSON.stringify(
         {
-          extends: "../../node_modules/trio/platform/tsconfig/base.json",
+          extends: "../../../node_modules/trio/platform/tsconfig/base.json",
           compilerOptions: { types: ["node"] },
           include: ["src", "tests"],
         },
@@ -73,11 +73,11 @@ function teamFiles(name: string, stack: string): ReadonlyArray<readonly [string,
       )}\n`,
     ],
     [
-      `screens/${name}/src/index.ts`,
+      `apps/${name}/web/src/index.ts`,
       `export const team = "${name}" as const;\n\nexport function renderScreen(): string {\n  return \`<h1>${name}</h1><p>No screen in this step.</p>\`;\n}\n`,
     ],
     [
-      `screens/${name}/tests/entry.test.ts`,
+      `apps/${name}/web/tests/entry.test.ts`,
       `import assert from "node:assert/strict";\nimport { test } from "node:test";\n\nimport { renderScreen, team } from "../src/index.ts";\n\ntest("the screen names the team", () => {\n  assert.equal(team, "${name}");\n  assert.match(renderScreen(), /No screen in this step/);\n});\n`,
     ],
     [`specs/${name}/.gitkeep`, ""],
@@ -93,8 +93,7 @@ function addCodeowners(root: string, name: string, login: string): void {
   const file = join(root, "CODEOWNERS");
   const text = readFileSync(file, "utf8");
   const lines = [
-    `/apis/${name}/ @${login}`,
-    `/screens/${name}/ @${login}`,
+    `/apps/${name}/ @${login}`,
     `/specs/${name}/ @${login}`,
     `/config/teams/${name}/ @${login}`,
   ];
@@ -188,7 +187,7 @@ export function addTeam(name: string | undefined, root: string, stack = "plain")
     writeFileSync(path, contents);
   }
   const profile = stackProfiles().get(stack);
-  if (profile !== undefined && profile.area !== "both") copyScaffold(scaffold, join(root, profile.area, name), name);
+  if (profile !== undefined && profile.area !== "both") copyScaffold(scaffold, join(root, "apps", name, profile.area), name);
   applyScripts(root, name, stack);
   if (ensureTurbo(root) !== 0) return 1;
   const login = ownerLogin(root);
@@ -201,17 +200,11 @@ export function addTeam(name: string | undefined, root: string, stack = "plain")
 }
 
 function applyScripts(root: string, name: string, stack: string): void {
-  for (const area of ["apis", "screens"] as const) {
-    const file = join(root, area, name, "package.json");
+  for (const area of ["api", "web"] as const) {
+    const file = join(root, "apps", name, area, "package.json");
     if (!existsSync(file)) continue;
     const pkg = JSON.parse(readFileSync(file, "utf8")) as { scripts?: Record<string, string> };
-    const rules = areaRules(stack, area);
-    const scripts = { ...(pkg.scripts ?? {}) };
-    scripts.test = commandScript(rules.test);
-    scripts.lint = commandScript(rules.lint);
-    scripts.typecheck = commandScript(rules.typecheck);
-    scripts.build = commandScript(rules.build);
-    pkg.scripts = scripts;
+    pkg.scripts = { ...expectedScripts(areaRules(stack, area)) };
     writeFileSync(file, `${JSON.stringify(pkg, null, 2)}\n`);
   }
 }

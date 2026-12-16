@@ -16,7 +16,9 @@ import {
 
 import { overlayProblems, secretProblems, validateSchema } from "../../../platform/gate/src/check-config.ts";
 import { specFrontMatterProblems } from "../../../platform/gate/src/check-spec.ts";
+import { commentProblems } from "../../../platform/gate/src/check-comments.ts";
 import { dynamicBypassProblems } from "../../../platform/gate/src/check-dynamic.ts";
+import { scriptDriftProblems } from "../../../platform/gate/src/script-drift.ts";
 import { duplicateSpecProblems, evidenceProblems } from "../../../platform/gate/src/check-evidence.ts";
 import { checkOwnership } from "../../../platform/gate/src/check-ownership.ts";
 import { checkStrict } from "../../../platform/gate/src/check-strict.ts";
@@ -306,8 +308,8 @@ function checkApp(appRoot: string): number {
   const projects = [
     join(appRoot, "tsconfig.json"),
     ...approvedTeams(appRoot).flatMap((team) => [
-      join(appRoot, "apis", team, "tsconfig.json"),
-      join(appRoot, "screens", team, "tsconfig.json"),
+      join(appRoot, "apps", team, "api", "tsconfig.json"),
+      join(appRoot, "apps", team, "web", "tsconfig.json"),
     ]),
   ];
   for (const project of projects) {
@@ -317,7 +319,7 @@ function checkApp(appRoot: string): number {
   }
   console.log("typecheck: every project passed");
 
-  const areas = ["apis", "screens"].filter((area) => existsSync(join(appRoot, area)));
+  const areas = ["apps"].filter((area) => existsSync(join(appRoot, area)));
   if (areas.length > 0) {
     const depcruise = packageBin("dependency-cruiser", "depcruise");
     const status = run(
@@ -346,6 +348,20 @@ function checkApp(appRoot: string): number {
     return 1;
   }
   console.log("imports: ok");
+
+  const comments = commentProblems(appRoot);
+  if (comments.length > 0) {
+    for (const problem of comments) console.error(problem);
+    return 1;
+  }
+  console.log("comments: ok");
+
+  const drifted = scriptDriftProblems(appRoot);
+  if (drifted.length > 0) {
+    for (const problem of drifted) console.error(problem);
+    return 1;
+  }
+  console.log("scripts: ok");
 
   const duplicates = duplicateSpecProblems(appRoot);
   if (duplicates.length > 0) {
@@ -381,7 +397,7 @@ function checkApp(appRoot: string): number {
   }
   console.log("workflow: ok");
 
-  const specs = globSync(["screens/*/tests/*.spec.ts"], { cwd: appRoot });
+  const specs = globSync(["apps/*/web/tests/*.spec.ts"], { cwd: appRoot });
   if (specs.length === 0) {
     console.log("playwright: no screen specs");
   } else if (!existsSync(join(appRoot, "playwright.config.ts"))) {

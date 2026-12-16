@@ -40,7 +40,7 @@ function item(name: string): WorkItem {
     retryCount: 0,
     stalled: false,
     why: name,
-    checks: [{ number: 1, says: "keeps the request", test: "apis/payments/tests/keep.test.ts" }],
+    checks: [{ number: 1, says: "keeps the request", test: "apps/payments/api/tests/keep.test.ts" }],
     checksLocked: false,
   };
 }
@@ -60,23 +60,23 @@ test("the work item id and spec path stay on the first draft", () => {
 
 test("the tester runs every team test and each named check must exist", () => {
   const root = mkdtempSync(path.join(tmpdir(), "trio-tests-"));
-  mkdirSync(path.join(root, "apis/payments/tests"), { recursive: true });
-  mkdirSync(path.join(root, "screens/payments/tests"), { recursive: true });
-  writeFileSync(path.join(root, "apis/payments/tests/existing.test.ts"), "test\n");
-  writeFileSync(path.join(root, "screens/payments/tests/screen.spec.ts"), "test\n");
+  mkdirSync(path.join(root, "apps/payments/api/tests"), { recursive: true });
+  mkdirSync(path.join(root, "apps/payments/web/tests"), { recursive: true });
+  writeFileSync(path.join(root, "apps/payments/api/tests/existing.test.ts"), "test\n");
+  writeFileSync(path.join(root, "apps/payments/web/tests/screen.spec.ts"), "test\n");
   const plan = planTeamTests(root, "payments", [
-    { test: "apis/payments/tests/existing.test.ts" },
-    { test: "apis/payments/tests/missing.test.ts" },
+    { test: "apps/payments/api/tests/existing.test.ts" },
+    { test: "apps/payments/api/tests/missing.test.ts" },
   ]);
-  assert.ok(plan.files.some((file) => file.endsWith("apis/payments/tests/existing.test.ts")));
-  assert.ok(plan.files.some((file) => file.endsWith("screens/payments/tests/screen.spec.ts")));
-  assert.deepEqual(plan.missing, ["apis/payments/tests/missing.test.ts"]);
-  assert.deepEqual(commandForTest("screens/payments/tests/screen.spec.ts").slice(0, 3), [
+  assert.ok(plan.files.some((file) => file.endsWith("apps/payments/api/tests/existing.test.ts")));
+  assert.ok(plan.files.some((file) => file.endsWith("apps/payments/web/tests/screen.spec.ts")));
+  assert.deepEqual(plan.missing, ["apps/payments/api/tests/missing.test.ts"]);
+  assert.deepEqual(commandForTest("apps/payments/web/tests/screen.spec.ts").slice(0, 3), [
     "node",
     "node_modules/@playwright/test/cli.js",
     "test",
   ]);
-  assert.ok(commandForTest("apis/payments/tests/existing.test.ts").includes("--test"));
+  assert.ok(commandForTest("apps/payments/api/tests/existing.test.ts").includes("--test"));
   assert.match(ENGINEER_BRIEF, /Run the gate before reporting done/);
 });
 
@@ -445,7 +445,7 @@ test("the draft tool rejects a renamed request name", async () => {
                       {
                         number: 1,
                         says: "ValidatePayment accepts a number of cents.",
-                        test: "apis/payments/tests/check-1.test.ts",
+                        test: "apps/payments/api/tests/check-1.test.ts",
                       },
                     ],
                   },

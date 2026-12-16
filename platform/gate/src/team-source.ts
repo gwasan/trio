@@ -1,6 +1,7 @@
 import ts from "typescript";
 
 import { constructorHitNames } from "./constructor-scan.ts";
+import { TEAM_NAME } from "./teams.ts";
 import {
   areaRules,
   builtinPermits,
@@ -51,8 +52,8 @@ export const KEPT_RULES: readonly { readonly rule: StructuralRule; readonly why:
   },
 ];
 
-export const sourceExtensions = new Set(areaRules("plain", "apis").sourceExtensions);
-export const dataExtensions = new Set(areaRules("plain", "apis").dataExtensions);
+export const sourceExtensions = new Set(areaRules("plain", "api").sourceExtensions);
+export const dataExtensions = new Set(areaRules("plain", "api").dataExtensions);
 
 export type StackLookup = (fileRel: string) => string;
 
@@ -126,13 +127,20 @@ function isNumericKey(node: ts.Expression | undefined): boolean {
 export function locateTeam(fileRel: string): { prefix: string; area: string; team: string } | undefined {
   const parts = fileRel.split("/");
   for (let index = 0; index < parts.length - 1; index += 1) {
-    const area = parts[index];
+    const marker = parts[index];
     const team = parts[index + 1];
-    if ((area === "apis" || area === "screens") && team !== undefined && team !== "" && team !== "src" && team !== "tests") {
-      return { prefix: parts.slice(0, index).join("/"), area, team };
+    const packageArea = parts[index + 2];
+    if (
+      marker === "apps" &&
+      team !== undefined &&
+      team !== "" &&
+      TEAM_NAME.test(team) &&
+      (packageArea === "api" || packageArea === "web")
+    ) {
+      return { prefix: parts.slice(0, index).join("/"), area: packageArea, team };
     }
     const owned = parts[index + 2];
-    if (area === "config" && team === "teams" && owned !== undefined && owned !== "") {
+    if (marker === "config" && team === "teams" && owned !== undefined && owned !== "" && TEAM_NAME.test(owned)) {
       return { prefix: parts.slice(0, index).join("/"), area: "config/teams", team: owned };
     }
   }
@@ -144,10 +152,8 @@ export function teamRelative(
   located: { prefix: string; area: string; team: string } | undefined,
 ): string {
   if (located === undefined) return fileRel;
-  const marker =
-    located.prefix === ""
-      ? `${located.area}/${located.team}/`
-      : `${located.prefix}/${located.area}/${located.team}/`;
+  const tail = located.area === "config/teams" ? `config/teams/${located.team}/` : `apps/${located.team}/${located.area}/`;
+  const marker = located.prefix === "" ? tail : `${located.prefix}/${tail}`;
   return fileRel.startsWith(marker) ? fileRel.slice(marker.length) : fileRel;
 }
 
@@ -156,8 +162,8 @@ export function rulesForTeamFile(
   stackId: string,
 ): { readonly rules: AreaRules; readonly relative: string } {
   const located = locateTeam(fileRel);
-  const area = located?.area === "screens" ? "screens" : "apis";
-  const stack = located?.area === "apis" || located?.area === "screens" ? stackId : "plain";
+  const area = located?.area === "web" ? "web" : "api";
+  const stack = located?.area === "api" || located?.area === "web" ? stackId : "plain";
   return { rules: areaRules(stack, area), relative: teamRelative(fileRel, located) };
 }
 
@@ -183,9 +189,7 @@ function relativeStaysInTeam(fileRel: string, specifier: string): boolean {
   if (parts.includes("..") || parts.includes("")) return false;
   const there = locateTeam(parts.join("/"));
   if (there === undefined) return false;
-  if (here.prefix === there.prefix && here.area === there.area && here.team === there.team) return true;
-  // A prefixed fixture may let a screen import its own team's API by a relative path.
-  return here.prefix !== "" && here.prefix === there.prefix && here.team === there.team;
+  return here.prefix === there.prefix && here.team === there.team;
 }
 
 function specifierAllowed(

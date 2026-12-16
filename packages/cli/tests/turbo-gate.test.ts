@@ -9,7 +9,7 @@ import { packageTaskFilters } from "../../../platform/gate/src/turbo-filter.ts";
 import { addTeam } from "../src/add-team.ts";
 import { check } from "../src/check.ts";
 import { createApp } from "../src/new-app.ts";
-import { turboArguments } from "../src/turbo-run.ts";
+import { packageTaskEnv, turboArguments } from "../src/turbo-run.ts";
 import { trioRootFrom } from "../src/version.ts";
 
 const trio = trioRootFrom(import.meta.url);
@@ -61,12 +61,17 @@ test("an app without turbo.json still passes the gate", { timeout: 180_000 }, ()
 });
 
 test("turbo arguments keep the cache local and name each selected package", () => {
-  const args = turboArguments(["@app/billing-api", "@app/ledger-screen"]);
+  const args = turboArguments(["@app/billing-api", "@app/ledger-web"]);
   assert.ok(args.includes("--cache=local:rw"));
   assert.equal(args.some((arg) => arg.includes("remote")), false);
   assert.ok(args.includes("--filter=@app/billing-api"));
-  assert.ok(args.includes("--filter=@app/ledger-screen"));
+  assert.ok(args.includes("--filter=@app/ledger-web"));
   assert.deepEqual(turboArguments(undefined).filter((arg) => arg.startsWith("--filter=")), []);
+  const env = packageTaskEnv("/tmp/app", trio);
+  assert.equal(env.TURBO_TELEMETRY_DISABLED, "1");
+  assert.equal(env.DO_NOT_TRACK, "1");
+  assert.equal(env.TURBO_TOKEN, undefined);
+  assert.equal(env.TURBO_TEAM, undefined);
 });
 
 test("a change to one team runs that team and its dependants", () => {
@@ -76,7 +81,7 @@ test("a change to one team runs that team and its dependants", () => {
     assert.equal(addTeam("payments", dir), 0);
     assert.equal(addTeam("billing", dir), 0);
     assert.equal(addTeam("ledger", dir), 0);
-    const screenPath = join(dir, "screens/ledger/package.json");
+    const screenPath = join(dir, "apps/ledger/web/package.json");
     const screen = JSON.parse(readFileSync(screenPath, "utf8")) as { dependencies?: Record<string, string> };
     screen.dependencies = { ...(screen.dependencies ?? {}), "@app/billing-api": "workspace:*" };
     writeFileSync(screenPath, `${JSON.stringify(screen, null, 2)}\n`);
@@ -95,13 +100,13 @@ test("a change to one team runs that team and its dependants", () => {
     git(["add", "."]);
     git(["commit", "-m", "base"]);
     const base = spawnSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8", env: gitEnv });
-    writeFileSync(join(dir, "apis/billing/src/index.ts"), `${readFileSync(join(dir, "apis/billing/src/index.ts"), "utf8")}export const marker = 1;\n`);
-    git(["add", "apis/billing/src/index.ts"]);
+    writeFileSync(join(dir, "apps/billing/api/src/index.ts"), `${readFileSync(join(dir, "apps/billing/api/src/index.ts"), "utf8")}export const marker = 1;\n`);
+    git(["add", "apps/billing/api/src/index.ts"]);
     git(["commit", "-m", "billing"]);
     const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8", env: gitEnv });
     const env = { PR_NUMBER: "12", BASE_SHA: base.stdout.trim(), HEAD_SHA: head.stdout.trim() };
     const filters = packageTaskFilters(dir, env);
-    assert.deepEqual(filters, ["@app/billing-api", "@app/billing-screen", "@app/ledger-screen"]);
+    assert.deepEqual(filters, ["@app/billing-api", "@app/billing-web", "@app/ledger-web"]);
     const turbo = join(trio, "node_modules/.bin/turbo");
     const result = spawnSync(turbo, [...turboArguments(filters), "--dry-run=json"], {
       cwd: dir,
@@ -112,7 +117,7 @@ test("a change to one team runs that team and its dependants", () => {
     assert.equal(result.status, 0, `${result.stdout ?? ""}\n${result.stderr ?? ""}`);
     const parsed = JSON.parse(result.stdout ?? "") as { tasks?: ReadonlyArray<{ package?: string }> };
     const ran = [...new Set((parsed.tasks ?? []).map((task) => task.package).filter((name): name is string => name !== undefined))].sort();
-    assert.deepEqual(ran, ["@app/billing-api", "@app/billing-screen", "@app/ledger-screen"]);
+    assert.deepEqual(ran, ["@app/billing-api", "@app/billing-web", "@app/ledger-web"]);
   } finally {
     deleteTempDir(dir);
   }

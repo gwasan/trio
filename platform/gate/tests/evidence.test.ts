@@ -28,8 +28,8 @@ function changed(name: string): string[] {
 test("a team source change with no test fails the gate", () => {
   const problems = missingTeamTestProblems(changed("payments-src-no-test.txt")).join("\n");
   assert.match(problems, /Fix:/);
-  assert.match(problems, /apis\/payments\/src\/index\.ts/);
-  assert.match(problems, /screens\/payments\/src\/index\.ts/);
+  assert.match(problems, /apps\/payments\/api\/src\/index\.ts/);
+  assert.match(problems, /apps\/payments\/web\/src\/index\.ts/);
   assert.match(problems, /payments/);
   assert.match(problems, /test/);
 });
@@ -40,7 +40,7 @@ test("a team source change with a test for that team passes", () => {
 
 test("a gate mutation fixture is not a team source change", () => {
   assert.deepEqual(
-    missingTeamTestProblems(["platform/gate/fixtures/mutations/apis/payments/src/timer-import.ts"]),
+    missingTeamTestProblems(["platform/gate/fixtures/mutations/apps/payments/api/src/timer-import.ts"]),
     [],
   );
 });
@@ -48,8 +48,8 @@ test("a gate mutation fixture is not a team source change", () => {
 test("team source under the runtime spike still needs a test", () => {
   const problems = missingTeamTestProblems(changed("spike-src-no-test.txt")).join("\n");
   assert.match(problems, /Fix:/);
-  assert.match(problems, /spikes\/runtime\/fixtures\/apis\/payments\/src\/index\.ts/);
-  assert.match(problems, /spikes\/runtime\/fixtures\/screens\/payments\/src\/index\.ts/);
+  assert.match(problems, /spikes\/runtime\/fixtures\/apps\/payments\/api\/src\/index\.ts/);
+  assert.match(problems, /spikes\/runtime\/fixtures\/apps\/payments\/web\/src\/index\.ts/);
   assert.match(problems, /payments/);
 });
 
@@ -94,21 +94,21 @@ const commentOnly = "// test('the fare is shown', () => {})\n/* it('hidden', () 
 
 test("a deleted test does not count as a changed test", () => {
   const problems = missingTeamTestProblems(
-    ["apis/payments/src/index.ts", "apis/payments/tests/fare.test.ts"],
-    { deleted: ["apis/payments/tests/fare.test.ts"], read: () => realTest },
+    ["apps/payments/api/src/index.ts", "apps/payments/api/tests/fare.test.ts"],
+    { deleted: ["apps/payments/api/tests/fare.test.ts"], read: () => realTest },
   ).join("\n");
   assert.match(problems, /Fix:/);
-  assert.match(problems, /apis\/payments\/src\/index\.ts/);
+  assert.match(problems, /apps\/payments\/api\/src\/index\.ts/);
   assert.match(problems, /deletes/);
-  assert.match(problems, /apis\/payments\/tests\/fare\.test\.ts/);
+  assert.match(problems, /apps\/payments\/api\/tests\/fare\.test\.ts/);
 });
 
 test("a deleted test plus a real new test passes", () => {
   assert.deepEqual(
     missingTeamTestProblems(
-      ["apis/payments/src/index.ts", "apis/payments/tests/fare.test.ts", "apis/payments/tests/fare-next.test.ts"],
+      ["apps/payments/api/src/index.ts", "apps/payments/api/tests/fare.test.ts", "apps/payments/api/tests/fare-next.test.ts"],
       {
-        deleted: ["apis/payments/tests/fare.test.ts"],
+        deleted: ["apps/payments/api/tests/fare.test.ts"],
         read: (path) => (path.endsWith("fare-next.test.ts") ? assertedTest : undefined),
       },
     ),
@@ -121,17 +121,17 @@ test("an empty or comment-only test file does not count", () => {
   assert.equal(hasRealTestCall(""), false);
   assert.equal(hasRealTestCall(realTest), true);
   const problems = missingTeamTestProblems(
-    ["screens/payments/src/index.ts", "screens/payments/tests/empty.test.ts"],
+    ["apps/payments/web/src/index.ts", "apps/payments/web/tests/empty.test.ts"],
     { read: () => commentOnly },
   ).join("\n");
   assert.match(problems, /Fix:/);
-  assert.match(problems, /screens\/payments\/src\/index\.ts/);
+  assert.match(problems, /apps\/payments\/web\/src\/index\.ts/);
 });
 
 test("a file with a real test call counts", () => {
   assert.equal(hasRealTestCall(realTest), true);
   assert.deepEqual(
-    missingTeamTestProblems(["apis/payments/src/index.ts", "apis/payments/tests/fare.test.ts"], {
+    missingTeamTestProblems(["apps/payments/api/src/index.ts", "apps/payments/api/tests/fare.test.ts"], {
       read: () => assertedTest,
     }),
     [],
@@ -142,13 +142,13 @@ test("a pure rename of source and its test does not demand a new test", () => {
   assert.deepEqual(
     missingTeamTestProblems(
       [
-        "template/fixtures/demo/apis/accounts/src/index.ts",
-        "template/fixtures/demo/apis/accounts/tests/entry.test.ts",
+        "template/fixtures/demo/apps/accounts/api/src/index.ts",
+        "template/fixtures/demo/apps/accounts/api/tests/entry.test.ts",
       ],
       {
         renameOnly: [
-          "template/fixtures/demo/apis/accounts/src/index.ts",
-          "template/fixtures/demo/apis/accounts/tests/entry.test.ts",
+          "template/fixtures/demo/apps/accounts/api/src/index.ts",
+          "template/fixtures/demo/apps/accounts/api/tests/entry.test.ts",
         ],
         read: () => realTest,
       },
@@ -167,7 +167,7 @@ test("an aliased test import counts as a real test call", () => {
   const counted =
     "import assert from 'node:assert/strict';\nimport { test as check } from 'node:test';\ncheck('fare', () => { assert.equal(1, 1); });\n";
   assert.deepEqual(
-    missingTeamTestProblems(["apis/payments/src/index.ts", "apis/payments/tests/fare.test.ts"], {
+    missingTeamTestProblems(["apps/payments/api/src/index.ts", "apps/payments/api/tests/fare.test.ts"], {
       read: () => counted,
       readBase: () => "",
     }),
@@ -199,29 +199,29 @@ function git(cwd: string, args: readonly string[]): string {
 
 function renameAt99(dir: string, withAssertion: boolean): { base: string; head: string } {
   git(dir, ["init"]);
-  mkdirSync(join(dir, "apis/payments/src"), { recursive: true });
-  mkdirSync(join(dir, "apis/payments/tests"), { recursive: true });
-  writeFileSync(join(dir, "apis/payments/src/index.ts"), 'export const team = "payments";\n');
+  mkdirSync(join(dir, "apps/payments/api/src"), { recursive: true });
+  mkdirSync(join(dir, "apps/payments/api/tests"), { recursive: true });
+  writeFileSync(join(dir, "apps/payments/api/src/index.ts"), 'export const team = "payments";\n');
   const pad = Array.from({ length: 80 }, (_, index) => `// pad ${String(index).padStart(4, "0")} ${"x".repeat(40)}`).join("\n");
   writeFileSync(
-    join(dir, "apis/payments/tests/fare.test.ts"),
+    join(dir, "apps/payments/api/tests/fare.test.ts"),
     `import assert from "node:assert/strict";\nimport { test } from "node:test";\n\ntest("fare", () => {\n  assert.equal(1, 1);\n});\n\n${pad}\n`,
   );
   git(dir, ["add", "-A"]);
   git(dir, ["commit", "-m", "base"]);
   const base = git(dir, ["rev-parse", "HEAD"]).trim();
-  git(dir, ["mv", "apis/payments/tests/fare.test.ts", "apis/payments/tests/price.test.ts"]);
-  const renamed = readFileSync(join(dir, "apis/payments/tests/price.test.ts"), "utf8");
+  git(dir, ["mv", "apps/payments/api/tests/fare.test.ts", "apps/payments/api/tests/price.test.ts"]);
+  const renamed = readFileSync(join(dir, "apps/payments/api/tests/price.test.ts"), "utf8");
   const next = withAssertion
     ? renamed.replace("assert.equal(1, 1);", "assert.equal(1, 1);\n  assert.equal(2, 2);")
     : renamed.replace("assert.equal(1, 1);", "assert.equal(1, /* same */ 1);");
-  writeFileSync(join(dir, "apis/payments/tests/price.test.ts"), next);
-  writeFileSync(join(dir, "apis/payments/src/index.ts"), 'export const team = "payments";\nexport const fare = 1;\n');
+  writeFileSync(join(dir, "apps/payments/api/tests/price.test.ts"), next);
+  writeFileSync(join(dir, "apps/payments/api/src/index.ts"), 'export const team = "payments";\nexport const fare = 1;\n');
   git(dir, ["add", "-A"]);
   git(dir, ["commit", "-m", "rename"]);
   const head = git(dir, ["rev-parse", "HEAD"]).trim();
   const status = git(dir, ["diff", "--name-status", "--find-renames", `${base}...${head}`]);
-  assert.match(status, /R099\tapis\/payments\/tests\/fare\.test\.ts\tapis\/payments\/tests\/price\.test\.ts/);
+  assert.match(status, /R099\tapps\/payments\/api\/tests\/fare\.test\.ts\tapps\/payments\/api\/tests\/price\.test\.ts/);
   return { base, head };
 }
 
@@ -242,7 +242,7 @@ test("a real git 99 percent rename fails evidence without a new assertion", () =
     assert.notEqual(result.status, 0, result.stdout);
     assert.match(result.stderr, /Fix:/);
     assert.match(result.stderr, /assertion/);
-    assert.match(result.stderr, /apis\/payments\/src\/index\.ts/);
+    assert.match(result.stderr, /apps\/payments\/api\/src\/index\.ts/);
   } finally {
     deleteTempDir(dir);
   }
@@ -264,18 +264,18 @@ test("a 99 percent rename without a new assertion does not count", () => {
   const base = "import assert from 'node:assert/strict';\nimport { test } from 'node:test';\ntest('fare', () => { assert.equal(1, 1); });\n";
   const renamed = "import assert from 'node:assert/strict';\nimport { test } from 'node:test';\ntest('fare', () => { assert.equal(1, /* same */ 1); });\n";
   const parsed = parseNameStatus(
-    ["R099\tapis/payments/tests/a.test.ts\tapis/payments/tests/b.test.ts", "M\tapis/payments/src/index.ts"].join("\n"),
+    ["R099\tapps/payments/api/tests/a.test.ts\tapps/payments/api/tests/b.test.ts", "M\tapps/payments/api/src/index.ts"].join("\n"),
   );
-  assert.equal(parsed.renameOnly.includes("apis/payments/tests/b.test.ts"), false);
+  assert.equal(parsed.renameOnly.includes("apps/payments/api/tests/b.test.ts"), false);
   assert.equal(parsed.renames[0]?.score, 99);
-  assert.equal(parsed.renames[0]?.from, "apis/payments/tests/a.test.ts");
+  assert.equal(parsed.renames[0]?.from, "apps/payments/api/tests/a.test.ts");
   assert.equal(hasNewAssertion(renamed, base), false);
-  const problems = missingTeamTestProblems(["apis/payments/src/index.ts", "apis/payments/tests/b.test.ts"], {
+  const problems = missingTeamTestProblems(["apps/payments/api/src/index.ts", "apps/payments/api/tests/b.test.ts"], {
     read: () => renamed,
     readBase: () => base,
   }).join("\n");
   assert.match(problems, /Fix:/);
-  assert.match(problems, /apis\/payments\/src\/index\.ts/);
+  assert.match(problems, /apps\/payments\/api\/src\/index\.ts/);
   assert.match(problems, /assertion/);
 });
 
@@ -284,7 +284,7 @@ test("a rename that adds an assertion counts", () => {
   const next = "import assert from 'node:assert/strict';\nimport { test } from 'node:test';\ntest('fare', () => { assert.equal(1, 1); assert.equal(2, 2); });\n";
   assert.equal(hasNewAssertion(next, base), true);
   assert.deepEqual(
-    missingTeamTestProblems(["apis/payments/src/index.ts", "apis/payments/tests/b.test.ts"], {
+    missingTeamTestProblems(["apps/payments/api/src/index.ts", "apps/payments/api/tests/b.test.ts"], {
       read: () => next,
       readBase: () => base,
     }),
@@ -301,7 +301,7 @@ test("property: whitespace and comments do not make a new assertion", () => {
 });
 
 test("a new file with no assertion does not satisfy the base check", () => {
-  const problems = missingTeamTestProblems(["apis/payments/src/index.ts", "apis/payments/tests/fare.test.ts"], {
+  const problems = missingTeamTestProblems(["apps/payments/api/src/index.ts", "apps/payments/api/tests/fare.test.ts"], {
     read: () => realTest,
     readBase: () => undefined,
   }).join("\n");
@@ -310,29 +310,29 @@ test("a new file with no assertion does not satisfy the base check", () => {
 });
 
 test("a rename-only test change does not count", () => {
-  const problems = missingTeamTestProblems(["apis/payments/src/index.ts", "apis/payments/tests/fare.test.ts"], {
-    renameOnly: ["apis/payments/tests/fare.test.ts"],
+  const problems = missingTeamTestProblems(["apps/payments/api/src/index.ts", "apps/payments/api/tests/fare.test.ts"], {
+    renameOnly: ["apps/payments/api/tests/fare.test.ts"],
     read: () => realTest,
   }).join("\n");
   assert.match(problems, /Fix:/);
-  assert.match(problems, /apis\/payments\/src\/index\.ts/);
+  assert.match(problems, /apps\/payments\/api\/src\/index\.ts/);
 });
 
 test("name status records a deletion and a pure rename", () => {
   const parsed = parseNameStatus(
     [
-      "M\tapis/payments/src/index.ts",
-      "D\tapis/payments/tests/old.test.ts",
-      "R100\tapis/payments/tests/a.test.ts\tapis/payments/tests/b.test.ts",
-      "R80\tapis/payments/tests/c.test.ts\tapis/payments/tests/d.test.ts",
+      "M\tapps/payments/api/src/index.ts",
+      "D\tapps/payments/api/tests/old.test.ts",
+      "R100\tapps/payments/api/tests/a.test.ts\tapps/payments/api/tests/b.test.ts",
+      "R80\tapps/payments/api/tests/c.test.ts\tapps/payments/api/tests/d.test.ts",
     ].join("\n"),
   );
-  assert.deepEqual(parsed.deleted, ["apis/payments/tests/old.test.ts"]);
-  assert.deepEqual(parsed.renameOnly, ["apis/payments/tests/b.test.ts"]);
-  assert.ok(parsed.files.includes("apis/payments/tests/d.test.ts"));
-  assert.equal(parsed.renameOnly.includes("apis/payments/tests/d.test.ts"), false);
-  assert.equal(parsed.renamedFrom["apis/payments/tests/b.test.ts"], "apis/payments/tests/a.test.ts");
-  assert.equal(parsed.renamedFrom["apis/payments/tests/d.test.ts"], "apis/payments/tests/c.test.ts");
+  assert.deepEqual(parsed.deleted, ["apps/payments/api/tests/old.test.ts"]);
+  assert.deepEqual(parsed.renameOnly, ["apps/payments/api/tests/b.test.ts"]);
+  assert.ok(parsed.files.includes("apps/payments/api/tests/d.test.ts"));
+  assert.equal(parsed.renameOnly.includes("apps/payments/api/tests/d.test.ts"), false);
+  assert.equal(parsed.renamedFrom["apps/payments/api/tests/b.test.ts"], "apps/payments/api/tests/a.test.ts");
+  assert.equal(parsed.renamedFrom["apps/payments/api/tests/d.test.ts"], "apps/payments/api/tests/c.test.ts");
 });
 
 const beforeTest = "import { test } from 'node:test';\ntest('the fare is shown', () => {\n  const fare = 1;\n  if (fare !== 1) throw new Error('fare');\n});\n";
@@ -341,7 +341,7 @@ const commentTest = `// still the same fare\n${beforeTest}`;
 const editedTest = beforeTest.replace("const fare = 1;", "const fare = 2;");
 
 function triviaChange(after: string, destination: string): string {
-  return missingTeamTestProblems(["apis/payments/src/index.ts", destination], {
+  return missingTeamTestProblems(["apps/payments/api/src/index.ts", destination], {
     read: (path) => (path === destination ? after : undefined),
     previous: (path) => (path === destination ? beforeTest : undefined),
   }).join("\n");
@@ -349,15 +349,15 @@ function triviaChange(after: string, destination: string): string {
 
 test("a rename plus trailing whitespace does not count", () => {
   assert.equal(sameTestContent(beforeTest, whitespaceTest), true);
-  const problems = triviaChange(whitespaceTest, "apis/payments/tests/fare-next.test.ts");
+  const problems = triviaChange(whitespaceTest, "apps/payments/api/tests/fare-next.test.ts");
   assert.match(problems, /Fix:/);
   assert.match(problems, /this change does not add or change a test/);
-  assert.match(problems, /apis\/payments\/src\/index\.ts/);
+  assert.match(problems, /apps\/payments\/api\/src\/index\.ts/);
 });
 
 test("a rename plus a comment does not count", () => {
   assert.equal(sameTestContent(beforeTest, commentTest), true);
-  const problems = triviaChange(commentTest, "apis/payments/tests/fare-next.test.ts");
+  const problems = triviaChange(commentTest, "apps/payments/api/tests/fare-next.test.ts");
   assert.match(problems, /Fix:/);
   assert.match(problems, /this change does not add or change a test/);
 });
@@ -365,7 +365,7 @@ test("a rename plus a comment does not count", () => {
 test("a comment-only edit to an existing test does not count", () => {
   const inside = beforeTest.replace("const fare = 1;", "const fare = 1; // unchanged");
   assert.equal(sameTestContent(beforeTest, inside), true);
-  const problems = triviaChange(inside, "apis/payments/tests/fare.test.ts");
+  const problems = triviaChange(inside, "apps/payments/api/tests/fare.test.ts");
   assert.match(problems, /Fix:/);
   assert.match(problems, /this change does not add or change a test/);
 });
@@ -373,7 +373,7 @@ test("a comment-only edit to an existing test does not count", () => {
 test("a real edit to a renamed test still counts", () => {
   assert.equal(sameTestContent(beforeTest, editedTest), false);
   assert.deepEqual(
-    missingTeamTestProblems(["apis/payments/src/index.ts", "apis/payments/tests/fare-next.test.ts"], {
+    missingTeamTestProblems(["apps/payments/api/src/index.ts", "apps/payments/api/tests/fare-next.test.ts"], {
       read: () => editedTest,
       previous: () => beforeTest,
     }),
@@ -394,7 +394,7 @@ test("an aliased or default import of node:test or @playwright/test counts", () 
   assert.equal(hasRealTestCall("import { test as check } from 'somewhere';\ncheck('fare', () => {});\n"), false);
   assert.equal(hasRealTestCall("import { test as check } from 'node:test';\ncheck.skip('fare', () => {});\n"), false);
   assert.deepEqual(
-    missingTeamTestProblems(["apis/payments/src/index.ts", "apis/payments/tests/fare.test.ts"], {
+    missingTeamTestProblems(["apps/payments/api/src/index.ts", "apps/payments/api/tests/fare.test.ts"], {
       read: () => accepted[0],
     }),
     [],
@@ -411,15 +411,15 @@ function gitEvidence(edit: (dir: string) => void): string[] {
   git(["init", "-b", "main"]);
   git(["config", "user.email", "dev@example.com"]);
   git(["config", "user.name", "Dev"]);
-  mkdirSync(join(dir, "apis/payments/src"), { recursive: true });
-  mkdirSync(join(dir, "apis/payments/tests"), { recursive: true });
-  writeFileSync(join(dir, "apis/payments/src/index.ts"), "export const fare = 1;\n");
-  writeFileSync(join(dir, "apis/payments/tests/fare.test.ts"), beforeTest);
+  mkdirSync(join(dir, "apps/payments/api/src"), { recursive: true });
+  mkdirSync(join(dir, "apps/payments/api/tests"), { recursive: true });
+  writeFileSync(join(dir, "apps/payments/api/src/index.ts"), "export const fare = 1;\n");
+  writeFileSync(join(dir, "apps/payments/api/tests/fare.test.ts"), beforeTest);
   git(["add", "."]);
   git(["commit", "-m", "base"]);
   const base = git(["rev-parse", "HEAD"]);
   edit(dir);
-  writeFileSync(join(dir, "apis/payments/src/index.ts"), "export const fare = 2;\n");
+  writeFileSync(join(dir, "apps/payments/api/src/index.ts"), "export const fare = 2;\n");
   git(["add", "-A"]);
   git(["commit", "-m", "edit"]);
   const head = git(["rev-parse", "HEAD"]);
@@ -428,31 +428,31 @@ function gitEvidence(edit: (dir: string) => void): string[] {
 
 test("git treats a rename plus whitespace as unchanged", () => {
   const problems = gitEvidence((dir) => {
-    const git = spawnSync("git", ["mv", "apis/payments/tests/fare.test.ts", "apis/payments/tests/fare-next.test.ts"], {
+    const git = spawnSync("git", ["mv", "apps/payments/api/tests/fare.test.ts", "apps/payments/api/tests/fare-next.test.ts"], {
       cwd: dir,
       encoding: "utf8",
     });
     assert.equal(git.status, 0, git.stderr);
-    writeFileSync(join(dir, "apis/payments/tests/fare-next.test.ts"), whitespaceTest);
+    writeFileSync(join(dir, "apps/payments/api/tests/fare-next.test.ts"), whitespaceTest);
   }).join("\n");
   assert.match(problems, /this change does not add or change a test/);
 });
 
 test("git treats a rename plus a comment as unchanged", () => {
   const problems = gitEvidence((dir) => {
-    const git = spawnSync("git", ["mv", "apis/payments/tests/fare.test.ts", "apis/payments/tests/fare-next.test.ts"], {
+    const git = spawnSync("git", ["mv", "apps/payments/api/tests/fare.test.ts", "apps/payments/api/tests/fare-next.test.ts"], {
       cwd: dir,
       encoding: "utf8",
     });
     assert.equal(git.status, 0, git.stderr);
-    writeFileSync(join(dir, "apis/payments/tests/fare-next.test.ts"), commentTest);
+    writeFileSync(join(dir, "apps/payments/api/tests/fare-next.test.ts"), commentTest);
   }).join("\n");
   assert.match(problems, /this change does not add or change a test/);
 });
 
 test("git treats a comment-only edit as unchanged", () => {
   const problems = gitEvidence((dir) => {
-    writeFileSync(join(dir, "apis/payments/tests/fare.test.ts"), `// note\n${beforeTest}`);
+    writeFileSync(join(dir, "apps/payments/api/tests/fare.test.ts"), `// note\n${beforeTest}`);
   }).join("\n");
   assert.match(problems, /this change does not add or change a test/);
 });
@@ -474,8 +474,8 @@ test("specs directly under specs/platform count", () => {
 
 test("the engineer brief requires a test when team source changes", () => {
   const brief = readFileSync(join(root, "platform/agent-runtime/briefs/engineer.md"), "utf8");
-  assert.match(brief, /apis\/<team>\/src/);
-  assert.match(brief, /screens\/<team>\/src/);
+  assert.match(brief, /apps\/<team>\/api\/src/);
+  assert.match(brief, /apps\/<team>\/web\/src/);
   assert.match(brief, /add or change a test/);
   assert.match(brief, /fails the gate/);
 });

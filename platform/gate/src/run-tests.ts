@@ -10,16 +10,16 @@ import { repoRoot } from "./repo-root.ts";
 import { selectNodeTests } from "./select-tests.ts";
 
 const nodeTestGlobs = [
-  "apis/**/tests/**/*.test.ts",
-  "screens/**/tests/**/*.test.ts",
+  "apps/**/api/tests/**/*.test.ts",
+  "apps/**/web/tests/**/*.test.ts",
   "platform/**/tests/**/*.test.ts",
   "packages/**/tests/**/*.test.ts",
-  "template/fixtures/demo/apis/**/tests/**/*.test.ts",
-  "template/fixtures/demo/screens/**/tests/**/*.test.ts",
+  "template/fixtures/demo/apps/**/api/tests/**/*.test.ts",
+  "template/fixtures/demo/apps/**/web/tests/**/*.test.ts",
 ];
 const testLike = /\.(?:test|spec)\.(?:ts|tsx|mts|cts|js|mjs|cjs)$/;
 const allowedTestFolder =
-  /^(?:apis|screens)\/[a-z0-9-]+\/tests\/|^platform\/(?:.+\/)?tests\/|^packages\/(?:.+\/)?tests\/|^template\/fixtures\/demo\/(?:apis|screens)\/[a-z0-9-]+\/tests\//;
+  /^apps\/[a-z0-9-]+\/(?:api|web)\/tests\/|^platform\/(?:.+\/)?tests\/|^packages\/(?:.+\/)?tests\/|^template\/fixtures\/demo\/apps\/[a-z0-9-]+\/(?:api|web)\/tests\//;
 
 function testEnv(): NodeJS.ProcessEnv {
   const env = { ...process.env };
@@ -90,7 +90,7 @@ function playwrightRunFiles(root: string): string[] {
 
 function teamTestFiles(root: string): string[] {
   const found: string[] = [];
-  for (const area of ["apis", "screens"]) {
+  for (const area of ["apps"]) {
     walk(join(root, area), root, (rel, name) => {
       if (testLike.test(name)) found.push(rel);
     });
@@ -192,7 +192,7 @@ export function unrunTestProblems(root: string): string[] {
     }
     if (!allowedTestFolder.test(path)) {
       problems.push(
-        `Fix: ${path} is outside the allowed test folders. Put it under apis/<team>/tests/, screens/<team>/tests/, platform/**/tests/, packages/**/tests/, or template/fixtures/demo/<apis|screens>/<team>/tests/.`,
+        `Fix: ${path} is outside the allowed test folders. Put it under apps/<team>/api/tests/, apps/<team>/web/tests/, platform/**/tests/, packages/**/tests/, or template/fixtures/demo/apps/<team>/api/tests/ or template/fixtures/demo/apps/<team>/web/tests/.`,
       );
       return;
     }

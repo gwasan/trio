@@ -68,8 +68,8 @@ export function chiefDraftResponse(request: ConverseRequest): ConverseResponse {
   const team = /Team:\s*([a-z][a-z0-9-]*)/.exec(blob)?.[1] ?? "team";
   const why = userText.replace(/^Team:\s*[a-z0-9-]+\s*/i, "").trim() || "Work requested in chat";
   const checks: AcceptanceCheck[] = [
-    { number: 1, says: why, test: `apis/${team}/tests/check-1.test.ts` },
-    { number: 2, says: `The ${team} screen shows the outcome`, test: `screens/${team}/tests/check-2.test.ts` },
+    { number: 1, says: why, test: `apps/${team}/api/tests/check-1.test.ts` },
+    { number: 2, says: `The ${team} screen shows the outcome`, test: `apps/${team}/web/tests/check-2.test.ts` },
   ];
   toolSequence += 1;
   return {

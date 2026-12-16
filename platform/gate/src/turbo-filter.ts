@@ -7,26 +7,28 @@ import { TEAM_NAME } from "./teams.ts";
 export type WorkspacePackage = {
   readonly name: string;
   readonly team: string;
-  readonly area: "apis" | "screens";
+  readonly area: "api" | "web";
   readonly dir: string;
   readonly dependencies: readonly string[];
 };
 
-const TEAM_PATH = /^(?:apis|screens|specs|config\/teams)\/([a-z][a-z0-9-]{0,31})(?:\/|$)/;
+const TEAM_PATH =
+  /^(?:apps\/([a-z][a-z0-9-]{0,31})(?:\/|$)|specs\/([a-z][a-z0-9-]{0,31})(?:\/|$)|config\/teams\/([a-z][a-z0-9-]{0,31})(?:\/|$))/;
 
 export function teamFromChangedPath(file: string): string | undefined {
   const relative = file.replaceAll("\\", "/").replace(/^\.\//, "");
-  return TEAM_PATH.exec(relative)?.[1];
+  const match = TEAM_PATH.exec(relative);
+  return match?.[1] ?? match?.[2] ?? match?.[3];
 }
 
 export function readWorkspacePackages(root: string): WorkspacePackage[] {
   const found: WorkspacePackage[] = [];
-  for (const area of ["apis", "screens"] as const) {
-    const dir = join(root, area);
-    if (!existsSync(dir)) continue;
-    for (const team of readdirSync(dir)) {
-      if (!TEAM_NAME.test(team)) continue;
-      const pkgPath = join(root, area, team, "package.json");
+  const apps = join(root, "apps");
+  if (!existsSync(apps)) return found;
+  for (const team of readdirSync(apps)) {
+    if (!TEAM_NAME.test(team)) continue;
+    for (const area of ["api", "web"] as const) {
+      const pkgPath = join(apps, team, area, "package.json");
       if (!existsSync(pkgPath)) continue;
       found.push(readPackage(area, team, pkgPath));
     }
@@ -66,25 +68,26 @@ export function packageTaskFilters(root: string, env: NodeJS.ProcessEnv): readon
   return affectedPackages(changed, readWorkspacePackages(root));
 }
 
-function readPackage(area: "apis" | "screens", team: string, pkgPath: string): WorkspacePackage {
+function readPackage(area: "api" | "web", team: string, pkgPath: string): WorkspacePackage {
+  const display = `apps/${team}/${area}/package.json`;
   let parsed: unknown;
   try {
     parsed = JSON.parse(readFileSync(pkgPath, "utf8"));
   } catch {
-    throw new Error(`Fix: ${area}/${team}/package.json is not valid JSON.`);
+    throw new Error(`Fix: ${display} is not valid JSON.`);
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    throw new Error(`Fix: ${area}/${team}/package.json must be an object.`);
+    throw new Error(`Fix: ${display} must be an object.`);
   }
   const record = parsed as Record<string, unknown>;
   if (typeof record.name !== "string" || record.name === "") {
-    throw new Error(`Fix: ${area}/${team}/package.json needs a name.`);
+    throw new Error(`Fix: ${display} needs a name.`);
   }
   return {
     name: record.name,
     team,
     area,
-    dir: `${area}/${team}`,
+    dir: `apps/${team}/${area}`,
     dependencies: dependencyNames(record),
   };
 }

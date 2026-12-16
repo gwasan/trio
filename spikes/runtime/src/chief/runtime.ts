@@ -380,7 +380,7 @@ export class ChiefRuntime {
       lastFailure: this.lastFailure,
       repositoryUrl: this.options.config.repositoryUrl,
       testsRequired:
-        "When you change a file under apis/<team>/src or screens/<team>/src, add or change a test for that team. A source change with no test fails the gate.",
+        "When you change a file under apps/<team>/api/src or apps/<team>/web/src, add or change a test for that team. A source change with no test fails the gate.",
     };
     this.pendingReport = undefined;
     if (this.reportBaseUrl !== "") task.reportUrl = `${this.reportBaseUrl}/events/agent`;

@@ -33,18 +33,18 @@ test("a fixture screen may import its own api and not another team", () => {
   const repo = createTempDir("trio-fixture-boundary-");
   try {
     mkdirSync(join(repo, "config"), { recursive: true });
-    writeFileSync(join(repo, "config/scan-roots.txt"), "template/fixtures/demo/apis\ntemplate/fixtures/demo/screens\n");
-    const own = join(repo, "template/fixtures/demo/screens/payments/src/own.ts");
-    const other = join(repo, "template/fixtures/demo/screens/payments/src/other.ts");
+    writeFileSync(join(repo, "config/scan-roots.txt"), "template/fixtures/demo/apps\n");
+    const own = join(repo, "template/fixtures/demo/apps/payments/web/src/own.ts");
+    const other = join(repo, "template/fixtures/demo/apps/payments/web/src/other.ts");
     mkdirSync(join(own, ".."), { recursive: true });
-    writeFileSync(own, 'import { value } from "../../../apis/payments/src/index.ts";\nexport const used = value;\n');
-    writeFileSync(other, 'import { value } from "../../../apis/orders/src/index.ts";\nexport const used = value;\n');
-    mkdirSync(join(repo, "template/fixtures/demo/apis/payments/src"), { recursive: true });
-    mkdirSync(join(repo, "template/fixtures/demo/apis/orders/src"), { recursive: true });
-    writeFileSync(join(repo, "template/fixtures/demo/apis/payments/src/index.ts"), "export const value = 1;\n");
-    writeFileSync(join(repo, "template/fixtures/demo/apis/orders/src/index.ts"), "export const value = 1;\n");
+    writeFileSync(own, 'import { value } from "../../api/src/index.ts";\nexport const used = value;\n');
+    writeFileSync(other, 'import { value } from "../../../orders/api/src/index.ts";\nexport const used = value;\n');
+    mkdirSync(join(repo, "template/fixtures/demo/apps/payments/api/src"), { recursive: true });
+    mkdirSync(join(repo, "template/fixtures/demo/apps/orders/api/src"), { recursive: true });
+    writeFileSync(join(repo, "template/fixtures/demo/apps/payments/api/src/index.ts"), "export const value = 1;\n");
+    writeFileSync(join(repo, "template/fixtures/demo/apps/orders/api/src/index.ts"), "export const value = 1;\n");
     const problems = dynamicBypassProblems(repo).join("\n");
-    assert.match(problems, /other\.ts uses \.\.\/\.\.\/\.\.\/apis\/orders\/src\/index\.ts/);
+    assert.match(problems, /other\.ts uses \.\.\/\.\.\/\.\.\/orders\/api\/src\/index\.ts/);
     assert.doesNotMatch(problems, /own\.ts uses/);
   } finally {
     deleteTempDir(repo);
@@ -53,8 +53,8 @@ test("a fixture screen may import its own api and not another team", () => {
 
 test("the repository scan roots include the demo fixtures", () => {
   const roots = readScanRoots(root);
-  assert.ok(roots.includes("template/fixtures/demo/apis"));
-  assert.ok(roots.includes("template/fixtures/demo/screens"));
+  assert.ok(roots.includes("apps"));
+  assert.ok(roots.includes("template/fixtures/demo/apps"));
   const scan = readFileSync(join(root, "spikes/runtime/tsconfig.scanner.json"), "utf8");
   assert.match(scan, /check-timers\.ts/);
   assert.doesNotMatch(scan, /chief/);
@@ -65,15 +65,15 @@ test("adding a scan root catches a constructor planted under that root", () => {
   const repo = createTempDir("trio-scan-add-");
   try {
     mkdirSync(join(repo, "config"), { recursive: true });
-    writeFileSync(join(repo, "config/scan-roots.txt"), "custom/screens\n");
-    const planted = join(repo, "custom/apis/orders/src/escape.ts");
+    writeFileSync(join(repo, "config/scan-roots.txt"), "custom/other\n");
+    const planted = join(repo, "custom/apps/orders/api/src/escape.ts");
     mkdirSync(join(planted, ".."), { recursive: true });
     writeFileSync(planted, "(function () {}).constructor;\n");
-    mkdirSync(join(repo, "custom/screens/orders/src"), { recursive: true });
-    writeFileSync(join(repo, "custom/screens/orders/src/ok.ts"), "export const ok = 1;\n");
+    mkdirSync(join(repo, "custom/apps/orders/web/src"), { recursive: true });
+    writeFileSync(join(repo, "custom/apps/orders/web/src/ok.ts"), "export const ok = 1;\n");
     assert.doesNotMatch(dynamicBypassProblems(repo).join("\n"), /escape\.ts uses constructor/);
-    writeFileSync(join(repo, "config/scan-roots.txt"), "custom/screens\ncustom/apis\n");
-    assert.match(dynamicBypassProblems(repo).join("\n"), /custom\/apis\/orders\/src\/escape\.ts uses constructor/);
+    writeFileSync(join(repo, "config/scan-roots.txt"), "custom/apps\n");
+    assert.match(dynamicBypassProblems(repo).join("\n"), /custom\/apps\/orders\/api\/src\/escape\.ts uses constructor/);
   } finally {
     deleteTempDir(repo);
   }
@@ -84,26 +84,28 @@ test("the imports check and the timer CLI scan a configured root and miss one th
   try {
     const cli = stageCli(repo);
     mkdirSync(join(repo, "config"), { recursive: true });
-    const listed = "custom/apis\ncustom/screens\n";
+    const listed = "custom/apps\n";
     writeFileSync(join(repo, "config/scan-roots.txt"), listed);
-    const planted = join(repo, "custom/apis/orders/src/escape.ts");
+    const planted = join(repo, "custom/apps/orders/api/src/escape.ts");
     mkdirSync(join(planted, ".."), { recursive: true });
     writeFileSync(planted, "(function () {}).constructor;\n");
-    mkdirSync(join(repo, "custom/screens/orders/src"), { recursive: true });
-    writeFileSync(join(repo, "custom/screens/orders/src/ok.ts"), "export const ok = 1;\n");
-    const ignored = join(repo, "apis/orders/src/escape.ts");
+    mkdirSync(join(repo, "custom/apps/orders/web/src"), { recursive: true });
+    writeFileSync(join(repo, "custom/apps/orders/web/src/ok.ts"), "export const ok = 1;\n");
+    const ignored = join(repo, "apps/orders/api/src/escape.ts");
     mkdirSync(join(ignored, ".."), { recursive: true });
     writeFileSync(ignored, "(function () {}).constructor;\n");
 
     const problems = dynamicBypassProblems(repo).join("\n");
-    assert.match(problems, /custom\/apis\/orders\/src\/escape\.ts uses constructor/);
-    assert.doesNotMatch(problems, /^Fix: apis\/orders\/src\/escape\.ts uses constructor/m);
+    assert.match(problems, /custom\/apps\/orders\/api\/src\/escape\.ts uses constructor/);
+    assert.doesNotMatch(problems, /^Fix: apps\/orders\/api\/src\/escape\.ts uses constructor/m);
 
     const listedRun = spawnSync(process.execPath, [cli], { encoding: "utf8", timeout: 20_000 });
     assert.equal(listedRun.status, 1, listedRun.stderr);
-    assert.match(listedRun.stderr ?? "", /orders\/src\/escape\.ts:\d+:\d+ constructor/);
+    assert.match(listedRun.stderr ?? "", /orders\/api\/src\/escape\.ts:\d+:\d+ constructor/);
 
-    writeFileSync(join(repo, "config/scan-roots.txt"), "custom/screens\n");
+    mkdirSync(join(repo, "custom/other"), { recursive: true });
+    writeFileSync(join(repo, "custom/other/ok.ts"), "export const ok = 1;\n");
+    writeFileSync(join(repo, "config/scan-roots.txt"), "custom/other\n");
     const dropped = dynamicBypassProblems(repo).join("\n");
     assert.doesNotMatch(dropped, /escape\.ts uses constructor/);
     const droppedRun = spawnSync(process.execPath, [cli], { encoding: "utf8", timeout: 20_000 });

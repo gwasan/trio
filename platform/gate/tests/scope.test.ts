@@ -16,7 +16,7 @@ const bob: OwnedIdentity = { kind: "user", login: "bob", owns: ["orders"] };
 const gwasan: OwnedIdentity = { kind: "user", login: "gwasan", owns: "all" };
 const ordersApp: OwnedIdentity = { kind: "github_app", slug: "trio-agents", owns: ["orders"] };
 
-const both = ["apis/payments/src/index.ts", "apis/orders/src/internal.ts"];
+const both = ["apps/payments/api/src/index.ts", "apps/orders/api/src/internal.ts"];
 
 test("approved teams come from configuration", () => {
   const source = readFileSync(new URL("../src/teams.ts", import.meta.url), "utf8");
@@ -57,7 +57,7 @@ test("a changed path with a parent segment is rejected", () => {
   assert.equal(platformEscape.ok, false);
   if (!platformEscape.ok) assert.match(platformEscape.message, /\.\./);
   const teamEscape = checkScope({
-    files: ["apis/payments/../orders/secret.ts"],
+    files: ["apps/payments/api/../orders/secret.ts"],
     author: alice,
     approvals: [],
     identities: [alice],
@@ -68,7 +68,7 @@ test("a changed path with a parent segment is rejected", () => {
 
 test("one team needs no extra approval", () => {
   const result = checkScope({
-    files: ["apis/payments/src/index.ts", "platform/portal/src/server.ts"],
+    files: ["apps/payments/api/src/index.ts", "platform/portal/src/server.ts"],
     author: alice,
     approvals: [],
     identities: [alice, bob],
@@ -207,7 +207,7 @@ test("platform prefixes keep a trailing-slash boundary and do not follow parent 
   assert.deepEqual(areaForPath("specs/platform/x.md"), { kind: "platform" });
   assert.deepEqual(areaForPath("specs/platformx/x.md"), { kind: "unknown", file: "specs/platformx/x.md" });
   assert.deepEqual(areaForPath("specs/platform"), { kind: "unknown", file: "specs/platform" });
-  assert.deepEqual(areaForPath("apis/orders/platform/x.ts"), { kind: "team", team: "orders" });
+  assert.deepEqual(areaForPath("apps/orders/api/platform/x.ts"), { kind: "team", team: "orders" });
   assert.deepEqual(areaForPath("specs/orders/x.md"), { kind: "team", team: "orders" });
   assert.deepEqual(areaForPath("specs/platform/../orders/x.md"), {
     kind: "unknown",
@@ -278,13 +278,13 @@ test("the scope check reads git diff when there is no pull request", () => {
       join(dir, "config/base.yaml"),
       "identities:\n  - { kind: user, login: local, owns: all }\n",
     );
-    mkdirSync(join(dir, "apis/payments/src"), { recursive: true });
-    writeFileSync(join(dir, "apis/payments/src/a.ts"), "export const n = 1;\n");
+    mkdirSync(join(dir, "apps/payments/api/src"), { recursive: true });
+    writeFileSync(join(dir, "apps/payments/api/src/a.ts"), "export const n = 1;\n");
     git(dir, ["init", "-q", "-b", "main"]);
     git(dir, ["add", "-A"]);
     git(dir, ["-c", "user.name=trio", "-c", "user.email=trio@trio.local", "commit", "-q", "-m", "base"]);
     const base = git(dir, ["rev-parse", "HEAD"]);
-    writeFileSync(join(dir, "apis/payments/src/a.ts"), "export const n = 2;\n");
+    writeFileSync(join(dir, "apps/payments/api/src/a.ts"), "export const n = 2;\n");
     git(dir, ["add", "-A"]);
     git(dir, ["-c", "user.name=trio", "-c", "user.email=trio@trio.local", "commit", "-q", "-m", "payments"]);
     const payments = git(dir, ["rev-parse", "HEAD"]);

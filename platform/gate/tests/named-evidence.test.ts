@@ -11,7 +11,7 @@ import { createTempDir } from "../src/temp-dir.ts";
 const root = repoRoot(import.meta.url);
 const head = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const other = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-const testPath = "apis/payments/tests/refund.test.ts";
+const testPath = "apps/payments/api/tests/refund.test.ts";
 
 function spec(evidence: string): string {
   return `---
@@ -100,9 +100,9 @@ test("a committed spec's evidence is checked at the head sha", () => {
   const dir = createTempDir("trio-evidence-");
   const specDir = join(dir, "specs/payments");
   mkdirSync(specDir, { recursive: true });
-  mkdirSync(join(dir, "apis/payments/tests"), { recursive: true });
+  mkdirSync(join(dir, "apps/payments/api/tests"), { recursive: true });
   writeFileSync(
-    join(dir, "apis/payments/tests/refund.test.ts"),
+    join(dir, "apps/payments/api/tests/refund.test.ts"),
     `import { test } from "node:test";\ntest("shown", () => {});\n`,
   );
   writeFileSync(join(specDir, "payments-20261217-01.md"), spec(listed));

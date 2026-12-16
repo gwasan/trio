@@ -10,7 +10,7 @@ const appRoot = join(process.cwd(), "template/fixtures/demo");
 const secretsFile = join(process.cwd(), "test-results/portal.secret");
 
 export default defineConfig({
-  testDir: "./template/fixtures/demo/screens/payments/tests",
+  testDir: "./template/fixtures/demo/apps/payments/web/tests",
   testMatch: "*.spec.ts",
   outputDir: `test-results/${sha}`,
   fullyParallel: false,
@@ -19,7 +19,7 @@ export default defineConfig({
   reporter: [
     ["list"],
     ["./platform/gate/src/fail-on-skip-reporter.ts"],
-    ["./template/fixtures/demo/screens/payments/tests/browser-evidence.ts"],
+    ["./template/fixtures/demo/apps/payments/web/tests/browser-evidence.ts"],
     ["json", { outputFile: "test-results/playwright.json" }],
   ],
   workers: 1,

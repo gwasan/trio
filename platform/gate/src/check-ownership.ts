@@ -79,8 +79,7 @@ export function checkOwnership(root: string): readonly string[] {
   const required = [
     ...(framework ? platformPatterns : appPatterns),
     ...teams.flatMap((team) => [
-      `/apis/${team}/`,
-      `/screens/${team}/`,
+      `/apps/${team}/`,
       `/specs/${team}/`,
       `/config/teams/${team}/`,
     ]),

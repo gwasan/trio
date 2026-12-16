@@ -54,10 +54,10 @@ function walk(dir: string, found: string[]): void {
 
 function stackCompilerOptions(root: string, file: string): ReadonlyMap<string, readonly (string | boolean)[]> {
   const rel = relative(root, file).replaceAll("\\", "/");
-  const match = /^(?:template\/fixtures\/demo\/)?(apis|screens)\/([^/]+)\/tsconfig\.json$/.exec(rel);
-  const area = match?.[1];
-  const team = match?.[2];
-  if ((area !== "apis" && area !== "screens") || team === undefined) return new Map();
+  const match = /^(?:template\/fixtures\/demo\/)?apps\/([^/]+)\/(api|web)\/tsconfig\.json$/.exec(rel);
+  const team = match?.[1];
+  const area = match?.[2];
+  if ((area !== "api" && area !== "web") || team === undefined) return new Map();
   const rules = areaRules(readTeamStack(root, team), area);
   return new Map(rules.compilerOptions.map((option) => [option.name, option.values]));
 }
@@ -121,11 +121,10 @@ export function inspectTsconfig(root: string, file: string): readonly StrictProb
 export function checkStrict(root: string): readonly StrictProblem[] {
   const problems: StrictProblem[] = [];
   const configs: string[] = [];
-  for (const dir of ["apis", "screens", "platform", "packages", "migrations"]) {
+  for (const dir of ["apps", "platform", "packages", "migrations"]) {
     walk(join(root, dir), configs);
   }
-  walk(join(root, "template/fixtures/demo/apis"), configs);
-  walk(join(root, "template/fixtures/demo/screens"), configs);
+  walk(join(root, "template/fixtures/demo/apps"), configs);
   configs.push(join(root, "tsconfig.json"));
   const base = join(root, "platform/tsconfig/base.json");
 
@@ -136,12 +135,10 @@ export function checkStrict(root: string): readonly StrictProblem[] {
   }
 
   for (const dir of [
-    "apis",
-    "screens",
+    "apps",
     "packages",
     "migrations",
-    "template/fixtures/demo/apis",
-    "template/fixtures/demo/screens",
+    "template/fixtures/demo/apps",
   ]) {
     scanSuppressions(join(root, dir), root, problems);
   }

@@ -24,7 +24,7 @@ test("the runtime writes a spec from the work item id and removes the slug file"
       retryCount: 0,
       stalled: false,
       why: "show the seeded fare",
-      checks: [{ number: 1, says: "The fare is shown", test: "apis/payments/tests/fare.test.ts" }],
+      checks: [{ number: 1, says: "The fare is shown", test: "apps/payments/api/tests/fare.test.ts" }],
       checksLocked: false,
     });
     assert.equal(specRelativePath({ team: "payments", identifier, name: "show-the-fare" }), `specs/payments/${identifier}.md`);

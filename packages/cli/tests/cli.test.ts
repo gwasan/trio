@@ -32,7 +32,9 @@ test("create-trio writes a pinned app and refuses a second copy", () => {
     const workflow = readFileSync(join(dir, ".github/workflows/gate.yml"), "utf8");
     assert.match(workflow, /uses: gwasan\/trio\/\.github\/workflows\/gate-reusable\.yml@v0\.1\.0/);
     assert.match(readFileSync(join(dir, "CODEOWNERS"), "utf8"), /Placeholder owner: @gwasan/);
-    assert.equal(existsSync(join(dir, "apis/.gitkeep")), true);
+    assert.equal(existsSync(join(dir, "apis")), false);
+    assert.equal(existsSync(join(dir, "screens")), false);
+    assert.match(readFileSync(join(dir, "pnpm-workspace.yaml"), "utf8"), /apps\/\*\/\*/);
     assert.equal(existsSync(join(dir, ".npmrc")), true);
     assert.equal(existsSync(join(dir, ".gitignore")), true);
     assert.equal(createApp(dir), 1);
@@ -53,15 +55,14 @@ test("trio add team payments writes the layout and a secret reference", () => {
     assert.match(config, /payments/);
     assert.doesNotMatch(readFileSync(join(dir, "deploy/helm/values.yaml"), "utf8"), /BEGIN |AKIA|ghp_|sk-/);
     const owners = readFileSync(join(dir, "CODEOWNERS"), "utf8");
-    assert.match(owners, /\/apis\/payments\/ @gwasan/);
-    assert.match(owners, /\/screens\/payments\/ @gwasan/);
+    assert.match(owners, /\/apps\/payments\/ @gwasan/);
     assert.match(owners, /\/specs\/payments\/ @gwasan/);
     assert.match(owners, /\/config\/teams\/payments\/ @gwasan/);
     for (const relative of [
-      "apis/payments/src/index.ts",
-      "apis/payments/tests/entry.test.ts",
-      "screens/payments/src/index.ts",
-      "screens/payments/tests/entry.test.ts",
+      "apps/payments/api/src/index.ts",
+      "apps/payments/api/tests/entry.test.ts",
+      "apps/payments/web/src/index.ts",
+      "apps/payments/web/tests/entry.test.ts",
       "specs/payments/.gitkeep",
       "config/teams/payments/team.yaml",
       "config/teams/payments/routines.yaml",
