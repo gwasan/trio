@@ -1,6 +1,6 @@
 import ts from "typescript";
 
-import { path, readdirSync, readFileSync } from "./scheduler.js";
+import { fileURLToPath, path, readdirSync, readFileSync } from "./scheduler.js";
 
 const TIMER_NAMES = new Set(["setTimeout", "setInterval", "setImmediate", "queueMicrotask"]);
 const BANNED_GLOBALS = new Set(["globalThis", "global", "process", "window", "self", "eval", "Function"]);
@@ -82,6 +82,31 @@ const SCHEDULER_BUILTIN_SET = new Set<string>(SCHEDULER_BUILTINS);
 
 /** The one file allowed to name a global. Timer checks still apply inside it. */
 export const ALLOWED_FILE = "scheduler.ts";
+
+/**
+ * The directory that contains pnpm-workspace.yaml and the root package.json.
+ * Walks up from a file or directory. A relative ../ count is not a root.
+ */
+export function repoRoot(start: string): string {
+  let dir = start.startsWith("file:") ? path.dirname(fileURLToPath(start)) : start;
+  for (;;) {
+    const workspace = path.join(dir, "pnpm-workspace.yaml");
+    const manifest = path.join(dir, "package.json");
+    try {
+      readFileSync(workspace);
+      readFileSync(manifest);
+      return dir;
+    } catch (error) {
+      const code = (error as { code?: string }).code;
+      if (code !== "ENOENT" && code !== "ENOTDIR") throw error;
+      const parent = path.dirname(dir);
+      if (parent === dir) {
+        throw new Error(`repo root not found from ${start}. pnpm-workspace.yaml was not found.`);
+      }
+      dir = parent;
+    }
+  }
+}
 const ALLOWED_FUNCTION = "nodeSchedule";
 
 export interface TimerHit {
@@ -207,6 +232,10 @@ export function inspectTimerSource(
       }
     }
 
+    if (ts.isIdentifier(node) && node.text === "Reflect") {
+      record(node, "Reflect");
+    }
+
     if (ts.isPropertyAccessExpression(node) && node.name.text === "constructor") {
       record(node, "constructor");
     }
@@ -226,6 +255,7 @@ export function inspectTimerSource(
         !!node.argumentExpression &&
         (ts.isNumericLiteral(node.argumentExpression) || ts.isBigIntLiteral(node.argumentExpression));
       if (key === "constructor") record(node, "constructor");
+      if (key === "Reflect") record(node, "Reflect");
       if (scope === "runtime") {
         if (!key && !numeric && !allowedFile) record(node.argumentExpression ?? node, "non-literal");
         else if (key && !allowed && isTimerName(key)) record(node, `["${key}"]`);
@@ -249,16 +279,30 @@ export function findTimerUses(sourceText: string, fileName: string): TimerHit[] 
   return inspectTimerSource(sourceText, fileName).hits;
 }
 
-export function scanTimerSources(root: string): TimerHit[] {
+function sourceFiles(root: string, accept: (name: string) => boolean): string[] {
+  let entries;
+  try {
+    entries = readdirSync(root, { withFileTypes: true });
+  } catch (error) {
+    const code = (error as { code?: string }).code;
+    if (code === "ENOENT" || code === "ENOTDIR") throw new Error(`scan root does not exist: ${root}`);
+    throw error;
+  }
   const files: string[] = [];
-  const walk = (directory: string): void => {
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+  const walk = (directory: string, dirents: typeof entries): void => {
+    for (const entry of dirents) {
       const full = path.join(directory, entry.name);
-      if (entry.isDirectory()) walk(full);
-      else if (entry.name.endsWith(".ts")) files.push(full);
+      if (entry.isDirectory()) walk(full, readdirSync(full, { withFileTypes: true }));
+      else if (accept(entry.name)) files.push(full);
     }
   };
-  walk(root);
+  walk(root, entries);
+  if (files.length === 0) throw new Error(`scan root contains no files: ${root}`);
+  return files;
+}
+
+export function scanTimerSources(root: string): TimerHit[] {
+  const files = sourceFiles(root, (name) => name.endsWith(".ts"));
   const hits: TimerHit[] = [];
   let allowedFunctions = 0;
   for (const file of files.sort()) {
@@ -279,21 +323,7 @@ export function scanTimerSources(root: string): TimerHit[] {
 }
 
 export function scanConstructorSources(root: string): TimerHit[] {
-  const files: string[] = [];
-  const walk = (directory: string): void => {
-    let entries;
-    try {
-      entries = readdirSync(directory, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const entry of entries) {
-      const full = path.join(directory, entry.name);
-      if (entry.isDirectory()) walk(full);
-      else if (entry.name.endsWith(".ts") || entry.name.endsWith(".tsx")) files.push(full);
-    }
-  };
-  walk(root);
+  const files = sourceFiles(root, (name) => name.endsWith(".ts") || name.endsWith(".tsx"));
   const hits: TimerHit[] = [];
   for (const file of files.sort()) {
     const relative = path.relative(root, file).replaceAll("\\", "/");

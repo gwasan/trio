@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { cpSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -241,4 +242,91 @@ test("a second nodeSchedule is rejected", () => {
 
 test("the runtime source has no timer except nodeSchedule", () => {
   assert.deepEqual(scanTimerSources(srcDir), []);
+});
+
+const builtCliDir = fileURLToPath(new URL("../src/", import.meta.url));
+const runtimeModules = fileURLToPath(new URL("../../node_modules", import.meta.url));
+
+function stageCliRepo(root: string): string {
+  writeFileSync(path.join(root, "pnpm-workspace.yaml"), "packages:\n  - spikes/runtime\n", "utf8");
+  writeFileSync(path.join(root, "package.json"), '{"name":"trio","private":true,"type":"module"}\n', "utf8");
+  const src = path.join(root, "spikes/runtime/src");
+  mkdirSync(src, { recursive: true });
+  writeFileSync(path.join(src, "scheduler.ts"), "export function nodeSchedule(): void { return; }\n", "utf8");
+  const dest = path.join(root, "spikes/runtime/dist/src");
+  mkdirSync(dest, { recursive: true });
+  for (const name of ["check-timers-cli.js", "check-timers.js", "scheduler.js"]) {
+    cpSync(path.join(builtCliDir, name), path.join(dest, name));
+  }
+  symlinkSync(runtimeModules, path.join(root, "spikes/runtime/node_modules"), "dir");
+  return path.join(dest, "check-timers-cli.js");
+}
+
+test("the built CLI rejects a constructor planted in apis and screens", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "trio-cli-"));
+  try {
+    const cli = stageCliRepo(root);
+    const planted = [
+      ["apis/payments/api-escape.ts", "(function () {}).constructor;\n"],
+      ["apis/payments/api-escape.tsx", "(function () {}).constructor;\n"],
+      ["screens/payments/screen-escape.ts", "(function () {}).constructor;\n"],
+      ["screens/payments/screen-escape.tsx", "(function () {}).constructor;\n"],
+    ];
+    for (const [relative, source] of planted) {
+      const file = path.join(root, relative);
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, source, "utf8");
+    }
+    const result = spawnSync(process.execPath, [cli], { encoding: "utf8", timeout: 20_000 });
+    assert.equal(result.status, 1, result.stderr);
+    for (const [relative] of planted) {
+      const name = path.basename(relative);
+      assert.match(result.stderr ?? "", new RegExp(`${name}:`), result.stderr);
+    }
+    assert.match(result.stderr ?? "", /constructor/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the built CLI exits 1 when a scan root is missing or empty", () => {
+  const missing = mkdtempSync(path.join(tmpdir(), "trio-cli-missing-"));
+  try {
+    const cli = stageCliRepo(missing);
+    mkdirSync(path.join(missing, "screens/payments"), { recursive: true });
+    writeFileSync(path.join(missing, "screens/payments/ok.ts"), "export const ok = 1;\n", "utf8");
+    const result = spawnSync(process.execPath, [cli], { encoding: "utf8", timeout: 20_000 });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr ?? "", new RegExp(`scan root does not exist: ${path.join(missing, "apis")}`), result.stderr);
+  } finally {
+    rmSync(missing, { recursive: true, force: true });
+  }
+
+  const empty = mkdtempSync(path.join(tmpdir(), "trio-cli-empty-"));
+  try {
+    const cli = stageCliRepo(empty);
+    mkdirSync(path.join(empty, "apis"), { recursive: true });
+    mkdirSync(path.join(empty, "screens/payments"), { recursive: true });
+    writeFileSync(path.join(empty, "screens/payments/ok.ts"), "export const ok = 1;\n", "utf8");
+    const result = spawnSync(process.execPath, [cli], { encoding: "utf8", timeout: 20_000 });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr ?? "", new RegExp(`scan root contains no files: ${path.join(empty, "apis")}`), result.stderr);
+  } finally {
+    rmSync(empty, { recursive: true, force: true });
+  }
+});
+
+test("Reflect is rejected", () => {
+  const found = texts("reflect-get.ts");
+  assert.ok(found.includes("Reflect"), found.join(", "));
+  const inScheduler = findTimerUses('Reflect.get(function () {}, "constructor");\n', ALLOWED_FILE).map((hit) => hit.text);
+  assert.ok(inScheduler.includes("Reflect"), inScheduler.join(", "));
+  const root = mkdtempSync(path.join(tmpdir(), "trio-reflect-"));
+  try {
+    writeFileSync(path.join(root, "escape.ts"), 'Reflect.get(function () {}, "constructor");\n', "utf8");
+    const hits = scanConstructorSources(root).map((hit) => hit.text);
+    assert.ok(hits.includes("Reflect"), hits.join(", "));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
