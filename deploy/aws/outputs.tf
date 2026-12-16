@@ -26,3 +26,8 @@ output "instance_id" {
   description = "EC2 instance id."
   value       = aws_instance.app.id
 }
+
+output "auto_stop" {
+  description = "UTC schedule that stops the instance. Empty means auto-stop is disabled."
+  value       = var.auto_stop
+}

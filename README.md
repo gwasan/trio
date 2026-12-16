@@ -58,7 +58,7 @@ Open <http://127.0.0.1:8080/team/payments>. The page lists the seeded payments a
 pnpm exec playwright install chromium
 ```
 
-With Docker installed, `make start` builds and starts the same portal with Compose and waits until `/health` succeeds. `make stop` shuts it down. Nothing in this step calls a paid service.
+With Docker installed, `make start` builds and starts the portal, the memory service, and the chief of staff, engineer, and tester. It waits until every `/health` endpoint succeeds. `make stop` shuts them down. The default provider is `fake`, so this does not call a paid model. The model id is the first rung in `config/base.yaml` unless you set `TRIO_MODEL`. Set `TRIO_PROVIDER` to `bedrock`, `openai-compatible`, `litellm`, or `portkey`. A shaped provider also needs `TRIO_BASE_URL` and `TRIO_API_KEY` (or `TRIO_API_KEY_ENV`). LiteLLM and Portkey are OpenAI-compatible endpoints. This repository does not install them. Image names are `TRIO_PORTAL_IMAGE`, `TRIO_MEMORY_IMAGE`, and `TRIO_RUNTIME_IMAGE`. `TRIO_RUNTIME_IMAGE` replaces the chief, engineer, and tester images together. The portal chat is still not connected to an agent.
 
 ## Deploy to AWS
 
@@ -70,7 +70,11 @@ bash deploy/aws/trio-deploy.sh deploy
 bash deploy/aws/trio-deploy.sh destroy
 ```
 
-`deploy` prints each team's HTTPS URL and a command that reads that team's password. It does not print the password. `destroy` deletes the instance, disk, address, secrets, logs, budget, and schedule. Settings come from `trio.config.yaml`. The S3 state option and the note for wiring `trio deploy aws` are in `deploy/aws/README.md`.
+`deploy` prints each team's HTTPS URL, a command that reads that team's password, and the UTC auto-stop schedule. It does not print the password. The default schedule is `cron(0 13 * * ? *)` (13:00 UTC). Set `aws.auto_stop` to empty to leave the instance running. The monthly budget is named `trio-monthly-50usd`. It emails `aws.budget_email` at 80 percent of actual spend and at 100 percent of forecast spend. Leave that value empty in the repository. `destroy` deletes the instance, disk, address, secrets, logs, budget, and schedule. Settings come from `trio.config.yaml`. The S3 state option and the note for wiring `trio deploy aws` are in `deploy/aws/README.md`.
+
+## Kubernetes
+
+`deploy/helm/trio` is the same services as local Compose: the portal, memory, and one chief of staff, engineer, and tester for each team in `trio.config.yaml`. `environment` is `kubernetes`. Image names are `images.portal`, `images.runtime`, and `images.memory`. The gate runs `bash deploy/helm/check.sh` with a pinned Helm binary. That command lints the chart and renders it for 5 teams and for 50. It does not install a cluster.
 
 ## Add a team
 
@@ -96,7 +100,7 @@ The cross-team check runs in that same `gate` job. A pull request that touches a
 
 ## Licences
 
-Runtime and gate dependencies are open source: Node.js, TypeScript (Apache-2.0), pnpm (MIT), dependency-cruiser (MIT), Playwright (Apache-2.0), the `yaml` package (ISC), `@types/node` (MIT), check-jsonschema (Apache-2.0), OpenTofu 1.13.11 (MPL-2.0), tflint 0.66.0 (MPL-2.0), tflint-ruleset-aws 0.50.0 (MPL-2.0), the AWS provider 6.75.0 (MPL-2.0), the random provider 3.9.1 (MPL-2.0), Caddy 2.11.9 (Apache-2.0), and Docker Compose 5.8.1 (Apache-2.0). The AWS module check downloads OpenTofu and tflint. It does not call AWS.
+Runtime and gate dependencies are open source: Node.js, TypeScript (Apache-2.0), pnpm (MIT), dependency-cruiser (MIT), Playwright (Apache-2.0), the `yaml` package (ISC), `@types/node` (MIT), check-jsonschema (Apache-2.0), OpenTofu 1.13.11 (MPL-2.0), tflint 0.66.0 (MPL-2.0), tflint-ruleset-aws 0.50.0 (MPL-2.0), the AWS provider 6.75.0 (MPL-2.0), the random provider 3.9.1 (MPL-2.0), Caddy 2.11.9 (Apache-2.0), Docker Compose 5.8.1 (Apache-2.0), and Helm 3.19.4 (Apache-2.0). The AWS module check downloads OpenTofu and tflint. It does not call AWS. The Helm check downloads Helm. It does not install a cluster.
 
 These are not open-source dependencies of the running app, and this pull request does not call them:
 

@@ -128,7 +128,23 @@ run "custom_hostname" {
 
   assert {
     condition     = tonumber(aws_budgets_budget.monthly[0].limit_amount) == 50 && length(aws_scheduler_schedule.stop) == 0
-    error_message = "the budget defaults to 50 USD and auto-stop stays off"
+    error_message = "the budget defaults to 50 USD and an empty auto_stop disables the nightly stop"
+  }
+
+  assert {
+    condition     = aws_budgets_budget.monthly[0].name == "trio-monthly-50usd" && output.auto_stop == ""
+    error_message = "the budget is named trio-monthly-50usd and an empty auto_stop disables the nightly stop"
+  }
+
+  assert {
+    condition = length([
+      for note in aws_budgets_budget.monthly[0].notification : note
+      if note.notification_type == "ACTUAL" && tonumber(note.threshold) == 80 && length(note.subscriber_email_addresses) == 0
+      ]) == 1 && length([
+      for note in aws_budgets_budget.monthly[0].notification : note
+      if note.notification_type == "FORECASTED" && tonumber(note.threshold) == 100 && length(note.subscriber_email_addresses) == 0
+    ]) == 1
+    error_message = "the default budget warns at 80 percent actual and 100 percent forecast with no email address"
   }
 
   assert {
@@ -172,5 +188,72 @@ run "auto_stop" {
   assert {
     condition     = output.hostname == "203-0-113-10.sslip.io" && output.team_urls["payments"] == "https://203-0-113-10.sslip.io/team/payments"
     error_message = "an empty hostname on sslip.io is derived from the elastic IP"
+  }
+}
+
+run "nightly_stop" {
+  command = plan
+
+  variables {
+    app_name         = "trio"
+    region           = "ap-southeast-2"
+    git_url          = "https://github.com/gwasan/trio.git"
+    git_ref          = "main"
+    teams            = ["payments"]
+    model_ids        = ["openai.gpt-oss-20b-1:0"]
+    instance_type    = "t4g.medium"
+    architecture     = "arm64"
+    root_volume_gb   = 30
+    subnet_id        = "subnet-test"
+    hostname_service = "sslip.io"
+    hostname         = ""
+    budget_enabled   = false
+    budget_usd       = 50
+    acme_email       = ""
+  }
+
+  assert {
+    condition     = aws_scheduler_schedule.stop[0].schedule_expression == "cron(0 13 * * ? *)" && output.auto_stop == "cron(0 13 * * ? *)"
+    error_message = "the instance stops nightly at 13:00 UTC unless auto_stop is empty"
+  }
+}
+
+run "budget_alerts" {
+  command = plan
+
+  variables {
+    app_name         = "trio"
+    region           = "ap-southeast-2"
+    git_url          = "https://github.com/gwasan/trio.git"
+    git_ref          = "main"
+    teams            = ["payments"]
+    model_ids        = ["openai.gpt-oss-20b-1:0"]
+    instance_type    = "t4g.medium"
+    architecture     = "arm64"
+    root_volume_gb   = 30
+    subnet_id        = "subnet-test"
+    hostname_service = "sslip.io"
+    hostname         = ""
+    budget_enabled   = true
+    budget_usd       = 50
+    auto_stop        = ""
+    budget_email     = "budget-alert@example.com"
+    acme_email       = ""
+  }
+
+  assert {
+    condition     = aws_budgets_budget.monthly[0].name == "trio-monthly-50usd"
+    error_message = "the budget is named trio-monthly-50usd"
+  }
+
+  assert {
+    condition = length([
+      for note in aws_budgets_budget.monthly[0].notification : note
+      if note.notification_type == "ACTUAL" && tonumber(note.threshold) == 80 && contains(note.subscriber_email_addresses, var.budget_email)
+      ]) == 1 && length([
+      for note in aws_budgets_budget.monthly[0].notification : note
+      if note.notification_type == "FORECASTED" && tonumber(note.threshold) == 100 && contains(note.subscriber_email_addresses, var.budget_email)
+    ]) == 1
+    error_message = "the budget emails the configured address at 80 percent actual and 100 percent forecast"
   }
 }

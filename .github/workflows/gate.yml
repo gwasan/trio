@@ -91,6 +91,14 @@ jobs:
         timeout-minutes: 20
         run: bash deploy/aws/check.sh
 
+      - name: Helm chart
+        timeout-minutes: 5
+        run: bash deploy/helm/check.sh
+
+      - name: Local stack
+        timeout-minutes: 15
+        run: bash deploy/compose-check.sh
+
       - name: Install Playwright
         run: pnpm exec playwright install --with-deps chromium
 

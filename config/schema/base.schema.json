@@ -19,7 +19,7 @@
   ],
   "properties": {
     "version": { "const": 1 },
-    "environment": { "enum": ["free-box", "demo-server"] },
+    "environment": { "enum": ["free-box", "demo-server", "kubernetes"] },
     "region": { "const": "ap-southeast-2" },
     "portal": {
       "type": "object",
