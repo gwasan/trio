@@ -1,6 +1,12 @@
-import { parse } from "yaml";
-
 import { envValue, path, readAt, readFileSync, writeAt } from "./scheduler.js";
+import {
+  asConfigMap,
+  ConfigBoundaryError,
+  mapChild,
+  parseConfigText,
+  unknownKeyErrors,
+  type ConfigMap,
+} from "./config-error.js";
 import { assertRetryLimit } from "./state-machine.js";
 
 export interface ModelRef {
@@ -100,7 +106,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export function assertNoSecretValue(key: string, value: string): void {
   if (value.startsWith("env:") || value.startsWith("secret://")) return;
   if (RAW_SECRET.test(value) || (SECRET_KEY.test(key) && value !== "")) {
-    throw new Error(`Refusing a raw secret in configuration at ${key}`);
+    throw new Error("Refusing a raw secret in configuration.");
   }
 }
 
@@ -120,17 +126,26 @@ function walkSecrets(value: unknown, key: string): void {
   }
 }
 
-function unknownKeys(value: Record<string, unknown>, allowed: Set<string>): string[] {
-  return Object.keys(value).filter((key) => !allowed.has(key));
+function readYaml(file: string): { value: Record<string, unknown>; text: string; node: NonNullable<ReturnType<typeof parseConfigText>["node"]> } {
+  const text = readFileSync(file, "utf8");
+  const parsed = parseConfigText(file, text);
+  if (parsed.errors.length > 0 || parsed.node === null || !isRecord(parsed.value)) {
+    throw new ConfigBoundaryError(parsed.errors.join("\n"));
+  }
+  walkSecrets(parsed.value, "");
+  return { value: parsed.value, text, node: parsed.node };
 }
 
-function readYaml(file: string): Record<string, unknown> {
-  const parsed: unknown = parse(readFileSync(file, "utf8"));
-  if (!isRecord(parsed)) {
-    throw new Error(`${file} must be a YAML mapping`);
-  }
-  walkSecrets(parsed, "");
-  return parsed;
+function rejectUnknown(
+  file: string,
+  text: string,
+  node: ReturnType<typeof parseConfigText>["node"],
+  allowed: ReadonlySet<string>,
+  parent: string,
+  rule: string,
+): void {
+  const errors = unknownKeyErrors(file, text, node, allowed, parent, rule);
+  if (errors.length > 0) throw new ConfigBoundaryError(errors.join("\n"));
 }
 
 function optionalPositive(value: unknown, label: string): number | undefined {
@@ -149,13 +164,36 @@ function optionalPrice(value: unknown, label: string): number | undefined {
   return value;
 }
 
+const RUNG_KEYS = new Set(["provider", "name", "max_tokens", "input_per_million", "output_per_million"]);
+
+function childNode(node: ConfigMap | null, key: string): unknown {
+  if (node === null) return null;
+  for (const pair of node.items) {
+    if (pair.key?.value === key) return pair.value;
+  }
+  return null;
+}
+
+function mapsIn(node: unknown): ConfigMap[] {
+  const direct = asConfigMap(node);
+  if (direct) return [direct];
+  if (node === null || typeof node !== "object" || !("items" in node)) return [];
+  const items = (node as { items?: readonly unknown[] }).items;
+  if (!Array.isArray(items)) return [];
+  return items.flatMap((item) => {
+    const map = asConfigMap(item);
+    return map ? [map] : [];
+  });
+}
+
+function rejectLadder(file: string, text: string, agentNode: ConfigMap | null): void {
+  for (const rung of mapsIn(childNode(agentNode, "model_ladder"))) {
+    rejectUnknown(file, text, rung, RUNG_KEYS, "model rung", "unknown configuration key");
+  }
+}
+
 function modelRef(value: unknown): ModelRef {
   if (!isRecord(value)) throw new Error("Every model rung must be { provider, name }");
-  const extra = unknownKeys(
-    value,
-    new Set(["provider", "name", "max_tokens", "input_per_million", "output_per_million"]),
-  );
-  if (extra.length > 0) throw new Error(`Unknown model rung keys: ${extra.join(", ")}`);
   if (typeof value.provider !== "string" || value.provider.trim() === "") {
     throw new Error("Every model rung must be { provider, name }");
   }
@@ -221,9 +259,13 @@ function stringMap(value: unknown, label: string): Record<string, string> {
   return headers;
 }
 
-function providersFrom(value: unknown): Record<string, ProviderConfig> {
+function providersFrom(
+  value: unknown,
+  doc: { file: string; text: string; node: ConfigMap | null },
+): Record<string, ProviderConfig> {
   if (value === undefined) return {};
   if (!isRecord(value)) throw new Error("providers must be a mapping");
+  const providersNode = asConfigMap(childNode(doc.node, "providers"));
   const providers: Record<string, ProviderConfig> = {};
   for (const [id, entry] of Object.entries(value)) {
     if (!isRecord(entry)) throw new Error(`providers.${id} must be a mapping`);
@@ -235,8 +277,7 @@ function providersFrom(value: unknown): Record<string, ProviderConfig> {
       adapter === "bedrock"
         ? new Set(["adapter"])
         : new Set(["adapter", "base_url", "api_key", "headers", "path"]);
-    const extra = unknownKeys(entry, allowed);
-    if (extra.length > 0) throw new Error(`Unknown providers.${id} keys: ${extra.join(", ")}`);
+    rejectUnknown(doc.file, doc.text, asConfigMap(childNode(providersNode, id)), allowed, `providers.${id}`, "unknown configuration key");
     if (adapter !== "bedrock" && adapter !== "openai-compatible" && !isModulePath(adapter)) {
       throw new Error(`providers.${id}.adapter must be bedrock, openai-compatible, or a module path`);
     }
@@ -334,10 +375,10 @@ function routinesFrom(value: unknown): RoutineSettings[] {
       throw new Error("Each routine needs a name");
     }
     if (typeof entry.every_minutes !== "number" || !Number.isInteger(entry.every_minutes) || entry.every_minutes < 1) {
-      throw new Error(`Routine ${entry.name} needs every_minutes >= 1`);
+      throw new Error("A routine needs every_minutes >= 1");
     }
     if (!Number.isFinite(entry.every_minutes * 60_000)) {
-      throw new Error(`Routine ${entry.name} interval overflows the timer`);
+      throw new Error("A routine interval overflows the timer");
     }
     return { name: entry.name, everyMinutes: entry.every_minutes };
   });
@@ -345,21 +386,24 @@ function routinesFrom(value: unknown): RoutineSettings[] {
 
 export function loadConfig(configDir: string, team: string): RuntimeConfig {
   if (!/^[a-z][a-z0-9-]{0,31}$/.test(team)) {
-    throw new Error(`Team name is not allowed: ${team}`);
+    throw new Error("Team name is not allowed.");
   }
-  const base = readYaml(path.join(configDir, "base.yaml"));
-  const extra = unknownKeys(base, BASE_KEYS);
-  if (extra.length > 0) {
-    throw new Error(`Unknown configuration keys: ${extra.join(", ")}`);
-  }
+  const baseFile = path.join(configDir, "base.yaml");
+  const baseDoc = readYaml(baseFile);
+  const base = baseDoc.value;
+  rejectUnknown(baseFile, baseDoc.text, baseDoc.node, BASE_KEYS, "the document", "unknown configuration key");
   if (!isRecord(base.bedrock)) throw new Error("bedrock settings are missing");
-  const bedrockExtra = unknownKeys(base.bedrock, BEDROCK_KEYS);
-  if (bedrockExtra.length > 0) {
-    throw new Error(`Unknown bedrock keys: ${bedrockExtra.join(", ")}`);
-  }
+  rejectUnknown(
+    baseFile,
+    baseDoc.text,
+    asConfigMap(childNode(baseDoc.node, "bedrock")),
+    BEDROCK_KEYS,
+    "bedrock",
+    "unknown configuration key",
+  );
   const region = configuredRegion(base.bedrock.region);
   const mode = bedrockMode(base.bedrock.mode);
-  const providers = providersFrom(base.providers);
+  const providers = providersFrom(base.providers, { file: baseFile, text: baseDoc.text, node: baseDoc.node });
   const spendCap = base.bedrock.spend_cap_usd;
   if (spendCap !== undefined && (typeof spendCap !== "number" || !Number.isFinite(spendCap) || spendCap < 0)) {
     throw new Error("bedrock.spend_cap_usd must be a non-negative number");
@@ -369,8 +413,14 @@ export function loadConfig(configDir: string, team: string): RuntimeConfig {
     if (!isRecord(base.gate) || typeof base.gate.command !== "string" || base.gate.command.trim() === "") {
       throw new Error("gate.command must be a command string");
     }
-    const gateExtra = unknownKeys(base.gate, new Set(["command"]));
-    if (gateExtra.length > 0) throw new Error(`Unknown gate keys: ${gateExtra.join(", ")}`);
+    rejectUnknown(
+      baseFile,
+      baseDoc.text,
+      asConfigMap(childNode(baseDoc.node, "gate")),
+      new Set(["command"]),
+      "gate",
+      "unknown configuration key",
+    );
     gateCommand = base.gate.command;
   }
   let repositoryName = "gwasan/trio";
@@ -379,8 +429,14 @@ export function loadConfig(configDir: string, team: string): RuntimeConfig {
     if (!isRecord(base.repository) || typeof base.repository.name !== "string" || base.repository.name.trim() === "") {
       throw new Error("repository.name is missing");
     }
-    const repositoryExtra = unknownKeys(base.repository, new Set(["name", "url"]));
-    if (repositoryExtra.length > 0) throw new Error(`Unknown repository keys: ${repositoryExtra.join(", ")}`);
+    rejectUnknown(
+      baseFile,
+      baseDoc.text,
+      asConfigMap(childNode(baseDoc.node, "repository")),
+      new Set(["name", "url"]),
+      "repository",
+      "unknown configuration key",
+    );
     repositoryName = base.repository.name;
     if (base.repository.url !== undefined) {
       if (typeof base.repository.url !== "string" || base.repository.url.trim() === "") {
@@ -390,6 +446,10 @@ export function loadConfig(configDir: string, team: string): RuntimeConfig {
     }
   }
   if (!isRecord(base.agents)) throw new Error("agents are missing");
+  const agentsNode = mapChild(baseDoc.node, "agents");
+  for (const role of ["chief_of_staff", "engineer", "tester"] as const) {
+    rejectLadder(baseFile, baseDoc.text, mapChild(agentsNode, role));
+  }
   const agents: Record<AgentRole, AgentSettings> = {
     chief_of_staff: agentSettings(base.agents.chief_of_staff),
     engineer: agentSettings(base.agents.engineer),
@@ -410,29 +470,44 @@ export function loadConfig(configDir: string, team: string): RuntimeConfig {
   }
 
   const teamFile = path.join(configDir, "teams", team, "team.yaml");
-  const overlay = readYaml(teamFile);
-  const overlayExtra = unknownKeys(overlay, OVERLAY_KEYS);
-  if (overlayExtra.length > 0) {
-    throw new Error(
-      `Team overlay cannot change ${overlayExtra.join(", ")}. It may set model ladder, extra checks, tools, and routines.`,
-    );
-  }
+  const overlayDoc = readYaml(teamFile);
+  const overlay = overlayDoc.value;
+  rejectUnknown(
+    teamFile,
+    overlayDoc.text,
+    overlayDoc.node,
+    OVERLAY_KEYS,
+    "the document",
+    "a team overlay cannot change approval rules, the state machine, or platform checks",
+  );
   if (overlay.team !== undefined && overlay.team !== team) {
-    throw new Error(`Team overlay says ${String(overlay.team)} but the folder is ${team}`);
+    throw new Error("Team overlay does not match its folder.");
   }
   if (overlay.agents !== undefined) {
     if (!isRecord(overlay.agents)) throw new Error("Overlay agents must be a mapping");
-    for (const [role, settings] of Object.entries(overlay.agents)) {
-      if (role !== "chief_of_staff" && role !== "engineer" && role !== "tester") {
-        throw new Error(`Unknown agent in overlay: ${role}`);
-      }
-      if (!isRecord(settings)) throw new Error(`Overlay for ${role} must be a mapping`);
-      const bad = unknownKeys(settings, OVERLAY_AGENT_KEYS);
-      if (bad.length > 0) {
-        throw new Error(`Team overlay cannot set ${role}.${bad.join(", ")}`);
-      }
+    const agentsNode = mapChild(overlayDoc.node, "agents");
+    rejectUnknown(teamFile, overlayDoc.text, agentsNode, new Set(["chief_of_staff", "engineer", "tester"]), "agents", "unknown agent");
+    for (const role of ["chief_of_staff", "engineer", "tester"] as const) {
+      const settings =
+        role === "chief_of_staff"
+          ? overlay.agents.chief_of_staff
+          : role === "engineer"
+            ? overlay.agents.engineer
+            : overlay.agents.tester;
+      if (settings === undefined) continue;
+      if (!isRecord(settings)) throw new Error("Overlay agent settings must be a mapping");
+      const roleNode = mapChild(agentsNode, role);
+      rejectUnknown(
+        teamFile,
+        overlayDoc.text,
+        roleNode,
+        OVERLAY_AGENT_KEYS,
+        `agents.${role}`,
+        "a team overlay cannot set this agent field",
+      );
+      rejectLadder(teamFile, overlayDoc.text, roleNode);
       const current = readAt<AgentSettings>(agents, role);
-      if (!current) throw new Error(`Unknown agent in overlay: ${role}`);
+      if (!current) throw new Error("Unknown agent in overlay.");
       writeAt(
         agents,
         role,
@@ -464,11 +539,15 @@ export function loadConfig(configDir: string, team: string): RuntimeConfig {
   const routinesFile = path.join(configDir, "teams", team, "routines.yaml");
   try {
     const routineDoc = readYaml(routinesFile);
-    const routineExtra = unknownKeys(routineDoc, new Set(["routines"]));
-    if (routineExtra.length > 0) {
-      throw new Error(`routines.yaml cannot set ${routineExtra.join(", ")}`);
-    }
-    routines = [...routines, ...routinesFrom(routineDoc.routines)];
+    rejectUnknown(
+      routinesFile,
+      routineDoc.text,
+      routineDoc.node,
+      new Set(["routines"]),
+      "the document",
+      "routines.yaml cannot set an unknown key",
+    );
+    routines = [...routines, ...routinesFrom(routineDoc.value.routines)];
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code !== "ENOENT") throw error;

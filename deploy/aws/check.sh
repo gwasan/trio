@@ -20,7 +20,7 @@ unset AWS_PROFILE AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN \
   AWS_WEB_IDENTITY_TOKEN_FILE AWS_CONTAINER_CREDENTIALS_RELATIVE_URI AWS_ROLE_ARN || true
 
 echo "node"
-node --test ./read-config.test.mjs ./memory.test.mjs
+node --test ./read-config.test.mjs ./memory.test.mjs ./runtime.test.mjs ./compose.test.mjs
 
 echo "static"
 if grep -nE 'key_name|from_port[[:space:]]*=[[:space:]]*22|to_port[[:space:]]*=[[:space:]]*22' ./*.tf; then
@@ -50,6 +50,14 @@ if grep -nE 'setInterval|setTimeout|bedrock|openai\.com' ./agent.mjs ./memory.mj
   echo "Fix: the agent and memory processes must not poll or call a model host." >&2
   exit 1
 fi
+if grep -nE 'setInterval|setTimeout|fetch\(|https?://' ../runtime/serve.mjs ../runtime/providers.mjs; then
+  echo "Fix: the runtime process must not poll or call a model host." >&2
+  exit 1
+fi
+if ! grep -q 'The instance stops on this UTC schedule' ./trio-deploy.sh; then
+  echo "Fix: deploy must print the auto-stop schedule." >&2
+  exit 1
+fi
 
 echo "fmt"
 "$TOFU" fmt -check -recursive -diff .
@@ -61,6 +69,10 @@ echo "validate"
 "$TOFU" validate -no-color
 
 echo "tflint"
+# Plugin install calls the GitHub API. tflint reads GITHUB_TOKEN. The gate job passes that token as GH_TOKEN.
+if [[ -z "${GITHUB_TOKEN:-}" && -n "${GH_TOKEN:-}" ]]; then
+  export GITHUB_TOKEN="$GH_TOKEN"
+fi
 "$TFLINT" --init
 "$TFLINT" --chdir "$PWD"
 

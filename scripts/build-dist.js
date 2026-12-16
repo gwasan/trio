@@ -1,4 +1,5 @@
-import { mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -13,8 +14,16 @@ const roots = [
   "migrations",
 ];
 
-// team-source.ts imports this file. The packed CLI resolves it under dist/.
-const extraFiles = ["spikes/runtime/src/banned-identifiers.ts"];
+// The packed CLI loads these compiled files from dist/. Spike sources stay out of the tarball.
+const extraFiles = [
+  "spikes/runtime/src/banned-identifiers.ts",
+  "spikes/runtime/src/config-error.ts",
+  "spikes/runtime/src/scheduler.ts",
+  "spikes/runtime/src/check-timers.ts",
+  "spikes/runtime/src/check-timers-cli.ts",
+];
+// The schema worker spawns this script beside the compiled thread.
+const copiedFiles = ["platform/gate/src/spec-schema-worker.py"];
 
 function filesIn(dir, found) {
   for (const name of readdirSync(dir)) {
@@ -92,18 +101,38 @@ function compile(file) {
   return result.outputText;
 }
 
-export function buildDist(outDir = join(repo, "dist")) {
-  const staging = `${outDir}.next`;
-  rmSync(staging, { recursive: true, force: true });
-  const files = extraFiles.map((file) => join(repo, file));
-  for (const root of roots) filesIn(join(repo, root), files);
-  for (const file of files) {
-    const target = join(staging, relative(repo, file).replace(/\.ts$/, ".js"));
-    mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, compile(file));
+function moveIntoPlace(staging, outDir) {
+  try {
+    renameSync(staging, outDir);
+  } catch (error) {
+    if (error?.code !== "EXDEV") throw error;
+    mkdirSync(outDir, { recursive: true });
+    cpSync(staging, outDir, { recursive: true });
+    rmSync(staging, { recursive: true, force: true });
   }
-  rmSync(outDir, { recursive: true, force: true });
-  renameSync(staging, outDir);
+}
+
+export function buildDist(outDir = join(repo, "dist")) {
+  const staging = mkdtempSync(join(tmpdir(), "trio-dist-"));
+  try {
+    const files = extraFiles.map((file) => join(repo, file));
+    for (const root of roots) filesIn(join(repo, root), files);
+    for (const file of files) {
+      const target = join(staging, relative(repo, file).replace(/\.ts$/, ".js"));
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, compile(file));
+    }
+    for (const file of copiedFiles) {
+      const target = join(staging, file);
+      mkdirSync(dirname(target), { recursive: true });
+      cpSync(join(repo, file), target);
+    }
+    rmSync(outDir, { recursive: true, force: true });
+    moveIntoPlace(staging, outDir);
+  } catch (error) {
+    rmSync(staging, { recursive: true, force: true });
+    throw error;
+  }
 }
 
 let direct = false;

@@ -21,7 +21,7 @@ const TEAM_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 
 export function assertTeamName(team: string): void {
   if (!TEAM_NAME.test(team)) {
-    throw new Error(`Team name is not allowed: ${team}`);
+    throw new Error("Team name is not allowed.");
   }
 }
 

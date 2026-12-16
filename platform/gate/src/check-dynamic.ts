@@ -3,9 +3,8 @@ import { dirname, join, relative } from "node:path";
 
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
-import { dataExtensions, teamSourceFindings } from "./team-source.ts";
-
-const areas = ["apis", "screens", "config/teams"];
+import { readScanRoots } from "./scan-roots.ts";
+import { analyzeTeamFiles, dataExtensions, type TeamFile } from "./team-source.ts";
 
 function readAllowedImports(start: string): readonly string[] {
   let dir = start;
@@ -52,15 +51,34 @@ function fix(display: string, name: string): string {
   return `Fix: ${display} uses ${name}. That can load another team's internal file without a static import. This ban applies to team folders only (apis/, screens/, and config/teams/), not platform/. Use the public entry point (apis/<team>/src/index.ts or screens/<team>/src/index.ts).`;
 }
 
-export function dynamicBypassProblems(root: string, allowRoot = root): string[] {
-  const files: string[] = [];
-  for (const area of areas) walk(join(root, area), root, files);
+function teamFiles(root: string): TeamFile[] {
+  const paths: string[] = [];
+  for (const area of ["config/teams", ...readScanRoots(root)]) {
+    const dir = join(root, area);
+    if (!existsSync(dir)) continue;
+    walk(dir, root, paths);
+  }
+  return paths.map((file) => ({
+    fileRel: relative(root, file).replaceAll("\\", "/"),
+    text: readFileSync(file, "utf8"),
+  }));
+}
+
+export function failingTeamFiles(root: string, allowRoot = root, disabled: readonly string[] = []): string[] {
+  const files = teamFiles(root);
   const allowed = readAllowedImports(allowRoot);
+  const findings = analyzeTeamFiles(files, allowed, disabled);
+  return [...findings.entries()].filter(([, names]) => names.length > 0).map(([file]) => file).sort();
+}
+
+export function dynamicBypassProblems(root: string, allowRoot = root, disabled: readonly string[] = []): string[] {
+  const files = teamFiles(root);
+  const allowed = readAllowedImports(allowRoot);
+  const findings = analyzeTeamFiles(files, allowed, disabled);
   const problems: string[] = [];
   for (const file of files) {
-    const display = relative(root, file).replaceAll("\\", "/");
-    for (const name of teamSourceFindings(readFileSync(file, "utf8"), display, allowed)) {
-      problems.push(fix(display, name));
+    for (const name of findings.get(file.fileRel) ?? []) {
+      problems.push(fix(file.fileRel, name));
     }
   }
   return problems;

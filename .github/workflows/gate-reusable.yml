@@ -49,6 +49,11 @@ jobs:
 
       - name: Install check-jsonschema
         run: |
+          for file in /etc/apt/sources.list.d/*; do
+            if [ -f "$file" ] && grep -q packages.microsoft.com "$file"; then
+              sudo rm -f "$file"
+            fi
+          done
           sudo apt-get update
           sudo apt-get install -y python3-venv
           python3 -m venv .venv
@@ -76,5 +81,6 @@ jobs:
           PR_AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REF: ${{ github.head_ref }}
           REPOSITORY: ${{ github.repository }}
         run: pnpm exec trio check

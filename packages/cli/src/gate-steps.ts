@@ -14,16 +14,52 @@ export const gateSteps: readonly GateStep[] = [
   { name: "typecheck", command: "pnpm", args: ["typecheck"] },
   { name: "boundaries", command: "pnpm", args: ["boundaries"] },
   { name: "tests", command: "pnpm", args: ["test"] },
+  {
+    name: "counterexamples",
+    command: "node",
+    args: ["--experimental-strip-types", "platform/gate/src/check-counterexamples.ts"],
+  },
   { name: "secrets", command: "pnpm", args: ["config:check"] },
+  { name: "openapi", command: "pnpm", args: ["openapi:check"] },
   { name: "ownership", command: "pnpm", args: ["ownership"] },
   { name: "evidence", command: "pnpm", args: ["evidence"] },
+  { name: "acceptance", command: "pnpm", args: ["acceptance"] },
+  { name: "named-evidence", command: "pnpm", args: ["evidence:named"] },
+  { name: "gitleaks", command: "pnpm", args: ["secrets"] },
   { name: "timers", command: "pnpm", args: ["test:timers"] },
   { name: "spike", command: "pnpm", args: ["test:spike"] },
   { name: "smoke", command: "pnpm", args: ["test:smoke"] },
+  {
+    name: "browser-evidence",
+    command: "node",
+    args: ["--experimental-strip-types", "platform/gate/src/check-browser.ts"],
+  },
+  {
+    name: "specs",
+    command: "node",
+    args: ["--experimental-strip-types", "platform/gate/src/check-spec.ts"],
+  },
   { name: "aws", command: "bash", args: ["deploy/aws/check.sh"] },
+  { name: "helm", command: "bash", args: ["deploy/helm/check.sh"] },
+  { name: "compose", command: "bash", args: ["deploy/compose-check.sh"] },
   {
     name: "work-item",
     command: "node",
     args: ["--experimental-strip-types", "platform/gate/src/check-work-item.ts", "--tlc"],
   },
 ];
+
+/** Step names written in this file. A trial merge must still contain every name from main. */
+export function gateStepNames(source: string): string[] {
+  const names: string[] = [];
+  for (const match of source.matchAll(/\{\s*name:\s*"([^"]+)"/g)) {
+    const name = match[1];
+    if (name !== undefined) names.push(name);
+  }
+  return names;
+}
+
+export function missingMainGateSteps(mainSource: string, mergedSource: string): string[] {
+  const merged = new Set(gateStepNames(mergedSource));
+  return gateStepNames(mainSource).filter((name) => !merged.has(name));
+}

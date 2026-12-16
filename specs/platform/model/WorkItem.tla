@@ -46,4 +46,9 @@ TestingNeedsGate == st \in {"testing","waiting-deploy-yes","deployed","verified"
 DeployWaitNeedsTest == st \in {"waiting-deploy-yes","deployed","verified"} => okTest
 DeployedNeedsDeploy == st \in {"deployed","verified"} => deployed
 RetriesBounded == retries <= MaxRetries
+\* One variable holds the state, so a work item is in one state.
+OneState == st \in States
+\* Reaching deployed or verified is the model's ship step. It needs owner
+\* approval, a gate pass, and a test pass. Nothing ships without them.
+ShippedNeedsGateAndApproval == st \in {"deployed","verified"} => approved /\ okGate /\ okTest /\ deployed
 =============================================================================

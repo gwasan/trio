@@ -1,5 +1,6 @@
 import type { AgentSettings, ModelRef } from "../config.js";
 import { readAt } from "../scheduler.js";
+import { traceProviderCall } from "../telemetry.js";
 import { isSpendCapError } from "./spend.js";
 import type { BedrockConverseClient, ConverseRequest, ConverseResponse } from "./types.js";
 
@@ -68,6 +69,11 @@ export class ModelAdapter {
     return this.currentRung().name;
   }
 
+  currentProvider(): string {
+    const current = readAt<ModelRef>(this.settings.modelLadder, this.rung);
+    return current?.provider ?? this.settings.modelLadder[0]!.provider;
+  }
+
   noteCheckFailed(): void {
     this.failureCount += 1;
   }
@@ -78,13 +84,17 @@ export class ModelAdapter {
 
   async converse(input: Omit<ConverseRequest, "modelId" | "region">): Promise<ConverseResponse> {
     const current = this.currentRung();
-    return this.client.converse({
-      ...input,
-      modelId: current.name,
-      provider: current.provider,
-      region: this.region,
-      maxTokens: current.maxTokens ?? input.maxTokens ?? this.settings.maxTokens,
-    });
+    const model = current.name;
+    const provider = current.provider;
+    return traceProviderCall(provider, model, () =>
+      this.client.converse({
+        ...input,
+        modelId: model,
+        provider,
+        region: this.region,
+        maxTokens: current.maxTokens ?? input.maxTokens ?? this.settings.maxTokens,
+      }),
+    );
   }
 
   /**

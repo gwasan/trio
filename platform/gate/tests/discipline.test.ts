@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
 
-import { dynamicBypassProblems } from "../src/check-dynamic.ts";
 import { gateSteps } from "../../../packages/cli/src/gate-steps.ts";
 import { gateStatus } from "../src/fail-on-skip-reporter.ts";
 import { playwrightRetryProblems, runPlaywright } from "../src/run-playwright.ts";
@@ -91,7 +90,13 @@ test("the gate runs the runtime spike tests on Node 22", () => {
   assert.match(commands, /pnpm test:spike/);
   assert.match(commands, /check-work-item\.ts --tlc/);
   assert.match(commands, /pnpm evidence/);
+  assert.match(commands, /pnpm acceptance/);
+  assert.match(commands, /pnpm evidence:named/);
+  assert.match(commands, /pnpm secrets/);
   assert.match(commands, /pnpm config:check/);
+  assert.ok(commands.indexOf("pnpm evidence\n") < commands.indexOf("pnpm acceptance"));
+  assert.ok(commands.indexOf("pnpm acceptance") < commands.indexOf("pnpm evidence:named"));
+  assert.ok(commands.indexOf("pnpm evidence:named") < commands.indexOf("pnpm secrets"));
   const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
     scripts: { gate: string; "test:spike"?: string; "test:timers"?: string };
   };
@@ -190,270 +195,6 @@ test("a test file in an allowed folder that the run misses is rejected", () => {
   }
 });
 
-test("getBuiltinModule, a computed import, and import.meta.resolve are rejected in a team folder", () => {
-  const problems = dynamicBypassProblems(join(root, "platform/gate/fixtures/dynamic-bypass")).join("\n");
-  assert.match(problems, /getBuiltinModule/);
-  assert.match(problems, /import\.meta\.resolve/);
-  assert.match(problems, /computed import/);
-  assert.match(problems, /Fix:/);
-});
-
-const dynamicRoot = join(root, "platform/gate/fixtures/dynamic-bypass");
-
-function dynamicText(): string {
-  return dynamicBypassProblems(dynamicRoot).join("\n");
-}
-
-test("a concatenated import() is rejected", () => {
-  const problems = dynamicText();
-  assert.match(problems, /concat\.ts/);
-  assert.match(problems, /computed import/);
-  assert.match(problems, /Fix:/);
-});
-
-test("a template import() is rejected", () => {
-  const problems = dynamicText();
-  assert.match(problems, /template\.ts/);
-  assert.match(problems, /computed import/);
-});
-
-test("a plain string import() is rejected", () => {
-  const problems = dynamicText();
-  assert.match(problems, /plain\.ts/);
-  assert.match(problems, /dynamic import/);
-});
-
-test("process bracket getBuiltinModule is rejected", () => {
-  const problems = dynamicText();
-  assert.match(problems, /bracket\.ts/);
-  assert.match(problems, /getBuiltinModule/);
-});
-
-test("destructured getBuiltinModule is rejected", () => {
-  const problems = dynamicText();
-  assert.match(problems, /destructure\.ts/);
-  assert.match(problems, /getBuiltinModule/);
-});
-
-test("import.meta bracket resolve is rejected", () => {
-  const problems = dynamicText();
-  assert.match(problems, /meta-bracket\.ts/);
-  assert.match(problems, /meta\[|meta\.resolve/);
-});
-
-test("eval of an import is rejected", () => {
-  const problems = dynamicText();
-  assert.match(problems, /eval-import\.ts/);
-  assert.match(problems, /\beval\b/);
-});
-
-test("new Function is rejected", () => {
-  const problems = dynamicText();
-  assert.match(problems, /new-function\.ts/);
-  assert.match(problems, /Function\(/);
-});
-
-test("Reflect and property descriptors are rejected in a team folder", () => {
-  const problems = dynamicText();
-  assert.match(problems, /reflect-get\.ts uses Reflect/);
-  assert.match(problems, /get-own-property-descriptor\.ts uses getOwnPropertyDescriptor/);
-  assert.match(problems, /get-own-property-descriptors\.ts uses getOwnPropertyDescriptors/);
-  assert.match(problems, /get-prototype-of\.ts uses getPrototypeOf/);
-});
-
-test("a JSX file reports its forbidden import", () => {
-  const problems = dynamicText();
-  assert.match(problems, /jsx-import\.tsx uses node:vm/);
-  const commands = gateSteps.map((step) => [step.command, ...step.args].join(" ")).join("\n");
-  const importAt = commands.indexOf("check-dynamic.ts");
-  const typecheckAt = commands.indexOf("typecheck");
-  assert.ok(importAt !== -1 && typecheckAt !== -1 && importAt < typecheckAt, commands);
-  const checkSource = readFileSync(join(root, "packages/cli/src/check.ts"), "utf8");
-  assert.match(checkSource, /for \(const step of gateSteps\)/);
-});
-
-test("an mts file in a team folder is scanned", () => {
-  assert.match(dynamicText(), /bypass\.mts/);
-});
-
-test("an mjs file in a team folder is scanned", () => {
-  assert.match(dynamicText(), /bypass\.mjs/);
-});
-
-test("a fixtures folder under a team is scanned", () => {
-  const problems = dynamicText();
-  assert.match(problems, /payments\/fixtures\/hidden\.ts/);
-  assert.match(problems, /getBuiltinModule/);
-});
-
-test("config/teams is scanned for the same tokens", () => {
-  const problems = dynamicText();
-  assert.match(problems, /config\/teams\/payments\/leak\.ts/);
-  assert.match(problems, /createRequire/);
-});
-
-test("the gate fixture folder is not a team folder", () => {
-  assert.deepEqual(dynamicBypassProblems(root), []);
-});
-
-test("a unicode escape does not hide eval or getBuiltinModule", () => {
-  const problems = dynamicText();
-  assert.match(problems, /escape-eval\.ts/);
-  assert.match(problems, /\beval\b/);
-  assert.match(problems, /escape-builtin\.ts/);
-  assert.match(problems, /getBuiltinModule/);
-});
-
-test("vm, worker_threads, and child_process are rejected in a team folder", () => {
-  const problems = dynamicText();
-  for (const file of [
-    "import-node-vm.ts",
-    "import-vm.ts",
-    "import-node-worker.ts",
-    "import-worker.ts",
-    "import-node-child.ts",
-    "require-child.cjs",
-  ]) {
-    assert.match(problems, new RegExp(file.replace(".", "\\.")));
-  }
-  assert.match(problems, /node:vm/);
-  assert.match(problems, /worker_threads/);
-  assert.match(problems, /child_process/);
-});
-
-test("the dynamic ban says it applies to team folders only", () => {
-  const problems = dynamicText();
-  assert.match(problems, /team folders/);
-  assert.match(problems, /not platform/);
-});
-
-test("a computed require is rejected", () => {
-  const problems = dynamicText();
-  assert.match(problems, /require-concat\.ts/);
-  assert.match(problems, /computed require/);
-  assert.match(problems, /Fix:/);
-});
-
-test("a plain string require is rejected", () => {
-  assert.match(dynamicText(), /plain-require\.cjs/);
-});
-
-test("a plain node:fs require is rejected", () => {
-  assert.match(dynamicText(), /plain-node-fs\.cjs/);
-});
-
-test("node:process is rejected in every import form", () => {
-  const problems = dynamicText();
-  for (const file of [
-    "import-node-process.ts",
-    "import-process-named.ts",
-    "import-node-process-ns.ts",
-    "export-node-process.ts",
-    "import-call-node-process.ts",
-    "require-process.cjs",
-  ]) {
-    assert.match(problems, new RegExp(file.replaceAll(".", "\\.")));
-  }
-  assert.match(problems, /import-node-process\.ts uses node:process/);
-  assert.match(problems, /import-process-named\.ts uses process/);
-  assert.match(problems, /import-node-process-ns\.ts uses node:process/);
-  assert.match(problems, /export-node-process\.ts uses node:process/);
-  assert.match(problems, /import-call-node-process\.ts uses node:process/);
-  assert.match(problems, /require-process\.cjs uses node:process/);
-  assert.match(problems, /escape-team\.ts uses \.\.\/\.\.\/orders\/src\/index\.ts/);
-  assert.match(problems, /Fix:/);
-  const list = readFileSync(join(root, "config/allowed-imports.txt"), "utf8");
-  assert.match(list, /^node:fs$/m);
-  assert.match(list, /^fs$/m);
-  assert.match(list, /^node:assert$/m);
-  assert.match(list, /^node:test$/m);
-  assert.match(list, /^@playwright\/test$/m);
-  assert.match(list, /^@trio\/payments-api$/m);
-  assert.doesNotMatch(list, /^(?:node:)?process$/m);
-  assert.doesNotMatch(list, /^node:vm$/m);
-  assert.doesNotMatch(list, /^node:child_process$/m);
-  assert.doesNotMatch(list, /^node:worker_threads$/m);
-});
-
-test("a team folder cannot express require, constructor, or a non-ts file", () => {
-  const problems = dynamicText();
-  for (const file of [
-    "module-require.cjs",
-    "module-require-child.cjs",
-    "module-bracket-require.cjs",
-    "alias-require.cjs",
-    "destructure-require.cjs",
-    "require-main.cjs",
-    "function-constructor.cjs",
-    "element-constructor.cjs",
-    "computed-element.cjs",
-    "extension.cjs",
-    "import-node-fs-promises.ts",
-    "import-playwright-internal.ts",
-  ]) {
-    assert.match(problems, new RegExp(file.replaceAll(".", "\\.")));
-  }
-  assert.match(problems, /module-require\.cjs uses require/);
-  assert.match(problems, /module-require\.cjs uses node:process/);
-  assert.match(problems, /module-require-child\.cjs uses node:child_process/);
-  assert.match(problems, /module-bracket-require\.cjs uses require/);
-  assert.match(problems, /alias-require\.cjs uses require/);
-  assert.match(problems, /destructure-require\.cjs uses require/);
-  assert.match(problems, /require-main\.cjs uses require/);
-  assert.match(problems, /function-constructor\.cjs uses constructor/);
-  assert.match(problems, /element-constructor\.cjs uses constructor/);
-  assert.match(problems, /computed-element\.cjs uses a computed element access/);
-  assert.match(problems, /extension\.cjs uses a \.cjs file/);
-  assert.match(problems, /import-node-fs-promises\.ts uses node:fs\/promises/);
-  assert.match(problems, /import-playwright-internal\.ts uses @playwright\/test\/lib\/internal/);
-  assert.doesNotMatch(problems, /class-constructor\.ts/);
-  assert.doesNotMatch(problems, /index-access\.ts/);
-  assert.match(problems, /Fix:/);
-  assert.match(problems, /team folders/);
-  assert.match(problems, /not platform/);
-});
-
-test("a type assertion does not hide process, globalThis, or module.constructor", () => {
-  const problems = dynamicText();
-  for (const file of [
-    "cast-binding.ts",
-    "cast-main.ts",
-    "cast-dlopen.ts",
-    "cast-global-require.ts",
-    "cast-non-null.ts",
-    "cast-module.ts",
-  ]) {
-    assert.match(problems, new RegExp(file.replace(".", "\\.")));
-  }
-  assert.match(problems, /cast-binding\.ts uses process\.binding/);
-  assert.match(problems, /cast-main\.ts uses process\.mainModule/);
-  assert.match(problems, /cast-dlopen\.ts uses process\.dlopen/);
-  assert.match(problems, /cast-global-require\.ts uses globalThis\.require/);
-  assert.match(problems, /cast-non-null\.ts uses process\.binding/);
-  assert.match(problems, /cast-module\.ts uses module\.constructor/);
-  assert.match(problems, /env-process\.ts uses process/);
-  assert.match(problems, /escape-process\.ts uses process/);
-  assert.match(problems, /ident-global\.ts uses global/);
-  assert.match(problems, /Fix:/);
-});
-
-test("process binding, dlopen, mainModule, module.constructor, and globalThis.require are rejected", () => {
-  const problems = dynamicText();
-  for (const file of [
-    "process-binding.ts",
-    "process-dlopen.ts",
-    "process-main.ts",
-    "module-constructor.ts",
-    "global-require.ts",
-  ]) {
-    assert.match(problems, new RegExp(file.replace(".", "\\.")));
-  }
-  assert.match(problems, /process\.binding/);
-  assert.match(problems, /process\.dlopen/);
-  assert.match(problems, /process\.mainModule/);
-  assert.match(problems, /module\.constructor/);
-  assert.match(problems, /globalThis\.require/);
-});
 
 test("describe.configure retries of 0 is allowed", () => {
   const file = join(nodeFixtures, "retries/zero.test.ts");
@@ -626,7 +367,7 @@ test("deleting or gutting one test is a code-owner review", () => {
   );
   assert.match(
     spec,
-    /The only way to bring code into a team folder is a static import or export from declaration with a string literal\. require, module, exports, process, globalThis, global, Function, and eval are rejected\. Property or element access named constructor is rejected\. An element access key must be a string or number literal, and a string key is checked against that ban\./,
+    /The only way to bring code into a team folder is a static import or export with a string literal specifier\. The gate resolves timer and I\/O bindings with the TypeScript compiler, so a rename, an alias, whitespace, or a comment cannot hide them\. Dynamic import\(\), require\(\), and import\.meta\.resolve are rejected\. process, globalThis, global, module, exports, eval, and Function are rejected, including through an alias\. Reading the constructor property is rejected, including a key that folds to constructor, a binding that destructures constructor, and a let that is assigned constructor\. The imports check and the timer scan use that one constructor scan\. A computed element access whose key does not fold is rejected because the property cannot be resolved\. A copied test file that only adds a comment does not count as a new test\./,
   );
 });
 
@@ -634,7 +375,7 @@ test("the test runner main rejects a raised retry and does not need a manifest",
   const dir = createTempDir("trio-main-");
   try {
     mkdirSync(join(dir, "platform/gate/src"), { recursive: true });
-    for (const file of ["run-tests.ts", "is-main.ts", "repo-root.ts"]) {
+    for (const file of ["run-tests.ts", "is-main.ts", "repo-root.ts", "pr-diff.ts", "select-tests.ts"]) {
       copyFileSync(join(root, "platform/gate/src", file), join(dir, "platform/gate/src", file));
     }
     writeFileSync(join(dir, "pnpm-workspace.yaml"), "packages: []\n");
@@ -668,7 +409,7 @@ test("the test runner main rejects a spec it does not run", () => {
   const dir = createTempDir("trio-unrun-");
   try {
     mkdirSync(join(dir, "platform/gate/src"), { recursive: true });
-    for (const file of ["run-tests.ts", "is-main.ts", "repo-root.ts"]) {
+    for (const file of ["run-tests.ts", "is-main.ts", "repo-root.ts", "pr-diff.ts", "select-tests.ts"]) {
       copyFileSync(join(root, "platform/gate/src", file), join(dir, "platform/gate/src", file));
     }
     writeFileSync(join(dir, "pnpm-workspace.yaml"), "packages: []\n");

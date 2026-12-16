@@ -25,21 +25,36 @@ resource "aws_sns_topic_policy" "budget" {
   })
 }
 
+locals {
+  budget_name   = "${var.app_name}-monthly-${format("%.0f", var.budget_usd)}usd"
+  budget_emails = var.budget_email == "" ? [] : [var.budget_email]
+}
+
 resource "aws_budgets_budget" "monthly" {
   count        = var.budget_enabled ? 1 : 0
   provider     = aws.use1
-  name         = "${var.app_name}-monthly"
+  name         = local.budget_name
   budget_type  = "COST"
   limit_amount = format("%.0f", var.budget_usd)
   limit_unit   = "USD"
   time_unit    = "MONTHLY"
 
   notification {
-    comparison_operator       = "GREATER_THAN"
-    threshold                 = 100
-    threshold_type            = "PERCENTAGE"
-    notification_type         = "ACTUAL"
-    subscriber_sns_topic_arns = [aws_sns_topic.budget[0].arn]
+    comparison_operator        = "GREATER_THAN"
+    threshold                  = 80
+    threshold_type             = "PERCENTAGE"
+    notification_type          = "ACTUAL"
+    subscriber_email_addresses = local.budget_emails
+    subscriber_sns_topic_arns  = [aws_sns_topic.budget[0].arn]
+  }
+
+  notification {
+    comparison_operator        = "GREATER_THAN"
+    threshold                  = 100
+    threshold_type             = "PERCENTAGE"
+    notification_type          = "FORECASTED"
+    subscriber_email_addresses = local.budget_emails
+    subscriber_sns_topic_arns  = [aws_sns_topic.budget[0].arn]
   }
 
   depends_on = [aws_sns_topic_policy.budget]

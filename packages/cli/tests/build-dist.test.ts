@@ -1,0 +1,41 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const repo = join(dirname(fileURLToPath(import.meta.url)), "../../..");
+const buildUrl = pathToFileURL(join(repo, "scripts/build-dist.js")).href;
+
+function build(outDir: string): Promise<{ status: number; stderr: string }> {
+  const code = `import { buildDist } from ${JSON.stringify(buildUrl)};\nbuildDist(${JSON.stringify(outDir)});\n`;
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, ["--input-type=module", "-e", code], { cwd: repo });
+    let stderr = "";
+    child.stderr.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString();
+    });
+    child.on("close", (status) => resolve({ status: status ?? 1, stderr }));
+  });
+}
+
+test("parallel dist builds do not share a staging directory", async () => {
+  const root = mkdtempSync(join(tmpdir(), "trio-dist-test-"));
+  const out = join(root, "dist");
+  try {
+    const results = await Promise.all([build(out), build(out)]);
+    for (const result of results) {
+      assert.equal(result.status, 0, result.stderr);
+      assert.doesNotMatch(result.stderr, /ENOENT/);
+      assert.doesNotMatch(result.stderr, /\.next/);
+    }
+    assert.equal(existsSync(join(out, "packages/cli/src/check.js")), true);
+    assert.equal(existsSync(join(out, "spikes/runtime/src/config-error.js")), true);
+    assert.equal(existsSync(`${out}.next`), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(`${out}.next`, { recursive: true, force: true });
+  }
+});

@@ -2,6 +2,7 @@ import { createServer, type AddressInfo, type IncomingMessage, type ServerRespon
 
 import type { ChiefRuntime, WakeEvent } from "./chief/runtime.js";
 import { parseGithubWebhook, verifyGithubSignature } from "./github.js";
+import { startTelemetry } from "./telemetry.js";
 
 export interface EventServer {
   port: number;
@@ -26,7 +27,8 @@ function send(response: ServerResponse, status: number, body: unknown): void {
 /**
  * HTTP entry for chat and GitHub. It waits for a request. It does not poll.
  */
-export function startEventServer(runtime: ChiefRuntime, secret: string): Promise<EventServer> {
+export async function startEventServer(runtime: ChiefRuntime, secret: string): Promise<EventServer> {
+  await startTelemetry();
   const server = createServer(async (request, response) => {
     try {
       const url = new URL(request.url ?? "/", "http://127.0.0.1");
