@@ -73,6 +73,22 @@ const defaultLadder = [
   "openai.gpt-oss-120b-1:0",
 ];
 
+test("a team overlay cannot name the 480b model", () => {
+  const result = validateSchema(
+    bin,
+    join(root, "config/schema/team.schema.json"),
+    join(fixtures, "large-model.yaml"),
+  );
+  assert.equal(result.ok, false, result.message);
+  assert.match(result.message, /480b/);
+});
+
+test("a reordered overlay ladder is rejected", () => {
+  const problems = overlayProblems(join(fixtures, "reordered-ladder.yaml"));
+  assert.match(problems.join("\n"), /Fix:/);
+  assert.match(problems.join("\n"), /reorder|default order/);
+});
+
 test("the default model ladder is those three Bedrock models in that order", () => {
   const document = parse(readFileSync(join(root, "config/base.yaml"), "utf8")) as {
     agents: Record<string, { model_ladder: { provider: string; name: string }[] }>;

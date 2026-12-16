@@ -5,10 +5,12 @@
 # GitHub CODEOWNERS lists users. The app is not written here.
 
 /platform/ @gwasan
+/platform/gate/ @gwasan
 /deploy/ @gwasan
 /config/base.yaml @gwasan
 /config/schema/ @gwasan
 /config/transitions.yaml @gwasan
+/config/ @gwasan
 /specs/platform/ @gwasan
 /.github/ @gwasan
 /CODEOWNERS @gwasan

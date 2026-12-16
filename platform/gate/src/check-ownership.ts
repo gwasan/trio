@@ -1,11 +1,24 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { loadIdentities } from "./identities.ts";
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
 import { layoutProblems } from "./layout.ts";
-import { assertApprovedTeams, discoverTeamDirs, REQUIRED_TEAMS } from "./teams.ts";
+import { assertApprovedTeams, discoverTeamDirs, REQUIRED_TEAMS, unexpectedTeamRootProblems } from "./teams.ts";
+
+const shadowCodeowners = [".github/CODEOWNERS", "docs/CODEOWNERS"] as const;
+
+function shadowProblems(root: string): string[] {
+  const problems: string[] = [];
+  for (const file of shadowCodeowners) {
+    if (!existsSync(join(root, file))) continue;
+    problems.push(
+      `Fix: remove ${file}. GitHub reads .github/CODEOWNERS before /CODEOWNERS, and docs/CODEOWNERS can replace it too. The gate only allows the root CODEOWNERS file.`,
+    );
+  }
+  return problems;
+}
 
 export type CodeownerLine = { readonly pattern: string; readonly owners: readonly string[] };
 
@@ -24,10 +37,12 @@ export function parseCodeowners(text: string): readonly CodeownerLine[] {
 
 const platformPatterns = [
   "/platform/",
+  "/platform/gate/",
   "/deploy/",
   "/config/base.yaml",
   "/config/schema/",
   "/config/transitions.yaml",
+  "/config/",
   "/specs/platform/",
   "/.github/",
   "/CODEOWNERS",
@@ -36,7 +51,12 @@ const platformPatterns = [
 
 export function checkOwnership(root: string): readonly string[] {
   const text = readFileSync(join(root, "CODEOWNERS"), "utf8");
-  const problems: string[] = [...layoutProblems(root), ...assertApprovedTeams(discoverTeamDirs(root))];
+  const problems: string[] = [
+    ...layoutProblems(root),
+    ...assertApprovedTeams(discoverTeamDirs(root)),
+    ...unexpectedTeamRootProblems(root),
+    ...shadowProblems(root),
+  ];
   if (!text.includes("Placeholder owner: @gwasan")) {
     problems.push(
       "Fix: note in a CODEOWNERS comment that @gwasan is the placeholder owner, and that a GitHub App identity can be added later in config/base.yaml.",

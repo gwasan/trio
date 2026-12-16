@@ -1,11 +1,18 @@
-import { globSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { join } from "node:path";
+import { existsSync, globSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { basename, join, relative } from "node:path";
+import ts from "typescript";
 
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
 
-const testGlobs = ["apis/*/tests/*.test.ts", "screens/*/tests/*.test.ts", "platform/*/tests/*.test.ts"];
+const nodeTestGlobs = [
+  "apis/**/tests/**/*.test.ts",
+  "screens/**/tests/**/*.test.ts",
+  "platform/**/tests/**/*.test.ts",
+];
+const manifestPath = "platform/gate/test-manifest.txt";
+const testLike = /\.(?:test|spec)\.(?:ts|tsx|mts|cts|js|mjs|cjs)$/;
 
 function testEnv(): NodeJS.ProcessEnv {
   const env = { ...process.env };
@@ -13,6 +20,190 @@ function testEnv(): NodeJS.ProcessEnv {
     if (key.startsWith("NODE_TEST_")) delete env[key];
   }
   return env;
+}
+
+function nodeTestFiles(root: string): string[] {
+  return globSync(nodeTestGlobs, { cwd: root }).sort();
+}
+
+function walk(dir: string, root: string, visit: (rel: string, name: string) => void): void {
+  if (!existsSync(dir)) return;
+  for (const name of readdirSync(dir)) {
+    if (name === "node_modules" || name === ".git" || name === "dist") continue;
+    const path = join(dir, name);
+    const rel = relative(root, path);
+    if (rel === "platform/gate/fixtures") continue;
+    if (statSync(path).isDirectory()) {
+      walk(path, root, visit);
+      continue;
+    }
+    visit(rel, name);
+  }
+}
+
+function playwrightConfigFiles(root: string): string[] {
+  const found: string[] = [];
+  walk(root, root, (rel, name) => {
+    if (name.startsWith("playwright.config.")) found.push(rel);
+  });
+  return found;
+}
+
+function playwrightRunFiles(root: string): string[] {
+  const configPath = join(root, "playwright.config.ts");
+  if (!existsSync(configPath)) return [];
+  const text = readFileSync(configPath, "utf8");
+  const dir = /testDir:\s*["']([^"']+)["']/.exec(text)?.[1]?.replace(/^\.\//, "");
+  const match = /testMatch:\s*["']([^"']+)["']/.exec(text)?.[1];
+  if (dir === undefined || match === undefined) return [];
+  return globSync(join(dir, match), { cwd: root });
+}
+
+function teamTestFiles(root: string): string[] {
+  const found: string[] = [];
+  for (const area of ["apis", "screens"]) {
+    walk(join(root, area), root, (rel, name) => {
+      if (testLike.test(name)) found.push(rel);
+    });
+  }
+  return found;
+}
+
+function scriptKind(file: string): ts.ScriptKind {
+  if (file.endsWith(".tsx")) return ts.ScriptKind.TSX;
+  if (file.endsWith(".jsx")) return ts.ScriptKind.JSX;
+  if (file.endsWith(".js") || file.endsWith(".mjs") || file.endsWith(".cjs")) return ts.ScriptKind.JS;
+  return ts.ScriptKind.TS;
+}
+
+function unwrap(expression: ts.Expression): ts.Expression {
+  let current = expression;
+  while (ts.isParenthesizedExpression(current)) current = current.expression;
+  return current;
+}
+
+function propertyNameText(name: ts.PropertyName): string | undefined {
+  if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNumericLiteral(name)) return name.text;
+  if (!ts.isComputedPropertyName(name)) return undefined;
+  const expression = name.expression;
+  if (ts.isStringLiteral(expression) || ts.isNoSubstitutionTemplateLiteral(expression)) return expression.text;
+  return undefined;
+}
+
+function isLiteralZero(expression: ts.Expression): boolean {
+  return ts.isNumericLiteral(expression) && expression.text === "0";
+}
+
+function isBadRetriesProperty(node: ts.Node): boolean {
+  if (ts.isShorthandPropertyAssignment(node)) return node.name.text === "retries";
+  if (!ts.isPropertyAssignment(node)) return false;
+  if (propertyNameText(node.name) !== "retries") return false;
+  return !isLiteralZero(node.initializer);
+}
+
+function subtreeHasBadRetries(node: ts.Node): boolean {
+  if (isBadRetriesProperty(node)) return true;
+  let found = false;
+  ts.forEachChild(node, (child) => {
+    if (subtreeHasBadRetries(child)) found = true;
+  });
+  return found;
+}
+
+function isConfigureCallee(expression: ts.Expression): boolean {
+  const callee = unwrap(expression);
+  if (ts.isIdentifier(callee) || ts.isPropertyAccessExpression(callee)) {
+    const name = ts.isIdentifier(callee) ? callee.text : callee.name.text;
+    return name === "configure";
+  }
+  if (!ts.isElementAccessExpression(callee)) return false;
+  const argument = callee.argumentExpression;
+  return argument !== undefined && ts.isStringLiteral(argument) && argument.text === "configure";
+}
+
+function hasRetryProblem(node: ts.Node, wholeFile: boolean): boolean {
+  if (wholeFile && isBadRetriesProperty(node)) return true;
+  if (ts.isCallExpression(node) && isConfigureCallee(node.expression)) {
+    for (const argument of node.arguments) {
+      if (!ts.isObjectLiteralExpression(argument) || subtreeHasBadRetries(argument)) return true;
+    }
+  }
+  let found = false;
+  ts.forEachChild(node, (child) => {
+    if (hasRetryProblem(child, wholeFile)) found = true;
+  });
+  return found;
+}
+
+export function configuredRetryProblems(text: string, file: string): string[] {
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKind(file));
+  if (!hasRetryProblem(source, basename(file).startsWith("playwright.config."))) return [];
+  return [
+    `Fix: ${file} sets retries to something other than 0. The gate sets Playwright retries to 0 and a test file cannot raise that limit.`,
+  ];
+}
+
+export function testManifestProblems(found: readonly string[], listed: readonly string[]): string[] {
+  const problems: string[] = [];
+  const foundSet = new Set(found);
+  const listedSet = new Set(listed);
+  for (const file of listed) {
+    if (foundSet.has(file)) continue;
+    problems.push(
+      `Fix: ${file} is listed in ${manifestPath} but the test run does not include it. Restore the file or remove that line in the same change.`,
+    );
+  }
+  for (const file of found) {
+    if (listedSet.has(file)) continue;
+    problems.push(
+      `Fix: ${file} is part of the test run but missing from ${manifestPath}. Add it so deleting or renaming a test out of the glob fails the gate.`,
+    );
+  }
+  return problems;
+}
+
+export function unrunTestProblems(root: string): string[] {
+  const run = new Set([...nodeTestFiles(root), ...playwrightRunFiles(root)]);
+  const problems: string[] = [];
+  for (const file of teamTestFiles(root)) {
+    if (run.has(file)) continue;
+    problems.push(
+      `Fix: ${file} is a test file the gate does not run. Move it into the node test tree or the Playwright test directory, or delete it.`,
+    );
+  }
+  return problems;
+}
+
+export function repoTestManifestProblems(root: string): string[] {
+  const found = nodeTestFiles(root);
+  const path = join(root, manifestPath);
+  if (!existsSync(path)) {
+    return [
+      `Fix: ${manifestPath} is missing. Add the list of test files the gate runs, so deleting or renaming a test out of the glob fails the gate.`,
+    ];
+  }
+  if (statSync(path).isDirectory()) {
+    return [
+      `Fix: ${manifestPath} is a directory, not a file. Replace it with the list of test files the gate runs.`,
+    ];
+  }
+  const listed = readFileSync(path, "utf8")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "" && !line.startsWith("#"));
+  return testManifestProblems(found, listed);
+}
+
+function retryProblems(root: string): string[] {
+  const files = [...nodeTestFiles(root), ...teamTestFiles(root), ...playwrightConfigFiles(root)];
+  const problems: string[] = [];
+  const seen = new Set<string>();
+  for (const file of files) {
+    if (seen.has(file)) continue;
+    seen.add(file);
+    problems.push(...configuredRetryProblems(readFileSync(join(root, file), "utf8"), file));
+  }
+  return problems;
 }
 
 export function runNodeTests(files: readonly string[]): { readonly status: number; readonly output: string } {
@@ -35,6 +226,10 @@ export function runNodeTests(files: readonly string[]): { readonly status: numbe
   if (output.includes("'only' and 'runOnly' require the --test-only command-line option.")) {
     problems.push("Fix: remove test.only, it.only, and describe.only. The gate does not allow a focused test.");
   }
+  const todo = Number(/^# todo (\d+)$/m.exec(output)?.[1] ?? "0");
+  if (todo > 0 || /^ok .+ # TODO$/m.test(output)) {
+    problems.push("Fix: a test is still a todo. Remove test.todo. The gate does not allow a todo test.");
+  }
   const childStatus = result.status ?? 1;
   if (problems.length === 0) return { status: childStatus, output };
   return { status: childStatus === 0 ? 1 : childStatus, output: `${output}${problems.join("\n")}\n` };
@@ -42,8 +237,10 @@ export function runNodeTests(files: readonly string[]): { readonly status: numbe
 
 if (isDirectRun(import.meta.url)) {
   const root = repoRoot(import.meta.url);
-  const files = globSync(testGlobs, { cwd: root }).map((file) => join(root, file));
+  const files = nodeTestFiles(root).map((file) => join(root, file));
+  const problems = [...repoTestManifestProblems(root), ...retryProblems(root), ...unrunTestProblems(root)];
   const result = runNodeTests(files);
+  if (problems.length > 0) process.stderr.write(`${problems.join("\n")}\n`);
   process.stdout.write(result.output);
-  process.exit(result.status);
+  process.exit(problems.length > 0 ? 1 : result.status);
 }

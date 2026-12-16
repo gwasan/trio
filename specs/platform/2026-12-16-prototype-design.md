@@ -274,7 +274,7 @@ The numbers under `limits` and the model names in the example are proposals. The
 | State machine | Our script | A work item file makes a move not in the table, or a locked check text changed |
 | Drift | Our test | The transition table, `config/transitions.yaml` and the Mermaid block in this file differ |
 
-**Merge rules.** Branch protection on main requires: the gate, a tester verdict on the current commit, and a review from the code owners of the changed folders. A new commit makes the old verdict invalid.
+**Merge rules.** Branch protection on main requires: the gate, a tester verdict on the current commit, and a review from the code owners of the changed folders. A new commit makes the old verdict invalid. Code owner protection holds today only because CODEOWNERS gives @gwasan every path and admins can bypass branch protection.
 
 **Deploy.** The deploy workflow runs only on main, after the owner merges. The owner's merge is the deploy yes.
 
@@ -334,6 +334,12 @@ Unverified: that Mem0 keeps teams apart reliably. S8 tests it. If S8 fails, each
 ## 12. Testing and evidence
 
 - Every spec lists acceptance checks. Each has a number, plain-language text, and the path of the test that proves it. The gate fails if a check has no test or a test has no check.
+- Deleting or gutting an individual test is caught by required code-owner review, not by the gate.
+- The dynamic-load ban applies to team folders only (apis/, screens/, and config/teams/), not to platform/.
+- Team folders may import a relative path only when it stays inside that team's own folder, or a package named in config/allowed-imports.txt. Any node: builtin or other package that is not on that list is rejected.
+- Allow-list matching is exact: a listed package does not allow a deeper path, so node:fs/promises and @playwright/test/lib/internal are rejected unless that exact path is listed.
+- Team folders accept only .ts and .tsx source. Data files may use .json or .yaml. Any other extension is rejected.
+- The only way to bring code into a team folder is a static import or export from declaration with a string literal. require, module, exports, process, globalThis, global, Function, and eval are rejected. Property or element access named constructor is rejected. An element access key must be a string or number literal, and a string key is checked against that ban.
 - The engineer writes the tests. The tester checks each acceptance check independently from the spec text, so weakened tests are caught.
 - The tester works in a throwaway sandbox at one exact commit, with test data. It posts a verdict naming that commit: pass or fail per check, plus screenshots and a Playwright trace as evidence.
 - Evidence is kept as GitHub Actions artifacts and linked from the work page. Retention length is unverified.

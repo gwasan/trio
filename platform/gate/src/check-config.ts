@@ -21,6 +21,12 @@ import { REQUIRED_TEAMS } from "./teams.ts";
 
 const overlayKeys = new Set(["team", "extra_checks", "tools", "model_ladders"]);
 
+const defaultLadder = [
+  "openai.gpt-oss-20b-1:0",
+  "qwen.qwen3-coder-30b-a3b-v1:0",
+  "openai.gpt-oss-120b-1:0",
+] as const;
+
 export function checkJsonschemaBin(root: string): string {
   const local = join(root, ".venv/bin/check-jsonschema");
   if (existsSync(local)) return local;
@@ -77,7 +83,27 @@ export function overlayProblems(file: string): string[] {
       );
     }
   }
+  if ("model_ladders" in document && typeof document.model_ladders === "object" && document.model_ladders !== null) {
+    for (const [agent, ladder] of Object.entries(document.model_ladders)) {
+      const names = ladderNames(ladder);
+      if (names === null || names.join("|") !== defaultLadder.join("|")) {
+        problems.push(
+          `Fix: ${file} model_ladders.${agent} must stay in the default order (${defaultLadder.join(", ")}). An overlay may not reorder the ladder.`,
+        );
+      }
+    }
+  }
   return problems;
+}
+
+function ladderNames(ladder: unknown): string[] | null {
+  if (!Array.isArray(ladder)) return null;
+  const names: string[] = [];
+  for (const step of ladder) {
+    if (typeof step !== "object" || step === null || !("name" in step) || typeof step.name !== "string") return null;
+    names.push(step.name);
+  }
+  return names;
 }
 
 function pairKey(from: string, to: string, when: string): string {
