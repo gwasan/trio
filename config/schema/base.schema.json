@@ -73,12 +73,14 @@
     "approvals": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["spec", "deploy", "cross_team", "spend"],
+      "required": ["spec", "deploy", "cross_team", "spend", "send", "delete"],
       "properties": {
         "spec": { "const": "owner" },
         "deploy": { "const": "owner" },
         "cross_team": { "const": "owner" },
-        "spend": { "const": "owner" }
+        "spend": { "const": "owner" },
+        "send": { "const": "owner" },
+        "delete": { "const": "owner" }
       }
     },
     "checks": {

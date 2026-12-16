@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
@@ -11,7 +11,7 @@ import {
   renderConfigFailure,
   unknownKeyErrors,
   type ParsedConfig,
-} from "../../../spikes/runtime/src/config-error.ts";
+} from "../../agent-runtime/src/config-error.ts";
 import {
   defaultRetryLimit,
   mermaidEdges,
@@ -20,7 +20,8 @@ import {
   retryLimitMin,
   stateFromMermaidName,
   states,
-} from "../../agent-runtime/src/index.ts";
+} from "../../agent-runtime/src/state-machine.ts";
+import { loadTeamRoutines } from "../../agent-runtime/src/start.ts";
 
 import { findSecretValues } from "./identities.ts";
 import { unreachableTransitions } from "./transition-graph.ts";
@@ -483,9 +484,27 @@ export function configProblems(root: string): string[] {
     if (!result.ok) problems.push(result.message);
     problems.push(...secretProblems(file));
   }
+  problems.push(...routineRangeProblems(root));
   problems.push(...transitionDrift(root));
   problems.push(...teamFolderProblems(root));
   problems.push(...passwordProblems(root));
+  return problems;
+}
+
+function routineRangeProblems(root: string): string[] {
+  const problems: string[] = [];
+  for (const dir of [join(root, "config/teams"), join(root, "template/fixtures/demo/config/teams")]) {
+    if (!existsSync(dir)) continue;
+    for (const team of readdirSync(dir)) {
+      const file = join(dir, team, "routines.yaml");
+      if (!existsSync(file)) continue;
+      try {
+        loadTeamRoutines(file);
+      } catch (error) {
+        problems.push(error instanceof Error ? `${file}: ${error.message}` : `Fix: ${file} has a bad schedule.`);
+      }
+    }
+  }
   return problems;
 }
 

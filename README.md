@@ -99,6 +99,8 @@ pnpm dev
 
 `trio new <dir>` is the same generator. The template writes `trio.config.yaml` with `extends` set to the platform defaults, empty `apis/`, `screens/`, `specs/`, and `config/teams/`, `CODEOWNERS`, Docker Compose, Helm values, and `.github/workflows/gate.yml`. That workflow calls `gwasan/trio/.github/workflows/gate-reusable.yml` pinned to the trio version. An application cannot replace the gate steps.
 
+The portal chat panel posts to that team's chief of staff. The reply comes from the chief of staff agent. The portal uses the fake provider and does not call a paid model.
+
 `trio add team <name>` creates the four team folders, the CODEOWNERS lines, the portal link, and `secret://team-<name>-password`. The password is stored in AWS Secrets Manager at deploy time. Helm values store the secret id only. Nothing in git is the password.
 
 `trio check` runs the same checks CI runs. `trio upgrade [version]` moves the pin and applies files in `migrations/`.

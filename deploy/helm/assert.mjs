@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -10,6 +10,12 @@ const root = join(here, "../..");
 function fail(message) {
   console.error(message.startsWith("Fix:") ? message : `Fix: ${message}`);
   process.exit(1);
+}
+
+const emailAddress = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z]{2,}/;
+
+export function containsEmail(text) {
+  return emailAddress.test(text);
 }
 
 function listUnder(text, key) {
@@ -80,7 +86,7 @@ function staticCheck() {
     join(here, "trio/values.yaml"),
   ];
   for (const file of banned) {
-    if (readFileSync(file, "utf8").includes("@")) {
+    if (containsEmail(readFileSync(file, "utf8"))) {
       fail(`${file} must not contain an email address.`);
     }
   }
@@ -91,7 +97,7 @@ function renderCheck(file, teamsFile, region) {
   const text = readFileSync(file, "utf8");
   const expected = JSON.parse(readFileSync(teamsFile, "utf8"));
   if (!Array.isArray(expected) || expected.length === 0) fail("the team list is empty.");
-  if (text.includes("@")) fail("the rendered chart contains an email address.");
+  if (containsEmail(text)) fail("the rendered chart contains an email address.");
   const workloads = 2 + expected.length * 3;
   if (countKind(text, "Deployment") !== workloads || countKind(text, "Service") !== workloads) {
     fail(`expected ${workloads} deployments and services for ${expected.length} teams.`);
@@ -143,17 +149,27 @@ function renderCheck(file, teamsFile, region) {
   console.log(`helm render ok teams=${expected.length} region=${region}`);
 }
 
-const mode = process.argv[2];
-if (mode === "static") {
-  staticCheck();
-} else if (mode === "render") {
-  const file = process.argv[3];
-  const teamsFile = process.argv[4];
-  const region = process.argv[5];
-  if (file === undefined || teamsFile === undefined || region === undefined) {
-    fail("render needs a manifest, a team list, and a region.");
+function directRun() {
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
   }
-  renderCheck(file, teamsFile, region);
-} else {
-  fail("use static or render.");
+}
+
+if (directRun()) {
+  const mode = process.argv[2];
+  if (mode === "static") {
+    staticCheck();
+  } else if (mode === "render") {
+    const file = process.argv[3];
+    const teamsFile = process.argv[4];
+    const region = process.argv[5];
+    if (file === undefined || teamsFile === undefined || region === undefined) {
+      fail("render needs a manifest, a team list, and a region.");
+    }
+    renderCheck(file, teamsFile, region);
+  } else {
+    fail("use static or render.");
+  }
 }

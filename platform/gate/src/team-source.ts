@@ -1,5 +1,6 @@
 import ts from "typescript";
 
+import { PROTOTYPE_ESCAPE_NAMES } from "../../agent-runtime/src/escapes.ts";
 import { constructorHitNames } from "./constructor-scan.ts";
 
 /**
@@ -53,12 +54,10 @@ const IO_GLOBALS = new Set(["process", "globalThis", "global", "eval", "Function
 const ESCAPE_METHODS = new Set([
   "getBuiltinModule",
   "createRequire",
-  "getOwnPropertyDescriptor",
-  "getOwnPropertyDescriptors",
-  "getPrototypeOf",
   "binding",
   "dlopen",
   "mainModule",
+  ...[...PROTOTYPE_ESCAPE_NAMES].filter((name) => name !== "Reflect"),
 ]);
 
 interface Finding {

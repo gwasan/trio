@@ -256,7 +256,7 @@ agents:
       - { provider: bedrock, name: openai.gpt-oss-120b-1:0 }
 memory: { backend: sqlite, file: memory.sqlite }
 state_machine: { retry_limit: 2, transitions_file: config/transitions.yaml }
-approvals: { spec: owner, deploy: owner, cross_team: owner, spend: owner }
+approvals: { spec: owner, deploy: owner, cross_team: owner, spend: owner, send: owner, delete: owner }
 limits: { max_open_work_items_per_team: 3, sandbox_minutes: 30 }
 
 # config/teams/payments/team.yaml

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -49,6 +49,13 @@ test("a fixture screen may import its own api and not another team", () => {
   } finally {
     deleteTempDir(repo);
   }
+});
+
+test("the constructor scanner is copied out of dist", () => {
+  const scanner = buildConstructorScanner();
+  assert.equal(scanner.includes(`${join("dist", "spikes")}`), false);
+  assert.equal(existsSync(scanner), true);
+  assert.deepEqual(dynamicBypassProblems(root), []);
 });
 
 test("the repository scan roots include the demo fixtures", () => {

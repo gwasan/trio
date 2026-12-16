@@ -1,3 +1,4 @@
+import { routineSettingsError } from "@trio/runtime";
 import { envValue, path, readAt, readFileSync, writeAt } from "./scheduler.js";
 import {
   asConfigMap,
@@ -25,7 +26,7 @@ export interface ProviderConfig {
   baseUrl?: string;
   /** An `env:NAME` reference. Never a raw key. */
   apiKey?: string;
-  /** Header name to a literal or an `env:NAME` reference. */
+  /** Header name to a literal routing value, or an `env:NAME` reference when the header carries a credential. */
   headers: Record<string, string>;
   /** Path after `base_url`. The OpenAI-compatible default is `/chat/completions`. */
   path?: string;
@@ -47,7 +48,8 @@ export type AgentRole = "chief_of_staff" | "engineer" | "tester";
 
 export interface RoutineSettings {
   name: string;
-  everyMinutes: number;
+  schedule: string;
+  says: string;
 }
 
 export interface RuntimeConfig {
@@ -246,6 +248,17 @@ export function providerDefinition(
   );
 }
 
+/**
+ * A credential header, or a literal that itself looks like a credential, must be `env:NAME`.
+ * A routing value such as `anthropic` stays a literal. The result does not repeat the value.
+ */
+export function credentialHeaderNeedsEnv(name: string, value: string): boolean {
+  const credential = /(authorization|api[-_]?key|secret|token|password|credential)/i;
+  const raw = /^(sk-|AKIA|ASIA|xox[baprs]-|ghp_|github_pat_|-----BEGIN )/;
+  if (/^env:[A-Za-z_][A-Za-z0-9_]*$/.test(value)) return false;
+  return credential.test(name) || credential.test(value) || raw.test(value);
+}
+
 function stringMap(value: unknown, label: string): Record<string, string> {
   if (value === undefined) return {};
   if (!isRecord(value)) throw new Error(`${label} must be a mapping`);
@@ -253,6 +266,9 @@ function stringMap(value: unknown, label: string): Record<string, string> {
   for (const [name, header] of Object.entries(value)) {
     if (name.trim() === "" || typeof header !== "string") {
       throw new Error(`${label}.${name} must be a string`);
+    }
+    if (credentialHeaderNeedsEnv(name, header)) {
+      throw new Error(`${label}.${name} must be an env:NAME reference`);
     }
     writeAt(headers, name, header);
   }
@@ -371,16 +387,10 @@ function routinesFrom(value: unknown): RoutineSettings[] {
   if (value === undefined) return [];
   if (!Array.isArray(value)) throw new Error("routines must be a list");
   return value.map((entry) => {
-    if (!isRecord(entry) || typeof entry.name !== "string" || !entry.name) {
-      throw new Error("Each routine needs a name");
-    }
-    if (typeof entry.every_minutes !== "number" || !Number.isInteger(entry.every_minutes) || entry.every_minutes < 1) {
-      throw new Error("A routine needs every_minutes >= 1");
-    }
-    if (!Number.isFinite(entry.every_minutes * 60_000)) {
-      throw new Error("A routine interval overflows the timer");
-    }
-    return { name: entry.name, everyMinutes: entry.every_minutes };
+    if (!isRecord(entry)) throw new Error("Each routine needs a name");
+    const problem = routineSettingsError(entry);
+    if (problem !== undefined) throw new Error(problem);
+    return { name: entry.name as string, schedule: entry.schedule as string, says: entry.says as string };
   });
 }
 

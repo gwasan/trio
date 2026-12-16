@@ -18,7 +18,7 @@ Claims below are proven only where a test in this folder shows them.
 | Chief of staff on Google ADK, TypeScript, handing work to an engineer and a tester over A2A, driving the 11-state machine with retry limit 2 | Proven. TypeScript `@google/adk` 2.6.0 exposes the chief with `toA2a` and calls the other two with `RemoteA2AAgent`. Python was not needed. |
 | Event-driven wake-up from chat, a schedule tick, or a signed GitHub webhook, with no polling | Proven. One `setTimeout` until the next due time. Unsigned webhooks are rejected. Duplicate delivery ids are no-ops. |
 | Bedrock Converse adapter in `ap-southeast-2`, per-agent model ladder, step up only after a failed check | Proven against a fake client and a recorded Converse response. `bedrock.mode: aws` builds the real SDK client with `fromIni({ profile })` and is not called in tests. |
-| Per-team memory | Tested on SQLite. Team A cannot read or forget team B, including after the file is reopened. |
+| Per-team memory | SQLite in the platform runtime. Team A cannot read or forget team B, including after the file is reopened. |
 | Engineer and tester contracts | Proven with local A2A stubs. Engineer: task in, branch and pull request out. Tester: commit in, verdict and evidence out. |
 
 ## Language
@@ -27,7 +27,7 @@ TypeScript. `@google/adk` 2.6.0 (Apache-2.0) ships `LlmAgent`, `FunctionTool`, `
 
 ## Memory
 
-The spec's three calls are implemented on `node:sqlite`:
+Memory is SQLite (`node:sqlite`), scoped by team. The three calls are:
 
 - `remember(team, text)` writes a fact for that team only
 - `recall(team, query)` reads only that team's rows
@@ -39,7 +39,7 @@ The team comes from the caller, never from a tool argument. The SQL predicate is
 
 `config/base.yaml` sets `bedrock.mode: fake` and `bedrock.profile: gday`. `fake` uses the scripted or recorded client and does not call the network. `aws`, or `TRIO_BEDROCK_MODE=aws`, uses the provider registry. A ladder rung names a `provider`. Built-ins are `bedrock` and `openai-compatible`. A third adapter is a module path under `providers.<name>.adapter` that exports `createProvider` and returns `{ converse }`. That needs no change in this runtime. trio does not depend on, bundle, or require a gateway. Set `base_url` if you want to point at one.
 
-`bedrock` constructs `@aws-sdk/client-bedrock-runtime` `ConverseCommand` in `ap-southeast-2` with tools in `toolConfig` and the rung's `max_tokens`. `openai-compatible` is plain `fetch` to `base_url` plus an optional `path` (default `/chat/completions`). `api_key` and `headers` values are `env:NAME` references, resolved when the call is made. A missing variable fails before the request. The model id is sent unchanged, so a proxy name such as `anthropic/claude-x` works. Token usage from `usage` or from `prompt_eval_count` / `eval_count` is priced with the rung's per-million rates and counted against `bedrock.spend_cap_usd`.
+`bedrock` constructs `@aws-sdk/client-bedrock-runtime` `ConverseCommand` in `ap-southeast-2` with tools in `toolConfig` and the rung's `max_tokens`. `openai-compatible` is plain `fetch` to `base_url` plus an optional `path` (default `/chat/completions`). `api_key` is an `env:NAME` reference. A header that carries a credential is an `env:NAME` reference too. A routing header may be a literal. Both are resolved when the call is made. A missing variable fails before the request. The model id is sent unchanged, so a proxy name such as `anthropic/claude-x` works. Token usage from `usage` or from `prompt_eval_count` / `eval_count` is priced with the rung's per-million rates and counted against `bedrock.spend_cap_usd`.
 
 The checked-in ladder is Bedrock, cheapest first: `openai.gpt-oss-20b-1:0`, then `qwen.qwen3-coder-30b-a3b-v1:0`, then `openai.gpt-oss-120b-1:0`. That is the ladder approved with the platform configuration. The Sydney list also includes `qwen.qwen3-coder-480b-a35b-v1:0`. It is not the default. A rung belongs to one work item and one agent, and a new item starts at rung 0. A gate failure or a tester failure steps the engineer. A pass does not.
 

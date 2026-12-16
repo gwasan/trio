@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 
+import { forbiddenClaimProblems } from "./check-claims.ts";
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
 import { readScanRoots } from "./scan-roots.ts";
@@ -85,7 +86,8 @@ export function dynamicBypassProblems(root: string, allowRoot = root, disabled: 
 }
 
 if (isDirectRun(import.meta.url)) {
-  const problems = dynamicBypassProblems(repoRoot(import.meta.url));
+  const root = repoRoot(import.meta.url);
+  const problems = [...dynamicBypassProblems(root), ...forbiddenClaimProblems(root)];
   if (problems.length === 0) {
     console.log("dynamic: ok");
   } else {

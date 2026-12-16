@@ -17,6 +17,25 @@ test("tflint plugin install uses the gate token", () => {
   assert.ok(forward > 0 && init > forward);
 });
 
+test("a digest pin is not an email address", () => {
+  const probe = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import { containsEmail } from "./deploy/helm/assert.mjs";
+       const pin = "ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector:0.167.0@sha256:" + "ab".repeat(32);
+       if (containsEmail("image: " + pin)) process.exit(2);
+       if (!containsEmail("image: " + pin + "\\nalerts: ops@example.com\\n")) process.exit(3);`,
+    ],
+    { cwd: root, encoding: "utf8" },
+  );
+  assert.equal(probe.status, 0, `${probe.stdout}\n${probe.stderr}`);
+  const result = spawnSync(process.execPath, ["deploy/helm/assert.mjs", "static"], { cwd: root, encoding: "utf8" });
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  assert.match(result.stdout, /helm static ok/);
+});
+
 test("helm and the local stack are gate steps", () => {
   const commands = gateSteps.map((step) => [step.command, ...step.args].join(" ")).join("\n");
   assert.match(commands, /^bash deploy\/helm\/check\.sh$/m);
@@ -98,6 +117,62 @@ test("compose-check waits for health and deletes the memory volume", () => {
   assert.ok(down, result.docker);
   assert.ok(words(down).includes("-v"), down);
   assert.match(result.nodeLog, /check-health\.mjs/);
+});
+
+test("compose-check retries a registry rate limit and then checks health", () => {
+  const dir = createTempDir("trio-compose-rate-");
+  try {
+    const dockerLog = join(dir, "docker.log");
+    const nodeLog = join(dir, "node.log");
+    const count = join(dir, "count");
+    writeFileSync(dockerLog, "");
+    writeFileSync(nodeLog, "");
+    writeFileSync(count, "0");
+    writeExe(
+      join(dir, "docker"),
+      `#!/bin/sh
+printf '%s\\n' "$*" >> "$DOCKER_LOG"
+case "$*" in
+  *compose*up*)
+    n=$(cat "$COUNT")
+    echo $((n + 1)) > "$COUNT"
+    if [ "$n" -eq 0 ]; then
+      echo "failed to fetch oauth token: 429 Too Many Requests" >&2
+      exit 1
+    fi
+    ;;
+esac
+exit 0
+`,
+    );
+    writeExe(
+      join(dir, "node"),
+      `#!/bin/sh
+printf '%s\\n' "$*" >> "$NODE_LOG"
+exit 0
+`,
+    );
+    const result = spawnSync("bash", ["deploy/compose-check.sh"], {
+      cwd: root,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        PATH: `${dir}:${process.env.PATH ?? ""}`,
+        DOCKER_LOG: dockerLog,
+        NODE_LOG: nodeLog,
+        COUNT: count,
+        TRIO_STACK_TIMEOUT: "30",
+        TRIO_COMPOSE_RETRY_SLEEP: "0",
+      },
+    });
+    const docker = readFileSync(dockerLog, "utf8");
+    const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
+    assert.equal(result.status, 0, output);
+    assert.equal(docker.split("\n").filter((line) => words(line).includes("up")).length, 2);
+    assert.match(readFileSync(nodeLog, "utf8"), /check-health\.mjs/);
+  } finally {
+    deleteTempDir(dir);
+  }
 });
 
 test("compose-check fails when the stack does not come up", () => {

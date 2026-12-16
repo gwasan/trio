@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { readdirSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const timeoutMs = Number(process.env.SPIKE_TEST_TIMEOUT_MS ?? 30_000);
@@ -59,7 +59,15 @@ function runFile(file) {
     delete env.GITHUB_TOKEN;
     const child = spawn(
       process.execPath,
-      ["--test", `--test-timeout=${timeoutMs}`, "--test-force-exit", file],
+      [
+        "--experimental-strip-types",
+        "--import",
+        pathToFileURL(path.join(root, "scripts/register-runtime.mjs")).href,
+        "--test",
+        `--test-timeout=${timeoutMs}`,
+        "--test-force-exit",
+        file,
+      ],
       { stdio: "inherit", env, detached: true },
     );
     const pid = child.pid ?? 0;

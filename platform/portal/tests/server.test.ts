@@ -50,7 +50,38 @@ test("the portal serves seeded payments and the chat panel", async () => {
     assert.match(html, /pay_test_1001/);
     assert.match(html, /Test fare, harbour ferry/);
     assert.match(html, /id="chat"/);
-    assert.match(html, /No agent is connected in this step/);
+    assert.equal(html.includes("disabled"), false);
+    assert.match(html, /Message the chief of staff for payments/);
+
+    const noPassword = await fetch(`http://127.0.0.1:${port}/team/payments/chat`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: "message=Refund+the+fare",
+    });
+    assert.equal(noPassword.status, 401);
+    const wrongChat = await fetch(`http://127.0.0.1:${port}/team/payments/chat`, {
+      method: "POST",
+      headers: { authorization: "Bearer wrong-horse", "content-type": "application/x-www-form-urlencoded" },
+      body: "message=Refund+the+fare",
+    });
+    assert.equal(wrongChat.status, 401);
+    const otherTeam = await fetch(`http://127.0.0.1:${port}/team/payments/chat`, {
+      method: "POST",
+      headers: { authorization: "Bearer other-horse", "content-type": "application/x-www-form-urlencoded" },
+      body: "message=Refund+the+fare",
+    });
+    assert.equal(otherTeam.status, 401);
+
+    const posted = await fetch(`http://127.0.0.1:${port}/team/payments/chat`, {
+      method: "POST",
+      headers: { authorization: "Bearer correct-horse", "content-type": "application/x-www-form-urlencoded" },
+      body: "message=Refund+the+fare",
+    });
+    assert.equal(posted.status, 200);
+    const chat = await posted.text();
+    assert.match(chat, /id="reply"/);
+    assert.match(chat, /The chief of staff will take this to the team/);
+    assert.equal(chat.includes("Chief of staff (payments): Refund the fare"), false);
 
     const orders = await fetch(`http://127.0.0.1:${port}/team/orders`, {
       headers: { authorization: "Bearer other-horse" },
