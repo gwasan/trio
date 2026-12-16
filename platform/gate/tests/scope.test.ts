@@ -11,6 +11,23 @@ const ordersApp: OwnedIdentity = { kind: "github_app", slug: "trio-agents", owns
 
 const both = ["apis/payments/src/index.ts", "apis/orders/src/internal.ts"];
 
+test("the platform design spec is a platform path", () => {
+  const result = checkScope({
+    files: ["specs/platform/2026-12-16-prototype-design.md", "platform/gate/src/areas.ts"],
+    author: alice,
+    approvals: [],
+    identities: [alice],
+  });
+  assert.equal(result.ok, true, result.ok ? "" : result.message);
+  const stray = checkScope({
+    files: ["specs/billing/note.md"],
+    author: alice,
+    approvals: [],
+    identities: [alice],
+  });
+  assert.equal(stray.ok, false);
+});
+
 test("one team needs no extra approval", () => {
   const result = checkScope({
     files: ["apis/payments/src/index.ts", "platform/portal/src/server.ts"],
