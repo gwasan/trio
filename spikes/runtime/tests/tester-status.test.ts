@@ -78,8 +78,10 @@ test("the tester status uses the runtime token when one is passed through", asyn
   const stub = await listen();
   const savedGh = process.env.GH_TOKEN;
   const savedGithub = process.env.GITHUB_TOKEN;
+  const savedCi = process.env.CI;
   delete process.env.GH_TOKEN;
   delete process.env.GITHUB_TOKEN;
+  delete process.env.CI;
   try {
     await reportTesterVerdict({
       apiBase: stub.url,
@@ -110,11 +112,25 @@ test("the tester status uses the runtime token when one is passed through", asyn
       evidence: "https://example.com/evidence/run",
     });
     assert.equal(stub.requests.length, 2);
+    process.env.CI = "true";
+    await assert.rejects(
+      () =>
+        reportTesterVerdict({
+          repository: "gwasan/trio",
+          commit,
+          verdict: "fail",
+          evidence: "https://example.com/evidence/run",
+        }),
+      /Fix: the tester status needs GH_TOKEN or GITHUB_TOKEN\./,
+    );
+    assert.equal(stub.requests.length, 2);
   } finally {
     if (savedGh === undefined) delete process.env.GH_TOKEN;
     else process.env.GH_TOKEN = savedGh;
     if (savedGithub === undefined) delete process.env.GITHUB_TOKEN;
     else process.env.GITHUB_TOKEN = savedGithub;
+    if (savedCi === undefined) delete process.env.CI;
+    else process.env.CI = savedCi;
     await stub.close();
   }
 });

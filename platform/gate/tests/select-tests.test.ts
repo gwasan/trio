@@ -45,6 +45,10 @@ test("a config change runs every test", () => {
   assert.deepEqual(selectNodeTests(all, ["config/base.yaml"]), all);
 });
 
+test("a deploy change runs every test", () => {
+  assert.deepEqual(selectNodeTests(all, ["deploy/aws/check.sh"]), all);
+});
+
 test("a change to the gate itself runs every test", () => {
   assert.deepEqual(selectNodeTests(all, [".github/workflows/gate.yml"]), all);
   assert.deepEqual(selectNodeTests(all, ["package.json"]), all);

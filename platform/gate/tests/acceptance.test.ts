@@ -115,6 +115,16 @@ test("a build branch may change the spec body and may add a new spec", () => {
   );
 });
 
+test("a build branch with no spec changes passes on this repository", () => {
+  const result = spawnSync(
+    process.execPath,
+    ["--experimental-strip-types", "platform/gate/src/check-acceptance.ts"],
+    { cwd: root, encoding: "utf8", env: { ...process.env, HEAD_REF: "work/payments/x" } },
+  );
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  assert.match(result.stdout, /acceptance: ok/);
+});
+
 test("the repository's acceptance checks name tests the gate runs", () => {
   const result = spawnSync(
     process.execPath,

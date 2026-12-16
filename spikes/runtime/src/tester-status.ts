@@ -54,8 +54,13 @@ export async function reportTesterVerdict(input: {
   token?: string;
   apiBase?: string;
 }): Promise<void> {
-  const token = input.token ?? runtimeGithubToken();
-  if (token === undefined) return;
+  const token = (input.token ?? runtimeGithubToken())?.trim();
+  if (token === undefined || token === "") {
+    if (runtimeEnv("CI") !== undefined) {
+      throw new Error("Fix: the tester status needs GH_TOKEN or GITHUB_TOKEN.");
+    }
+    return;
+  }
   await postTesterStatus({
     repository: input.repository,
     commit: input.commit,

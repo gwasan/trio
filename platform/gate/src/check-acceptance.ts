@@ -77,7 +77,9 @@ export function lockedCheckProblems(
 }
 
 function namesAt(root: string, rev: string): readonly string[] {
-  return pathsAt(root, rev).filter((path) => isTeamSpecPath(path));
+  return pathsAt(root, rev).filter(
+    (path) => isTeamSpecPath(path) && !path.replaceAll("\\", "/").startsWith("platform/gate/fixtures/"),
+  );
 }
 
 export function acceptanceProblems(root: string, env: NodeJS.ProcessEnv = process.env): string[] {

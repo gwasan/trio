@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -8,8 +9,18 @@ import { repoRoot } from "./repo-root.ts";
 import { gateTestFiles } from "./run-tests.ts";
 import { parseSpec, readTeamSpecs, type EvidenceItem } from "./spec-front.ts";
 
+const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const zip = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
+
 function badRef(ref: string): boolean {
   return ref.trim() === "" || ref.startsWith("/") || ref.includes("\\") || ref.split("/").includes("..");
+}
+
+/** A screenshot is a PNG. A trace is a zip. Other evidence kinds have no content type. */
+export function evidenceBytesMatch(kind: EvidenceItem["kind"], bytes: Uint8Array): boolean {
+  if (kind === "screenshot") return bytes.length >= png.length && Buffer.from(bytes.subarray(0, png.length)).equals(png);
+  if (kind === "trace") return bytes.length >= zip.length && Buffer.from(bytes.subarray(0, zip.length)).equals(zip);
+  return true;
 }
 
 export function namedEvidenceProblems(
@@ -53,8 +64,39 @@ function itemProblems(
   ];
 }
 
+function evidenceBytes(root: string, commit: string, path: string): Buffer | undefined {
+  const absolute = join(root, path);
+  if (existsSync(absolute)) return readFileSync(absolute);
+  const result = spawnSync("git", ["cat-file", "blob", `${commit}:${path}`], { cwd: root });
+  if ((result.status ?? 1) !== 0 || !Buffer.isBuffer(result.stdout)) return undefined;
+  return result.stdout;
+}
+
+function contentProblems(
+  root: string,
+  specs: readonly { readonly path: string; readonly text: string }[],
+  head: string,
+): string[] {
+  const problems: string[] = [];
+  for (const spec of specs) {
+    const parsed = parseSpec(spec.text, spec.path);
+    if (!parsed.ok || parsed.evidence === undefined) continue;
+    for (const item of parsed.evidence) {
+      if (item.kind !== "screenshot" && item.kind !== "trace") continue;
+      if (badRef(item.ref)) continue;
+      const path = `evidence/${head}/${item.ref}`;
+      const bytes = evidenceBytes(root, head, path);
+      if (bytes === undefined || evidenceBytesMatch(item.kind, bytes)) continue;
+      const expected = item.kind === "screenshot" ? "PNG" : "zip";
+      problems.push(`Fix: ${spec.path} evidence ${item.kind} ${item.ref} is not a ${expected}.`);
+    }
+  }
+  return problems;
+}
+
 export function repoEvidenceProblems(root: string, env: NodeJS.ProcessEnv = process.env): string[] {
   const head = resolveHead(root, env);
+  const specs = readTeamSpecs(root);
   const runs = new Set(gateTestFiles(root));
   const exists = (path: string, commit: string): boolean => {
     if (path.startsWith("evidence/")) {
@@ -65,7 +107,7 @@ export function repoEvidenceProblems(root: string, env: NodeJS.ProcessEnv = proc
     if (!existsSync(absolute)) return false;
     return hasRealTestCall(readFileSync(absolute, "utf8"));
   };
-  return namedEvidenceProblems(readTeamSpecs(root), head, exists);
+  return [...namedEvidenceProblems(specs, head, exists), ...contentProblems(root, specs, head)];
 }
 
 if (isDirectRun(import.meta.url)) {

@@ -1,4 +1,4 @@
-const fullPrefixes = ["platform/", "config/"];
+const fullPrefixes = ["platform/", "config/", "deploy/"];
 const gateFiles = new Set([".github/workflows/gate.yml", "package.json"]);
 
 function normalise(file: string): string {
@@ -11,9 +11,9 @@ function teamOf(file: string, areas: "source" | "test"): string | undefined {
 }
 
 /**
- * Platform tests always run. A diff that touches platform/, config/, or the
- * gate also runs every team test. Any other diff runs the tests of the teams
- * it touches. An empty diff runs every test.
+ * Platform tests always run. A diff that touches platform/, config/, deploy/,
+ * or the gate also runs every team test. Any other diff runs the tests of the
+ * teams it touches. An empty diff runs every test.
  */
 export function selectNodeTests(all: readonly string[], changed: readonly string[]): string[] {
   const files = [...all].map(normalise).sort();
