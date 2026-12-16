@@ -56,6 +56,16 @@ test("the repository has no duplicate work item ids", () => {
   assert.deepEqual(duplicateSpecProblems(root), []);
 });
 
+test("the platform model is not a work-item spec", () => {
+  const spec = readFileSync(join(root, "specs/platform/2026-12-16-prototype-design.md"), "utf8");
+  assert.match(spec, /`specs\/<team>\/<identifier>\.md`/);
+  assert.doesNotMatch(spec, /<identifier>-<name>\.md/);
+  assert.match(spec, /specs\/platform\/model\/WorkItem\.tla/);
+  readFileSync(join(root, "specs/platform/model/WorkItem.tla"), "utf8");
+  readFileSync(join(root, "specs/platform/model/WorkItem.cfg"), "utf8");
+  assert.deepEqual(duplicateSpecProblems(join(root, "platform/gate/fixtures/model-not-a-spec")), []);
+});
+
 test("the engineer brief requires a test when team source changes", () => {
   const brief = readFileSync(join(root, "platform/agent-runtime/briefs/engineer.md"), "utf8");
   assert.match(brief, /apis\/<team>\/src/);

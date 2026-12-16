@@ -44,6 +44,9 @@ function workItemId(text: string): string | undefined {
   return /^identifier:\s*["']?([A-Za-z0-9-]+)["']?\s*$/m.exec(text)?.[1];
 }
 
+// Work item specs are specs/<team>/<identifier>.md. specs/platform/model holds the
+// TLA+ machine from the work-item check. It is not a team spec, so a note there
+// does not count as a second copy of a work item id.
 const specFile = new RegExp(`(?:^|/)specs/(${REQUIRED_TEAMS.join("|")})/.+\\.md$`);
 
 function specFiles(dir: string, root: string, files: string[]): void {
