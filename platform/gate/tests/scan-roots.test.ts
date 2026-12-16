@@ -55,7 +55,7 @@ test("the repository scan roots include the demo fixtures", () => {
   const roots = readScanRoots(root);
   assert.ok(roots.includes("template/fixtures/demo/apis"));
   assert.ok(roots.includes("template/fixtures/demo/screens"));
-  const scan = readFileSync(join(root, "spikes/runtime/tsconfig.scan.json"), "utf8");
+  const scan = readFileSync(join(root, "spikes/runtime/tsconfig.scanner.json"), "utf8");
   assert.match(scan, /check-timers\.ts/);
   assert.doesNotMatch(scan, /chief/);
   assert.doesNotMatch(scan, /@google\/adk/);

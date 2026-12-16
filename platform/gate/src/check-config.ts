@@ -2,8 +2,16 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { parse } from "yaml";
-
+import {
+  asConfigMap,
+  formatConfigError,
+  keyPosition,
+  mapChild,
+  parseConfigText,
+  renderConfigFailure,
+  unknownKeyErrors,
+  type ParsedConfig,
+} from "../../../spikes/runtime/src/config-error.ts";
 import {
   defaultRetryLimit,
   mermaidEdges,
@@ -31,6 +39,8 @@ const defaultLadder = [
 export function checkJsonschemaBin(root: string): string {
   const local = join(root, ".venv/bin/check-jsonschema");
   if (existsSync(local)) return local;
+  const framework = join(repoRoot(import.meta.url), ".venv/bin/check-jsonschema");
+  if (existsSync(framework)) return framework;
   const found = spawnSync("bash", ["-lc", "command -v check-jsonschema"], { encoding: "utf8" });
   const path = found.stdout.trim();
   if (found.status === 0 && path !== "") return path;
@@ -55,41 +65,259 @@ export type SchemaCheck = {
 };
 
 export function validateSchema(bin: string, schema: string, file: string): SchemaCheck {
-  const result = spawnSync(bin, ["--schemafile", schema, file], { encoding: "utf8" });
-  if (result.status === 0) return { ok: true, message: "" };
-  const detail = `${result.stdout}${result.stderr}`.trim();
-  return {
-    ok: false,
-    message: `${detail}\nFix: ${file} does not match its schema. Remove unknown keys, keep secrets as secret:// references, and do not let a team overlay change approvals, the state machine, or platform checks.`,
-  };
+  const parsed = readConfig(file);
+  if (parsed.errors.length > 0) return { ok: false, message: parsed.errors.join("\n") };
+  const schemaNode = readSchema(schema);
+  const positional =
+    parsed.text === undefined
+      ? []
+      : schemaKeyProblems(file, parsed.text, parsed.node, schemaNode, schemaNode, "the document");
+  const result = spawnSync(
+    bin,
+    ["--schemafile", schema, "--output-format", "json", "--color", "never", "--verbose", file],
+    { encoding: "utf8" },
+  );
+  if (result.status === 0 && positional.length === 0) return { ok: true, message: "" };
+  const lines = schemaLines(file, schemaNode, result.stdout ?? "").filter(
+    (line) => !line.includes("must not include an unknown key"),
+  );
+  const messages = [...positional, ...lines];
+  return { ok: false, message: messages.length > 0 ? messages.join("\n") : `Fix: ${file} does not match its schema.` };
 }
 
-export function secretProblems(file: string): string[] {
-  const problems: string[] = [];
-  const document = parse(readFileSync(file, "utf8")) as unknown;
-  findSecretValues(document, file, problems);
+function readConfig(file: string): ParsedConfig & { text?: string } {
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch (error) {
+    return { errors: [renderConfigFailure(error)], node: null, value: undefined };
+  }
+  return { ...parseConfigText(file, text), text };
+}
+
+type SchemaNode = Record<string, unknown>;
+
+type SchemaFailure = {
+  path?: string;
+  message?: string;
+  best_deep_match?: { path?: string; message?: string };
+  sub_errors?: SchemaFailure[];
+};
+
+function readSchema(schemaFile: string): SchemaNode {
+  try {
+    return JSON.parse(readFileSync(schemaFile, "utf8")) as SchemaNode;
+  } catch {
+    return {};
+  }
+}
+
+function schemaLines(file: string, schema: SchemaNode, stdout: string): string[] {
+  return schemaErrors(stdout).flatMap((error) =>
+    leaves(error).map(
+      (leaf) => `Fix: ${file} ${displayPointer(leaf.path)}: ${ruleText(leaf.message, patternsAt(schema, leaf.path))}`,
+    ),
+  );
+}
+
+function schemaErrors(stdout: string): SchemaFailure[] {
+  try {
+    const parsed = JSON.parse(stdout) as { errors?: unknown };
+    if (!Array.isArray(parsed.errors)) return [];
+    return parsed.errors.filter((error): error is SchemaFailure => isNode(error));
+  } catch {
+    return [];
+  }
+}
+
+function leaves(error: SchemaFailure): Array<{ path: string; message: string }> {
+  if (Array.isArray(error.sub_errors) && error.sub_errors.length > 0) {
+    return error.sub_errors.flatMap((sub) => leaves(sub));
+  }
+  const deep = error.best_deep_match;
+  return [
+    {
+      path: typeof deep?.path === "string" ? deep.path : (error.path ?? "$"),
+      message: typeof deep?.message === "string" ? deep.message : (error.message ?? ""),
+    },
+  ];
+}
+
+function displayPointer(pointer: string): string {
+  if (pointer === "$") return "$";
+  return pointer.startsWith("$.") ? pointer.slice(2) : pointer;
+}
+
+function pointerTokens(pointer: string): string[] {
+  const body = displayPointer(pointer);
+  if (body === "$") return [];
+  const tokens: string[] = [];
+  for (const segment of body.split(".")) {
+    for (const match of segment.matchAll(/([^[\]]+)|\[(\d+)\]/g)) tokens.push(match[1] ?? match[2] ?? "");
+  }
+  return tokens.filter((token) => token !== "");
+}
+
+function patternsAt(schema: SchemaNode, pointer: string): string[] {
+  return nodesAt(schema, schema, pointerTokens(pointer))
+    .map((node) => node.pattern)
+    .filter((pattern): pattern is string => typeof pattern === "string");
+}
+
+function nodesAt(root: SchemaNode, node: SchemaNode, tokens: readonly string[]): SchemaNode[] {
+  const resolved = deref(root, node);
+  const found: SchemaNode[] = [];
+  for (const branch of combinators(resolved)) found.push(...nodesAt(root, branch, tokens));
+  if (tokens.length === 0) return [...found, resolved];
+  const [head, ...rest] = tokens;
+  if (head === undefined) return found;
+  for (const child of childrenFor(resolved, head)) found.push(...nodesAt(root, child, rest));
+  return found;
+}
+
+function deref(root: SchemaNode, node: SchemaNode): SchemaNode {
+  const ref = node.$ref;
+  if (typeof ref !== "string" || !ref.startsWith("#/")) return node;
+  let current: unknown = root;
+  for (const part of ref.slice(2).split("/")) {
+    if (!isNode(current)) return node;
+    current = current[decodeURIComponent(part)];
+  }
+  return isNode(current) ? deref(root, current) : node;
+}
+
+function combinators(node: SchemaNode): SchemaNode[] {
+  const branches: SchemaNode[] = [];
+  for (const key of ["oneOf", "anyOf", "allOf"]) {
+    const list = node[key];
+    if (!Array.isArray(list)) continue;
+    for (const item of list) if (isNode(item)) branches.push(item);
+  }
+  return branches;
+}
+
+function childrenFor(node: SchemaNode, token: string): SchemaNode[] {
+  const children: SchemaNode[] = [];
+  const properties = isNode(node.properties) ? node.properties : undefined;
+  if (properties !== undefined && isNode(properties[token])) children.push(properties[token]);
+  const patterned = isNode(node.patternProperties) ? node.patternProperties : undefined;
+  if (patterned !== undefined) {
+    for (const [pattern, child] of Object.entries(patterned)) {
+      if (safeTest(pattern, token) && isNode(child)) children.push(child);
+    }
+  }
+  if (isNode(node.additionalProperties)) children.push(node.additionalProperties);
+  if (/^\d+$/.test(token) && isNode(node.items)) children.push(node.items);
+  return children;
+}
+
+function safeTest(pattern: string, token: string): boolean {
+  try {
+    return new RegExp(pattern).test(token);
+  } catch {
+    return false;
+  }
+}
+
+function ruleText(message: string, patterns: readonly string[]): string {
+  if (message.includes("does not match")) {
+    const reference = patterns.some((pattern) => pattern.includes("secret://") || pattern.includes("env:"));
+    return reference ? "must match secret:// or env:NAME" : "must match its schema pattern";
+  }
+  if (message.includes("is not one of")) return "must be one of the allowed values";
+  if (message.includes("is not of type") || message.includes("is not valid under any of the given schemas")) {
+    return "must match the schema type";
+  }
+  if (message.includes("Additional properties are not allowed")) return "must not include an unknown key";
+  const required = /^'([^']*)' is a required property$/.exec(message);
+  if (required?.[1] !== undefined && /^[A-Za-z0-9_.:-]+$/.test(required[1])) return `is missing ${required[1]}`;
+  return "does not match its schema";
+}
+
+function isNode(value: unknown): value is SchemaNode {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function allowsAnyProperty(root: SchemaNode, node: SchemaNode): boolean {
+  const resolved = deref(root, node);
+  if (isNode(resolved.additionalProperties) || isNode(resolved.patternProperties)) return true;
+  return combinators(resolved).some((branch) => allowsAnyProperty(root, branch));
+}
+
+function propertyNames(root: SchemaNode, node: SchemaNode): Set<string> {
+  const names = new Set<string>();
+  const resolved = deref(root, node);
+  if (isNode(resolved.properties)) {
+    for (const key of Object.keys(resolved.properties)) names.add(key);
+  }
+  for (const branch of combinators(resolved)) {
+    for (const key of propertyNames(root, branch)) names.add(key);
+  }
+  return names;
+}
+
+function schemaKeyProblems(
+  file: string,
+  text: string,
+  node: ParsedConfig["node"],
+  root: SchemaNode,
+  schema: SchemaNode,
+  parent: string,
+): string[] {
+  if (node === null || allowsAnyProperty(root, schema)) return [];
+  const allowed = propertyNames(root, schema);
+  if (allowed.size === 0) return [];
+  const problems = unknownKeyErrors(file, text, node, allowed, parent, "must not include an unknown key");
+  const resolved = deref(root, schema);
+  for (const pair of node.items) {
+    const key = pair.key;
+    if (key === null || typeof key.value !== "string" || !allowed.has(key.value)) continue;
+    const child = asConfigMap(pair.value);
+    if (child === null) continue;
+    const children = childrenFor(resolved, key.value);
+    if (children.length === 0) continue;
+    const childParent = parent === "the document" ? key.value : `${parent}.${key.value}`;
+    problems.push(...schemaKeyProblems(file, text, child, root, { anyOf: children }, childParent));
+  }
   return problems;
 }
 
-export function overlayProblems(file: string): string[] {
-  const document = parse(readFileSync(file, "utf8")) as unknown;
-  if (typeof document !== "object" || document === null || Array.isArray(document)) {
-    return [`Fix: ${file} must be a mapping. A team overlay may only set team, model_ladders, extra_checks, and tools.`];
-  }
+export function secretProblems(file: string): string[] {
+  const parsed = readConfig(file);
+  if (parsed.errors.length > 0) return parsed.errors;
   const problems: string[] = [];
-  for (const key of Object.keys(document)) {
-    if (!overlayKeys.has(key)) {
-      problems.push(
-        `Fix: remove ${key} from ${file}. A team overlay may only set team, model_ladders, extra_checks, and tools. It cannot change approval rules, the state machine, or platform checks.`,
-      );
-    }
+  findSecretValues(parsed.value, file, problems);
+  return problems;
+}
+
+const overlayRule =
+  "a team overlay cannot change approval rules, the state machine, or platform checks";
+const knownAgents = new Set(["chief_of_staff", "engineer", "tester"]);
+
+export function overlayProblems(file: string): string[] {
+  const parsed = readConfig(file);
+  if (parsed.errors.length > 0 || parsed.node === null || parsed.text === undefined) return parsed.errors;
+  const document = parsed.value;
+  if (typeof document !== "object" || document === null || Array.isArray(document)) {
+    return [formatConfigError({ file, path: "$", line: 1, column: 1, rule: "must be a mapping" })];
   }
+  const problems = unknownKeyErrors(file, parsed.text, parsed.node, overlayKeys, "the document", overlayRule);
+  const laddersNode = mapChild(parsed.node, "model_ladders");
+  problems.push(...unknownKeyErrors(file, parsed.text, laddersNode, knownAgents, "model_ladders", overlayRule));
   if ("model_ladders" in document && typeof document.model_ladders === "object" && document.model_ladders !== null) {
-    for (const [agent, ladder] of Object.entries(document.model_ladders)) {
-      const names = ladderNames(ladder);
+    for (const agent of knownAgents) {
+      if (!(agent in document.model_ladders)) continue;
+      const names = ladderNames(document.model_ladders[agent as keyof typeof document.model_ladders]);
       if (names === null || names.join("|") !== defaultLadder.join("|")) {
+        const pos = keyPosition(parsed.text, laddersNode, agent);
         problems.push(
-          `Fix: ${file} model_ladders.${agent} must stay in the default order (${defaultLadder.join(", ")}). An overlay may not reorder the ladder.`,
+          formatConfigError({
+            file,
+            path: `model_ladders.${agent}`,
+            line: pos.line,
+            column: pos.column,
+            rule: "an overlay may not reorder the ladder",
+          }),
         );
       }
     }
@@ -114,14 +342,23 @@ function pairKey(from: string, to: string, when: string): string {
 export function transitionDrift(root: string): string[] {
   const problems: string[] = [];
   const yamlPath = join(root, "config/transitions.yaml");
-  const document = parse(readFileSync(yamlPath, "utf8")) as unknown;
+  const parsed = readConfig(yamlPath);
+  if (parsed.errors.length > 0) return parsed.errors.map((problem) => problem.replaceAll(yamlPath, "config/transitions.yaml"));
+  const document = parsed.value;
   if (typeof document !== "object" || document === null || !("transitions" in document)) {
     return ["Fix: config/transitions.yaml must list the same 24 moves as platform/agent-runtime/src/state-machine.ts."];
   }
   const retryLimit = "retry_limit" in document ? document.retry_limit : undefined;
   if (retryLimit !== defaultRetryLimit) {
+    const pos = keyPosition(parsed.text ?? "", parsed.node, "retry_limit");
     problems.push(
-      `Fix: config/transitions.yaml retry_limit is ${String(retryLimit)} and the code default is ${defaultRetryLimit}. Make them equal.`,
+      formatConfigError({
+        file: "config/transitions.yaml",
+        path: "retry_limit",
+        line: pos.line,
+        column: pos.column,
+        rule: "must match the state machine default",
+      }),
     );
   }
   const listed = document.transitions;
@@ -150,7 +387,12 @@ export function transitionDrift(root: string): string[] {
     }
   }
 
-  const base = parse(readFileSync(join(root, "config/base.yaml"), "utf8")) as unknown;
+  const basePath = join(root, "config/base.yaml");
+  const baseParsed = readConfig(basePath);
+  if (baseParsed.errors.length > 0) {
+    problems.push(...baseParsed.errors.map((problem) => problem.replaceAll(basePath, "config/base.yaml")));
+  }
+  const base = baseParsed.value;
   const baseLimit =
     typeof base === "object" && base !== null && "state_machine" in base &&
     typeof base.state_machine === "object" && base.state_machine !== null &&
@@ -205,7 +447,12 @@ export function teamFolderProblems(root: string): string[] {
   for (const team of approvedTeams(root)) {
     const teamFile = join(root, "config/teams", team, "team.yaml");
     if (!existsSync(teamFile)) continue;
-    const document = parse(readFileSync(teamFile, "utf8")) as unknown;
+    const parsed = readConfig(teamFile);
+    if (parsed.errors.length > 0) {
+      problems.push(...parsed.errors);
+      continue;
+    }
+    const document = parsed.value;
     const name =
       typeof document === "object" && document !== null && "team" in document ? document.team : undefined;
     if (name !== team) {
@@ -243,7 +490,9 @@ export function configProblems(root: string): string[] {
 }
 
 function passwordProblems(root: string): string[] {
-  const document = parse(readFileSync(join(root, "config/base.yaml"), "utf8")) as unknown;
+  const parsed = readConfig(join(root, "config/base.yaml"));
+  if (parsed.errors.length > 0) return parsed.errors;
+  const document = parsed.value;
   const passwords =
     typeof document === "object" && document !== null && "secrets" in document &&
     typeof document.secrets === "object" && document.secrets !== null &&
@@ -266,7 +515,9 @@ function passwordProblems(root: string): string[] {
 
 if (isDirectRun(import.meta.url)) {
   try {
-    const problems = configProblems(repoRoot(import.meta.url));
+    const requested = process.argv.slice(2).find((arg) => arg !== "--");
+    const root = requested !== undefined && requested !== "" ? requested : repoRoot(import.meta.url);
+    const problems = configProblems(root);
     if (problems.length === 0) {
       console.log("config: ok");
     } else {
@@ -274,8 +525,7 @@ if (isDirectRun(import.meta.url)) {
       process.exit(1);
     }
   } catch (error) {
-    const message = error instanceof Error ? error.message : "config check failed";
-    console.error(message);
+    console.error(renderConfigFailure(error));
     process.exit(1);
   }
 }

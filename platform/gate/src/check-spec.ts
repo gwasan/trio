@@ -91,6 +91,7 @@ export function specFrontMatterProblems(root: string, schemaRoot: string = root)
   if (files.length === 0) return [];
   const schema = join(schemaRoot, schemaRelative);
   if (!existsSync(schema)) return [`Fix: ${schemaRelative} is missing.`];
+  const kinds = evidenceKinds(schema);
   const bin = checkJsonschemaBin(schemaRoot);
   const problems: string[] = [];
   for (const file of files) {
@@ -123,7 +124,7 @@ export function specFrontMatterProblems(root: string, schemaRoot: string = root)
     if (typeof doc.team === "string" && doc.team !== team) {
       problems.push(`Fix: ${rel} team must equal ${team}.`);
     }
-    problems.push(...missingCitedFiles(root, rel, doc));
+    problems.push(...missingCitedFiles(root, rel, doc, kinds));
   }
   return problems;
 }
@@ -136,13 +137,36 @@ function isRepoFile(root: string, ref: string): boolean {
   return existsSync(absolute) && statSync(absolute).isFile();
 }
 
-const fileEvidenceKinds = new Set(["file", "screenshot", "test"]);
+function evidenceKinds(schemaPath: string): ReadonlySet<string> {
+  const parsed: unknown = JSON.parse(readFileSync(schemaPath, "utf8"));
+  const defs = isRecord(parsed) ? parsed.$defs : undefined;
+  const evidence = isRecord(defs) ? defs.evidence : undefined;
+  const properties = isRecord(evidence) ? evidence.properties : undefined;
+  const kind = isRecord(properties) ? properties.kind : undefined;
+  const values = isRecord(kind) ? kind.enum : undefined;
+  if (!Array.isArray(values) || values.length === 0) {
+    throw new Error(`Fix: ${schemaRelative} evidence kind has no enum.`);
+  }
+  const kinds: string[] = [];
+  for (const item of values) {
+    if (typeof item !== "string" || item === "") {
+      throw new Error(`Fix: ${schemaRelative} evidence kind has no enum.`);
+    }
+    kinds.push(item);
+  }
+  return new Set(kinds);
+}
 
-function missingCitedFiles(root: string, rel: string, doc: Record<string, unknown>): string[] {
+function missingCitedFiles(
+  root: string,
+  rel: string,
+  doc: Record<string, unknown>,
+  kinds: ReadonlySet<string>,
+): string[] {
   const problems: string[] = [];
   if (Array.isArray(doc.evidence)) {
     for (const item of doc.evidence) {
-      if (!isRecord(item) || typeof item.kind !== "string" || !fileEvidenceKinds.has(item.kind)) continue;
+      if (!isRecord(item) || typeof item.kind !== "string" || !kinds.has(item.kind)) continue;
       if (typeof item.ref !== "string" || item.ref === "") continue;
       if (!isRepoFile(root, item.ref)) problems.push(`Fix: ${rel} evidence ref is not a file in the repo.`);
     }

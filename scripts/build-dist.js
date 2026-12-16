@@ -14,9 +14,10 @@ const roots = [
   "migrations",
 ];
 
-// The packed CLI loads the compiled scanner from dist/. Spike sources stay out of the tarball.
+// The packed CLI loads these compiled files from dist/. Spike sources stay out of the tarball.
 const extraFiles = [
   "spikes/runtime/src/banned-identifiers.ts",
+  "spikes/runtime/src/config-error.ts",
   "spikes/runtime/src/scheduler.ts",
   "spikes/runtime/src/check-timers.ts",
   "spikes/runtime/src/check-timers-cli.ts",

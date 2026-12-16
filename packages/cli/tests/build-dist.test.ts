@@ -32,6 +32,7 @@ test("parallel dist builds do not share a staging directory", async () => {
       assert.doesNotMatch(result.stderr, /\.next/);
     }
     assert.equal(existsSync(join(out, "packages/cli/src/check.js")), true);
+    assert.equal(existsSync(join(out, "spikes/runtime/src/config-error.js")), true);
     assert.equal(existsSync(`${out}.next`), false);
   } finally {
     rmSync(root, { recursive: true, force: true });

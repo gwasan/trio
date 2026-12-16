@@ -43,6 +43,7 @@ export interface ConverseResponse {
     };
   };
   usage?: { inputTokens: number; outputTokens: number };
+  cost?: number;
 }
 
 /**

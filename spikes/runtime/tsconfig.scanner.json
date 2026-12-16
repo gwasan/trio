@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["src/check-timers.ts", "src/banned-identifiers.ts", "src/scheduler.ts"],
+  "exclude": []
+}

@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const destination = resolve(process.argv[2] ?? "release");
@@ -17,10 +18,23 @@ function writeJson(file: string, value: unknown): void {
 }
 
 function stageRuntime(dir: string): void {
-  run("npm", ["ci"], join(root, "spikes/runtime"));
-  run("npx", ["tsc", "-p", "tsconfig.json"], join(root, "spikes/runtime"));
-  cpSync(join(root, "dist/platform/agent-runtime/src"), dir, { recursive: true });
-  cpSync(join(root, "spikes/runtime/dist/src"), join(dir, "agent"), { recursive: true });
+  const scratch = mkdtempSync(join(tmpdir(), "trio-spike-"));
+  const live = join(root, "spikes/runtime");
+  try {
+    cpSync(live, scratch, {
+      recursive: true,
+      filter: (source) => {
+        const relative = source.slice(live.length);
+        return relative !== "/node_modules" && !relative.startsWith("/node_modules/") && relative !== "/dist" && !relative.startsWith("/dist/");
+      },
+    });
+    run("npm", ["ci"], scratch);
+    run("npx", ["tsc", "-p", "tsconfig.json"], scratch);
+    cpSync(join(root, "dist/platform/agent-runtime/src"), dir, { recursive: true });
+    cpSync(join(scratch, "dist/src"), join(dir, "agent"), { recursive: true });
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
   cpSync(join(root, "deploy/aws"), join(dir, "deploy/aws"), {
     recursive: true,
     filter: (source) => !source.includes(`${join("deploy", "aws")}/.`) && !source.endsWith(".tfstate"),

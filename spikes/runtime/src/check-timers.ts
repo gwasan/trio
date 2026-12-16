@@ -56,6 +56,12 @@ const NODE_BUILTIN_ROOTS = new Set([
 /** Packages imported from spikes/runtime/src today. Node built-ins are not in this list. */
 export const ALLOWED_PACKAGES = [
   "@a2a-js/sdk",
+  "@modelcontextprotocol/sdk/client/index.js",
+  "@modelcontextprotocol/sdk/client/stdio.js",
+  "@modelcontextprotocol/sdk/client/streamableHttp.js",
+  "@opentelemetry/api",
+  "@opentelemetry/exporter-trace-otlp-http",
+  "@opentelemetry/sdk-trace",
   "@a2a-js/sdk/server",
   "@a2a-js/sdk/server/express",
   "@aws-sdk/client-bedrock-runtime",
