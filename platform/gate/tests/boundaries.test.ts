@@ -9,8 +9,8 @@ const root = repoRoot(import.meta.url);
 const bin = join(root, "node_modules/.bin/depcruise");
 const config = join(root, "platform/lint/dependency-cruiser.cjs");
 
-function cruise(fixture: string) {
-  return spawnSync(bin, ["--config", config, "--output-type", "err-long", "apps"], {
+function cruise(fixture: string, entry = "apps") {
+  return spawnSync(bin, ["--config", config, "--output-type", "err-long", entry], {
     cwd: join(root, "platform/lint/fixtures", fixture),
     encoding: "utf8",
     env: { ...process.env, NODE_PATH: join(root, "node_modules") },
@@ -32,6 +32,14 @@ test("an import of another team's internal file fails and names the fix", () => 
 test("an import through the other team's public entry point passes", () => {
   const result = cruise("legal-public-entry");
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+});
+
+test("platform code cannot import from spikes", () => {
+  const result = cruise("platform-imports-spike", "platform");
+  const flat = `${result.stdout}\n${result.stderr}`.replaceAll(/\s+/g, " ");
+  assert.notEqual(result.status, 0, flat);
+  assert.match(flat, /no-platform-import-from-spikes/);
+  assert.match(flat, /Fix: platform code must not import from spikes/);
 });
 
 test("createRequire cannot load another team's internal file", () => {

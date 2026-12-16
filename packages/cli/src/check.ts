@@ -12,7 +12,7 @@ import {
   parseConfigText,
   renderConfigFailure,
   unknownKeyErrors,
-} from "../../../spikes/runtime/src/config-error.ts";
+} from "../../../platform/agent-runtime/src/config-error.ts";
 
 import { overlayProblems, secretProblems, validateSchema } from "../../../platform/gate/src/check-config.ts";
 import { specFrontMatterProblems } from "../../../platform/gate/src/check-spec.ts";

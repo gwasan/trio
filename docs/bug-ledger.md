@@ -52,8 +52,16 @@ Each row is a bug that was fixed on `main`. The property test generates many inp
 | Spend can fall, and nothing stops a call at the cap | PR 15 | `bug: PR15 spend never decreases` | Cap 1 and 1 token, with no meter file. A present meter that does not charge fails the property instead of reusing the old `missing` outcome. |
 | `envValue` is declared twice, so the scheduler module does not load | PR 15 merge | `bug: envValue is declared once and hides an empty value` | Token `a`. An empty environment value is returned as empty, and the source contains two `export function envValue` declarations. |
 | An unknown configuration key is printed back, including a secret-like value | PR 15 merge | `bug: unknown config key stays structural` | Token `a`. The pre-fix message is `Unknown keys: qqa` and contains the key. |
+| A routine error repeats the routine name | PR 19 merge | `bug: a routine error does not repeat the entry` | Token `a`. The pre-fix message is `Routine a needs a cron schedule`. |
+| The packed spike compile cannot see the runtime package | PR 19 merge | `bug: the packed spike compile can see the runtime package` | Token `a`. The scratch kept the spike's `../../platform/agent-runtime` path. |
+| The payments screen check still looks for the disconnected-agent sentence | PR 19 merge | `bug: the payments screen check matches the chat panel` | Token `a`. The old panel says `No agent is connected in this step.` |
+| A provider header can store a credential as a literal | issue #56 | `bug: a credential header must be an env reference` | Token `a`. The value `qaasecret` is not an `env:` reference. |
+| `bin/trio.mjs` runs a shorter step list than `trio check` | issue #56 | `bug: the unused trio bin is not a second step list` | Token `a`. The old file is still in the tree. |
+| Docker Hub HTTP 429 fails the local stack on the first try | PR 19 CI | `bug: a registry rate limit is retried` | Token `a`. The check did not mention `429 Too Many Requests`, and the images were `FROM node:22-bookworm-slim`. |
+| Rebuilding dist deletes the constructor scanner mid-import | PR 19 CI | `bug: the constructor scanner is not deleted with dist` | Token `a`. The scanner path still sits under `dist/spikes`. |
+| A pinned image digest is rejected as an email address | PR 19 CI | `bug: an image digest is not an email` | A `name:tag@sha256:` reference. The old check treated every `@` as an email. |
 
-48 properties above hold on this tree. Seed `20261216`. Each property runs 100 times. The slow property files run as separate test files so the runner executes them concurrently. The CODEOWNERS and work-item properties copy only the files those checks read.
+56 properties above hold on this tree. Seed `20261216`. Each property runs 100 times. The slow property files run as separate test files so the runner executes them concurrently. The CODEOWNERS and work-item properties copy only the files those checks read.
 
 ## Known counterexamples
 

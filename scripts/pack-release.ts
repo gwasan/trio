@@ -18,22 +18,37 @@ function writeJson(file: string, value: unknown): void {
 }
 
 function stageRuntime(dir: string): void {
-  const scratch = mkdtempSync(join(tmpdir(), "trio-spike-"));
+  // The spike tsconfig maps @trio/runtime to ../../platform/agent-runtime, and package.json
+  // uses the same relative file dependency. The scratch keeps that layout.
+  const layout = mkdtempSync(join(tmpdir(), "trio-layout-"));
+  const scratch = join(layout, "spikes/runtime");
   const live = join(root, "spikes/runtime");
   try {
+    mkdirSync(join(layout, "spikes"), { recursive: true });
     cpSync(live, scratch, {
       recursive: true,
       filter: (source) => {
         const relative = source.slice(live.length);
-        return relative !== "/node_modules" && !relative.startsWith("/node_modules/") && relative !== "/dist" && !relative.startsWith("/dist/");
+        return (
+          relative !== "/node_modules" &&
+          !relative.startsWith("/node_modules/") &&
+          relative !== "/dist" &&
+          !relative.startsWith("/dist/") &&
+          relative !== "/.boundary" &&
+          !relative.startsWith("/.boundary/")
+        );
       },
+    });
+    cpSync(join(root, "platform/agent-runtime"), join(layout, "platform/agent-runtime"), {
+      recursive: true,
+      filter: (source) => !source.includes(`${join("platform", "agent-runtime")}/node_modules`),
     });
     run("npm", ["ci"], scratch);
     run("npx", ["tsc", "-p", "tsconfig.json"], scratch);
     cpSync(join(root, "dist/platform/agent-runtime/src"), dir, { recursive: true });
     cpSync(join(scratch, "dist/src"), join(dir, "agent"), { recursive: true });
   } finally {
-    rmSync(scratch, { recursive: true, force: true });
+    rmSync(layout, { recursive: true, force: true });
   }
   cpSync(join(root, "deploy/aws"), join(dir, "deploy/aws"), {
     recursive: true,
@@ -64,7 +79,7 @@ function stageGate(dir: string): void {
     const file = join(target, name);
     if (!name.endsWith(".js")) continue;
     const text = readFileSync(file, "utf8");
-    const next = text.replaceAll("../../agent-runtime/src/index.js", "@trio/runtime");
+    const next = text.replaceAll(/(\.\.\/)+agent-runtime\/src\/[A-Za-z0-9_-]+\.js/g, "@trio/runtime");
     if (next !== text) writeFileSync(file, next);
   }
   writeJson(join(dir, "package.json"), {

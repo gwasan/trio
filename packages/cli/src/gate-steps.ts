@@ -41,6 +41,11 @@ export const gateSteps: readonly GateStep[] = [
   },
   { name: "aws", command: "bash", args: ["deploy/aws/check.sh"] },
   { name: "helm", command: "bash", args: ["deploy/helm/check.sh"] },
+  {
+    name: "images",
+    command: "node",
+    args: ["--experimental-strip-types", "platform/gate/src/check-images.ts"],
+  },
   { name: "compose", command: "bash", args: ["deploy/compose-check.sh"] },
   {
     name: "work-item",

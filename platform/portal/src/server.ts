@@ -4,6 +4,8 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 
+import { acceptTeamChat } from "@trio/runtime";
+
 import { portalLinks, type PortalLink } from "./links.ts";
 import { loadPasswordFile, passwordMatches, presentedPassword, type TeamPasswords } from "./passwords.ts";
 import { renderIndex, renderPage, renderPassword } from "./page.ts";
@@ -270,6 +272,33 @@ async function handle(
   }
   if (path === "/") {
     send(res, 200, "text/html; charset=utf-8", renderIndex(teams));
+    return;
+  }
+  const chatTeam = /^\/team\/([a-z][a-z0-9-]{0,31})\/chat$/.exec(path)?.[1];
+  if (chatTeam !== undefined) {
+    if (req.method !== "POST") {
+      send(res, 405, "text/plain; charset=utf-8", "Method not allowed");
+      return;
+    }
+    const chatLink = linkFor(root, chatTeam);
+    if (chatLink === undefined) {
+      send(res, 404, "text/plain; charset=utf-8", "Not found");
+      return;
+    }
+    const body = await readBody(req);
+    const params = new URLSearchParams(body);
+    const presented = bearer(req.headers.authorization) ?? params.get("password") ?? undefined;
+    const cookie = cookieValue(req.headers.cookie, `trio_${chatTeam}`);
+    if (!allowed(chatTeam, chatLink, secrets, presented, cookie)) {
+      send(res, 401, "text/plain; charset=utf-8", "Unauthorized");
+      return;
+    }
+    try {
+      const reply = await acceptTeamChat(chatTeam, params.get("message") ?? "");
+      send(res, 200, "text/html; charset=utf-8", renderPage(chatTeam, await screenHtml(root, chatTeam), teams, reply));
+    } catch (error) {
+      send(res, 400, "text/plain; charset=utf-8", error instanceof Error ? error.message : "Fix: the chat message was refused.");
+    }
     return;
   }
   const listed = /^\/v1\/([a-z][a-z0-9-]{0,31})$/.exec(path)?.[1];

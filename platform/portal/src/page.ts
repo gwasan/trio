@@ -6,10 +6,19 @@ function escapeHtml(value: string): string {
     .replaceAll('"', "&quot;");
 }
 
-export function renderPage(team: string, main: string, teams: readonly string[]): string {
+export function renderPage(team: string, main: string, teams: readonly string[], reply = "", chat = true): string {
   const links = teams
     .map((name) => `<li><a href="/team/${escapeHtml(name)}">${escapeHtml(name)}</a></li>`)
     .join("");
+  const panel = chat && teams.includes(team)
+    ? `<p>Message the chief of staff for ${escapeHtml(team)}.</p>
+    ${reply === "" ? "" : `<p id="reply">${escapeHtml(reply)}</p>`}
+    <form method="post" action="/team/${escapeHtml(team)}/chat">
+      <label for="message">Message</label>
+      <textarea id="message" name="message"></textarea>
+      <button type="submit">Send</button>
+    </form>`
+    : `<p>Pick a team to message its chief of staff.</p>`;
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -36,11 +45,7 @@ export function renderPage(team: string, main: string, teams: readonly string[])
   <main>${main}</main>
   <aside id="chat" aria-label="Chat with the chief of staff">
     <h2>Chief of staff</h2>
-    <p>No agent is connected in this step.</p>
-    <form>
-      <label for="message">Message</label>
-      <textarea id="message" name="message" disabled></textarea>
-    </form>
+    ${panel}
   </aside>
 </body>
 </html>`;
@@ -50,7 +55,7 @@ export function renderIndex(teams: readonly string[]): string {
   const links = teams
     .map((name) => `<li><a href="/team/${escapeHtml(name)}">${escapeHtml(name)}</a></li>`)
     .join("");
-  return renderPage("trio", `<h1>Teams</h1><ul>${links}</ul>`, teams);
+  return renderPage("trio", `<h1>Teams</h1><ul>${links}</ul>`, teams, "", false);
 }
 
 export function renderPassword(team: string, teams: readonly string[]): string {
@@ -59,5 +64,7 @@ export function renderPassword(team: string, teams: readonly string[]): string {
     team,
     `<h1>Password</h1><form method="post" action="${action}"><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password"><button type="submit">Open</button></form>`,
     teams,
+    "",
+    false,
   );
 }

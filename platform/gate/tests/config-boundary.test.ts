@@ -65,13 +65,18 @@ function stageSpike(dir: string, base: string, team: string, routines = "routine
 
 function transpileSpike(dir: string): void {
   mkdirSync(dir, { recursive: true });
+  const runtime = pathToFileURL(join(root, "platform/agent-runtime/src")).href;
+  writeFileSync(
+    join(dir, "runtime-link.js"),
+    `export { routineSettingsError } from ${JSON.stringify(`${runtime}/routines.ts`)};\nexport { ConfigBoundaryError, asConfigMap, formatConfigError, keyPosition, mapChild, parseConfigText, renderConfigFailure, unknownKeyErrors } from ${JSON.stringify(`${runtime}/config-error.ts`)};\n`,
+  );
   for (const name of ["scheduler.ts", "state-machine.ts", "config-error.ts", "config.ts"]) {
     const file = join(root, "spikes/runtime/src", name);
     const result = ts.transpileModule(readFileSync(file, "utf8"), {
       fileName: file,
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, verbatimModuleSyntax: true },
     });
-    writeFileSync(join(dir, name.replace(/\.ts$/, ".js")), result.outputText);
+    writeFileSync(join(dir, name.replace(/\.ts$/, ".js")), result.outputText.replaceAll("@trio/runtime", "./runtime-link.js"));
   }
 }
 

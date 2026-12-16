@@ -5,7 +5,9 @@ import { createBedrockClient } from "../model/aws-client.js";
 import { RegistryClient, createProviderRegistry } from "../model/registry.js";
 import { SpendMeter, isSpendCapError } from "../model/spend.js";
 import type { BedrockConverseClient } from "../model/types.js";
-import { appendFileSync, DueScheduler, mkdirSync, nodeSchedule, path, readAt, runCommand, type ScheduleFn } from "../scheduler.js";
+import { nextCron, startRuntime } from "@trio/runtime";
+
+import { appendFileSync, DueScheduler, fileURLToPath, mkdirSync, nodeSchedule, path, readAt, runCommand, type ScheduleFn } from "../scheduler.js";
 import {
   IllegalMoveError,
   markStalled,
@@ -97,6 +99,7 @@ export class ChiefRuntime {
   private tail: Promise<void> = Promise.resolve();
 
   constructor(private readonly options: ChiefRuntimeOptions) {
+    startRuntime(fileURLToPath(import.meta.url));
     this.team = options.config.team;
     this.scheduler = new DueScheduler(options.schedule ?? nodeSchedule);
     const inner: BedrockConverseClient =
@@ -161,21 +164,26 @@ export class ChiefRuntime {
   }
 
   armScheduler(now = Date.now()): void {
-    const routines = this.options.config.routines.map((routine) => ({
-      name: routine.name,
-      team: this.team,
-      dueAt: now + routine.everyMinutes * 60_000,
-      everyMs: routine.everyMinutes * 60_000,
-    }));
+    const routines = this.options.config.routines.map((routine) => {
+      const dueAt = nextCron(routine.schedule, now);
+      const following = nextCron(routine.schedule, dueAt);
+      return {
+        name: routine.name,
+        team: this.team,
+        dueAt,
+        everyMs: following - dueAt,
+      };
+    });
     this.scheduler.arm(
       routines,
       (routine) => {
+        const configured = this.options.config.routines.find((item) => item.name === routine.name);
         void this.accept({
           id: `schedule:${routine.team}:${routine.name}:${routine.dueAt}`,
           kind: "schedule",
           team: routine.team,
           routine: routine.name,
-          text: `Routine ${routine.name} is due`,
+          text: configured?.says ?? `Routine ${routine.name} is due`,
         });
       },
       now,

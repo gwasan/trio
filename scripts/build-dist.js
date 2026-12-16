@@ -1,6 +1,6 @@
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, cpSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import ts from "typescript";
@@ -101,14 +101,63 @@ function compile(file) {
   return result.outputText;
 }
 
-function moveIntoPlace(staging, outDir) {
-  try {
-    renameSync(staging, outDir);
-  } catch (error) {
-    if (error?.code !== "EXDEV") throw error;
+function filesUnder(dir, found = [], base = dir) {
+  for (const name of readdirSync(dir)) {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) filesUnder(path, found, base);
+    else found.push(relative(base, path));
+  }
+  return found;
+}
+
+function withLock(outDir, body) {
+  mkdirSync(dirname(outDir), { recursive: true });
+  const lock = `${outDir}.lock`;
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    try {
+      const fd = openSync(lock, "wx");
+      try {
+        return body();
+      } finally {
+        closeSync(fd);
+        rmSync(lock, { force: true });
+      }
+    } catch (error) {
+      if (error?.code !== "EEXIST") throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
+  throw new Error(`Fix: ${outDir} stayed locked.`);
+}
+
+/** Replace dist file by file. Deleting the directory first drops modules other tests are importing. */
+function publish(staging, outDir) {
+  const files = filesUnder(staging);
+  const keep = new Set(files);
+  withLock(outDir, () => {
     mkdirSync(outDir, { recursive: true });
-    cpSync(staging, outDir, { recursive: true });
-    rmSync(staging, { recursive: true, force: true });
+    for (const rel of files) {
+      const dest = join(outDir, rel);
+      mkdirSync(dirname(dest), { recursive: true });
+      const tmp = join(dirname(dest), `.${basename(dest)}.${process.pid}.tmp`);
+      cpSync(join(staging, rel), tmp);
+      renameSync(tmp, dest);
+    }
+    prune(outDir, keep, "");
+  });
+  rmSync(staging, { recursive: true, force: true });
+}
+
+function prune(dir, keep, rel) {
+  for (const name of readdirSync(dir)) {
+    const path = join(dir, name);
+    const next = rel === "" ? name : join(rel, name);
+    if (statSync(path).isDirectory()) {
+      prune(path, keep, next);
+      if (readdirSync(path).length === 0) rmSync(path, { recursive: true, force: true });
+      continue;
+    }
+    if (!keep.has(next)) rmSync(path, { force: true });
   }
 }
 
@@ -127,8 +176,7 @@ export function buildDist(outDir = join(repo, "dist")) {
       mkdirSync(dirname(target), { recursive: true });
       cpSync(join(repo, file), target);
     }
-    rmSync(outDir, { recursive: true, force: true });
-    moveIntoPlace(staging, outDir);
+    publish(staging, outDir);
   } catch (error) {
     rmSync(staging, { recursive: true, force: true });
     throw error;

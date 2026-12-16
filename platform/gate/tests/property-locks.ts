@@ -54,6 +54,14 @@ export const counterexamples: Record<string, string> = {
   "bug: PR15 spend never decreases": '[{"cap":1,"tokens":1}]',
   "bug: envValue is declared once and hides an empty value": '["a"]',
   "bug: unknown config key stays structural": '["a"]',
+  "bug: a routine error does not repeat the entry": '["a"]',
+  "bug: the packed spike compile can see the runtime package": '["a"]',
+  "bug: the payments screen check matches the chat panel": '["a"]',
+  "bug: a credential header must be an env reference": '["a"]',
+  "bug: the unused trio bin is not a second step list": '["a"]',
+  "bug: a registry rate limit is retried": '["a"]',
+  "bug: an image digest is not an email": '["public.ecr.aws/docker/library/a:a@sha256:0000000000000000000000000000000000000000000000000000000000000000"]',
+  "bug: the constructor scanner is not deleted with dist": '["a"]',
 };
 
 export const parallelPropertyFiles: Record<string, readonly string[]> = {
@@ -61,6 +69,16 @@ export const parallelPropertyFiles: Record<string, readonly string[]> = {
   "bug-properties-skip.test.ts": ["bug: PR4 skipped node test"],
   "bug-properties-todo.test.ts": ["bug: PR5 test.todo fails the gate"],
   "bug-properties-cli.test.ts": ["bug: PR16 mutated tree exits 1"],
+  "bug-properties-scan.test.ts": [
+    "bug: PR4 createRequire cannot cross a team",
+    "bug: PR5 cast still bans process",
+    "bug: PR5 team file must be TypeScript",
+    "bug: PR5 computed import",
+  ],
+  "bug-properties-constructor.test.ts": [
+    "bug: issue 8 computed constructor",
+    "bug: constructor destructure or reassigned key",
+  ],
   "bug-properties-owners.test.ts": [
     "bug: PR4 extra CODEOWNERS line",
     "bug: PR4 repeated CODEOWNERS line",
@@ -69,9 +87,9 @@ export const parallelPropertyFiles: Record<string, readonly string[]> = {
 };
 
 // Measured 12.2s for bug-properties.test.ts with seed 20261216 and 100 runs.
-// That includes one compile of the constructor scanner. 30s is more than twice
-// that measurement and stays under 60s. The same budget covers the property
-// files that run beside it.
+// The TypeScript binder and the constructor scanner each start a compiler, so
+// those properties run in their own files. 30s is more than twice the main
+// file and stays under 60s. The same budget covers the property files beside it.
 export const PROPERTY_FILE_BUDGET_MS = 30_000;
 
 export function watchPropertyFile(): void {

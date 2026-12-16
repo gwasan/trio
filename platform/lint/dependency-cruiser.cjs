@@ -98,6 +98,14 @@ forbidden.push({
   },
 });
 
+forbidden.push({
+  name: "no-platform-import-from-spikes",
+  comment: "Fix: platform code must not import from spikes/.",
+  severity: "error",
+  from: { path: "^platform/" },
+  to: { path: "(^|/)spikes/" },
+});
+
 const createRequireFix =
   "Fix: do not use createRequire. Importing node:module lets a file load another team's internal module and skip the public entry point.";
 

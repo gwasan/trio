@@ -24,18 +24,40 @@ function build(outDir: string): Promise<{ status: number; stderr: string }> {
 test("parallel dist builds do not share a staging directory", async () => {
   const root = mkdtempSync(join(tmpdir(), "trio-dist-test-"));
   const out = join(root, "dist");
+  const file = join(out, "platform/gate/src/is-main.js");
+  let stop = false;
+  let gap = false;
+  const watch = (async () => {
+    const start = Date.now();
+    while (!existsSync(file)) {
+      if (stop || Date.now() - start > 30_000) return;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    while (!stop) {
+      if (!existsSync(file)) gap = true;
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    }
+    if (!existsSync(file)) gap = true;
+  })();
   try {
     const results = await Promise.all([build(out), build(out)]);
+    stop = true;
+    await watch;
     for (const result of results) {
       assert.equal(result.status, 0, result.stderr);
       assert.doesNotMatch(result.stderr, /ENOENT/);
       assert.doesNotMatch(result.stderr, /\.next/);
     }
+    assert.equal(gap, false);
     assert.equal(existsSync(join(out, "packages/cli/src/check.js")), true);
     assert.equal(existsSync(join(out, "spikes/runtime/src/config-error.js")), true);
+    assert.equal(existsSync(file), true);
     assert.equal(existsSync(`${out}.next`), false);
+    assert.equal(existsSync(`${out}.lock`), false);
   } finally {
+    stop = true;
     rmSync(root, { recursive: true, force: true });
     rmSync(`${out}.next`, { recursive: true, force: true });
+    rmSync(`${out}.lock`, { force: true });
   }
 });

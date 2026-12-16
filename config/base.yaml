@@ -57,6 +57,8 @@ approvals:
   deploy: owner
   cross_team: owner
   spend: owner
+  send: owner
+  delete: owner
 checks:
   - config
   - types

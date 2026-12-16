@@ -8,14 +8,15 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
-
 import fc from "fast-check";
 import ts from "typescript";
 
 import { gateSteps } from "../../../packages/cli/src/gate-steps.ts";
-import { parseConfigText, unknownKeyErrors } from "../../../spikes/runtime/src/config-error.ts";
+import { parseConfigText, unknownKeyErrors } from "../../agent-runtime/src/config-error.ts";
+import { routineSettingsError } from "../../agent-runtime/src/routines.ts";
 import { applyMove, TransitionConditionError, type WorkItem } from "../../agent-runtime/src/state-machine.ts";
 import { writeSpec } from "../../agent-runtime/src/spec-file.ts";
+import { renderPage } from "../../portal/src/page.ts";
 import { areaForPath } from "./areas.ts";
 import { checkScope, type Identity, type OwnedIdentity } from "./check-scope.ts";
 import { approvalsFromReviews } from "./check-scope-cli.ts";
@@ -27,7 +28,7 @@ import {
   missingTeamTestProblems,
   parseNameStatus,
 } from "./check-evidence.ts";
-import { constructorHitNames } from "./constructor-scan.ts";
+import { buildConstructorScanner, constructorHitNames } from "./constructor-scan.ts";
 import { checkOwnership } from "./check-ownership.ts";
 import { diffModels, workItemDrift } from "./check-work-item.ts";
 import { findSecretValues } from "./identities.ts";
@@ -105,6 +106,16 @@ function make<T>(
 
 let spikeScannerChecked = false;
 const spikeHits = new Map<string, readonly string[]>();
+const teamFindingCache = new Map<string, readonly string[]>();
+
+function cachedTeamFindings(text: string, fileRel: string): readonly string[] {
+  const key = `${fileRel}\0${text}`;
+  const seen = teamFindingCache.get(key);
+  if (seen !== undefined) return seen;
+  const found = teamSourceFindings(text, fileRel, []);
+  teamFindingCache.set(key, found);
+  return found;
+}
 
 function spikeTeamHits(source: string): readonly string[] {
   const seen = spikeHits.get(source);
@@ -569,7 +580,7 @@ export const bugCases: readonly BugCase[] = [
       "export const name = createRequire;\n",
     ),
     (text) => {
-      const flagged = teamSourceFindings(text, "apps/payments/api/src/leak.ts", []).includes("createRequire");
+      const flagged = cachedTeamFindings(text, "apps/payments/api/src/leak.ts").includes("createRequire");
       // A local function of this name is not the node:module binding.
       if (text.startsWith("const createRequire")) return !flagged;
       return flagged;
@@ -671,7 +682,7 @@ export const bugCases: readonly BugCase[] = [
     "PR 5",
     6,
     fc.constantFrom('(process as any).binding("fs")', 'process!.binding("fs")', "(process as any).exit(1)"),
-    (text) => teamSourceFindings(`${text}\n`, "apps/payments/api/src/leak.ts", []).length > 0,
+    (text) => cachedTeamFindings(`${text}\n`, "apps/payments/api/src/leak.ts").length > 0,
     (text) => /\bprocess\.binding\b/.test(text),
   ),
   make(
@@ -679,7 +690,7 @@ export const bugCases: readonly BugCase[] = [
     "PR 5",
     8,
     fc.constantFrom(".cjs", ".mjs", ".js", ".jsx"),
-    (ext) => teamSourceFindings("export const n = 1;\n", `apps/payments/api/src/leak${ext}`, []).length > 0,
+    (ext) => cachedTeamFindings("export const n = 1;\n", `apps/payments/api/src/leak${ext}`).length > 0,
     () => false,
   ),
   make(
@@ -687,7 +698,7 @@ export const bugCases: readonly BugCase[] = [
     "PR 5",
     6,
     fc.constantFrom('import("node:" + "fs");\n', 'import("node:" + "vm");\n', "import(moduleName);\n"),
-    (text) => teamSourceFindings(text, "apps/payments/api/src/leak.ts", []).includes("a computed import()"),
+    (text) => cachedTeamFindings(text, "apps/payments/api/src/leak.ts").includes("a computed import()"),
     (text) => /import\(\s*"[^"]+"\s*\)/.test(text),
   ),
   make(
@@ -980,7 +991,7 @@ export const bugCases: readonly BugCase[] = [
     ),
     (source) =>
       spikeTeamHits(source).includes("constructor") &&
-      teamSourceFindings(source, "apps/orders/api/src/index.ts", []).includes("constructor"),
+      cachedTeamFindings(source, "apps/orders/api/src/index.ts").includes("constructor"),
     (source) => source.includes(".constructor") || source.includes('["constructor"]') || source.includes("['constructor']"),
   ),
   make(
@@ -1043,6 +1054,76 @@ export const bugCases: readonly BugCase[] = [
     (token) => structuralUnknownKey(token),
     (token) => !`Unknown keys: k${token}`.includes(`k${token}`),
   ),
+  make(
+    "bug: a routine error does not repeat the entry",
+    "PR 19 merge",
+    100,
+    fc.string({ minLength: 1, maxLength: 6, unit: fc.constantFrom(..."abcdef") }),
+    (token) => routineErrorHides(token),
+    (token) => !`Routine ${token} needs a cron schedule`.includes(token),
+  ),
+  make(
+    "bug: the packed spike compile can see the runtime package",
+    "PR 19 merge",
+    100,
+    fc.string({ minLength: 1, maxLength: 6, unit: fc.constantFrom(..."abcdef") }),
+    (token) => packedSpikeSeesRuntime(token),
+    () => !existsSync(join(root, "platform/agent-runtime/index.d.ts")),
+  ),
+  make(
+    "bug: the payments screen check matches the chat panel",
+    "PR 19 merge",
+    100,
+    fc.string({ minLength: 1, maxLength: 6, unit: fc.constantFrom(..."abcdef") }),
+    (token) => chatPanelMatches(token),
+    (token) => "<p>No agent is connected in this step.</p>".includes(`Message the chief of staff for p${token}.`),
+  ),
+  make(
+    "bug: a credential header must be an env reference",
+    "issue 56",
+    100,
+    fc.string({ minLength: 1, maxLength: 6, unit: fc.constantFrom(..."abcdef") }),
+    (token) => credentialHeaderHolds(token),
+    (token) => `qa${token}secret`.startsWith("env:"),
+  ),
+  make(
+    "bug: the unused trio bin is not a second step list",
+    "issue 56",
+    100,
+    fc.string({ minLength: 1, maxLength: 6, unit: fc.constantFrom(..."abcdef") }),
+    (token) => token.length > 0 && !existsSync(join(root, "bin/trio.mjs")) && existsSync(join(root, "packages/cli/bin/trio.js")),
+    () => existsSync(join(root, "bin/trio.mjs")),
+  ),
+  make(
+    "bug: a registry rate limit is retried",
+    "PR 19 CI",
+    100,
+    fc.string({ minLength: 1, maxLength: 6, unit: fc.constantFrom(..."abcdef") }),
+    (token) => token.length > 0 && composeRetriesRateLimit(),
+    () => !readFileSync(join(root, "deploy/compose-check.sh"), "utf8").includes("429 Too Many Requests"),
+  ),
+  make(
+    "bug: an image digest is not an email",
+    "PR 19 CI",
+    100,
+    fc
+      .tuple(
+        fc.string({ minLength: 1, maxLength: 12, unit: fc.constantFrom(..."abcdefghijklmnopqrstuvwxyz0123456789") }),
+        fc.string({ minLength: 1, maxLength: 8, unit: fc.constantFrom(..."abcdefghijklmnopqrstuvwxyz0123456789.") }),
+        fc.string({ minLength: 64, maxLength: 64, unit: fc.constantFrom(..."0123456789abcdef") }),
+      )
+      .map(([image, tag, digest]) => `public.ecr.aws/docker/library/${image}:${tag}@sha256:${digest}`),
+    (pin) => !helmContainsEmail(pin) && helmContainsEmail("ops@example.com"),
+    (pin) => !pin.includes("@"),
+  ),
+  make(
+    "bug: the constructor scanner is not deleted with dist",
+    "PR 19 CI",
+    100,
+    fc.string({ minLength: 1, maxLength: 6, unit: fc.constantFrom(..."abcdef") }),
+    (token) => token.length > 0 && !buildConstructorScanner().includes(`${join("dist", "spikes")}`),
+    () => buildConstructorScanner().includes(`${join("dist", "spikes")}`),
+  ),
 ];
 
 function envDeclarations(): number {
@@ -1080,6 +1161,115 @@ function envRoundTrip(token: string): boolean {
     if (previous === undefined) delete process.env[key];
     else process.env[key] = previous;
   }
+}
+
+const paymentsScreenSpec = readFileSync(
+  join(root, "template/fixtures/demo/specs/payments/payments-20261217-02.md"),
+  "utf8",
+);
+
+const stackDockerfiles = [
+  "deploy/Dockerfile",
+  "deploy/runtime/Dockerfile",
+  "deploy/aws/agent.Dockerfile",
+  "deploy/aws/memory.Dockerfile",
+  "template/app/deploy/Dockerfile",
+];
+
+let helmEmail: RegExp | undefined;
+
+function helmContainsEmail(text: string): boolean {
+  if (helmEmail === undefined) {
+    const source = readFileSync(join(root, "deploy/helm/assert.mjs"), "utf8");
+    const body = source.match(/const emailAddress = \/(.+)\/;/)?.[1];
+    if (body === undefined) return true;
+    helmEmail = new RegExp(body);
+  }
+  return helmEmail.test(text);
+}
+
+function composeRetriesRateLimit(): boolean {
+  const script = readFileSync(join(root, "deploy/compose-check.sh"), "utf8");
+  const mirror = "public.ecr.aws/docker/library/node:22-bookworm-slim";
+  const images = stackDockerfiles.every((file) => {
+    const text = readFileSync(join(root, file), "utf8");
+    return text.startsWith(`FROM ${mirror}@sha256:`) && !text.includes("FROM node:");
+  });
+  return (
+    images &&
+    script.includes("COMPOSE_PARALLEL_LIMIT=1") &&
+    script.includes("429 Too Many Requests") &&
+    script.includes("failed to fetch oauth token") &&
+    script.includes('up_status" -ne 124') &&
+    script.includes("the local stack did not become healthy.")
+  );
+}
+
+function credentialHeaderCheck(): (name: string, value: string) => boolean {
+  const source = readFileSync(join(root, "spikes/runtime/src/config.ts"), "utf8");
+  const start = source.indexOf("export function credentialHeaderNeedsEnv");
+  const end = source.indexOf("function stringMap");
+  if (start < 0 || end <= start) throw new Error("credentialHeaderNeedsEnv is missing");
+  const slice = source.slice(start, end).replace("export ", "");
+  const js = ts.transpileModule(slice, {
+    compilerOptions: { module: ts.ModuleKind.None, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  return new Function(`${js}\nreturn credentialHeaderNeedsEnv;`)() as (name: string, value: string) => boolean;
+}
+
+let credentialHeaderNeedsEnv: ((name: string, value: string) => boolean) | undefined;
+
+function credentialHeaderHolds(token: string): boolean {
+  credentialHeaderNeedsEnv ??= credentialHeaderCheck();
+  const needsEnv = credentialHeaderNeedsEnv;
+  const secret = `qa${token}secret`;
+  return (
+    needsEnv("x-api-key", secret) &&
+    needsEnv("x-route", secret) &&
+    needsEnv("authorization", `plain${token}`) &&
+    !needsEnv("x-portkey-provider", "anthropic") &&
+    !needsEnv("x-api-key", "env:TRIO_ROUTE_API_KEY")
+  );
+}
+
+function chatPanelMatches(token: string): boolean {
+  const team = `p${token}`;
+  const html = renderPage(team, "<h1>Payments</h1>", [team]);
+  const spec = paymentsScreenSpec;
+  return (
+    html.includes(`Message the chief of staff for ${team}.`) &&
+    !html.includes("No agent is connected") &&
+    spec.includes("Message the chief of staff for payments.") &&
+    !spec.includes("No agent is connected")
+  );
+}
+
+const runtimeTsconfig = JSON.parse(readFileSync(join(root, "spikes/runtime/tsconfig.json"), "utf8")) as {
+  compilerOptions?: { paths?: { "@trio/runtime"?: readonly string[] } };
+};
+const runtimePath = runtimeTsconfig.compilerOptions?.paths?.["@trio/runtime"]?.[0] ?? "";
+const packReleaseSource = readFileSync(join(root, "scripts/pack-release.ts"), "utf8");
+
+function packedSpikeSeesRuntime(token: string): boolean {
+  const mapped = runtimePath;
+  const packer = packReleaseSource;
+  return (
+    token.length > 0 &&
+    existsSync(join(root, "spikes/runtime", mapped)) &&
+    packer.includes('join(layout, "spikes/runtime")') &&
+    packer.includes('join(layout, "platform/agent-runtime")')
+  );
+}
+
+function routineErrorHides(token: string): boolean {
+  const secret = `qq${token}qq`;
+  const messages = [
+    routineSettingsError({ name: secret, every_minutes: 0 }),
+    routineSettingsError({ name: secret, schedule: "99 99 * * *", says: "go" }),
+    routineSettingsError({ name: "stand", schedule: secret, says: "go" }),
+    routineSettingsError({ name: secret, schedule: "0 * * * *", says: "" }),
+  ];
+  return messages.every((message) => typeof message === "string" && !message.includes(secret) && !message.includes("every_minutes"));
 }
 
 function structuralUnknownKey(token: string): boolean {

@@ -576,6 +576,64 @@ providers:
   assert.throws(() => loadConfig(directory, "payments"), /needs base_url/);
 });
 
+test("a credential header requires an env reference and the error hides the value", () => {
+  const directory = mkdtempSync(path.join(tmpdir(), "trio-provider-header-"));
+  const secret = "qa15literalheadersecret";
+  writeBase(
+    directory,
+    baseYaml(`
+providers:
+  routed:
+    adapter: openai-compatible
+    base_url: https://example.test/v1
+    headers:
+      x-api-key: ${secret}
+`),
+  );
+  assert.throws(
+    () => loadConfig(directory, "payments"),
+    (error: unknown) => {
+      const text = error instanceof Error ? error.message : String(error);
+      assert.equal(text.includes(secret), false);
+      assert.match(text, /headers\.x-api-key must be an env:NAME reference/);
+      return true;
+    },
+  );
+  writeBase(
+    directory,
+    baseYaml(`
+providers:
+  routed:
+    adapter: openai-compatible
+    base_url: https://example.test/v1
+    headers:
+      x-route: ${secret}
+`),
+  );
+  assert.throws(() => loadConfig(directory, "payments"), (error: unknown) => {
+    const text = error instanceof Error ? error.message : String(error);
+    assert.equal(text.includes(secret), false);
+    assert.match(text, /headers\.x-route must be an env:NAME reference/);
+    return true;
+  });
+  writeBase(
+    directory,
+    baseYaml(`
+providers:
+  routed:
+    adapter: openai-compatible
+    base_url: https://example.test/v1
+    api_key: env:TRIO_ROUTE_API_KEY
+    headers:
+      x-api-key: env:TRIO_ROUTE_API_KEY
+      x-portkey-provider: anthropic
+`),
+  );
+  const config = loadConfig(directory, "payments");
+  assert.equal(config.providers.routed?.headers["x-api-key"], "env:TRIO_ROUTE_API_KEY");
+  assert.equal(config.providers.routed?.headers["x-portkey-provider"], "anthropic");
+});
+
 test("a provider module without createProvider fails clearly", async () => {
   const directory = mkdtempSync(path.join(tmpdir(), "trio-provider-bad-"));
   writeFileSync(path.join(directory, "empty.mjs"), "export const nope = 1;\n");

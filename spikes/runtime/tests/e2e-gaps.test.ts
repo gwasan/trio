@@ -125,8 +125,8 @@ test("startContractServer waits for an async handler", async () => {
   }
 });
 
-test("OpenHands launches headless with the configured Bedrock rung and profile", () => {
-  const launch = openHandsLaunch({
+test("OpenHands launches one throwaway container per task", () => {
+  const first = openHandsLaunch({
     model: "openai.gpt-oss-20b-1:0",
     profile: "gday",
     region,
@@ -134,12 +134,37 @@ test("OpenHands launches headless with the configured Bedrock rung and profile",
     taskFile: "specs/payments/payments-20261216-01.md",
     team: "payments",
     lastFailure: "typecheck failed",
+    taskId: "payments-20261216-01",
+    repositoryDir: "/tmp/trio",
+    token: "scoped-token",
   });
-  assert.deepEqual(launch.args, ["--headless", "--json", "--override-with-envs", "-f", "/tmp/prompt.txt"]);
-  assert.equal(launch.env.LLM_MODEL, "bedrock/converse/openai.gpt-oss-20b-1:0");
-  assert.equal(launch.env.AWS_PROFILE, "gday");
-  assert.match(launch.prompt, /Run the gate before reporting done/);
-  assert.match(launch.prompt, /typecheck failed/);
+  const second = openHandsLaunch({
+    model: "openai.gpt-oss-20b-1:0",
+    profile: "gday",
+    region,
+    promptFile: "/tmp/prompt.txt",
+    taskFile: "specs/payments/payments-20261216-02.md",
+    team: "payments",
+    lastFailure: "",
+    taskId: "payments-20261216-02",
+    repositoryDir: "/tmp/trio",
+    token: "scoped-token",
+  });
+  assert.equal(first.command, "docker");
+  assert.equal(first.container, "trio-payments-task-payments-20261216-01");
+  assert.equal(second.container, "trio-payments-task-payments-20261216-02");
+  assert.notEqual(first.container, second.container);
+  assert.ok(first.args.includes("--rm"));
+  assert.ok(first.args.includes("--name"));
+  assert.equal(first.args[first.args.indexOf("--name") + 1], first.container);
+  const imageAt = first.args.indexOf("ghcr.io/all-hands-ai/openhands:0.39");
+  assert.deepEqual(first.args.slice(imageAt + 1), ["--headless", "--json", "--override-with-envs", "-f", "/tmp/prompt.txt"]);
+  assert.equal(first.args.includes("scoped-token"), false);
+  assert.equal(first.env.GH_TOKEN, "scoped-token");
+  assert.equal(first.env.LLM_MODEL, "bedrock/converse/openai.gpt-oss-20b-1:0");
+  assert.equal(first.env.AWS_PROFILE, "gday");
+  assert.match(first.prompt, /Run the gate before reporting done/);
+  assert.match(first.prompt, /typecheck failed/);
 });
 
 test("the engineer task carries the model and the gate log tail", async () => {

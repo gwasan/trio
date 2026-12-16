@@ -1,3 +1,4 @@
 routines:
   - name: order-sweep
-    every_minutes: 1440
+    schedule: "0 3 * * *"
+    says: "Order sweep is due."
