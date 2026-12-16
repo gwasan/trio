@@ -11,6 +11,7 @@ import { renderPaymentsMain } from "@trio/payments-screen";
 import { renderScreen as renderSupport } from "@trio/support-screen";
 
 import { renderIndex, renderPage } from "./page.ts";
+import { loadPasswordFile, passwordMatches, presentedPassword, type TeamPasswords } from "./passwords.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 const seed = JSON.parse(readFileSync(join(root, "apis/payments/seed/payments.json"), "utf8")) as unknown;
@@ -23,7 +24,22 @@ const placeholders: Record<string, () => string> = {
   support: renderSupport,
 };
 
-export function handle(req: IncomingMessage, res: ServerResponse): void {
+function denied(team: string, req: IncomingMessage, res: ServerResponse, passwords: TeamPasswords | null): boolean {
+  if (passwords === null) return false;
+  const expected = passwords[team];
+  if (expected !== undefined && passwordMatches(expected, presentedPassword(req.headers.authorization))) {
+    return false;
+  }
+  res.writeHead(401, {
+    "content-type": "text/plain; charset=utf-8",
+    "cache-control": "no-store",
+    "www-authenticate": 'Basic realm="trio"',
+  });
+  res.end("Unauthorized");
+  return true;
+}
+
+export function handle(req: IncomingMessage, res: ServerResponse, passwords: TeamPasswords | null = null): void {
   if (req.method !== "GET" && req.method !== "HEAD") {
     send(res, 405, "text/plain; charset=utf-8", "Method not allowed");
     return;
@@ -34,6 +50,7 @@ export function handle(req: IncomingMessage, res: ServerResponse): void {
     return;
   }
   if (path === "/v1/payments") {
+    if (denied("payments", req, res, passwords)) return;
     send(res, 200, "application/json; charset=utf-8", JSON.stringify({ payments }));
     return;
   }
@@ -42,13 +59,15 @@ export function handle(req: IncomingMessage, res: ServerResponse): void {
     return;
   }
   if (path === "/team/payments") {
+    if (denied("payments", req, res, passwords)) return;
     send(res, 200, "text/html; charset=utf-8", renderPage("payments", renderPaymentsMain(payments)));
     return;
   }
   const team = /^\/team\/([a-z]+)$/.exec(path)?.[1];
   const render = team === undefined ? undefined : placeholders[team];
-  if (render !== undefined) {
-    send(res, 200, "text/html; charset=utf-8", renderPage(team ?? "", render()));
+  if (render !== undefined && team !== undefined) {
+    if (denied(team, req, res, passwords)) return;
+    send(res, 200, "text/html; charset=utf-8", renderPage(team, render()));
     return;
   }
   send(res, 404, "text/plain; charset=utf-8", "Not found");
@@ -59,8 +78,10 @@ function send(res: ServerResponse, status: number, contentType: string, body: st
   res.end(body);
 }
 
-export function start(port: number): Server {
-  const server = createServer(handle);
+export function start(port: number, passwords: TeamPasswords | null = null): Server {
+  const server = createServer((req, res) => {
+    handle(req, res, passwords);
+  });
   server.listen(port, "0.0.0.0");
   return server;
 }
@@ -81,7 +102,14 @@ if (isDirectRun()) {
     console.error("Fix: set PORT to a positive integer.");
     process.exit(1);
   }
-  const server = start(port);
+  let passwords: TeamPasswords | null = null;
+  try {
+    passwords = loadPasswordFile(process.env.TRIO_TEAM_PASSWORDS_FILE) ?? null;
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : "Fix: the team password file could not be read.");
+    process.exit(1);
+  }
+  const server = start(port, passwords);
   server.on("error", (error: NodeJS.ErrnoException) => {
     if (error.code === "EADDRINUSE") {
       console.error(`Fix: port ${port} is already in use. Stop the other process or set PORT.`);

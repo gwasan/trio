@@ -1,0 +1,173 @@
+#!/bin/bash
+# Rendered by OpenTofu. Values below are configuration, not secrets.
+set -euo pipefail
+umask 077
+export TRIO_APP="${app_name}"
+export TRIO_REGION="${region}"
+export TRIO_GIT_URL="${git_url}"
+export TRIO_GIT_REF="${git_ref}"
+export TRIO_TEAMS="${teams_csv}"
+export TRIO_EIP="${eip}"
+export TRIO_HOST="${hostname}"
+export TRIO_ACME_EMAIL="${acme_email}"
+export COMPOSE_VERSION="${compose_version}"
+export COMPOSE_SHA_ARM="${compose_sha_arm}"
+export COMPOSE_SHA_AMD="${compose_sha_amd}"
+python3 - <<'PY'
+import hashlib
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import time
+import urllib.request
+
+app = os.environ["TRIO_APP"]
+region = os.environ["TRIO_REGION"]
+git_url = os.environ["TRIO_GIT_URL"]
+git_ref = os.environ["TRIO_GIT_REF"]
+teams = [part for part in os.environ["TRIO_TEAMS"].split(",") if part]
+eip = os.environ["TRIO_EIP"]
+host = os.environ["TRIO_HOST"]
+acme = os.environ.get("TRIO_ACME_EMAIL", "")
+compose_version = os.environ["COMPOSE_VERSION"]
+sha_by_arch = {
+    "aarch64": os.environ["COMPOSE_SHA_ARM"],
+    "x86_64": os.environ["COMPOSE_SHA_AMD"],
+}
+
+
+def run(cmd, cwd=None, attempts=8):
+    last = None
+    for _ in range(attempts):
+        try:
+            subprocess.check_call(cmd, cwd=cwd)
+            return
+        except subprocess.CalledProcessError as exc:
+            last = exc
+            time.sleep(5)
+    raise last
+
+
+run(["dnf", "install", "-y", "docker", "git"])
+run(["systemctl", "enable", "--now", "docker"])
+
+machine = os.uname().machine
+if machine not in sha_by_arch:
+    raise SystemExit(f"Fix: unsupported CPU {machine}. Use arm64 or x86_64.")
+digest_expected = sha_by_arch[machine]
+plugin_url = (
+    f"https://github.com/docker/compose/releases/download/v{compose_version}/"
+    f"docker-compose-linux-{machine}"
+)
+plugin = pathlib.Path("/usr/libexec/docker/cli-plugins/docker-compose")
+plugin.parent.mkdir(parents=True, exist_ok=True)
+urllib.request.urlretrieve(plugin_url, plugin)
+digest = hashlib.sha256(plugin.read_bytes()).hexdigest()
+if digest != digest_expected:
+    raise SystemExit("Fix: docker compose checksum did not match the pinned value.")
+plugin.chmod(0o755)
+link = pathlib.Path("/usr/local/lib/docker/cli-plugins/docker-compose")
+link.parent.mkdir(parents=True, exist_ok=True)
+if link.is_symlink() or link.exists():
+    link.unlink()
+link.symlink_to(plugin)
+run(["docker", "compose", "version"])
+
+
+def imds_token():
+    request = urllib.request.Request(
+        "http://169.254.169.254/latest/api/token",
+        method="PUT",
+        headers={"X-aws-ec2-metadata-token-ttl-seconds": "21600"},
+    )
+    with urllib.request.urlopen(request, timeout=2) as response:
+        return response.read().decode().strip()
+
+
+def imds(path, token):
+    request = urllib.request.Request(
+        "http://169.254.169.254" + path,
+        headers={"X-aws-ec2-metadata-token": token},
+    )
+    with urllib.request.urlopen(request, timeout=2) as response:
+        return response.read().decode().strip()
+
+
+token = ""
+seen = ""
+for _ in range(12):
+    try:
+        token = imds_token()
+        break
+    except Exception:
+        time.sleep(5)
+if token == "":
+    raise SystemExit("Fix: IMDSv2 did not return a token.")
+
+for _ in range(60):
+    try:
+        seen = imds("/latest/meta-data/public-ipv4", token)
+    except Exception:
+        seen = ""
+    if seen == eip:
+        break
+    time.sleep(5)
+else:
+    raise SystemExit("Fix: the public address did not become the elastic IP.")
+
+root = pathlib.Path("/opt/trio")
+if root.exists():
+    shutil.rmtree(root)
+root.mkdir(parents=True)
+run(["git", "init"], cwd=root)
+run(["git", "remote", "add", "origin", git_url], cwd=root)
+run(["git", "fetch", "--depth", "1", "origin", git_ref], cwd=root)
+run(["git", "checkout", "--detach", "FETCH_HEAD"], cwd=root)
+
+passwords = {}
+for team in teams:
+    secret_id = f"{app}/team/{team}/password"
+    passwords[team] = subprocess.check_output(
+        [
+            "aws",
+            "secretsmanager",
+            "get-secret-value",
+            "--region",
+            region,
+            "--secret-id",
+            secret_id,
+            "--query",
+            "SecretString",
+            "--output",
+            "text",
+        ],
+        text=True,
+    ).strip()
+
+state_dir = pathlib.Path("/var/lib/trio")
+state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+os.chmod(state_dir, 0o700)
+secret_file = state_dir / "passwords.json"
+secret_file.write_text(json.dumps(passwords) + "\n", encoding="utf-8")
+os.chmod(secret_file, 0o600)
+
+caddy_lines = []
+if acme:
+    caddy_lines.extend(["{", f"\temail {acme}", "}", ""])
+caddy_lines.extend([f"{host} {{", "\treverse_proxy portal:8080", "}", ""])
+(state_dir / "Caddyfile").write_text("\n".join(caddy_lines), encoding="utf-8")
+
+runtime = root / "deploy/aws/runtime.env"
+runtime.write_text(
+    f"TRIO_APP={app}\nTRIO_HOST={host}\nAWS_REGION={region}\nAWS_DEFAULT_REGION={region}\n",
+    encoding="utf-8",
+)
+os.chmod(runtime, 0o600)
+run(
+    ["docker", "compose", "--env-file", str(runtime), "-f", "deploy/aws/compose.yaml", "up", "-d", "--build"],
+    cwd=root,
+)
+print(f"trio is starting on https://{host}")
+PY

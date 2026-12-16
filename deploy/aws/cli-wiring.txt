@@ -1,0 +1,11 @@
+trio deploy aws
+  bash deploy/aws/trio-deploy.sh deploy
+
+trio destroy aws
+  bash deploy/aws/trio-deploy.sh destroy
+
+The trio CLI package is not in this repository yet. When it is added, call this
+script for those two commands. Do not copy the OpenTofu module into the CLI
+package. Pass extra arguments through. TRIO_CONFIG selects trio.config.yaml.
+AWS_PROFILE selects the AWS CLI profile. The script prints URLs and commands,
+never passwords.
