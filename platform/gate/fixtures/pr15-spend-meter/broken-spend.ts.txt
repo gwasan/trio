@@ -1,0 +1,14 @@
+export class SpendCapError extends Error {
+  constructor() {
+    super("unused");
+    this.name = "SpendCapError";
+  }
+}
+
+export class SpendMeter {
+  spentUsd(): number {
+    return 0;
+  }
+
+  add(): void {}
+}

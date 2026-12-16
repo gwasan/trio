@@ -1,5 +1,8 @@
 .git
 node_modules
+deploy/aws/.tools
+deploy/aws/.terraform
+deploy/helm/.tools
 .venv
 test-results
 playwright-report

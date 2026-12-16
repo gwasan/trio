@@ -1,0 +1,97 @@
+import assert from "node:assert/strict";
+import { after, test } from "node:test";
+
+import { bugCases } from "../src/bug-properties.ts";
+
+export const counterexamples: Record<string, string> = {
+  "bug: PR2 retries stay within the bound": "[3]",
+  "bug: PR3 team tsconfig cannot turn strict off": '["strict"]',
+  "bug: PR4 extra CODEOWNERS line": '["*"]',
+  "bug: PR4 repeated CODEOWNERS line": '["/platform/"]',
+  "bug: PR4 stale approval": '[{"head":"aaaa1","other":"bbbb1"}]',
+  "bug: PR4 author approval does not cover another team": '["a"]',
+  "bug: PR4 secret value in config": '["value1000"]',
+  "bug: PR4 raw token in config": '["AKIA0000000000000000"]',
+  "bug: PR4 model ladder order":
+    '[["qwen.qwen3-coder-30b-a3b-v1:0","openai.gpt-oss-20b-1:0","openai.gpt-oss-120b-1:0"]]',
+  "bug: PR4 overlay cannot set approvals": '["approvals"]',
+  "bug: PR4 createRequire cannot cross a team": '["import { createRequire } from \\"node:module\\";\\n"]',
+  "bug: PR4 test.only fails the gate": '["test.only"]',
+  "bug: PR4 skipped node test": '["test.skip"]',
+  "bug: PR5 test.todo fails the gate": '["test.todo"]',
+  "bug: PR5 Playwright retries stay at 0": "[1]",
+  "bug: PR5 Playwright skip fails the run": "[1]",
+  "bug: PR5 shadow CODEOWNERS file": '[".github/CODEOWNERS"]',
+  "bug: PR5 dot folder under a team root": '[".hidden"]',
+  "bug: PR5 path with dotdot": '["apis/payments/../orders/src/index.ts"]',
+  "bug: PR5 cast still bans process": '["(process as any).binding(\\"fs\\")"]',
+  "bug: PR5 team file must be TypeScript": '[".cjs"]',
+  "bug: PR5 computed import": '["import(\\"node:\\" + \\"fs\\");\\n"]',
+  "bug: PR7 duplicate spec ids": '["a"]',
+  "bug: PR7 team source without a test": '["a"]',
+  "bug: PR9 TLA move outside the yaml list": '["building"]',
+  "bug: PR9 deadlock check stays on": '[" "]',
+  "bug: PR10 destroy with no state": '["pw100000"]',
+  "bug: PR10 outputs do not print a password": '["random_password"]',
+  "bug: PR12 spike list matches transitions.yaml": '["Requested"]',
+  "bug: PR12 local gate runs TLC": "[false]",
+  "bug: PR12 workflow has no actions write": '["  "]',
+  "bug: PR13 deleted test does not count": '["a"]',
+  "bug: PR13 comment-only test file": '["a"]',
+  "bug: PR13 plain rename is not a changed test": '["a"]',
+  "bug: PR13 MD and specs root duplicates": '[{"id":"a","kind":"MD"}]',
+  "bug: PR13 writeSpec removes cross-team copies": '[{"id":"a","ext":"md","folder":"orders"}]',
+  "bug: PR13 aliased test import is a real call": '["check"]',
+  "bug: PR16 spike guard is compared": '["\\"tester_fail\\", "]',
+  "bug: PR16 spike retry bound is compared": "[4]",
+  "bug: PR16 mutated tree exits 1": '["\\"tester_fail\\", "]',
+  "bug: R099 rename still counts as a test": '[{"name":"a","kind":"comment"}]',
+  "bug: aliased test import should count": '["check"]',
+  "bug: issue 8 computed constructor": '["const k = \\"constructor\\";\\nf[k];\\n"]',
+  "bug: constructor destructure or reassigned key":
+    '["const { constructor: c } = obj;\\nexport const x = c;\\n"]',
+  "bug: comment-only copy is not a new test": '[{"name":"a","kind":"comment"}]',
+  "bug: PR15 spend never decreases": '[{"cap":1,"tokens":1}]',
+  "bug: envValue is declared once and hides an empty value": '["a"]',
+  "bug: unknown config key stays structural": '["a"]',
+  "bug: a routine error does not repeat the entry": '["a"]',
+  "bug: the packed spike compile can see the runtime package": '["a"]',
+};
+
+export const parallelPropertyFiles: Record<string, readonly string[]> = {
+  "bug-properties-only.test.ts": ["bug: PR4 test.only fails the gate"],
+  "bug-properties-skip.test.ts": ["bug: PR4 skipped node test"],
+  "bug-properties-todo.test.ts": ["bug: PR5 test.todo fails the gate"],
+  "bug-properties-cli.test.ts": ["bug: PR16 mutated tree exits 1"],
+  "bug-properties-owners.test.ts": [
+    "bug: PR4 extra CODEOWNERS line",
+    "bug: PR4 repeated CODEOWNERS line",
+    "bug: PR5 shadow CODEOWNERS file",
+  ],
+};
+
+// Measured 12.2s for bug-properties.test.ts with seed 20261216 and 100 runs.
+// That includes one compile of the constructor scanner. 30s is more than twice
+// that measurement and stays under 60s. The same budget covers the property
+// files that run beside it.
+export const PROPERTY_FILE_BUDGET_MS = 30_000;
+
+export function watchPropertyFile(): void {
+  const started = Date.now();
+  after(() => {
+    const elapsed = Date.now() - started;
+    assert.ok(elapsed < PROPERTY_FILE_BUDGET_MS, `this property file took ${elapsed}ms. Budget is ${PROPERTY_FILE_BUDGET_MS}ms.`);
+  });
+}
+
+export function registerProperties(names: readonly string[]): void {
+  watchPropertyFile();
+  const byName = new Map(bugCases.map((bug) => [bug.name, bug]));
+  for (const name of names) {
+    const bug = byName.get(name);
+    test(name, () => {
+      assert.ok(bug, `${name} is not a property`);
+      assert.equal(bug.run(), counterexamples[name]);
+    });
+  }
+}

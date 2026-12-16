@@ -4,9 +4,18 @@ import { existsSync, globSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { parse, stringify } from "yaml";
+import { stringify } from "yaml";
+
+import {
+  ConfigBoundaryError,
+  mapChild,
+  parseConfigText,
+  renderConfigFailure,
+  unknownKeyErrors,
+} from "../../../platform/agent-runtime/src/config-error.ts";
 
 import { overlayProblems, secretProblems, validateSchema } from "../../../platform/gate/src/check-config.ts";
+import { specFrontMatterProblems } from "../../../platform/gate/src/check-spec.ts";
 import { dynamicBypassProblems } from "../../../platform/gate/src/check-dynamic.ts";
 import { duplicateSpecProblems, evidenceProblems } from "../../../platform/gate/src/check-evidence.ts";
 import { checkOwnership } from "../../../platform/gate/src/check-ownership.ts";
@@ -43,12 +52,36 @@ const secretText = /AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|githu
 
 type YamlRecord = Record<string, unknown>;
 
-function readYaml(file: string): YamlRecord {
-  const document = parse(readFileSync(file, "utf8")) as unknown;
-  if (typeof document !== "object" || document === null || Array.isArray(document)) {
-    throw new Error(`Fix: ${file} must be a mapping.`);
+const appRule = "an app cannot change approvals, the state machine, checks, or the model ladder";
+
+function loadYaml(file: string): { value: YamlRecord; text: string; node: NonNullable<ReturnType<typeof parseConfigText>["node"]> } {
+  const text = readFileSync(file, "utf8");
+  const parsed = parseConfigText(file, text);
+  if (parsed.errors.length > 0 || parsed.node === null || typeof parsed.value !== "object" || parsed.value === null || Array.isArray(parsed.value)) {
+    throw new ConfigBoundaryError(parsed.errors.join("\n"));
   }
-  return document as YamlRecord;
+  return { value: parsed.value as YamlRecord, text, node: parsed.node };
+}
+
+function readYaml(file: string): YamlRecord {
+  return loadYaml(file).value;
+}
+
+function appKeyProblems(file: string, text: string, node: ReturnType<typeof parseConfigText>["node"]): string[] {
+  const problems = unknownKeyErrors(file, text, node, allowedKeys, "the document", appRule);
+  problems.push(
+    ...unknownKeyErrors(file, text, mapChild(node, "secrets"), new Set(["team_passwords"]), "secrets", appRule),
+  );
+  return problems;
+}
+
+export function trioConfigProblems(file: string): string[] {
+  try {
+    const loaded = loadYaml(file);
+    return appKeyProblems(file, loaded.text, loaded.node);
+  } catch (error) {
+    return [renderConfigFailure(error)];
+  }
 }
 
 function packageBin(name: string, binName: string): string {
@@ -134,31 +167,27 @@ function deployProblems(overlay: YamlRecord): string[] {
 }
 
 function mergedConfig(trioRoot: string, appRoot: string): { readonly problems: string[]; readonly document?: YamlRecord } {
-  const defaults = readYaml(join(trioRoot, "config/base.yaml"));
-  const overlay = readYaml(join(appRoot, "trio.config.yaml"));
-  const problems: string[] = [];
+  const overlayFile = join(appRoot, "trio.config.yaml");
+  let defaults: YamlRecord;
+  let overlay: YamlRecord;
+  try {
+    defaults = readYaml(join(trioRoot, "config/base.yaml"));
+    overlay = readYaml(overlayFile);
+  } catch (error) {
+    return { problems: [renderConfigFailure(error)] };
+  }
+  const problems = trioConfigProblems(overlayFile);
   if (overlay.extends !== "trio/defaults") {
     problems.push("Fix: trio.config.yaml extends must be trio/defaults.");
   }
   if (typeof overlay.trio !== "string" || parseSemver(overlay.trio) === undefined) {
     problems.push("Fix: trio.config.yaml trio must be a semver pin X.Y.Z.");
   }
-  for (const key of Object.keys(overlay)) {
-    if (!allowedKeys.has(key)) {
-      problems.push(
-        `Fix: remove ${key} from trio.config.yaml. An app cannot change approvals, the state machine, checks, or the model ladder.`,
-      );
-    }
-  }
   problems.push(...deployProblems(overlay));
   if ("secrets" in overlay) {
     const secrets = overlay.secrets;
     if (typeof secrets !== "object" || secrets === null || Array.isArray(secrets)) {
       problems.push("Fix: secrets in trio.config.yaml must be a mapping.");
-    } else {
-      for (const key of Object.keys(secrets)) {
-        if (key !== "team_passwords") problems.push(`Fix: remove secrets.${key} from trio.config.yaml.`);
-      }
     }
   }
   if (problems.length > 0) return { problems };
@@ -257,6 +286,13 @@ function workflowProblems(appRoot: string): string[] {
 
 function checkApp(appRoot: string): number {
   const trioRoot = trioRootFrom(import.meta.url);
+  const specProblems = specFrontMatterProblems(appRoot, trioRoot);
+  if (specProblems.length > 0) {
+    for (const problem of specProblems) console.error(problem);
+    return 1;
+  }
+  console.log("specs: ok");
+
   const strict = checkStrict(appRoot);
   if (strict.length > 0) {
     for (const problem of strict) console.error(problem.message);

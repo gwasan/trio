@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { setLogger } from "@google/adk";
 
 import { engineerResult, startContractServer, testerResult } from "../src/a2a/stub-server.js";
+import { serveStatuses } from "./github-status-stub.js";
 import { ChiefRuntime } from "../src/chief/runtime.js";
 import { loadConfig } from "../src/config.js";
 import { SqliteTeamMemory } from "../src/memory.js";
@@ -170,6 +171,7 @@ test("a tester failure steps the engineer, and a pass does not", { timeout: 60_0
       "x-github-delivery": delivery,
     });
   };
+  const stopStatuses = await serveStatuses();
   try {
     await posted(server.port, "/team/payments/chat", JSON.stringify({ id: "chat-c", text: "Show the outcome" }));
     const item = runtime.currentItem();
@@ -206,6 +208,7 @@ test("a tester failure steps the engineer, and a pass does not", { timeout: 60_0
     assert.equal(callsFor(bedrock, "engineer").length, 0);
     assert.equal(runtime.modelId("engineer"), ladder[1]);
   } finally {
+    await stopStatuses();
     runtime.stop();
     await server.close();
     await engineer.close();

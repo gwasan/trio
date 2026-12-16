@@ -33,12 +33,6 @@ export {
   writeFileSync,
 };
 
-/** Reads one environment value. Other files must not name `process`. */
-export function envValue(name: string): string | undefined {
-  const value = readAt<string | undefined>(process.env, name);
-  return value === undefined || value === "" ? undefined : value;
-}
-
 /**
  * Loads one configured provider module. This is the only dynamic import.
  * The path comes from configuration. It is not a package this runtime bundles.
@@ -83,6 +77,12 @@ export function runCommand(
   });
 }
 export type { AddressInfo, IncomingMessage, Server, ServerResponse };
+
+export function envValue(name: string): string | undefined {
+  const value = readAt<string | undefined>(process.env, name);
+  if (value === undefined || value === "") return undefined;
+  return value;
+}
 
 export function readAt<T>(value: object, key: string | number): T | undefined {
   return (value as Record<string | number, T | undefined>)[key];
@@ -159,4 +159,9 @@ export class DueScheduler {
       this.armNext(due.dueAt - due.everyMs);
     }, delay);
   }
+}
+
+/** Reads one environment value. Other runtime files must not name `process`. */
+export function runtimeEnv(name: string): string | undefined {
+  return envValue(name);
 }

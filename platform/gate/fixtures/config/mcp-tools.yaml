@@ -1,0 +1,12 @@
+team: payments
+extra_checks: []
+tools:
+  chief_of_staff:
+    - name: echo
+      command: node
+      args: ["server.mjs"]
+      env:
+        TOKEN: env:TRIO_MCP_TOKEN
+  tester:
+    - name: remote
+      url: http://127.0.0.1:9/mcp

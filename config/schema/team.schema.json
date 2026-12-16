@@ -10,8 +10,19 @@
       "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" }
     },
     "tools": {
-      "type": "array",
-      "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" }
+      "description": "No servers, or Model Context Protocol servers for each agent. An empty list keeps a team that has not named a server.",
+      "oneOf": [
+        { "type": "array", "maxItems": 0 },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "chief_of_staff": { "$ref": "#/$defs/mcpServers" },
+            "engineer": { "$ref": "#/$defs/mcpServers" },
+            "tester": { "$ref": "#/$defs/mcpServers" }
+          }
+        }
+      ]
     },
     "model_ladders": {
       "type": "object",
@@ -42,6 +53,42 @@
             ]
           }
         }
+      }
+    },
+    "mcpServers": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/mcpServer" }
+    },
+    "mcpServer": {
+      "oneOf": [
+        { "$ref": "#/$defs/mcpStdio" },
+        { "$ref": "#/$defs/mcpHttp" }
+      ]
+    },
+    "mcpStdio": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "command"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" },
+        "command": { "type": "string", "minLength": 1, "pattern": "^\\S+$" },
+        "args": { "type": "array", "items": { "type": "string" } },
+        "env": {
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[A-Z_][A-Z0-9_]*$": { "type": "string", "pattern": "^env:[A-Z_][A-Z0-9_]*$" }
+          }
+        }
+      }
+    },
+    "mcpHttp": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "url"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" },
+        "url": { "type": "string", "pattern": "^https?://\\S+$" }
       }
     }
   }

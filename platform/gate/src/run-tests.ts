@@ -1,10 +1,13 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, globSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { basename, join, relative } from "node:path";
 import ts from "typescript";
 
 import { isDirectRun } from "./is-main.ts";
+import { changedPaths } from "./pr-diff.ts";
 import { repoRoot } from "./repo-root.ts";
+import { selectNodeTests } from "./select-tests.ts";
 
 const nodeTestGlobs = [
   "apis/**/tests/**/*.test.ts",
@@ -28,6 +31,10 @@ function testEnv(): NodeJS.ProcessEnv {
 
 function nodeTestFiles(root: string): string[] {
   return globSync(nodeTestGlobs, { cwd: root }).sort();
+}
+
+export function gateTestFiles(root: string): string[] {
+  return [...new Set([...nodeTestFiles(root), ...playwrightRunFiles(root)].map((file) => file.replaceAll("\\", "/")))].sort();
 }
 
 function deployTestFiles(root: string): string[] {
@@ -208,15 +215,17 @@ function retryProblems(root: string): string[] {
   return problems;
 }
 
-export function runNodeTests(files: readonly string[]): { readonly status: number; readonly output: string } {
+export function runNodeTests(
+  files: readonly string[],
+  concurrency?: number,
+): { readonly status: number; readonly output: string } {
   if (files.length === 0) {
     return { status: 1, output: "Fix: the test runner found no test files.\n" };
   }
-  const result = spawnSync(
-    process.execPath,
-    ["--experimental-strip-types", "--test", "--test-reporter", "tap", ...files],
-    { encoding: "utf8", env: testEnv() },
-  );
+  const args = ["--experimental-strip-types", "--test", "--test-reporter", "tap"];
+  if (concurrency !== undefined) args.push("--test-concurrency", String(concurrency));
+  args.push(...files);
+  const result = spawnSync(process.execPath, args, { encoding: "utf8", env: testEnv() });
   const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
   const problems: string[] = [];
   const skipped = Number(/^# skipped (\d+)$/m.exec(output)?.[1] ?? "0");
@@ -239,9 +248,9 @@ export function runNodeTests(files: readonly string[]): { readonly status: numbe
 
 if (isDirectRun(import.meta.url)) {
   const root = repoRoot(import.meta.url);
-  const files = nodeTestFiles(root).map((file) => join(root, file));
+  const files = selectNodeTests(nodeTestFiles(root), changedPaths(root, process.env)).map((file) => join(root, file));
   const problems = [...retryProblems(root), ...unrunTestProblems(root)];
-  const result = runNodeTests(files);
+  const result = runNodeTests(files, availableParallelism());
   if (problems.length > 0) process.stderr.write(`${problems.join("\n")}\n`);
   process.stdout.write(result.output);
   process.exit(problems.length > 0 ? 1 : result.status);

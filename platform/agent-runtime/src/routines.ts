@@ -37,6 +37,26 @@ function assertField(field: string, min: number, max: number): void {
   }
 }
 
+/** A routine problem that names the missing field and does not repeat the entry. */
+export function routineSettingsError(entry: Record<string, unknown>): string | undefined {
+  const name = entry.name;
+  const schedule = entry.schedule;
+  const says = entry.says;
+  if (typeof name !== "string" || name.length === 0) return "Each routine needs a name";
+  if (typeof schedule !== "string") return "A routine needs a cron schedule";
+  try {
+    assertCron(schedule);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Fix: a schedule is five cron fields: minute hour day month weekday.";
+    if (message.includes(schedule) || message.includes(name)) {
+      return "Fix: a schedule is five cron fields: minute hour day month weekday.";
+    }
+    return message;
+  }
+  if (typeof says !== "string" || says.trim() === "") return "A routine needs says";
+  return undefined;
+}
+
 /** Rejects a five-field cron whose numbers fall outside the field, including `99 99 * * *`. */
 export function assertCron(schedule: string): void {
   const parts = schedule.trim().split(/\s+/);

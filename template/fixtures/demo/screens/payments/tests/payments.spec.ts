@@ -1,6 +1,6 @@
 import { readFileSync, rmSync } from "node:fs";
 
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./browser-evidence.ts";
 
 function password(): string {
   const text = readFileSync("test-results/portal.secret", "utf8");
@@ -16,7 +16,7 @@ test.afterAll(() => {
   rmSync("test-results/portal.secret", { force: true });
 });
 
-test("the payments screen shows the seeded fare and the chat panel", async ({ page }) => {
+test("AC1", async ({ page }) => {
   const secret = password();
   await page.goto("/team/payments");
   await expect(page.getByRole("heading", { name: "Password" })).toBeVisible();

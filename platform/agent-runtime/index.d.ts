@@ -129,6 +129,7 @@ export interface ConfiguredRoutine {
   says: string;
 }
 export function assertCron(schedule: string): void;
+export function routineSettingsError(entry: Record<string, unknown>): string | undefined;
 export function cronMatches(schedule: string, date: Date): boolean;
 export function nextCron(schedule: string, afterMs: number): number;
 export function dueRoutines(routines: readonly ConfiguredRoutine[], date: Date): ConfiguredRoutine[];
@@ -186,3 +187,38 @@ export function openHandsLaunch(options: {
 
 export const PROTOTYPE_ESCAPES: readonly string[];
 export const PROTOTYPE_ESCAPE_NAMES: ReadonlySet<string>;
+
+export class ConfigBoundaryError extends Error {
+  constructor(message: string);
+}
+export interface ConfigMap {
+  items: readonly {
+    key: { value: unknown; range?: readonly number[] | null } | null;
+    value: unknown;
+  }[];
+}
+export interface ParsedConfig {
+  errors: string[];
+  node: ConfigMap | null;
+  value: unknown;
+}
+export function asConfigMap(value: unknown): ConfigMap | null;
+export function formatConfigError(error: {
+  file: string;
+  path: string;
+  line: number;
+  column: number;
+  rule: string;
+}): string;
+export function renderConfigFailure(error: unknown): string;
+export function parseConfigText(file: string, text: string): ParsedConfig;
+export function unknownKeyErrors(
+  file: string,
+  text: string,
+  node: ConfigMap | null,
+  allowed: ReadonlySet<string>,
+  parent: string,
+  rule: string,
+): string[];
+export function mapChild(node: ConfigMap | null, key: string): ConfigMap | null;
+export function keyPosition(text: string, node: ConfigMap | null, key: string): { line: number; column: number };

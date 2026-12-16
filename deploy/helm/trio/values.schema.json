@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["environment", "teams", "roles", "images", "provider", "ports"],
+  "properties": {
+    "environment": { "const": "kubernetes" },
+    "teams": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 50,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$" }
+    },
+    "roles": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "uniqueItems": true,
+      "items": { "enum": ["chief-of-staff", "engineer", "tester"] }
+    },
+    "images": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["portal", "runtime", "memory"],
+      "properties": {
+        "portal": { "type": "string", "minLength": 1 },
+        "runtime": { "type": "string", "minLength": 1 },
+        "memory": { "type": "string", "minLength": 1 }
+      }
+    },
+    "provider": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "model", "region", "baseUrl", "apiKeyEnv", "path", "headers"],
+      "properties": {
+        "id": { "enum": ["fake", "bedrock", "openai-compatible", "litellm", "portkey"] },
+        "model": { "type": "string" },
+        "region": { "type": "string", "pattern": "^[a-z]{2}-[a-z]+-[0-9]$" },
+        "baseUrl": { "type": "string" },
+        "apiKeyEnv": { "type": "string" },
+        "path": { "type": "string" },
+        "headers": { "type": "string" }
+      }
+    },
+    "ports": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["portal", "memory", "chief-of-staff", "engineer", "tester"],
+      "properties": {
+        "portal": { "type": "integer", "minimum": 1 },
+        "memory": { "type": "integer", "minimum": 1 },
+        "chief-of-staff": { "type": "integer", "minimum": 1 },
+        "engineer": { "type": "integer", "minimum": 1 },
+        "tester": { "type": "integer", "minimum": 1 }
+      }
+    }
+  }
+}

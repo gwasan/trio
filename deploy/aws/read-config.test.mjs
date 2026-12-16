@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -27,7 +29,9 @@ test("trio.config.yaml matches the platform config and the deploy defaults", () 
   assert.equal(config.hostname, "");
   assert.equal(config.budget_enabled, true);
   assert.equal(config.budget_usd, 50);
-  assert.equal(config.auto_stop, "");
+  assert.equal(config.auto_stop, "cron(0 13 * * ? *)");
+  assert.equal(config.budget_email, "");
+  assert.equal(configText.includes("@"), false);
   assert.equal(config.subnet_id, "");
   assert.equal(config.acme_email, "");
   assert.deepEqual(config.model_ids, ladder);
@@ -53,6 +57,33 @@ function replaceConfig(from, to) {
   assert.notEqual(configText.includes(from), false, from);
   return configText.replace(from, to);
 }
+
+test("a missing config file names the fix", () => {
+  const dir = mkdtempSync(join(tmpdir(), "trio-missing-"));
+  const missing = join(dir, "trio.config.yaml");
+  try {
+    const result = spawnSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), "read-config.mjs"), missing], {
+      encoding: "utf8",
+    });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Fix: .+ does not exist/);
+    assert.doesNotMatch(result.stderr, /ENOENT/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("an empty auto_stop disables the nightly stop", () => {
+  const off = replaceConfig('auto_stop: "cron(0 13 * * ? *)"', 'auto_stop: ""');
+  assert.equal(loadConfig(off).auto_stop, "");
+});
+
+test("a budget email comes from config and a non-address is rejected", () => {
+  const address = ["budget-alert", "example.com"].join("@");
+  const withEmail = replaceConfig('budget_email: ""', `budget_email: "${address}"`);
+  assert.equal(loadConfig(withEmail).budget_email, address);
+  assert.throws(() => loadConfig(replaceConfig('budget_email: ""', "budget_email: not-an-email")), /Fix:/);
+});
 
 test("dns without a hostname is rejected", () => {
   const bad = replaceConfig("hostname_service: sslip.io", "hostname_service: dns");
