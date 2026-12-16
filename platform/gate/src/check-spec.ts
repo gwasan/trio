@@ -1,12 +1,12 @@
-import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { basename, join, relative } from "node:path";
+import { MessageChannel, Worker, receiveMessageOnPort, type MessagePort } from "node:worker_threads";
 
 import { parse } from "yaml";
 
-import { checkJsonschemaBin, validateSchema } from "./check-config.ts";
+import { checkJsonschemaBin } from "./check-config.ts";
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
-import { createTempDir, deleteTempDir } from "./temp-dir.ts";
 
 const schemaRelative = "config/schema/spec.schema.json";
 
@@ -40,12 +40,39 @@ function frontMatterYaml(text: string): string | undefined {
   return yaml.trim() === "" ? undefined : yaml;
 }
 
-function schemaDetail(message: string): string {
-  return message
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line !== "" && !line.startsWith("Fix:"))
-    .join(" ");
+type SchemaClient = {
+  readonly port: MessagePort;
+  readonly flag: Int32Array;
+};
+
+let schemaClient: SchemaClient | undefined;
+
+function schemaClientFor(): SchemaClient {
+  if (schemaClient !== undefined) return schemaClient;
+  const sab = new SharedArrayBuffer(4);
+  const flag = new Int32Array(sab);
+  const { port1, port2 } = new MessageChannel();
+  const worker = new Worker(new URL("./spec-schema-thread.ts", import.meta.url), {
+    execArgv: ["--experimental-strip-types"],
+    workerData: { sab, port: port2 },
+    transferList: [port2],
+  });
+  worker.unref();
+  schemaClient = { port: port1, flag };
+  return schemaClient;
+}
+
+function schemaDetail(bin: string, schema: string, doc: unknown): string {
+  const client = schemaClientFor();
+  Atomics.store(client.flag, 0, 0);
+  client.port.postMessage({ bin, schema, doc });
+  const wait = Atomics.wait(client.flag, 0, 0, 15000);
+  if (wait === "timed-out") throw new Error("Fix: the spec schema check did not answer.");
+  const message = receiveMessageOnPort(client.port);
+  if (message === undefined) throw new Error("Fix: the spec schema check returned nothing.");
+  const parsed = JSON.parse(message.message as string) as { ok?: boolean; detail?: string };
+  if (parsed.ok === true) return "";
+  return parsed.detail ?? "schema";
 }
 
 export function specFrontMatterProblems(root: string, schemaRoot: string = root): string[] {
@@ -54,46 +81,37 @@ export function specFrontMatterProblems(root: string, schemaRoot: string = root)
   const schema = join(schemaRoot, schemaRelative);
   if (!existsSync(schema)) return [`Fix: ${schemaRelative} is missing.`];
   const bin = checkJsonschemaBin(schemaRoot);
-  const scratch = createTempDir("trio-spec-schema-");
   const problems: string[] = [];
-  try {
-    files.forEach((file, index) => {
-      const rel = relative(root, file);
-      const yaml = frontMatterYaml(readFileSync(file, "utf8"));
-      if (yaml === undefined) {
-        problems.push(`Fix: ${rel} has no front matter.`);
-        return;
-      }
-      let doc: unknown;
-      try {
-        doc = parse(yaml);
-      } catch {
-        problems.push(`Fix: ${rel} front matter is not valid YAML.`);
-        return;
-      }
-      if (!isRecord(doc)) {
-        problems.push(`Fix: ${rel} front matter must be a mapping.`);
-        return;
-      }
-      const yamlPath = join(scratch, `${index}.yaml`);
-      writeFileSync(yamlPath, yaml);
-      const checked = validateSchema(bin, schema, yamlPath);
-      if (!checked.ok) {
-        problems.push(
-          `Fix: ${rel} front matter does not match ${schemaRelative}. ${schemaDetail(checked.message)}`,
-        );
-      }
-      const stem = basename(file, ".md");
-      const team = basename(join(file, ".."));
-      if (typeof doc.identifier === "string" && doc.identifier !== stem) {
-        problems.push(`Fix: ${rel} identifier must equal ${stem}.`);
-      }
-      if (typeof doc.team === "string" && doc.team !== team) {
-        problems.push(`Fix: ${rel} team must equal ${team}.`);
-      }
-    });
-  } finally {
-    deleteTempDir(scratch);
+  for (const file of files) {
+    const rel = relative(root, file);
+    const yaml = frontMatterYaml(readFileSync(file, "utf8"));
+    if (yaml === undefined) {
+      problems.push(`Fix: ${rel} has no front matter.`);
+      continue;
+    }
+    let doc: unknown;
+    try {
+      doc = parse(yaml);
+    } catch {
+      problems.push(`Fix: ${rel} front matter is not valid YAML.`);
+      continue;
+    }
+    if (!isRecord(doc)) {
+      problems.push(`Fix: ${rel} front matter must be a mapping.`);
+      continue;
+    }
+    const detail = schemaDetail(bin, schema, doc);
+    if (detail !== "") {
+      problems.push(`Fix: ${rel} front matter does not match ${schemaRelative}. ${detail}`);
+    }
+    const stem = basename(file, ".md");
+    const team = basename(join(file, ".."));
+    if (typeof doc.identifier === "string" && doc.identifier !== stem) {
+      problems.push(`Fix: ${rel} identifier must equal ${stem}.`);
+    }
+    if (typeof doc.team === "string" && doc.team !== team) {
+      problems.push(`Fix: ${rel} team must equal ${team}.`);
+    }
   }
   return problems;
 }

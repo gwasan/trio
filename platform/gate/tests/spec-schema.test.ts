@@ -127,6 +127,30 @@ Why: show the fare.
   assert.deepEqual(problemsFor(present), []);
 });
 
+test("an evidence item without a ref fails", () => {
+  const listed = `---
+identifier: pay-1
+team: payments
+state: spec-drafted
+checks:
+  - number: 1
+    says: show the fare
+    test: screens/payments/tests/fare.spec.ts
+    screen: false
+evidence:
+  - { kind: test, ref: screens/payments/tests/fare.spec.ts }
+---
+
+Why: show the fare.
+`;
+  assert.deepEqual(problemsFor(listed), []);
+  const missing = listed.replace(", ref: screens/payments/tests/fare.spec.ts", "");
+  const problems = problemsFor(missing);
+  assert.equal(problems.length, 1);
+  assert.match(problems[0] ?? "", /^Fix: specs\/payments\/pay-1\.md /);
+  assert.match(problems[0] ?? "", /'ref' is a required property/);
+});
+
 test("an evidence list is kind and ref, and an unknown kind fails", () => {
   const listed = `${specFile("payments", "pay-1.md", validCheck).replace("---\n\nWhy:", `evidence:
   - { kind: test, ref: screens/payments/tests/fare.spec.ts }
