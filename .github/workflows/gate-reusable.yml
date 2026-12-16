@@ -1,0 +1,80 @@
+name: gate
+
+on:
+  workflow_call:
+    inputs:
+      adopt:
+        description: Scaffold a generated app and run trio check inside this workflow
+        type: boolean
+        required: false
+        default: false
+
+# Same token as the caller. The scope check reads the diff and reviews.
+# This job does not cancel workflow runs or upload artifacts, so it does
+# not grant actions write. A cache save the token cannot perform warns
+# and does not fail the job.
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  gate:
+    name: gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install JavaScript dependencies
+        run: |
+          if [ ! -f pnpm-lock.yaml ]; then
+            echo "Fix: commit pnpm-lock.yaml. The gate installs with pnpm install --frozen-lockfile."
+            exit 1
+          fi
+          pnpm install --frozen-lockfile
+
+      - name: Install check-jsonschema
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-venv
+          python3 -m venv .venv
+          if [ -f platform/gate/requirements.txt ]; then
+            req=platform/gate/requirements.txt
+          else
+            req=node_modules/trio/platform/gate/requirements.txt
+          fi
+          .venv/bin/pip install -r "$req"
+
+      - name: Scaffold, add a team, and check
+        if: inputs.adopt
+        env:
+          TRIO_JSONSCHEMA_BIN: ${{ github.workspace }}/.venv/bin/check-jsonschema
+        run: bash scripts/adopt-proof.sh
+
+      - name: Check
+        if: ${{ !inputs.adopt }}
+        env:
+          CI: "true"
+          TRIO_JSONSCHEMA_BIN: ${{ github.workspace }}/.venv/bin/check-jsonschema
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          REPOSITORY: ${{ github.repository }}
+        run: pnpm exec trio check

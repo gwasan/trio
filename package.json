@@ -1,17 +1,42 @@
 {
   "name": "trio",
-  "private": true,
+  "version": "0.1.0",
+  "private": false,
+  "description": "Adoptable team-agent framework. Install from a GitHub release tarball or github:gwasan/trio.",
+  "license": "MIT",
   "type": "module",
   "packageManager": "pnpm@10.33.4",
   "engines": {
     "node": ">=22.18.0"
   },
+  "bin": {
+    "trio": "./packages/cli/bin/trio.js",
+    "create-trio": "./packages/cli/bin/create-trio.js"
+  },
+  "files": [
+    "dist",
+    "packages/cli/bin",
+    "packages/cli/package.json",
+    "template/app",
+    "migrations",
+    "config/allowed-imports.txt",
+    "config/base.yaml",
+    "config/schema",
+    "config/transitions.yaml",
+    "platform/tsconfig/base.json",
+    "platform/lint/dependency-cruiser.cjs",
+    "platform/gate/requirements.txt",
+    "specs/platform",
+    "deploy",
+    "LICENSE",
+    "README.md"
+  ],
   "scripts": {
     "dev": "node --experimental-strip-types platform/portal/src/server.ts",
     "start": "node --experimental-strip-types platform/portal/src/server.ts",
     "lint": "node --experimental-strip-types platform/gate/src/check-strict.ts",
     "typecheck": "node --experimental-strip-types platform/gate/src/typecheck.ts",
-    "boundaries": "depcruise --config platform/lint/dependency-cruiser.cjs --output-type err-long apis screens platform && node --experimental-strip-types platform/gate/src/check-dynamic.ts",
+    "boundaries": "depcruise --config platform/lint/dependency-cruiser.cjs --output-type err-long platform packages && node --experimental-strip-types platform/gate/src/check-dynamic.ts",
     "test": "node --experimental-strip-types platform/gate/src/run-tests.ts",
     "test:smoke": "node --experimental-strip-types platform/gate/src/run-playwright.ts",
     "config:check": "node --experimental-strip-types platform/gate/src/check-config.ts",
@@ -20,12 +45,14 @@
     "gate:scope": "node --experimental-strip-types platform/gate/src/check-scope-cli.ts",
     "test:spike": "npm ci --prefix spikes/runtime && npm test --prefix spikes/runtime",
     "test:timers": "npm ci --prefix spikes/runtime && npm run timers --prefix spikes/runtime",
-    "gate": "pnpm lint && node --experimental-strip-types platform/gate/src/check-dynamic.ts && pnpm typecheck && pnpm boundaries && pnpm test && pnpm config:check && pnpm ownership && pnpm evidence && pnpm test:timers && pnpm test:spike && pnpm test:smoke && node --experimental-strip-types platform/gate/src/check-work-item.ts --tlc"
+    "prepare": "node scripts/build-dist.js",
+    "gate": "node --experimental-strip-types packages/cli/src/check.ts"
   },
-  "devDependencies": {
+  "dependencies": {
     "@playwright/test": "^1.57.0",
     "@types/node": "^22.19.0",
     "dependency-cruiser": "^16.10.4",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "yaml": "^2.8.1"
   }
 }
