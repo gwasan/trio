@@ -340,13 +340,20 @@ function starExists(root: string, pattern: string): boolean {
   return walk(dir, "");
 }
 
+function isGitHubActionName(token: string): boolean {
+  return /^[\w-]+\/[\w-]+(?:@[\w.-]+)?$/.test(token);
+}
+
 function isAllowedReadmePath(token: string): boolean {
-  if (token.includes("..")) return true;
-  return /^[\w.-]+\/[\w.-]+@[\w.-]+$/.test(token);
+  return token === "../trio-demo" || isGitHubActionName(token);
 }
 
 function missingReadmePaths(readme: string): string[] {
-  return readmePaths(readme).filter((token) => !isAllowedReadmePath(token) && !readmePathExists(token));
+  return readmePaths(readme).filter((token) => {
+    if (token === "../trio-demo" || isGitHubActionName(token)) return false;
+    if (token.includes("..")) return true;
+    return !readmePathExists(token);
+  });
 }
 
 function readmePathExists(token: string): boolean {
@@ -369,6 +376,16 @@ test("every path the README names exists", () => {
 test("a README path with a missing first folder fails", () => {
   const readme = `${readFileSync(join(trio, "README.md"), "utf8")}\nSee \`docs/qa-bogus-path/missing.md\`.\n`;
   assert.ok(missingReadmePaths(readme).includes("docs/qa-bogus-path/missing.md"));
+});
+
+test("an unversioned GitHub Action name is not a missing README path", () => {
+  const readme = `${readFileSync(join(trio, "README.md"), "utf8")}\nSee \`actions/checkout\`.\n`;
+  assert.equal(missingReadmePaths(readme).includes("actions/checkout"), false);
+});
+
+test("a README path with dotdot other than ../trio-demo fails", () => {
+  const readme = `${readFileSync(join(trio, "README.md"), "utf8")}\nSee \`docs/../nope.md\`.\n`;
+  assert.ok(missingReadmePaths(readme).includes("docs/../nope.md"));
 });
 
 function releaseGateProblems(workflow: string): string[] {
