@@ -14,7 +14,7 @@ import {
   states,
 } from "../../agent-runtime/src/index.ts";
 
-import { findSecretValues, rejectedSecretPaths, secretKeyMessage } from "./identities.ts";
+import { findSecretValues } from "./identities.ts";
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
 import { approvedTeams } from "./teams.ts";
@@ -30,6 +30,8 @@ const defaultLadder = [
 export function checkJsonschemaBin(root: string): string {
   const local = join(root, ".venv/bin/check-jsonschema");
   if (existsSync(local)) return local;
+  const framework = join(repoRoot(import.meta.url), ".venv/bin/check-jsonschema");
+  if (existsSync(framework)) return framework;
   const found = spawnSync("bash", ["-lc", "command -v check-jsonschema"], { encoding: "utf8" });
   const path = found.stdout.trim();
   if (found.status === 0 && path !== "") return path;
@@ -54,25 +56,163 @@ export type SchemaCheck = {
 };
 
 export function validateSchema(bin: string, schema: string, file: string): SchemaCheck {
-  const result = spawnSync(bin, ["--schemafile", schema, file], { encoding: "utf8" });
+  const result = spawnSync(
+    bin,
+    ["--schemafile", schema, "--output-format", "json", "--color", "never", "--verbose", file],
+    { encoding: "utf8" },
+  );
   if (result.status === 0) return { ok: true, message: "" };
-  const secrets = secretPathsIn(file);
-  if (secrets.length > 0) {
-    return { ok: false, message: secrets.map((path) => secretKeyMessage(path)).join("\n") };
-  }
-  const detail = `${result.stdout}${result.stderr}`.trim();
-  return {
-    ok: false,
-    message: `${detail}\nFix: ${file} does not match its schema. Remove unknown keys, keep secrets as secret:// references, and do not let a team overlay change approvals, the state machine, or platform checks.`,
-  };
+  const lines = schemaLines(file, readSchema(schema), result.stdout ?? "");
+  return { ok: false, message: lines.length > 0 ? lines.join("\n") : `Fix: ${file} does not match its schema.` };
 }
 
-function secretPathsIn(file: string): readonly string[] {
+type SchemaNode = Record<string, unknown>;
+
+type SchemaFailure = {
+  path?: string;
+  message?: string;
+  best_deep_match?: { path?: string; message?: string };
+  sub_errors?: SchemaFailure[];
+};
+
+function readSchema(schemaFile: string): SchemaNode {
   try {
-    return rejectedSecretPaths(parse(readFileSync(file, "utf8")) as unknown);
+    return JSON.parse(readFileSync(schemaFile, "utf8")) as SchemaNode;
+  } catch {
+    return {};
+  }
+}
+
+function schemaLines(file: string, schema: SchemaNode, stdout: string): string[] {
+  return schemaErrors(stdout).flatMap((error) =>
+    leaves(error).map(
+      (leaf) => `Fix: ${file} ${displayPointer(leaf.path)}: ${ruleText(leaf.message, patternsAt(schema, leaf.path))}`,
+    ),
+  );
+}
+
+function schemaErrors(stdout: string): SchemaFailure[] {
+  try {
+    const parsed = JSON.parse(stdout) as { errors?: unknown };
+    if (!Array.isArray(parsed.errors)) return [];
+    return parsed.errors.filter((error): error is SchemaFailure => isNode(error));
   } catch {
     return [];
   }
+}
+
+function leaves(error: SchemaFailure): Array<{ path: string; message: string }> {
+  if (Array.isArray(error.sub_errors) && error.sub_errors.length > 0) {
+    return error.sub_errors.flatMap((sub) => leaves(sub));
+  }
+  const deep = error.best_deep_match;
+  return [
+    {
+      path: typeof deep?.path === "string" ? deep.path : (error.path ?? "$"),
+      message: typeof deep?.message === "string" ? deep.message : (error.message ?? ""),
+    },
+  ];
+}
+
+function displayPointer(pointer: string): string {
+  if (pointer === "$") return "$";
+  return pointer.startsWith("$.") ? pointer.slice(2) : pointer;
+}
+
+function pointerTokens(pointer: string): string[] {
+  const body = displayPointer(pointer);
+  if (body === "$") return [];
+  const tokens: string[] = [];
+  for (const segment of body.split(".")) {
+    for (const match of segment.matchAll(/([^[\]]+)|\[(\d+)\]/g)) tokens.push(match[1] ?? match[2] ?? "");
+  }
+  return tokens.filter((token) => token !== "");
+}
+
+function patternsAt(schema: SchemaNode, pointer: string): string[] {
+  return nodesAt(schema, schema, pointerTokens(pointer))
+    .map((node) => node.pattern)
+    .filter((pattern): pattern is string => typeof pattern === "string");
+}
+
+function nodesAt(root: SchemaNode, node: SchemaNode, tokens: readonly string[]): SchemaNode[] {
+  const resolved = deref(root, node);
+  const found: SchemaNode[] = [];
+  for (const branch of combinators(resolved)) found.push(...nodesAt(root, branch, tokens));
+  if (tokens.length === 0) return [...found, resolved];
+  const [head, ...rest] = tokens;
+  if (head === undefined) return found;
+  for (const child of childrenFor(resolved, head)) found.push(...nodesAt(root, child, rest));
+  return found;
+}
+
+function deref(root: SchemaNode, node: SchemaNode): SchemaNode {
+  const ref = node.$ref;
+  if (typeof ref !== "string" || !ref.startsWith("#/")) return node;
+  let current: unknown = root;
+  for (const part of ref.slice(2).split("/")) {
+    if (!isNode(current)) return node;
+    current = current[decodeURIComponent(part)];
+  }
+  return isNode(current) ? deref(root, current) : node;
+}
+
+function combinators(node: SchemaNode): SchemaNode[] {
+  const branches: SchemaNode[] = [];
+  for (const key of ["oneOf", "anyOf", "allOf"]) {
+    const list = node[key];
+    if (!Array.isArray(list)) continue;
+    for (const item of list) if (isNode(item)) branches.push(item);
+  }
+  return branches;
+}
+
+function childrenFor(node: SchemaNode, token: string): SchemaNode[] {
+  const children: SchemaNode[] = [];
+  const properties = isNode(node.properties) ? node.properties : undefined;
+  if (properties !== undefined && isNode(properties[token])) children.push(properties[token]);
+  const patterned = isNode(node.patternProperties) ? node.patternProperties : undefined;
+  if (patterned !== undefined) {
+    for (const [pattern, child] of Object.entries(patterned)) {
+      if (safeTest(pattern, token) && isNode(child)) children.push(child);
+    }
+  }
+  if (isNode(node.additionalProperties)) children.push(node.additionalProperties);
+  if (/^\d+$/.test(token) && isNode(node.items)) children.push(node.items);
+  return children;
+}
+
+function safeTest(pattern: string, token: string): boolean {
+  try {
+    return new RegExp(pattern).test(token);
+  } catch {
+    return false;
+  }
+}
+
+function ruleText(message: string, patterns: readonly string[]): string {
+  if (message.includes("does not match")) {
+    const reference = patterns.some((pattern) => pattern.includes("secret://") || pattern.includes("env:"));
+    return reference ? "must match secret:// or env:NAME" : "must match its schema pattern";
+  }
+  if (message.includes("is not one of")) return "must be one of the allowed values";
+  if (message.includes("is not of type") || message.includes("is not valid under any of the given schemas")) {
+    return "must match the schema type";
+  }
+  const unexpected = /^Additional properties are not allowed \((.+) was unexpected\)$/.exec(message);
+  if (unexpected?.[1] !== undefined) {
+    const keys = [...unexpected[1].matchAll(/'([^']*)'/g)]
+      .map((match) => match[1])
+      .filter((key) => key !== undefined && /^[A-Za-z0-9_.:-]+$/.test(key));
+    if (keys.length > 0) return `must not include ${keys.join(", ")}`;
+  }
+  const required = /^'([^']*)' is a required property$/.exec(message);
+  if (required?.[1] !== undefined && /^[A-Za-z0-9_.:-]+$/.test(required[1])) return `is missing ${required[1]}`;
+  return "does not match its schema";
+}
+
+function isNode(value: unknown): value is SchemaNode {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 export function secretProblems(file: string): string[] {
@@ -263,7 +403,9 @@ function passwordProblems(root: string): string[] {
 
 if (isDirectRun(import.meta.url)) {
   try {
-    const problems = configProblems(repoRoot(import.meta.url));
+    const requested = process.argv.slice(2).find((arg) => arg !== "--");
+    const root = requested !== undefined && requested !== "" ? requested : repoRoot(import.meta.url);
+    const problems = configProblems(root);
     if (problems.length === 0) {
       console.log("config: ok");
     } else {

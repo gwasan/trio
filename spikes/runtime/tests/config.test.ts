@@ -139,6 +139,67 @@ github: { webhook_secret: env:TRIO_GITHUB_WEBHOOK_SECRET }
   assert.deepEqual(loadConfig(directory, "payments").routines, [{ name: "monthly", everyMinutes: 43200 }]);
 });
 
+test("loadConfig does not print a planted config value", () => {
+  const planted = "sk-PLANTED-123456";
+  const directory = mkdtempSync(path.join(tmpdir(), "trio-hidden-"));
+  writeFileSync(
+    path.join(directory, "base.yaml"),
+    `
+version: 1
+environment: free-box
+bedrock: { region: ap-southeast-2, mode: fake, profile: gday }
+agents:
+  chief_of_staff:
+    framework: google-adk
+    model_ladder:
+      - { provider: bedrock, name: openai.gpt-oss-20b-1:0 }
+    step_up_after_failures: 1
+  engineer:
+    framework: openhands
+    model_ladder:
+      - { provider: bedrock, name: openai.gpt-oss-20b-1:0 }
+    step_up_after_failures: 1
+  tester:
+    framework: playwright
+    model_ladder:
+      - { provider: bedrock, name: openai.gpt-oss-20b-1:0 }
+    step_up_after_failures: 1
+memory: { backend: sqlite }
+state_machine: { retry_limit: 2 }
+github: { webhook_secret: env:TRIO_GITHUB_WEBHOOK_SECRET }
+`,
+  );
+  const teamDir = path.join(directory, "teams", "payments");
+  mkdirSync(teamDir, { recursive: true });
+  const hidden = (body: string) => {
+    writeFileSync(path.join(teamDir, "team.yaml"), body);
+    assert.throws(
+      () => loadConfig(directory, "payments"),
+      (error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        assert.equal(message.includes(planted), false, message);
+        assert.equal(message.includes(ordinary), false, message);
+        return true;
+      },
+    );
+  };
+  const ordinary = "qa-planted-ordinary-9c1";
+  hidden(`team: ${planted}\n`);
+  hidden(`team: ${ordinary}\n`);
+  hidden(`team: payments\nroutines:\n  - { name: ${planted}, every_minutes: 0 }\n`);
+  hidden(`team: payments\nroutines:\n  - { name: ${ordinary}, every_minutes: 0 }\n`);
+  hidden(`team: payments\nLOG_LEVEL: ${planted}\n`);
+  hidden(`team: payments\nLOG_LEVEL: ${ordinary}\n`);
+  assert.throws(
+    () => loadConfig(directory, planted),
+    (error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      assert.equal(message.includes(planted), false, message);
+      return true;
+    },
+  );
+});
+
 test("the spec gives every agent the approved ladder and allows the 480b id only as an overlay", () => {
   const spec = readFileSync(
     fileURLToPath(new URL("../../../../specs/platform/2026-12-16-prototype-design.md", import.meta.url)),

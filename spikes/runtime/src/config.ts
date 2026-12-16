@@ -157,10 +157,10 @@ function routinesFrom(value: unknown): RoutineSettings[] {
       throw new Error("Each routine needs a name");
     }
     if (typeof entry.every_minutes !== "number" || !Number.isInteger(entry.every_minutes) || entry.every_minutes < 1) {
-      throw new Error(`Routine ${entry.name} needs every_minutes >= 1`);
+      throw new Error("A routine needs every_minutes >= 1");
     }
     if (!Number.isFinite(entry.every_minutes * 60_000)) {
-      throw new Error(`Routine ${entry.name} interval overflows the timer`);
+      throw new Error("A routine interval overflows the timer");
     }
     return { name: entry.name, everyMinutes: entry.every_minutes };
   });
@@ -168,7 +168,7 @@ function routinesFrom(value: unknown): RoutineSettings[] {
 
 export function loadConfig(configDir: string, team: string): RuntimeConfig {
   if (!/^[a-z][a-z0-9-]{0,31}$/.test(team)) {
-    throw new Error(`Team name is not allowed: ${team}`);
+    throw new Error("Team name is not allowed.");
   }
   const base = readYaml(path.join(configDir, "base.yaml"));
   const extra = unknownKeys(base, BASE_KEYS);
@@ -211,7 +211,7 @@ export function loadConfig(configDir: string, team: string): RuntimeConfig {
     );
   }
   if (overlay.team !== undefined && overlay.team !== team) {
-    throw new Error(`Team overlay says ${String(overlay.team)} but the folder is ${team}`);
+    throw new Error("Team overlay does not match its folder.");
   }
   if (overlay.agents !== undefined) {
     if (!isRecord(overlay.agents)) throw new Error("Overlay agents must be a mapping");

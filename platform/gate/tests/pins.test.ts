@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { parse } from "yaml";
+
 import { repoRoot } from "../src/repo-root.ts";
 
 const pinned = [
@@ -28,4 +30,21 @@ test("Model Context Protocol and OpenTelemetry packages are pinned exactly", () 
     assert.equal(declared[name], version, name);
     assert.equal(lock.packages[`node_modules/${name}`]?.version, version, name);
   }
+});
+
+test("Playwright MCP is pinned exactly in the root package and lockfile", () => {
+  const root = repoRoot(import.meta.url);
+  const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
+    dependencies: Record<string, string>;
+  };
+  const version = pkg.dependencies["@playwright/mcp"];
+  assert.match(version ?? "", /^\d+\.\d+\.\d+$/);
+  const lock = parse(readFileSync(join(root, "pnpm-lock.yaml"), "utf8")) as {
+    importers: Record<string, { dependencies?: Record<string, { specifier?: string; version?: string }> }>;
+    packages: Record<string, unknown>;
+  };
+  const locked = lock.importers["."]?.dependencies?.["@playwright/mcp"];
+  assert.equal(locked?.specifier, version);
+  assert.equal(locked?.version, version);
+  assert.ok(lock.packages[`@playwright/mcp@${version}`], version);
 });
