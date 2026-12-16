@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -70,7 +70,7 @@ export async function openRegistryTransport(): Promise<ModelTransport> {
     spentUsd: () => meter.spentUsd(),
     async converse(request) {
       const value = await meter.converse(toRegistryRequest(request));
-      const response = readResponse(value);
+      const response = adaptRegistryResponse(value);
       if (response === undefined) throw new Error("The provider returned no message.");
       return response;
     },
@@ -83,13 +83,44 @@ function shapedReady(): boolean {
   return /^https?:\/\//.test(base) && /^[A-Z][A-Z0-9_]{0,63}$/.test(keyEnv);
 }
 
+export function spikeSetupNeeded(spike: string): { install: boolean; build: boolean } {
+  const tsc = join(spike, "node_modules", "typescript", "bin", "tsc");
+  const sdk = join(spike, "node_modules", "@aws-sdk", "client-bedrock-runtime", "package.json");
+  const built = join(spike, "dist", "src", "model", "registry.js");
+  const install = !existsSync(tsc) || !existsSync(sdk);
+  const build = install || !existsSync(built) || sourcesNewer(spike, built);
+  return { install, build };
+}
+
 function ensureRegistryBuild(root: string): void {
   const spike = join(root, "spikes", "runtime");
-  const built = join(spike, "dist", "src", "model", "registry.js");
-  if (existsSync(built)) return;
+  const plan = spikeSetupNeeded(spike);
+  if (!plan.install && !plan.build) return;
+  if (plan.install) {
+    const installed = spawnSync("npm", ["ci", "--prefix", spike], { cwd: root, encoding: "utf8" });
+    if (installed.status !== 0) {
+      throw new Error("The provider registry dependencies could not be installed. Run npm ci --prefix spikes/runtime.");
+    }
+  }
   const tsc = join(spike, "node_modules", "typescript", "bin", "tsc");
+  const built = join(spike, "dist", "src", "model", "registry.js");
   const result = spawnSync(process.execPath, [tsc, "-p", "tsconfig.json"], { cwd: spike, encoding: "utf8" });
   if (result.status !== 0 || !existsSync(built)) throw new Error("The provider registry could not be built.");
+}
+
+function sourcesNewer(spike: string, built: string): boolean {
+  const builtAt = statSync(built).mtimeMs;
+  return latestMtime(join(spike, "src")) > builtAt || statSync(join(spike, "tsconfig.json")).mtimeMs > builtAt;
+}
+
+function latestMtime(dir: string): number {
+  let latest = 0;
+  for (const name of readdirSync(dir)) {
+    const path = join(dir, name);
+    const info = statSync(path);
+    latest = Math.max(latest, info.isDirectory() ? latestMtime(path) : info.mtimeMs);
+  }
+  return latest;
 }
 
 function configFor(loaded: unknown, selection: ProviderSelection): unknown {
@@ -148,18 +179,125 @@ function toRegistryRequest(request: TransportRequest): unknown {
     messages: request.messages,
     tools: request.tools,
     maxTokens: request.maxTokens,
+    ...(request.toolChoice === undefined ? {} : { toolChoice: request.toolChoice }),
   };
+}
+
+/** One normalisation of a registry reply, then the caller validates it. */
+export function adaptRegistryResponse(value: unknown): TransportResponse | undefined {
+  const response = readResponse(value);
+  return response === undefined ? undefined : normaliseProviderResponse(response);
+}
+
+export function normaliseProviderResponse(response: TransportResponse): TransportResponse {
+  return {
+    ...response,
+    output: {
+      message: {
+        role: "assistant",
+        content: response.output.message.content.map((block) => normaliseBlock(block)),
+      },
+    },
+  };
+}
+
+export function normaliseToolName(name: string): string {
+  const at = name.indexOf("<|");
+  return (at === -1 ? name : name.slice(0, at)).trim();
+}
+
+export function normaliseRenderInput(input: Record<string, unknown>): Record<string, unknown> {
+  const next: Record<string, unknown> = { ...input };
+  if (typeof next.components === "string") {
+    const parsed = parseJson(stripChannelReasoning(next.components));
+    if (parsed !== undefined) next.components = parsed;
+  }
+  if (Array.isArray(next.components)) next.components = next.components.map((item) => normaliseComponent(item));
+  return next;
 }
 
 function readResponse(value: unknown): TransportResponse | undefined {
   if (!isRecord(value) || !isRecord(value.output) || !isRecord(value.output.message)) return undefined;
   if (!Array.isArray(value.output.message.content)) return undefined;
   const blocks = readBlocks(value.output.message.content);
+  const usage = readUsage(value.usage);
   const response: TransportResponse = {
     stopReason: typeof value.stopReason === "string" ? value.stopReason : "end_turn",
     output: { message: { role: "assistant", content: blocks } },
+    ...(usage === undefined ? {} : { usage }),
   };
   return response;
+}
+
+function readUsage(value: unknown): { inputTokens: number; outputTokens: number } | undefined {
+  if (!isRecord(value) || typeof value.inputTokens !== "number" || typeof value.outputTokens !== "number") return undefined;
+  if (!Number.isFinite(value.inputTokens) || !Number.isFinite(value.outputTokens)) return undefined;
+  return { inputTokens: value.inputTokens, outputTokens: value.outputTokens };
+}
+
+function normaliseBlock(block: TransportBlock): TransportBlock {
+  if (!("toolUse" in block)) return block;
+  return {
+    toolUse: {
+      toolUseId: block.toolUse.toolUseId,
+      name: normaliseToolName(block.toolUse.name),
+      input: normaliseToolInput(block.toolUse.input),
+    },
+  };
+}
+
+function normaliseToolInput(input: unknown): unknown {
+  const record = recordFrom(input);
+  return record === undefined ? input : normaliseRenderInput(record);
+}
+
+function recordFrom(input: unknown): Record<string, unknown> | undefined {
+  if (typeof input === "string") {
+    const parsed = parseJson(stripChannelReasoning(input));
+    return isRecord(parsed) ? parsed : undefined;
+  }
+  return isRecord(input) ? input : undefined;
+}
+
+function normaliseComponent(value: unknown): unknown {
+  if (!isRecord(value)) return value;
+  return renameType(liftProps(value));
+}
+
+function liftProps(record: Record<string, unknown>): Record<string, unknown> {
+  if (!isRecord(record.props)) return record;
+  const next: Record<string, unknown> = { ...record };
+  for (const [key, child] of Object.entries(record.props)) {
+    if (key === "props" || key in record) continue;
+    next[key] = child;
+  }
+  delete next.props;
+  return next;
+}
+
+function renameType(record: Record<string, unknown>): Record<string, unknown> {
+  if (typeof record.component === "string") {
+    if (record.type !== record.component) return record;
+    const next: Record<string, unknown> = { ...record };
+    delete next.type;
+    return next;
+  }
+  if (typeof record.type !== "string") return record;
+  const next: Record<string, unknown> = { ...record, component: record.type };
+  delete next.type;
+  return next;
+}
+
+function stripChannelReasoning(text: string): string {
+  return text.replace(/<reasoning>[\s\S]*?<\/reasoning>/gi, "").replace(/<reasoning>[\s\S]*$/gi, "").trim();
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return undefined;
+  }
 }
 
 function readBlocks(content: readonly unknown[]): TransportBlock[] {

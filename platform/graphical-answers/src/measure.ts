@@ -40,6 +40,9 @@ export type Measurement = {
   readonly holdoutsCorrect: number;
   readonly elapsedMs: number;
   readonly costUsd: number;
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly modelId: string;
   readonly byRequest: Readonly<Record<string, RequestScore>>;
 };
 
@@ -100,6 +103,9 @@ export async function runMeasurement(input: {
     holdoutsCorrect,
     elapsedMs: Date.now() - started,
     costUsd: input.model?.costUsd?.() ?? 0,
+    inputTokens: input.model?.usage?.().inputTokens ?? 0,
+    outputTokens: input.model?.usage?.().outputTokens ?? 0,
+    modelId: input.model?.modelId?.() ?? "",
     byRequest,
   };
 }
@@ -152,7 +158,7 @@ function fixtureReason(): string {
 function liveReason(): string {
   const model = process.env.TRIO_MODEL;
   const name = model !== undefined && /^[A-Za-z0-9._:-]{1,128}$/.test(model) ? ` Model ${model}.` : "";
-  return `The provider adapter registry was called. Spend is metered with a 1 USD cap for this process.${name}`;
+  return `The provider adapter registry was called. Spend is metered with a 1 USD cap for this process. inputTokens and outputTokens are the summed model usage.${name}`;
 }
 
 function isDirectRun(): boolean {

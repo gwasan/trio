@@ -1,7 +1,7 @@
 import type { ComponentCatalog } from "./catalog.ts";
 import { CATALOG_ID, MESSAGE_VERSION, SURFACE_ID } from "./protocol.ts";
 import { openRegistryTransport, providerSelection } from "./provider.ts";
-import { acceptRenderInput, renderToolSchema } from "./schema.ts";
+import { acceptRenderInput, explainRenderInput, renderToolSchema } from "./schema.ts";
 
 export type ModelPrompt = {
   readonly catalog: ComponentCatalog;
@@ -9,9 +9,13 @@ export type ModelPrompt = {
   readonly callTool: (name: string) => Promise<unknown>;
 };
 
+export type ModelUsage = { readonly inputTokens: number; readonly outputTokens: number };
+
 export type ModelClient = {
   compose(prompt: ModelPrompt): Promise<unknown>;
   costUsd?: () => number;
+  usage?: () => ModelUsage;
+  modelId?: () => string;
 };
 
 export type ToolCall = {
@@ -44,6 +48,7 @@ export type TransportRequest = {
   readonly messages: readonly TransportMessage[];
   readonly tools: readonly TransportTool[];
   readonly maxTokens: number;
+  readonly toolChoice?: { readonly mode: "tool"; readonly name: string } | { readonly mode: "any" };
 };
 
 export type TransportResponse = {
@@ -67,27 +72,37 @@ export const RENDER_REJECTED =
   "The render tool input did not match the catalog schema. Include one component with id root and only catalog props.";
 export const PLAIN_REJECTED = "Plain content is not a graphical answer. Call the render tool.";
 
-const maxRounds = 4;
+const maxRounds = 6;
 const maxInvalidRetries = 2;
 
 export function liveModel(): ModelClient | undefined {
   if (providerSelection() === undefined) return undefined;
-  const state = { usd: 0 };
+  const state = { usd: 0, inputTokens: 0, outputTokens: 0, modelId: "" };
   let opened: Promise<ModelTransport> | undefined;
   return {
     costUsd() {
       return state.usd;
     },
+    usage() {
+      return { inputTokens: state.inputTokens, outputTokens: state.outputTokens };
+    },
+    modelId() {
+      return state.modelId;
+    },
     async compose(prompt) {
       opened ??= openRegistryTransport();
       const transport = await opened;
+      state.modelId = transport.modelId;
       const wrapped: ModelTransport = {
         modelId: transport.modelId,
         provider: transport.provider,
         region: transport.region,
         async converse(request) {
           try {
-            return await transport.converse(request);
+            const response = await transport.converse(request);
+            state.inputTokens += response.usage?.inputTokens ?? 0;
+            state.outputTokens += response.usage?.outputTokens ?? 0;
+            return response;
           } finally {
             state.usd = transport.spentUsd?.() ?? state.usd;
           }
@@ -116,15 +131,20 @@ export function toolInputObject(input: unknown): Record<string, unknown> | undef
 
 /**
  * One render tool, schema from the catalog. Invalid tool arguments are not
- * sent back. A failed attempt is retried at most twice, with the validation
- * error as the next user message. Plain text is never the answer.
+ * sent back. A failed attempt is retried at most twice, with the path and
+ * the problem as the next user message. Plain text is never the answer.
+ * Named tool choice is documented for Claude 3 and Nova. Other Bedrock
+ * models are asked to call a tool. A provider that rejects tool choice is
+ * retried without it, and that rejection does not use a validation retry.
  */
 export async function composeWithTransport(transport: ModelTransport, prompt: ModelPrompt): Promise<unknown> {
   const tools = toolList(prompt.catalog);
   const messages: TransportMessage[] = [{ role: "user", content: [{ text: prompt.text }] }];
   let invalidRetries = 0;
+  let force = initialToolChoice(transport);
   for (let round = 0; round < maxRounds; round += 1) {
     let response: TransportResponse;
+    const choice = toolChoiceFor(force);
     try {
       response = await transport.converse({
         modelId: transport.modelId,
@@ -134,8 +154,13 @@ export async function composeWithTransport(transport: ModelTransport, prompt: Mo
         messages,
         tools,
         maxTokens: 4096,
+        ...(choice === undefined ? {} : { toolChoice: choice }),
       });
     } catch (error) {
+      if (force !== "off" && toolChoiceUnsupported(error)) {
+        force = force === "tool" ? "any" : "off";
+        continue;
+      }
       if (invalidRetries >= maxInvalidRetries) return undefined;
       invalidRetries += 1;
       messages.push({ role: "user", content: [{ text: `${safeError(error)} Call the render tool.` }] });
@@ -159,7 +184,7 @@ export async function composeWithTransport(transport: ModelTransport, prompt: Mo
       }
       if (block.toolUse.name === "render") {
         const accepted = acceptRenderInput(input);
-        if (accepted === undefined) problems.push(RENDER_REJECTED);
+        if (accepted === undefined) problems.push(...explainRenderInput(input));
         else rendered = accepted;
         continue;
       }
@@ -172,7 +197,7 @@ export async function composeWithTransport(transport: ModelTransport, prompt: Mo
     if (problems.length > 0) {
       if (invalidRetries >= maxInvalidRetries) return undefined;
       invalidRetries += 1;
-      messages.push({ role: "user", content: [{ text: [...new Set(problems)].join(" ") }] });
+      messages.push({ role: "user", content: [{ text: feedback(problems) }] });
       continue;
     }
     if (rendered !== undefined) return rendered;
@@ -191,10 +216,11 @@ export async function composeWithTransport(transport: ModelTransport, prompt: Mo
 }
 
 function toolList(catalog: ComponentCatalog): TransportTool[] {
+  const example = exampleCall(catalog);
   return [
     {
       name: "render",
-      description: "Return the graphical answer. Arguments must match the catalog schema.",
+      description: renderDescription(catalog, example),
       inputSchema: renderToolSchema(),
     },
     ...catalog.tools.map((tool) => ({
@@ -210,16 +236,85 @@ function instructions(catalog: ComponentCatalog): string {
     .map((component) => `${component.id} (${component.kind}): ${component.description} Required: ${component.required.join(", ") || "none"}.`)
     .join("\n");
   const tools = catalog.tools.map((tool) => `${tool.name}: ${tool.description}`).join("\n");
+  const example = exampleCall(catalog);
+  const actions = catalog.actions.map((action) => action.name).join(", ");
   return [
     "Call a data tool when you need rows. Then call render once.",
     "render.components is the catalog view. One component has id root. Use at most 8 components.",
+    shapeRules(catalog),
+    example === "" ? "" : `Example call: ${example}`,
+    "The example shows the shape only. Choose the component whose description matches the request.",
+    `Actions: ${actions}. Do not invent an action.`,
     "Props are JSON values. Do not write a separate answer, and do not send HTML or JavaScript.",
     `version is ${MESSAGE_VERSION}. surfaceId is ${SURFACE_ID}. catalogId is ${CATALOG_ID}.`,
     "Components:",
     components,
     "Tools:",
     tools,
-  ].join("\n");
+  ]
+    .filter((line) => line !== "")
+    .join("\n");
+}
+
+function renderDescription(catalog: ComponentCatalog, example: string): string {
+  const sample = example === "" ? "" : ` Example: ${example}`;
+  return `Return the graphical answer. ${shapeRules(catalog)}${sample} The example shows the shape only.`;
+}
+
+function shapeRules(catalog: ComponentCatalog): string {
+  return `Use the fewest components. Do not add ${catalog.layout} unless the request asks for more than one part. Each component has id and component. Put every prop on the component. Do not use a field named type. Do not nest props. Do not send components as a string.`;
+}
+
+function exampleCall(catalog: ComponentCatalog): string {
+  const ordered = catalog.components
+    .filter((component) => component.id !== catalog.layout)
+    .filter((component) => component.required.every((key) => simpleProperty(component.properties[key])))
+    .sort((left, right) => left.required.length - right.required.length || left.id.localeCompare(right.id));
+  for (const component of ordered) {
+    const props: Record<string, unknown> = { id: "root", component: component.id };
+    for (const key of component.required) props[key] = exampleValue(component.properties[key]);
+    const input = { title: "Answer", components: [props] };
+    if (acceptRenderInput(input) !== undefined) return JSON.stringify(input);
+  }
+  return "";
+}
+
+function simpleProperty(schema: unknown): boolean {
+  if (!isRecord(schema)) return false;
+  if (typeof schema.$ref === "string") return true;
+  if (schema.type === "string") return true;
+  return Array.isArray(schema.enum) && schema.enum.every((item) => typeof item === "string");
+}
+
+function exampleValue(schema: unknown): unknown {
+  if (!isRecord(schema)) return "value";
+  if (Array.isArray(schema.enum) && typeof schema.enum[0] === "string") return schema.enum[0];
+  if (schema.type === "number" || schema.type === "integer") return 0;
+  return "value";
+}
+
+type ToolForce = "tool" | "any" | "off";
+
+function initialToolChoice(transport: ModelTransport): ToolForce {
+  if (transport.provider !== "bedrock") return "off";
+  if (/anthropic[.-]|amazon\.nova|\.nova[-.]|nova-/i.test(transport.modelId)) return "tool";
+  return "any";
+}
+
+function toolChoiceFor(force: ToolForce): TransportRequest["toolChoice"] {
+  if (force === "tool") return { mode: "tool", name: "render" };
+  if (force === "any") return { mode: "any" };
+  return undefined;
+}
+
+function toolChoiceUnsupported(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : "";
+  return /tool.?choice/i.test(message);
+}
+
+function feedback(lines: readonly string[]): string {
+  const text = [...new Set(lines)].join("; ").replaceAll("<", "").replaceAll(">", "").slice(0, 700);
+  return text === "" ? RENDER_REJECTED : text;
 }
 
 function isToolUse(block: TransportBlock): block is { toolUse: ToolCall } {

@@ -184,11 +184,49 @@ test("aws mode sends Converse in ap-southeast-2 with toolConfig and the configur
   assert.equal(command?.input.modelId, "openai.gpt-oss-20b-1:0");
   assert.equal(command?.input.system?.[0]?.text, "Team: payments");
   assert.equal(command?.input.toolConfig?.tools?.[0]?.toolSpec?.name, "write_work_item");
+  assert.equal(command?.input.toolConfig?.toolChoice, undefined);
   const schema = command?.input.toolConfig?.tools?.[0]?.toolSpec?.inputSchema?.json as { type?: string } | undefined;
   assert.equal(schema?.type, "object");
   const block = response.output.message.content[0];
   assert.ok(block && "toolUse" in block);
   assert.equal(block.toolUse.input.why, "recorded");
+  client.destroy();
+});
+
+test("toolChoice is forwarded only when the request sets it", async () => {
+  let command: ConverseCommand | undefined;
+  const client = new AwsBedrockConverseClient({
+    region,
+    profile: "gday",
+    createSdk: () => ({
+      async send(next: ConverseCommand): Promise<ConverseCommandOutput> {
+        command = next;
+        return {
+          $metadata: {},
+          metrics: { latencyMs: 1 },
+          stopReason: "end_turn",
+          output: { message: { role: "assistant", content: [{ text: "ok" }] } },
+          usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+        };
+      },
+    }),
+  });
+  await client.converse({
+    modelId: "anthropic.claude-3-haiku-20240307-v1:0",
+    region,
+    messages: [{ role: "user", content: [{ text: "ping" }] }],
+    tools: [{ name: "render", description: "Render", inputSchema: { type: "object" } }],
+    toolChoice: { mode: "tool", name: "render" },
+  });
+  assert.deepEqual(command?.input.toolConfig?.toolChoice, { tool: { name: "render" } });
+  await client.converse({
+    modelId: "openai.gpt-oss-20b-1:0",
+    region,
+    messages: [{ role: "user", content: [{ text: "ping" }] }],
+    tools: [{ name: "render", description: "Render", inputSchema: { type: "object" } }],
+    toolChoice: { mode: "any" },
+  });
+  assert.deepEqual(command?.input.toolConfig?.toolChoice, { any: {} });
   client.destroy();
 });
 

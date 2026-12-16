@@ -26,6 +26,8 @@ export interface ConverseTool {
   inputSchema: Record<string, unknown>;
 }
 
+export type ConverseToolChoice = { mode: "tool"; name: string } | { mode: "any" };
+
 export interface ConverseRequest {
   modelId: string;
   /** Registry key for this call. The adapter sets it from the current rung. */
@@ -35,6 +37,8 @@ export interface ConverseRequest {
   messages: ConverseMessage[];
   tools?: ConverseTool[];
   maxTokens?: number;
+  /** Set only when the caller wants Bedrock to require a tool. */
+  toolChoice?: ConverseToolChoice;
 }
 
 export interface ConverseResponse {

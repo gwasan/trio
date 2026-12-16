@@ -18,8 +18,8 @@ import {
   type TransportRequest,
   type TransportResponse,
 } from "../src/model.ts";
-import { providerSelection } from "../src/provider.ts";
-import { validateCatalog } from "../src/schema.ts";
+import { adaptRegistryResponse, providerSelection } from "../src/provider.ts";
+import { acceptRenderInput, explainRenderInput, validateCatalog } from "../src/schema.ts";
 import { GRAPHICAL_FAILURE, recordGraphicalFailure } from "../src/telemetry.ts";
 
 const catalog = loadCatalog(join(moduleRoot(), "catalog/components.yaml"));
@@ -30,14 +30,17 @@ function recorded(name: string): TransportResponse {
   return JSON.parse(readFileSync(join(moduleRoot(), "fixtures", "model", name), "utf8")) as TransportResponse;
 }
 
-function transport(reply: (request: TransportRequest, call: number) => TransportResponse | Promise<TransportResponse>): {
+function transport(
+  reply: (request: TransportRequest, call: number) => TransportResponse | Promise<TransportResponse>,
+  options?: { modelId?: string; provider?: string },
+): {
   client: ModelTransport;
   seen: TransportRequest[];
 } {
   const seen: TransportRequest[] = [];
   const client: ModelTransport = {
-    modelId: "recorded",
-    provider: "bedrock",
+    modelId: options?.modelId ?? "recorded",
+    provider: options?.provider ?? "bedrock",
     region: "ap-southeast-2",
     async converse(request) {
       seen.push(request);
@@ -45,6 +48,12 @@ function transport(reply: (request: TransportRequest, call: number) => Transport
     },
   };
   return { client, seen };
+}
+
+function toolInput(response: TransportResponse): Record<string, unknown> | undefined {
+  const block = response.output.message.content[0];
+  if (block === undefined || !("toolUse" in block) || typeof block.toolUse.input !== "object" || block.toolUse.input === null) return undefined;
+  return block.toolUse.input as Record<string, unknown>;
 }
 
 test("a reasoning prefix is stripped and is not accepted as the answer", async () => {
@@ -214,6 +223,188 @@ test("liveModel follows TRIO_PROVIDER and stays off without it", () => {
       else process.env[name] = value;
     }
   }
+});
+
+test("a recorded type field is renamed at the provider boundary before validation", async () => {
+  const raw = recorded("type-instead-of-component.json");
+  assert.equal(acceptRenderInput(toolInput(raw) ?? {}), undefined);
+  const adapted = adaptRegistryResponse(raw);
+  assert.ok(adapted !== undefined);
+  assert.equal(adapted.usage?.inputTokens, 10);
+  assert.equal(adapted.usage?.outputTokens, 5);
+  const { client, seen } = transport(() => adapted);
+  const result = await composeWithTransport(client, prompt);
+  assert.equal(validateCatalog(result), true);
+  assert.deepEqual(result, rendered);
+  assert.equal(seen.length, 1);
+});
+
+test("a recorded nested props object is lifted at the provider boundary", async () => {
+  const raw = recorded("nested-props.json");
+  assert.equal(acceptRenderInput(toolInput(raw) ?? {}), undefined);
+  const adapted = adaptRegistryResponse(raw);
+  assert.ok(adapted !== undefined);
+  const { client, seen } = transport(() => adapted);
+  const result = await composeWithTransport(client, prompt);
+  assert.equal(validateCatalog(result), true);
+  assert.deepEqual(result, rendered);
+  assert.equal(seen.length, 1);
+});
+
+test("a recorded components string is parsed at the provider boundary", async () => {
+  const raw = recorded("components-string.json");
+  const input = toolInput(raw);
+  assert.equal(typeof input?.components, "string");
+  assert.equal(acceptRenderInput(input ?? {}), undefined);
+  const adapted = adaptRegistryResponse(raw);
+  assert.ok(adapted !== undefined);
+  const { client, seen } = transport(() => adapted);
+  const result = await composeWithTransport(client, prompt);
+  assert.equal(validateCatalog(result), true);
+  assert.deepEqual(result, rendered);
+  assert.equal(seen.length, 1);
+});
+
+test("a recorded tool name suffix is stripped at the provider boundary", async () => {
+  const raw = recorded("tool-name-suffix.json");
+  const { client: rawClient, seen: rawSeen } = transport(() => raw);
+  assert.equal(await composeWithTransport(rawClient, prompt), undefined);
+  assert.equal(rawSeen.length, 3);
+  const adapted = adaptRegistryResponse(raw);
+  assert.ok(adapted !== undefined);
+  const block = adapted.output.message.content[0];
+  assert.ok(block !== undefined && "toolUse" in block);
+  assert.equal(block.toolUse.name, "render");
+  const { client, seen } = transport(() => adapted);
+  const result = await composeWithTransport(client, prompt);
+  assert.equal(validateCatalog(result), true);
+  assert.deepEqual(result, rendered);
+  assert.equal(seen.length, 1);
+});
+
+test("retry feedback names the path and an unknown action", async () => {
+  const input = {
+    title: "Merged pull requests",
+    components: [
+      {
+        id: "root",
+        component: "Table",
+        title: "Merged pull requests",
+        columns: ["title"],
+        rows: [{ id: "r1", cells: ["one"] }],
+        action: "open_pr",
+      },
+    ],
+  };
+  assert.equal(acceptRenderInput(input), undefined);
+  const explained = explainRenderInput(input).join("; ");
+  assert.match(explained, /components\[0\]\.action: unknown action 'open_pr'/);
+  assert.match(explained, /allowed: .*show_state.*open_row.*submit_form/);
+  assert.equal(explained.includes("did not match the catalog schema"), false);
+  const valid: TransportResponse = {
+    stopReason: "tool_use",
+    output: {
+      message: {
+        role: "assistant",
+        content: [
+          {
+            toolUse: {
+              toolUseId: "ok",
+              name: "render",
+              input: { title: "specs", components: [{ id: "root", component: "Stat", label: "specs", value: "4" }] },
+            },
+          },
+        ],
+      },
+    },
+  };
+  const { client, seen } = transport((_request, call) =>
+    call === 1
+      ? { stopReason: "tool_use", output: { message: { role: "assistant", content: [{ toolUse: { toolUseId: "bad", name: "render", input } }] } } }
+      : valid,
+  );
+  const result = await composeWithTransport(client, prompt);
+  assert.equal(validateCatalog(result), true);
+  assert.equal(seen.length, 2);
+  const follow = JSON.stringify(seen[1]?.messages);
+  assert.match(follow, /components\[0\]\.action: unknown action 'open_pr'/);
+  assert.equal(follow.includes("did not match the catalog schema"), false);
+});
+
+test("retry feedback names a type field when the boundary has not rewritten it", () => {
+  const explained = explainRenderInput({ title: "Answer", components: [{ id: "root", type: "Table" }] });
+  assert.ok(explained.includes("components[0]: missing 'component'; found 'type'"));
+});
+
+test("the prompt shows one catalog example and bedrock asks for a tool", async () => {
+  const valid: TransportResponse = {
+    stopReason: "tool_use",
+    output: {
+      message: {
+        role: "assistant",
+        content: [
+          {
+            toolUse: {
+              toolUseId: "ok",
+              name: "render",
+              input: { title: "specs", components: [{ id: "root", component: "Stat", label: "specs", value: "4" }] },
+            },
+          },
+        ],
+      },
+    },
+  };
+  const { client, seen } = transport(() => valid);
+  assert.equal(validateCatalog(await composeWithTransport(client, prompt)), true);
+  const request = seen[0];
+  assert.ok(request !== undefined);
+  assert.deepEqual(request.toolChoice, { mode: "any" });
+  const renderTool = request.tools.find((tool) => tool.name === "render");
+  assert.ok(renderTool !== undefined);
+  assert.match(renderTool.description, /fewest components/);
+  assert.match(request.system, /fewest components/);
+  assert.ok(request.system.includes(catalog.layout));
+  const start = renderTool.description.indexOf("{");
+  const end = renderTool.description.lastIndexOf("}");
+  const example = JSON.parse(renderTool.description.slice(start, end + 1)) as { components: { component: string }[] };
+  assert.equal(acceptRenderInput(example) !== undefined, true);
+  assert.equal(example.components.length, 1);
+  assert.equal(example.components[0]?.component === catalog.layout, false);
+  assert.ok(request.system.includes(renderTool.description.slice(start, end + 1)));
+  const named = transport(() => valid, { modelId: "anthropic.claude-3-haiku-20240307-v1:0" });
+  await composeWithTransport(named.client, prompt);
+  assert.deepEqual(named.seen[0]?.toolChoice, { mode: "tool", name: "render" });
+  const shaped = transport(() => valid, { provider: "openai-compatible" });
+  await composeWithTransport(shaped.client, prompt);
+  assert.equal(shaped.seen[0]?.toolChoice, undefined);
+});
+
+test("an unsupported tool choice is dropped without using a validation retry", async () => {
+  const valid: TransportResponse = {
+    stopReason: "tool_use",
+    output: {
+      message: {
+        role: "assistant",
+        content: [
+          {
+            toolUse: {
+              toolUseId: "ok",
+              name: "render",
+              input: { title: "specs", components: [{ id: "root", component: "Stat", label: "specs", value: "4" }] },
+            },
+          },
+        ],
+      },
+    },
+  };
+  const { client, seen } = transport((_request, call) => {
+    if (call === 1) throw new Error("ValidationException: toolChoice is not supported for this model");
+    return valid;
+  });
+  assert.equal(validateCatalog(await composeWithTransport(client, prompt)), true);
+  assert.equal(seen[0]?.toolChoice?.mode, "any");
+  assert.equal(seen[1]?.toolChoice, undefined);
+  assert.equal(seen.length, 2);
 });
 
 test("the graphical client does not keep its own completions endpoint", () => {

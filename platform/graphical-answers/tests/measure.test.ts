@@ -3,10 +3,11 @@ import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 
 import { repoRoot } from "../../gate/src/repo-root.ts";
-import { loadEval, runMeasurement, type Measurement } from "../src/measure.ts";
+import { loadEval, replyCountedCorrect, runMeasurement, type Measurement } from "../src/measure.ts";
 import { surface } from "../src/messages.ts";
 import type { ModelClient } from "../src/model.ts";
 import { evalFile } from "../src/paths.ts";
+import { validateCatalog } from "../src/schema.ts";
 
 const evaluation = loadEval(evalFile());
 const now = new Date("2026-12-16T00:00:00Z");
@@ -23,6 +24,9 @@ test("the fixture evaluation scores the configured requests", async () => {
   assert.equal(measurement.mode, "fixture");
   assert.equal(measurement.live, false);
   assert.equal(measurement.costUsd, 0);
+  assert.equal(measurement.inputTokens, 0);
+  assert.equal(measurement.outputTokens, 0);
+  assert.equal(measurement.modelId, "");
   assert.equal(typeof measurement.elapsedMs, "number");
   assert.equal(measurement.holdouts, evaluation.requests.filter((request) => request.holdout).length);
   assert.equal(measurement.requests, evaluation.requests.length * evaluation.repeats);
@@ -82,4 +86,42 @@ test("the measurement script reports the fixture mode when no provider is set", 
   assert.ok(report.requests >= 20);
   assert.equal(report.byRequest["pr-merged"]?.correct, 1);
   assert.match(report.reason, /Live measurement was not run/);
+  assert.equal(report.inputTokens, 0);
+  assert.equal(report.outputTokens, 0);
+  assert.equal(report.modelId, "");
+});
+
+test("measurement reports token counts from the model", async () => {
+  const first = evaluation.requests[0];
+  assert.ok(first !== undefined);
+  const model: ModelClient = {
+    async compose() {
+      return surface([{ id: "root", component: "Stat", label: "specs", value: "1" }], "specs");
+    },
+    usage: () => ({ inputTokens: 11, outputTokens: 7 }),
+    modelId: () => "recorded",
+  };
+  const measurement = await runMeasurement({
+    requests: [first],
+    repeats: 1,
+    model,
+    live: true,
+    reason: "recorded",
+    now,
+  });
+  assert.equal(measurement.inputTokens, 11);
+  assert.equal(measurement.outputTokens, 7);
+  assert.equal(measurement.modelId, "recorded");
+});
+
+test("a layout wrapper that changes the component set is incorrect", () => {
+  const messages = surface(
+    [
+      { id: "root", component: "Column", children: ["table"] },
+      { id: "table", component: "Table", title: "Merged", columns: ["title"], rows: [{ id: "r1", cells: ["one"] }] },
+    ],
+    "Merged",
+  );
+  assert.equal(validateCatalog(messages), true);
+  assert.equal(replyCountedCorrect(["Table"], { messages }), false);
 });

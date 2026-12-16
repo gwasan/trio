@@ -1,3 +1,5 @@
+import { Ajv2020, type ErrorObject } from "ajv/dist/2020.js";
+
 import { loadCatalog, type CatalogComponent, type ComponentCatalog } from "./catalog.ts";
 import { surface } from "./messages.ts";
 import { catalogFile } from "./paths.ts";
@@ -41,15 +43,150 @@ export function renderToolSchema(): Record<string, unknown> {
   return renderDocument;
 }
 
+const safeName = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
 /** Accept a render-tool object only when the wrapped catalog messages validate. */
 export function acceptRenderInput(input: Record<string, unknown>): unknown[] | undefined {
-  if (Array.isArray(input.messages) && validateCatalog(input.messages)) return input.messages;
+  if (containsHostile(input) || unknownTopLevel(input).length > 0) return undefined;
+  if (Array.isArray(input.messages) && validateCatalog(input.messages) && actionProblems(componentsFromMessages(input.messages)).length === 0) {
+    return input.messages;
+  }
   if (!Array.isArray(input.components) || typeof input.title !== "string") return undefined;
-  if (containsHostile(input)) return undefined;
   const components = input.components.filter((item): item is Record<string, unknown> => isRecord(item));
   if (components.length !== input.components.length) return undefined;
+  if (actionProblems(components).length > 0) return undefined;
   const messages = surface(components, input.title);
   return validateCatalog(messages) ? messages : undefined;
+}
+
+/**
+ * Path and problem for one rejected render call. The caller shows this to the
+ * model. Values that are not catalog ids are not quoted.
+ */
+export function explainRenderInput(input: Record<string, unknown>): string[] {
+  if (containsHostile(input)) return ["render: contains markup that cannot be shown"];
+  const problems = [...unknownTopLevel(input)];
+  if (typeof input.components === "string") problems.push("components: expected an array, found a string");
+  else if (!Array.isArray(input.components)) problems.push("components: expected an array");
+  if (typeof input.title !== "string" || input.title.trim() === "" || input.title.length > 400) problems.push("title: expected text");
+  if (Array.isArray(input.components)) {
+    problems.push(...actionProblems(input.components));
+    problems.push(...componentProblems(input.components));
+  }
+  const unique = [...new Set(problems)].slice(0, 6);
+  return unique.length > 0 ? unique : ["render: props are not valid for this component"];
+}
+
+function unknownTopLevel(input: Record<string, unknown>): string[] {
+  const problems: string[] = [];
+  for (const key of Object.keys(input)) {
+    if (key === "title" || key === "components" || key === "messages") continue;
+    problems.push(safeName.test(key) ? `${key}: unknown field '${key}'` : "render: unknown field");
+  }
+  return problems;
+}
+
+function componentProblems(components: readonly unknown[]): string[] {
+  const catalog = loadCatalog(catalogFile());
+  const problems: string[] = [];
+  components.forEach((item, index) => {
+    const path = `components[${index}]`;
+    if (!isRecord(item)) {
+      problems.push(`${path}: expected an object`);
+      return;
+    }
+    if (typeof item.component !== "string") {
+      problems.push(typeof item.type === "string" ? `${path}: missing 'component'; found 'type'` : `${path}: missing 'component'`);
+      return;
+    }
+    const entry = catalog.components.find((component) => component.id === item.component);
+    if (entry === undefined) {
+      problems.push(safeName.test(item.component) ? `${path}.component: unknown component '${item.component}'` : `${path}.component: unknown component`);
+      return;
+    }
+    problems.push(...componentErrors(entry, item, path));
+  });
+  return problems;
+}
+
+function componentErrors(entry: CatalogComponent, item: Record<string, unknown>, path: string): string[] {
+  const ajv = new Ajv2020({ strict: false, allErrors: true });
+  const check = ajv.compile(bedrockComponent(entry));
+  if (check(item) === true) return [];
+  const lines = (check.errors ?? []).map((error) => formatError(error, path)).filter((line) => line !== "");
+  return lines.length > 0 ? lines : [`${path}: props are not valid for this component`];
+}
+
+function formatError(error: ErrorObject, path: string): string {
+  const where = joinPointer(path, error.instancePath);
+  const params = error.params;
+  if (error.keyword === "required" && typeof params.missingProperty === "string") return `${where}: missing '${params.missingProperty}'`;
+  if (error.keyword === "additionalProperties" && typeof params.additionalProperty === "string") {
+    const field = params.additionalProperty;
+    return safeName.test(field) ? `${where}.${field}: unknown field '${field}'` : `${where}: unknown field`;
+  }
+  if (error.keyword === "type" || error.keyword === "enum" || error.keyword === "const" || error.keyword === "pattern") return `${where}: value is not allowed`;
+  if (error.keyword === "minItems" || error.keyword === "maxItems" || error.keyword === "minLength" || error.keyword === "maxLength" || error.keyword === "minContains" || error.keyword === "maxContains") {
+    return `${where}: value is out of range`;
+  }
+  return "";
+}
+
+function joinPointer(path: string, instancePath: string): string {
+  const parts = instancePath.split("/").filter((part) => part !== "");
+  let suffix = "";
+  for (const part of parts) {
+    const decoded = part.replaceAll("~1", "/").replaceAll("~0", "~");
+    suffix += /^\d+$/.test(decoded) ? `[${decoded}]` : `.${decoded}`;
+  }
+  return `${path}${suffix}`;
+}
+
+function actionProblems(components: readonly unknown[]): string[] {
+  const names = loadCatalog(catalogFile()).actions.map((action) => action.name);
+  const allowed = new Set(names);
+  const problems: string[] = [];
+  components.forEach((item, index) => {
+    if (isRecord(item)) walkAction(item, `components[${index}]`, allowed, names, problems);
+  });
+  return problems;
+}
+
+function walkAction(
+  record: Record<string, unknown>,
+  path: string,
+  allowed: ReadonlySet<string>,
+  names: readonly string[],
+  problems: string[],
+): void {
+  const action = record.action;
+  if (typeof action === "string" && !allowed.has(action)) problems.push(actionLine(`${path}.action`, action, names));
+  if (isRecord(action) && isRecord(action.event) && typeof action.event.name === "string" && !allowed.has(action.event.name)) {
+    problems.push(actionLine(`${path}.action.event.name`, action.event.name, names));
+  }
+  for (const [key, value] of Object.entries(record)) {
+    if (key === "action") continue;
+    if (Array.isArray(value)) {
+      value.forEach((child, index) => {
+        if (isRecord(child)) walkAction(child, `${path}.${key}[${index}]`, allowed, names, problems);
+      });
+    } else if (isRecord(value)) walkAction(value, `${path}.${key}`, allowed, names, problems);
+  }
+}
+
+function actionLine(path: string, name: string, allowed: readonly string[]): string {
+  const shown = safeName.test(name) ? `'${name}'` : "that is not in the catalog";
+  return `${path}: unknown action ${shown}; allowed: ${allowed.join(", ")}`;
+}
+
+function componentsFromMessages(messages: readonly unknown[]): unknown[] {
+  const found: unknown[] = [];
+  for (const message of messages) {
+    if (!isRecord(message) || !isRecord(message.updateComponents)) continue;
+    const components = message.updateComponents.components;
+    if (Array.isArray(components)) found.push(...components);
+  }
+  return found;
 }
 
 function bedrockComponent(component: CatalogComponent): Record<string, unknown> {
