@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
@@ -13,13 +14,27 @@ type Tsconfig = {
 
 export type StrictProblem = { readonly file: string; readonly message: string };
 
-function extendsBase(root: string, file: string, extendsPath: string): boolean {
-  const expected = join(root, "platform/tsconfig/base.json");
+function sameFile(left: string, right: string): boolean {
   try {
-    return realpathSync(resolve(dirname(file), extendsPath)) === realpathSync(expected);
+    return realpathSync(left) === realpathSync(right);
   } catch {
     return false;
   }
+}
+
+function extendsBase(root: string, file: string, extendsPath: string): boolean {
+  let resolved: string;
+  try {
+    resolved = realpathSync(resolve(dirname(file), extendsPath));
+  } catch {
+    return false;
+  }
+  const candidates = [
+    join(root, "platform/tsconfig/base.json"),
+    join(root, "node_modules/trio/platform/tsconfig/base.json"),
+    join(dirname(fileURLToPath(import.meta.url)), "../../tsconfig/base.json"),
+  ];
+  return candidates.some((candidate) => sameFile(candidate, resolved));
 }
 
 function walk(dir: string, found: string[]): void {
@@ -83,19 +98,30 @@ export function inspectTsconfig(root: string, file: string): readonly StrictProb
 export function checkStrict(root: string): readonly StrictProblem[] {
   const problems: StrictProblem[] = [];
   const configs: string[] = [];
-  for (const dir of ["apis", "screens", "platform"]) {
+  for (const dir of ["apis", "screens", "platform", "packages", "migrations"]) {
     walk(join(root, dir), configs);
   }
+  walk(join(root, "template/fixtures/demo/apis"), configs);
+  walk(join(root, "template/fixtures/demo/screens"), configs);
   configs.push(join(root, "tsconfig.json"));
   const base = join(root, "platform/tsconfig/base.json");
 
   for (const file of configs) {
     if (file === base) continue;
+    if (!existsSync(file)) continue;
     problems.push(...inspectTsconfig(root, file));
   }
 
-  scanSuppressions(join(root, "apis"), root, problems);
-  scanSuppressions(join(root, "screens"), root, problems);
+  for (const dir of [
+    "apis",
+    "screens",
+    "packages",
+    "migrations",
+    "template/fixtures/demo/apis",
+    "template/fixtures/demo/screens",
+  ]) {
+    scanSuppressions(join(root, dir), root, problems);
+  }
   return problems;
 }
 

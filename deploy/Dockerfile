@@ -5,10 +5,10 @@ WORKDIR /app
 RUN corepack enable && corepack prepare pnpm@10.33.4 --activate
 
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml .npmrc ./
-COPY apis ./apis
-COPY screens ./screens
 COPY platform ./platform
+COPY packages ./packages
 COPY config ./config
+COPY migrations ./migrations
 
 RUN pnpm install --frozen-lockfile --ignore-scripts --prod
 

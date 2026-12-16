@@ -68,9 +68,4 @@ limits:
   max_open_work_items_per_team: 3
   sandbox_minutes: 30
 secrets:
-  team_passwords:
-    payments: secret://team-payments-password
-    orders: secret://team-orders-password
-    catalog: secret://team-catalog-password
-    accounts: secret://team-accounts-password
-    support: secret://team-support-password
+  team_passwords: {}

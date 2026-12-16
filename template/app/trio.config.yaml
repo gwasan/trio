@@ -1,0 +1,8 @@
+trio: "__TRIO_VERSION__"
+extends: trio/defaults
+identities:
+  - kind: user
+    login: gwasan
+    owns: all
+secrets:
+  team_passwords: {}

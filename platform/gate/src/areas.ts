@@ -4,11 +4,10 @@ export type Area =
   | { readonly kind: "team"; readonly team: string }
   | { readonly kind: "platform" };
 
-const teamPattern = new RegExp(
-  `^(?:apis|screens|specs|config/teams)/(${REQUIRED_TEAMS.join("|")})(?:/|$)`,
-);
-
-export function areaForPath(file: string): Area | { readonly kind: "unknown"; readonly file: string } | null {
+export function areaForPath(
+  file: string,
+  approved: readonly string[] = REQUIRED_TEAMS,
+): Area | { readonly kind: "unknown"; readonly file: string } | null {
   const normalised = file.replaceAll("\\", "/").replace(/^\.\//, "");
   if (normalised === "" || normalised.endsWith("/")) return null;
   if (normalised.split("/").includes("..")) return { kind: "unknown", file: normalised };
@@ -18,7 +17,11 @@ export function areaForPath(file: string): Area | { readonly kind: "unknown"; re
   ) {
     return { kind: "platform" };
   }
-  const team = teamPattern.exec(normalised);
+  const teamPattern =
+    approved.length === 0
+      ? undefined
+      : new RegExp(`^(?:apis|screens|specs|config/teams)/(${approved.join("|")})(?:/|$)`);
+  const team = teamPattern?.exec(normalised);
   if (team?.[1] !== undefined) return { kind: "team", team: team[1] };
   if (normalised.startsWith("config/teams/") || /^(?:apis|screens|specs)\//.test(normalised)) {
     return { kind: "unknown", file: normalised };
@@ -26,11 +29,14 @@ export function areaForPath(file: string): Area | { readonly kind: "unknown"; re
   return { kind: "platform" };
 }
 
-export function teamsTouched(files: readonly string[]): { teams: string[]; unknown: string[] } {
+export function teamsTouched(
+  files: readonly string[],
+  approved: readonly string[] = REQUIRED_TEAMS,
+): { teams: string[]; unknown: string[] } {
   const teams = new Set<string>();
   const unknown: string[] = [];
   for (const file of files) {
-    const area = areaForPath(file);
+    const area = areaForPath(file, approved);
     if (area === null) continue;
     if (area.kind === "team") teams.add(area.team);
     if (area.kind === "unknown") unknown.push(area.file);

@@ -1,0 +1,148 @@
+/**
+ * The work state machine. Eleven states, twenty-four moves, retry limit 2.
+ * Types are derived from `moveRules`. `config/transitions.yaml` and the
+ * Mermaid block in the platform spec must match this list.
+ */
+export const states = [
+    "requested",
+    "spec-drafted",
+    "waiting-owner-yes",
+    "building",
+    "gate-checks",
+    "testing",
+    "waiting-deploy-yes",
+    "deployed",
+    "verified",
+    "escalated",
+    "cancelled",
+];
+export const defaultRetryLimit = 2;
+export const retryLimitMin = 0;
+export const retryLimitMax = 3;
+export const mermaidNames = {
+    requested: "Requested",
+    "spec-drafted": "SpecDrafted",
+    "waiting-owner-yes": "WaitingOwnerYes",
+    building: "Building",
+    "gate-checks": "GateChecks",
+    testing: "Testing",
+    "waiting-deploy-yes": "WaitingDeployYes",
+    deployed: "Deployed",
+    verified: "Verified",
+    escalated: "Escalated",
+    cancelled: "Cancelled",
+};
+const whens = [
+    "always",
+    "retries-left",
+    "retry-limit-reached",
+    "owner-no",
+    "reset-retries",
+    "production-fail",
+];
+export const moveRules = [
+    { from: "requested", to: "spec-drafted", when: "always" },
+    { from: "requested", to: "cancelled", when: "always" },
+    { from: "spec-drafted", to: "waiting-owner-yes", when: "always" },
+    { from: "spec-drafted", to: "cancelled", when: "always" },
+    { from: "waiting-owner-yes", to: "building", when: "always" },
+    { from: "waiting-owner-yes", to: "spec-drafted", when: "always" },
+    { from: "waiting-owner-yes", to: "cancelled", when: "always" },
+    { from: "building", to: "gate-checks", when: "always" },
+    { from: "building", to: "cancelled", when: "always" },
+    { from: "gate-checks", to: "testing", when: "always" },
+    { from: "gate-checks", to: "building", when: "retries-left" },
+    { from: "gate-checks", to: "escalated", when: "retry-limit-reached" },
+    { from: "gate-checks", to: "cancelled", when: "always" },
+    { from: "testing", to: "waiting-deploy-yes", when: "always" },
+    { from: "testing", to: "building", when: "retries-left" },
+    { from: "testing", to: "escalated", when: "retry-limit-reached" },
+    { from: "testing", to: "cancelled", when: "always" },
+    { from: "waiting-deploy-yes", to: "deployed", when: "always" },
+    { from: "waiting-deploy-yes", to: "building", when: "owner-no" },
+    { from: "waiting-deploy-yes", to: "cancelled", when: "always" },
+    { from: "deployed", to: "verified", when: "always" },
+    { from: "deployed", to: "escalated", when: "production-fail" },
+    { from: "escalated", to: "building", when: "reset-retries" },
+    { from: "escalated", to: "cancelled", when: "always" },
+];
+export class IllegalTransitionError extends Error {
+    constructor(from, to) {
+        super(`Illegal transition ${from} -> ${to}. Fix: use only a move listed in platform/agent-runtime/src/state-machine.ts and config/transitions.yaml.`);
+        this.name = "IllegalTransitionError";
+    }
+}
+export class TransitionConditionError extends Error {
+    constructor(message) {
+        super(message);
+        this.name = "TransitionConditionError";
+    }
+}
+export function isState(value) {
+    return states.includes(value);
+}
+function assertRetryLimit(retryLimit) {
+    if (!Number.isInteger(retryLimit) || retryLimit < retryLimitMin || retryLimit > retryLimitMax) {
+        throw new TransitionConditionError(`Fix: state_machine.retry_limit must be an integer from ${retryLimitMin} to ${retryLimitMax}. Received ${retryLimit}.`);
+    }
+}
+export function applyMove(item, to, retryLimit = defaultRetryLimit) {
+    assertRetryLimit(retryLimit);
+    if (!Number.isInteger(item.retries) || item.retries < 0 || item.retries > retryLimit) {
+        throw new TransitionConditionError(`Fix: retries must be an integer from 0 to the limit (${retryLimit}). Received ${item.retries}.`);
+    }
+    if (!isState(item.state) || !isState(to)) {
+        throw new IllegalTransitionError(item.state, to);
+    }
+    const rule = moveRules.find((candidate) => candidate.from === item.state && candidate.to === to);
+    if (rule === undefined) {
+        throw new IllegalTransitionError(item.state, to);
+    }
+    if (rule.when === "retries-left") {
+        if (item.retries >= retryLimit) {
+            throw new TransitionConditionError(`Fix: ${item.state} moves to ${to} only while retries (${item.retries}) are below the limit (${retryLimit}). At the limit the move is escalated.`);
+        }
+        return { ...item, state: to, retries: item.retries + 1 };
+    }
+    if (rule.when === "retry-limit-reached") {
+        if (item.retries < retryLimit) {
+            throw new TransitionConditionError(`Fix: ${item.state} moves to escalated only when retries (${item.retries}) have reached the limit (${retryLimit}). While retries remain, the move is back to building.`);
+        }
+        return { ...item, state: to, retries: item.retries };
+    }
+    if (rule.when === "reset-retries") {
+        return { ...item, state: to, retries: 0 };
+    }
+    return { ...item, state: to };
+}
+export function move(item, to, retryLimit = defaultRetryLimit) {
+    const next = applyMove(item, to, retryLimit);
+    return next;
+}
+export function mermaidEdges(spec) {
+    const block = spec.match(/```mermaid\r?\n([\s\S]*?)```/);
+    const body = block?.[1];
+    if (body === undefined || !body.includes("stateDiagram-v2")) {
+        throw new Error("Fix: specs/platform/2026-12-16-prototype-design.md is missing the stateDiagram-v2 block.");
+    }
+    const edges = [];
+    for (const line of body.split("\n")) {
+        const match = line.trim().match(/^(\S+)\s+-->\s+(\S+?)(?::|\s|$)/);
+        const from = match?.[1];
+        const to = match?.[2];
+        if (from === undefined || to === undefined)
+            continue;
+        if (from === "[*]" || to === "[*]")
+            continue;
+        edges.push({ from, to });
+    }
+    return edges;
+}
+const stateByMermaidName = new Map(states.map((state) => [mermaidNames[state], state]));
+export function stateFromMermaidName(name) {
+    const state = stateByMermaidName.get(name);
+    if (state === undefined) {
+        throw new Error(`Fix: Mermaid state ${name} is not one of the 11 states in platform/agent-runtime/src/state-machine.ts.`);
+    }
+    return state;
+}

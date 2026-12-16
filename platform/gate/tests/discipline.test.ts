@@ -76,7 +76,9 @@ test("test files are discovered without a hand-edited manifest", () => {
 });
 
 test("the gate runs the runtime spike tests on Node 22", () => {
-  const workflow = readFileSync(join(root, ".github/workflows/gate.yml"), "utf8");
+  const caller = readFileSync(join(root, ".github/workflows/gate.yml"), "utf8");
+  assert.match(caller, /uses: \.\/\.github\/workflows\/gate-reusable\.yml/);
+  const workflow = readFileSync(join(root, ".github/workflows/gate-reusable.yml"), "utf8");
   assert.match(workflow, /node-version:\s*22/);
   assert.match(workflow, /working-directory: spikes\/runtime\n {8}run: npm ci && npm test/);
   assert.match(workflow, /name: No timers\n {8}working-directory: spikes\/runtime\n {8}run: npm ci && npx tsc -p tsconfig.json && node dist\/src\/check-timers-cli\.js && node --test --test-timeout=20000 --test-force-exit dist\/tests\/timers\.test\.js/);
@@ -245,7 +247,7 @@ test("Reflect and property descriptors are rejected in a team folder", () => {
 test("a JSX file reports its forbidden import", () => {
   const problems = dynamicText();
   assert.match(problems, /jsx-import\.tsx uses node:vm/);
-  const workflow = readFileSync(join(root, ".github/workflows/gate.yml"), "utf8");
+  const workflow = readFileSync(join(root, ".github/workflows/gate-reusable.yml"), "utf8");
   const importAt = workflow.indexOf("check-dynamic.ts");
   const typecheckAt = workflow.indexOf("name: Typecheck");
   assert.ok(importAt !== -1 && typecheckAt !== -1 && importAt < typecheckAt, workflow);

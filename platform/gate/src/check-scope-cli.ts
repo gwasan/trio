@@ -4,6 +4,7 @@ import { checkScope, identityFromGithub, type Identity } from "./check-scope.ts"
 import { loadIdentities } from "./identities.ts";
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
+import { approvedTeams } from "./teams.ts";
 
 type Review = {
   readonly user?: { readonly login?: string; readonly type?: string };
@@ -97,12 +98,15 @@ export function runScopeCheck(root: string, env: NodeJS.ProcessEnv): string[] {
     env.APPROVALS_JSON !== undefined
       ? (JSON.parse(env.APPROVALS_JSON) as Identity[])
       : approvalsFromReviews(reviewsFromGitHub(repository, number), head);
-  const result = checkScope({
-    files,
-    author: identityFromGithub(authorLogin, authorType),
-    approvals,
-    identities: loadIdentities(root),
-  });
+  const result = checkScope(
+    {
+      files,
+      author: identityFromGithub(authorLogin, authorType),
+      approvals,
+      identities: loadIdentities(root),
+    },
+    approvedTeams(root),
+  );
   return result.ok ? [] : [result.message];
 }
 

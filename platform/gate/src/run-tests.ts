@@ -10,9 +10,13 @@ const nodeTestGlobs = [
   "apis/**/tests/**/*.test.ts",
   "screens/**/tests/**/*.test.ts",
   "platform/**/tests/**/*.test.ts",
+  "packages/**/tests/**/*.test.ts",
+  "template/fixtures/demo/apis/**/tests/**/*.test.ts",
+  "template/fixtures/demo/screens/**/tests/**/*.test.ts",
 ];
 const testLike = /\.(?:test|spec)\.(?:ts|tsx|mts|cts|js|mjs|cjs)$/;
-const allowedTestFolder = /^(?:apis|screens)\/[a-z0-9-]+\/tests\/|^platform\/(?:.+\/)?tests\//;
+const allowedTestFolder =
+  /^(?:apis|screens)\/[a-z0-9-]+\/tests\/|^platform\/(?:.+\/)?tests\/|^packages\/(?:.+\/)?tests\/|^template\/fixtures\/demo\/(?:apis|screens)\/[a-z0-9-]+\/tests\//;
 
 function testEnv(): NodeJS.ProcessEnv {
   const env = { ...process.env };
@@ -179,7 +183,7 @@ export function unrunTestProblems(root: string): string[] {
     }
     if (!allowedTestFolder.test(path)) {
       problems.push(
-        `Fix: ${path} is outside the allowed test folders. Put it under apis/<team>/tests/, screens/<team>/tests/, or platform/**/tests/.`,
+        `Fix: ${path} is outside the allowed test folders. Put it under apis/<team>/tests/, screens/<team>/tests/, platform/**/tests/, packages/**/tests/, or template/fixtures/demo/<apis|screens>/<team>/tests/.`,
       );
       return;
     }

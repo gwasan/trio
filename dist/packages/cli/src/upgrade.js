@@ -1,0 +1,77 @@
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { compareSemver, parseSemver } from "./semver.js";
+import { trioRootFrom, trioVersion } from "./version.js";
+const skip = new Set(["node_modules", ".git", ".venv", "dist", "test-results"]);
+function textFiles(root, dir, files) {
+    for (const name of readdirSync(dir)) {
+        if (skip.has(name))
+            continue;
+        const path = join(dir, name);
+        if (statSync(path).isDirectory()) {
+            textFiles(root, path, files);
+            continue;
+        }
+        const text = readFileSync(path);
+        if (text.includes(0))
+            continue;
+        files.set(path.slice(root.length + 1), text.toString("utf8"));
+    }
+}
+function pin(root) {
+    const text = readFileSync(join(root, "trio.config.yaml"), "utf8");
+    const match = /^trio:\s*"?([0-9]+\.[0-9]+\.[0-9]+)"?\s*$/m.exec(text);
+    if (match?.[1] === undefined || parseSemver(match[1]) === undefined) {
+        throw new Error("Fix: trio.config.yaml must pin trio to a semver X.Y.Z.");
+    }
+    return match[1];
+}
+function writePin(root, version) {
+    const file = join(root, "trio.config.yaml");
+    const text = readFileSync(file, "utf8");
+    writeFileSync(file, text.replace(/^trio:\s*"?[0-9]+\.[0-9]+\.[0-9]+"?/m, `trio: "${version}"`));
+    const workflow = join(root, ".github/workflows/gate.yml");
+    if (!existsSync(workflow))
+        return;
+    const body = readFileSync(workflow, "utf8");
+    writeFileSync(workflow, body.replace(/gwasan\/trio\/\.github\/workflows\/gate-reusable\.yml@v[0-9]+\.[0-9]+\.[0-9]+/g, `gwasan/trio/.github/workflows/gate-reusable.yml@v${version}`));
+}
+export async function upgrade(version, root) {
+    if (!existsSync(join(root, "trio.config.yaml"))) {
+        console.error("Fix: run trio upgrade inside an app created by create-trio.");
+        return 1;
+    }
+    const trio = trioRootFrom(import.meta.url);
+    const target = version ?? trioVersion(trio);
+    if (parseSemver(target) === undefined) {
+        console.error("Fix: trio upgrade needs a semver X.Y.Z.");
+        return 1;
+    }
+    const current = pin(root);
+    const before = new Map();
+    textFiles(root, root, before);
+    let files = new Map(before);
+    const dir = join(trio, "migrations");
+    const names = existsSync(dir) ? readdirSync(dir).filter((name) => name.endsWith(".ts")).sort() : [];
+    for (const name of names) {
+        const emitted = join(trio, "dist/migrations", name.replace(/\.ts$/, ".js"));
+        const source = join(dir, name);
+        const href = pathToFileURL(existsSync(emitted) ? emitted : source).href;
+        const loaded = (await import(href));
+        if (typeof loaded.to !== "string" || typeof loaded.migrate !== "function") {
+            console.error(`Fix: ${name} must export to and migrate.`);
+            return 1;
+        }
+        if (compareSemver(current, loaded.to) < 0 && compareSemver(loaded.to, target) <= 0) {
+            files = loaded.migrate(files);
+        }
+    }
+    for (const [relative, next] of files) {
+        if (before.get(relative) !== next)
+            writeFileSync(join(root, relative), next);
+    }
+    writePin(root, target);
+    console.log(`upgraded ${current} -> ${target}`);
+    return 0;
+}
