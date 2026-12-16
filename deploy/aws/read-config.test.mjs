@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -55,6 +57,21 @@ function replaceConfig(from, to) {
   assert.notEqual(configText.includes(from), false, from);
   return configText.replace(from, to);
 }
+
+test("a missing config file names the fix", () => {
+  const dir = mkdtempSync(join(tmpdir(), "trio-missing-"));
+  const missing = join(dir, "trio.config.yaml");
+  try {
+    const result = spawnSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), "read-config.mjs"), missing], {
+      encoding: "utf8",
+    });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Fix: .+ does not exist/);
+    assert.doesNotMatch(result.stderr, /ENOENT/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test("an empty auto_stop disables the nightly stop", () => {
   const off = replaceConfig('auto_stop: "cron(0 13 * * ? *)"', 'auto_stop: ""');

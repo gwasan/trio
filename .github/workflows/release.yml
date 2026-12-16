@@ -15,6 +15,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up pnpm
         uses: pnpm/action-setup@v4
@@ -30,6 +32,33 @@ jobs:
       - name: Install JavaScript dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Install check-jsonschema
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-venv
+          python3 -m venv .venv
+          .venv/bin/pip install -r platform/gate/requirements.txt
+
+      - name: Install Playwright
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Cache TLA+ tools
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/trio
+          key: tla2tools-v1.8.0-b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7
+
+      - name: Gate
+        env:
+          CI: "true"
+        run: pnpm gate
+
       - name: Check the tag
         run: node --experimental-strip-types scripts/verify-release-tag.ts
 
@@ -40,6 +69,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" release/*.tgz \
+          version="${GITHUB_REF_NAME#v}"
+          test -f "release/trio-${version}.tgz"
+          test -f "release/trio-runtime-${version}.tgz"
+          test -f "release/trio-gate-${version}.tgz"
+          gh release create "$GITHUB_REF_NAME" \
+            "release/trio-${version}.tgz" \
+            "release/trio-runtime-${version}.tgz" \
+            "release/trio-gate-${version}.tgz" \
             --title "$GITHUB_REF_NAME" \
-            --notes "Tarballs for trio, @trio/runtime, and @trio/gate. Install with the release asset URL or github:gwasan/trio#$GITHUB_REF_NAME. This workflow does not publish to npm."
+            --notes "Tarballs for trio, @trio/runtime, and @trio/gate. Install the CLI with the release asset URL or github:gwasan/trio#$GITHUB_REF_NAME. Install the agent runtime from trio-runtime-${version}.tgz. This workflow does not publish to npm."
