@@ -323,4 +323,91 @@ test("the spend meter stops the work item and counts OpenHands tokens", async ()
   assert.deepEqual(usage, { inputTokens: 10, outputTokens: 4 });
   const capped = new SpendMeter(inner, price, 1);
   assert.throws(() => capped.add("openai.gpt-oss-20b-1:0", usage.inputTokens, usage.outputTokens), /Spend cap exceeded/);
+  const silent = new SpendMeter(
+    new ScriptedBedrockClient(
+      (): ConverseResponse => ({ stopReason: "end_turn", output: { message: { role: "assistant", content: [{ text: "ok" }] } } }),
+    ),
+    price,
+    5,
+  );
+  await assert.rejects(
+    () => silent.converse({ modelId: "openai.gpt-oss-20b-1:0", region, messages: [] }),
+    /no usage block/,
+  );
+});
+
+test("the chief draft spend cap stalls the item and keeps the wake", async () => {
+  const workRoot = mkdtempSync(path.join(tmpdir(), "trio-cap-draft-"));
+  const memory = new SqliteTeamMemory(path.join(workRoot, "memory.db"));
+  const runtime = new ChiefRuntime({
+    config: { ...loadConfig(configDir, "payments"), spendCapUsd: 0 },
+    memory,
+    bedrock: new ScriptedBedrockClient(chiefDraftResponse),
+    workRoot,
+    engineerCardUrl: "http://127.0.0.1:9",
+    testerCardUrl: "http://127.0.0.1:9",
+    runGate: async () => ({ ok: true, log: "", defer: true }),
+    now: () => new Date("2026-12-16T03:00:00Z"),
+    sleep: async () => undefined,
+    schedule: () => ({ cancel() {} }),
+  });
+  try {
+    const result = await runtime.accept({ id: "chat-cap", kind: "chat", team: "payments", text: "Refund the fare" });
+    assert.equal(result.stalled, true);
+    assert.equal(runtime.currentItem()?.stalled, true);
+    assert.equal(runtime.currentItem()?.state, "Requested");
+    const again = await runtime.accept({ id: "chat-cap", kind: "chat", team: "payments", text: "Refund the fare" });
+    assert.equal(again.duplicate, true);
+  } finally {
+    runtime.stop();
+    memory.close();
+  }
+});
+
+test("the engineer handoff spend cap stalls the item", async () => {
+  const workRoot = mkdtempSync(path.join(tmpdir(), "trio-cap-engineer-"));
+  const memory = new SqliteTeamMemory(path.join(workRoot, "memory.db"));
+  const engineer = await startContractServer({
+    name: "engineer",
+    description: "costly",
+    skill: "build",
+    requests: [],
+    handle: (input) => ({
+      ...engineerResult(input, { n: 0 }, { team: "payments", repository: "gwasan/trio" }),
+      usage: { inputTokens: 1_000_000_000, outputTokens: 0 },
+    }),
+  });
+  const runtime = new ChiefRuntime({
+    config: { ...loadConfig(configDir, "payments"), spendCapUsd: 0.01 },
+    memory,
+    bedrock: new ScriptedBedrockClient(chiefDraftResponse),
+    workRoot,
+    engineerCardUrl: engineer.url,
+    testerCardUrl: "http://127.0.0.1:9",
+    runGate: async () => ({ ok: true, log: "", defer: true }),
+    now: () => new Date("2026-12-16T03:00:00Z"),
+    sleep: async () => undefined,
+    schedule: () => ({ cancel() {} }),
+  });
+  try {
+    const drafted = await runtime.accept({ id: "chat-1", kind: "chat", team: "payments", text: "Refund the fare" });
+    assert.equal(drafted.stalled, undefined);
+    const item = runtime.currentItem();
+    assert.ok(item);
+    assert.equal(item.state, "WaitingOwnerYes");
+    const result = await runtime.accept({
+      id: "yes-1",
+      kind: "github",
+      team: "payments",
+      identifier: item.identifier,
+      trigger: "owner_yes_spec",
+    });
+    assert.equal(result.stalled, true);
+    assert.equal(runtime.currentItem()?.stalled, true);
+    assert.equal(runtime.currentItem()?.state, "Building");
+  } finally {
+    runtime.stop();
+    await engineer.close();
+    memory.close();
+  }
 });

@@ -55,7 +55,10 @@ export class SpendMeter implements BedrockConverseClient {
     if (this.usd > this.capUsd) throw new SpendCapError(this.usd, this.capUsd);
     const response = await this.inner.converse(request);
     const usage = response.usage;
-    if (usage) this.add(request.modelId, usage.inputTokens, usage.outputTokens);
+    if (!usage) {
+      throw new Error(`Provider response for ${request.modelId} has no usage block. Spend cannot be counted.`);
+    }
+    this.add(request.modelId, usage.inputTokens, usage.outputTokens);
     return response;
   }
 }

@@ -1,6 +1,7 @@
 import { providerDefinition, type ProviderConfig, type RuntimeConfig } from "../config.js";
 import { importConfiguredModule, path } from "../scheduler.js";
 import { OpenAICompatibleClient } from "./openai-compatible.js";
+import { guardProvider } from "./redact.js";
 import type { BedrockConverseClient, ConverseRequest, ConverseResponse } from "./types.js";
 
 export interface ModelProvider {
@@ -40,6 +41,16 @@ async function loadModule(file: string, options: ProviderModuleOptions): Promise
 }
 
 async function instantiate(
+  id: string,
+  definition: ProviderConfig,
+  config: RuntimeConfig,
+  options: { configDir?: string; bedrock: () => ModelProvider },
+): Promise<ModelProvider> {
+  const client = await buildProvider(id, definition, config, options);
+  return guardProvider(client, definition);
+}
+
+async function buildProvider(
   id: string,
   definition: ProviderConfig,
   config: RuntimeConfig,

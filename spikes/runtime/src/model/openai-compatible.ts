@@ -1,5 +1,6 @@
 import type { ProviderConfig } from "../config.js";
 import { envValue, writeAt } from "../scheduler.js";
+import { redactText } from "./redact.js";
 import type { ConverseBlock, ConverseRequest, ConverseResponse, ConverseTool, ConverseToolResult, ConverseToolUse } from "./types.js";
 
 
@@ -171,12 +172,16 @@ export class OpenAICompatibleClient {
 
   async converse(request: ConverseRequest): Promise<ConverseResponse> {
     const headers: Record<string, string> = { "content-type": "application/json" };
+    const secrets: string[] = [];
     if (this.options.apiKey !== undefined) {
       const apiKey = resolveEnvReference(`provider ${this.options.id} api_key`, this.options.apiKey);
+      secrets.push(apiKey);
       headers.authorization = `Bearer ${apiKey}`;
     }
     for (const [name, value] of Object.entries(this.options.headers)) {
-      writeAt(headers, name, resolveEnvReference(`header ${name}`, value));
+      const resolved = resolveEnvReference(`header ${name}`, value);
+      if (value.startsWith("env:")) secrets.push(resolved);
+      writeAt(headers, name, resolved);
     }
     const url = joinUrl(this.options.baseUrl, this.options.path ?? "/chat/completions");
     const body: Record<string, unknown> = {
@@ -190,7 +195,7 @@ export class OpenAICompatibleClient {
     const response = await fetchImpl(url, { method: "POST", body: JSON.stringify(body), headers });
     const text = await response.text();
     if (!response.ok) {
-      throw new Error(`Provider ${this.options.id} returned ${response.status}: ${text.slice(0, 500)}`);
+      throw new Error(redactText(`Provider ${this.options.id} returned ${response.status}: ${text.slice(0, 500)}`, secrets));
     }
     let payload: unknown;
     try {

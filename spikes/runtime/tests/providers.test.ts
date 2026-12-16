@@ -290,6 +290,74 @@ test("a non-success status fails with the status and body", async () => {
   }
 });
 
+test("a 401 that echoes credentials is redacted, including a custom adapter", async () => {
+  const apiKey = "sk-live-secret-value";
+  const headerSecret = "header-live-secret";
+  const stub = await startStub(() => ({
+    status: 401,
+    json: {
+      error: `authorization Bearer ${apiKey} and x-custom-key ${headerSecret}`,
+    },
+  }));
+  const directory = mkdtempSync(path.join(tmpdir(), "trio-redact-"));
+  writeFileSync(
+    path.join(directory, "leaky.mjs"),
+    `export function createProvider() {
+      return { async converse() { throw new Error("leaked " + ${JSON.stringify(apiKey)} + " " + ${JSON.stringify(headerSecret)}); } };
+    }
+`,
+  );
+  writeBase(
+    directory,
+    baseYaml(`
+providers:
+  openai:
+    adapter: openai-compatible
+    base_url: ${stub.origin}/v1
+    api_key: env:TRIO_PROVIDER_KEY_TEST
+    headers:
+      x-custom-key: env:TRIO_PROVIDER_HEADER_TEST
+  leaky:
+    adapter: ./leaky.mjs
+    api_key: env:TRIO_PROVIDER_KEY_TEST
+    headers:
+      x-custom-key: env:TRIO_PROVIDER_HEADER_TEST
+`),
+  );
+  process.env.TRIO_PROVIDER_KEY_TEST = apiKey;
+  process.env.TRIO_PROVIDER_HEADER_TEST = headerSecret;
+  try {
+    const config = loadConfig(directory, "payments");
+    const registry = await createProviderRegistry(config, {
+      configDir: directory,
+      bedrock: () => new ScriptedBedrockClient((request) => ok(request.modelId)),
+    });
+    const client = registry.get("openai");
+    assert.ok(client);
+    await assert.rejects(() => client.converse(chat("gpt-test")), (error: unknown) => {
+      const text = error instanceof Error ? `${error.name}\n${error.message}\n${error.stack ?? ""}` : String(error);
+      assert.equal(text.includes(apiKey), false);
+      assert.equal(text.includes(headerSecret), false);
+      assert.match(text, /\[redacted\]/);
+      assert.match(text, /401/);
+      return true;
+    });
+    const leaky = registry.get("leaky");
+    assert.ok(leaky);
+    await assert.rejects(() => leaky.converse(chat("gpt-test")), (error: unknown) => {
+      const text = error instanceof Error ? `${error.name}\n${error.message}\n${error.stack ?? ""}` : String(error);
+      assert.equal(text.includes(apiKey), false);
+      assert.equal(text.includes(headerSecret), false);
+      assert.match(text, /\[redacted\]/);
+      return true;
+    });
+  } finally {
+    delete process.env.TRIO_PROVIDER_KEY_TEST;
+    delete process.env.TRIO_PROVIDER_HEADER_TEST;
+    await stub.close();
+  }
+});
+
 test("a custom adapter module is loaded from a path and its usage is metered", async () => {
   const directory = mkdtempSync(path.join(tmpdir(), "trio-provider-"));
   writeFileSync(
@@ -351,14 +419,15 @@ providers:
   const bedrock = registry.get("bedrock");
   assert.ok(bedrock);
   const bedrockMeter = new SpendMeter(bedrock, config.prices, 5);
-  const bedrockResponse = await bedrockMeter.converse({
-    modelId: "openai.gpt-oss-20b-1:0",
-    region,
-    messages: [{ role: "user", content: [{ text: "ping" }] }],
-  });
-  assert.equal(bedrockResponse.usage, undefined);
-  const scripted = bedrock as ScriptedBedrockClient;
-  scripted.calls.length = 0;
+  await assert.rejects(
+    () =>
+      bedrockMeter.converse({
+        modelId: "openai.gpt-oss-20b-1:0",
+        region,
+        messages: [{ role: "user", content: [{ text: "ping" }] }],
+      }),
+    /no usage block/,
+  );
   const priced = new ScriptedBedrockClient(
     (): ConverseResponse => ({
       stopReason: "end_turn",
