@@ -14,6 +14,7 @@ import {
 } from "../state-machine.js";
 import { handOff, parseResult } from "../a2a/handoff.js";
 import type { EngineerResult, TesterResult } from "../a2a/stub-server.js";
+import { reportTesterVerdict } from "../tester-status.js";
 import { specRelativePath, validateChecks, writeWorkItem, type AcceptanceCheck } from "../work-item.js";
 import { createChiefAgent, runChiefTurn, type DraftBox } from "./agent.js";
 
@@ -355,6 +356,12 @@ export class ChiefRuntime {
     if (!result.evidence || result.evidence.length === 0) {
       throw new Error("Tester verdict has no evidence");
     }
+    await reportTesterVerdict({
+      repository: this.options.repository ?? "gwasan/trio",
+      commit: result.commit,
+      verdict: result.verdict,
+      evidence: result.evidence[0] ?? "",
+    });
     const trigger: Trigger = result.verdict === "pass" ? "tester_pass" : "tester_fail";
     const withVerdict: WorkItem = { ...item, verdict: result.verdict, evidence: result.evidence };
     return this.after(withVerdict, trigger);

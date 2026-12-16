@@ -90,7 +90,13 @@ test("the gate runs the runtime spike tests on Node 22", () => {
   assert.match(commands, /pnpm test:spike/);
   assert.match(commands, /check-work-item\.ts --tlc/);
   assert.match(commands, /pnpm evidence/);
+  assert.match(commands, /pnpm acceptance/);
+  assert.match(commands, /pnpm evidence:named/);
+  assert.match(commands, /pnpm secrets/);
   assert.match(commands, /pnpm config:check/);
+  assert.ok(commands.indexOf("pnpm evidence\n") < commands.indexOf("pnpm acceptance"));
+  assert.ok(commands.indexOf("pnpm acceptance") < commands.indexOf("pnpm evidence:named"));
+  assert.ok(commands.indexOf("pnpm evidence:named") < commands.indexOf("pnpm secrets"));
   const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
     scripts: { gate: string; "test:spike"?: string; "test:timers"?: string };
   };
@@ -369,7 +375,7 @@ test("the test runner main rejects a raised retry and does not need a manifest",
   const dir = createTempDir("trio-main-");
   try {
     mkdirSync(join(dir, "platform/gate/src"), { recursive: true });
-    for (const file of ["run-tests.ts", "is-main.ts", "repo-root.ts"]) {
+    for (const file of ["run-tests.ts", "is-main.ts", "repo-root.ts", "pr-diff.ts", "select-tests.ts"]) {
       copyFileSync(join(root, "platform/gate/src", file), join(dir, "platform/gate/src", file));
     }
     writeFileSync(join(dir, "pnpm-workspace.yaml"), "packages: []\n");
@@ -403,7 +409,7 @@ test("the test runner main rejects a spec it does not run", () => {
   const dir = createTempDir("trio-unrun-");
   try {
     mkdirSync(join(dir, "platform/gate/src"), { recursive: true });
-    for (const file of ["run-tests.ts", "is-main.ts", "repo-root.ts"]) {
+    for (const file of ["run-tests.ts", "is-main.ts", "repo-root.ts", "pr-diff.ts", "select-tests.ts"]) {
       copyFileSync(join(root, "platform/gate/src", file), join(dir, "platform/gate/src", file));
     }
     writeFileSync(join(dir, "pnpm-workspace.yaml"), "packages: []\n");
