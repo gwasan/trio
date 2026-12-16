@@ -5,6 +5,8 @@
  * Escalated's two moves.
  */
 
+import { readAt } from "./scheduler.js";
+
 export const STATES = [
   "Requested",
   "SpecDrafted",
@@ -99,11 +101,11 @@ export function isWorkState(value: string): value is WorkState {
 }
 
 export function tryMove(from: WorkState, to: WorkState): boolean {
-  return TRANSITIONS[from].includes(to);
+  return readAt<readonly WorkState[]>(TRANSITIONS, from)?.includes(to) ?? false;
 }
 
 export function transitionCount(): number {
-  return STATES.reduce((sum, state) => sum + TRANSITIONS[state].length, 0);
+  return STATES.reduce((sum, state) => sum + (readAt<readonly WorkState[]>(TRANSITIONS, state)?.length ?? 0), 0);
 }
 
 const TRIGGERS_FROM: Record<WorkState, readonly Trigger[]> = {
@@ -136,7 +138,7 @@ export function assertRetryLimit(retryLimit: number): void {
 export function move(item: WorkItem, trigger: Trigger, retryLimit: number): WorkItem {
   assertRetryLimit(retryLimit);
   const from = item.state;
-  if (!TRIGGERS_FROM[from].includes(trigger)) {
+  if (!(readAt<readonly Trigger[]>(TRIGGERS_FROM, from)?.includes(trigger) ?? false)) {
     throw new IllegalMoveError(from, from);
   }
   let to: WorkState;

@@ -1,6 +1,8 @@
 import { BaseLlm, type LlmRequest, type LlmResponse } from "@google/adk";
 import type { BaseLlmConnection } from "@google/adk";
 
+import { readAt, writeAt } from "../scheduler.js";
+
 import { ModelAdapter } from "./adapter.js";
 import type { ConverseBlock, ConverseMessage, ConverseResponse, ConverseTool } from "./types.js";
 
@@ -41,13 +43,13 @@ function toJsonSchema(schema: unknown): Record<string, unknown> {
   }
   const out: Record<string, unknown> = {};
   if (typeof record.type === "string") {
-    out.type = TYPE_NAMES[record.type] ?? record.type.toLowerCase();
+    out.type = readAt<string>(TYPE_NAMES, record.type) ?? record.type.toLowerCase();
   }
   if (typeof record.description === "string") out.description = record.description;
   if (record.properties && typeof record.properties === "object" && !Array.isArray(record.properties)) {
     const properties: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(record.properties as Record<string, unknown>)) {
-      properties[key] = toJsonSchema(value);
+      writeAt(properties, key, toJsonSchema(value));
     }
     out.properties = properties;
   }

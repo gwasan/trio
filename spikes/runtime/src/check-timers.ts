@@ -142,7 +142,11 @@ function isNodeBuiltin(specifier: string): boolean {
  * inside this tree, or a package in ALLOWED_PACKAGES. A Node built-in is
  * allowed only in scheduler.ts, and only when SCHEDULER_BUILTINS names it.
  */
-export function inspectTimerSource(sourceText: string, fileName: string): Inspection {
+export function inspectTimerSource(
+  sourceText: string,
+  fileName: string,
+  scope: "runtime" | "team" = "runtime",
+): Inspection {
   const source = ts.createSourceFile(fileName, sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const hits: TimerHit[] = [];
   let allowedFunctions = 0;
@@ -176,23 +180,23 @@ export function inspectTimerSource(sourceText: string, fileName: string): Inspec
       record(specifierNode, specifier);
     };
 
-    if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier) {
+    if (scope === "runtime" && (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier) {
       noteSpecifier(node.moduleSpecifier);
     }
 
-    if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
+    if (scope === "runtime" && ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
       noteSpecifier(node.moduleReference.expression);
     }
 
-    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+    if (scope === "runtime" && ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
       noteSpecifier(node.arguments[0]);
     }
 
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "require") {
+    if (scope === "runtime" && ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "require") {
       noteSpecifier(node.arguments[0]);
     }
 
-    if (ts.isIdentifier(node)) {
+    if (scope === "runtime" && ts.isIdentifier(node)) {
       const name = node.text;
       if (BLOCKED_BINDINGS.has(name)) {
         record(node, name);
@@ -203,7 +207,11 @@ export function inspectTimerSource(sourceText: string, fileName: string): Inspec
       }
     }
 
-    if (!allowed && ts.isPropertyAccessExpression(node) && node.name.text === "nextTick") {
+    if (ts.isPropertyAccessExpression(node) && node.name.text === "constructor") {
+      record(node, "constructor");
+    }
+
+    if (scope === "runtime" && !allowed && ts.isPropertyAccessExpression(node) && node.name.text === "nextTick") {
       const objectName = ts.isIdentifier(node.expression)
         ? node.expression.text
         : ts.isPropertyAccessExpression(node.expression)
@@ -212,9 +220,22 @@ export function inspectTimerSource(sourceText: string, fileName: string): Inspec
       if (objectName === "process") record(node, "process.nextTick");
     }
 
-    if (!allowed && ts.isElementAccessExpression(node)) {
+    if (ts.isElementAccessExpression(node)) {
       const key = literalText(node.argumentExpression);
-      if (key && isTimerName(key)) record(node, `["${key}"]`);
+      const numeric =
+        !!node.argumentExpression &&
+        (ts.isNumericLiteral(node.argumentExpression) || ts.isBigIntLiteral(node.argumentExpression));
+      if (key === "constructor") record(node, "constructor");
+      if (scope === "runtime") {
+        if (!key && !numeric && !allowedFile) record(node.argumentExpression ?? node, "non-literal");
+        else if (key && !allowed && isTimerName(key)) record(node, `["${key}"]`);
+        else if (key && key !== "constructor" && !allowedFile && BANNED_GLOBALS.has(key)) record(node, key);
+      }
+    }
+
+    if (scope === "team") {
+      ts.forEachChild(node, (child) => visit(child, false));
+      return;
     }
 
     ts.forEachChild(node, (child) => visit(child, allowed));
@@ -253,6 +274,30 @@ export function scanTimerSources(root: string): TimerHit[] {
       column: 1,
       text: `expected one ${ALLOWED_FUNCTION} function, found ${allowedFunctions}`,
     });
+  }
+  return hits;
+}
+
+export function scanConstructorSources(root: string): TimerHit[] {
+  const files: string[] = [];
+  const walk = (directory: string): void => {
+    let entries;
+    try {
+      entries = readdirSync(directory, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = path.join(directory, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.name.endsWith(".ts") || entry.name.endsWith(".tsx")) files.push(full);
+    }
+  };
+  walk(root);
+  const hits: TimerHit[] = [];
+  for (const file of files.sort()) {
+    const relative = path.relative(root, file).replaceAll("\\", "/");
+    hits.push(...inspectTimerSource(readFileSync(file, "utf8"), relative, "team").hits);
   }
   return hits;
 }

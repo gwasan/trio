@@ -1,7 +1,7 @@
-import { readFileSync } from "../scheduler.js";
+import { readAt, readFileSync } from "../scheduler.js";
 
 import type { AcceptanceCheck } from "../state-machine.js";
-import type { BedrockConverseClient, ConverseRequest, ConverseResponse } from "./types.js";
+import type { BedrockConverseClient, ConverseMessage, ConverseRequest, ConverseResponse } from "./types.js";
 
 export class ScriptedBedrockClient implements BedrockConverseClient {
   readonly calls: ConverseRequest[] = [];
@@ -33,7 +33,7 @@ export class RecordedBedrockClient implements BedrockConverseClient {
 
 function lastUserText(request: ConverseRequest): string {
   for (let index = request.messages.length - 1; index >= 0; index -= 1) {
-    const message = request.messages[index];
+    const message = readAt<ConverseMessage>(request.messages, index);
     if (!message || message.role !== "user") continue;
     const text = message.content
       .filter((part): part is { text: string } => "text" in part)

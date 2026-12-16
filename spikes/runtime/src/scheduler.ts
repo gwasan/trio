@@ -30,6 +30,14 @@ export {
 };
 export type { AddressInfo, IncomingMessage, Server, ServerResponse };
 
+export function readAt<T>(value: object, key: string | number): T | undefined {
+  return (value as Record<string | number, T | undefined>)[key];
+}
+
+export function writeAt(value: object, key: string, item: unknown): void {
+  (value as Record<string, unknown>)[key] = item;
+}
+
 export interface ScheduledRoutine {
   name: string;
   team: string;

@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { ALLOWED_FILE, ALLOWED_PACKAGES, SCHEDULER_BUILTINS, findTimerUses, scanTimerSources } from "../src/check-timers.js";
+import { ALLOWED_FILE, ALLOWED_PACKAGES, SCHEDULER_BUILTINS, findTimerUses, scanConstructorSources, scanTimerSources } from "../src/check-timers.js";
 
 const fixtureDir = fileURLToPath(new URL("../../tests/fixtures/timers/", import.meta.url));
 const srcDir = fileURLToPath(new URL("../../src/", import.meta.url));
@@ -183,6 +183,32 @@ test("a second file referencing globalThis is rejected", () => {
     hits.some((hit) => hit.file === ALLOWED_FILE && hit.text === "globalThis"),
     false,
   );
+});
+
+test("a constructor property reaches Function and is rejected", () => {
+  const found = texts("constructor-access.ts");
+  assert.ok(found.includes("constructor"), found.join(", "));
+  const named = findTimerUses('const hidden = (function () {})["constructor"];\n', "github.ts").map((hit) => hit.text);
+  assert.ok(named.includes("constructor"), named.join(", "));
+  const method = findTimerUses("export class Box { constructor() { return; } }\n", "github.ts").map((hit) => hit.text);
+  assert.deepEqual(method, []);
+  const root = mkdtempSync(path.join(tmpdir(), "trio-constructor-"));
+  writeFileSync(path.join(root, "box.ts"), "export class Box { constructor() { return; } }\n", "utf8");
+  writeFileSync(path.join(root, "escape.ts"), "(function () {}).constructor;\n", "utf8");
+  const hits = scanConstructorSources(root);
+  assert.deepEqual(
+    hits.map((hit) => hit.file),
+    ["escape.ts"],
+  );
+});
+
+test("a computed element access is rejected", () => {
+  const found = texts("computed-key.ts");
+  assert.ok(found.includes("non-literal"), found.join(", "));
+  const literal = findTimerUses('declare const sys: any;\nsys["Function"];\n', "github.ts").map((hit) => hit.text);
+  assert.ok(literal.includes("Function"), literal.join(", "));
+  const inScheduler = findTimerUses('declare const key: string;\n(0 as any)[key];\n', ALLOWED_FILE).map((hit) => hit.text);
+  assert.equal(inScheduler.includes("non-literal"), false, inScheduler.join(", "));
 });
 
 test("indirect eval is rejected", () => {

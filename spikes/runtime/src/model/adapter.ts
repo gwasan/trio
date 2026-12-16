@@ -1,4 +1,5 @@
-import type { AgentSettings } from "../config.js";
+import type { AgentSettings, ModelRef } from "../config.js";
+import { readAt } from "../scheduler.js";
 import type { BedrockConverseClient, ConverseRequest, ConverseResponse } from "./types.js";
 
 export class ModelCallError extends Error {
@@ -58,7 +59,8 @@ export class ModelAdapter {
   }
 
   currentModelId(): string {
-    return this.settings.modelLadder[this.rung]?.name ?? this.settings.modelLadder[0]!.name;
+    const current = readAt<ModelRef>(this.settings.modelLadder, this.rung);
+    return current?.name ?? this.settings.modelLadder[0]!.name;
   }
 
   noteCheckFailed(): void {

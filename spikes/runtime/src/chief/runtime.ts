@@ -1,8 +1,8 @@
-import type { RuntimeConfig } from "../config.js";
+import type { AgentSettings, RuntimeConfig } from "../config.js";
 import type { TeamMemory } from "../memory.js";
 import { ModelAdapter, isModelCallError } from "../model/adapter.js";
 import type { BedrockConverseClient } from "../model/types.js";
-import { appendFileSync, DueScheduler, mkdirSync, nodeSchedule, path, type ScheduleFn } from "../scheduler.js";
+import { appendFileSync, DueScheduler, mkdirSync, nodeSchedule, path, readAt, type ScheduleFn } from "../scheduler.js";
 import {
   IllegalMoveError,
   markStalled,
@@ -101,14 +101,16 @@ export class ChiefRuntime {
   }
 
   modelId(role: AgentRole): string {
-    const failures = this.item ? failureCounts(this.item)[role] : 0;
+    const failures = this.item ? (readAt<number>(failureCounts(this.item), role) ?? 0) : 0;
     return this.adapterFor(role, failures).currentModelId();
   }
 
   private adapterFor(role: AgentRole, failures: number): ModelAdapter {
+    const settings = readAt<AgentSettings>(this.options.config.agents, role);
+    if (!settings) throw new Error(`Unknown agent ${role}`);
     return new ModelAdapter(
       this.options.bedrock,
-      this.options.config.agents[role],
+      settings,
       this.options.config.region,
       failures,
     );
@@ -233,7 +235,7 @@ export class ChiefRuntime {
       }
       throw error;
     }
-    const draft = this.drafts.drafts[this.drafts.drafts.length - 1];
+    const draft = this.drafts.drafts.at(-1);
     if (!draft || this.drafts.drafts.length === before) {
       return this.stall();
     }
@@ -300,7 +302,7 @@ export class ChiefRuntime {
   }
 
   private async callModel(item: WorkItem, role: AgentRole, text: string): Promise<void> {
-    const adapter = this.adapterFor(role, failureCounts(item)[role]);
+    const adapter = this.adapterFor(role, readAt<number>(failureCounts(item), role) ?? 0);
     await adapter.converseReliably(
       {
         system: `Role: ${role}`,

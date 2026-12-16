@@ -1,6 +1,6 @@
 import { parse } from "yaml";
 
-import { path, readFileSync } from "./scheduler.js";
+import { path, readAt, readFileSync, writeAt } from "./scheduler.js";
 import { assertRetryLimit } from "./state-machine.js";
 
 export interface ModelRef {
@@ -217,13 +217,19 @@ export function loadConfig(configDir: string, team: string): RuntimeConfig {
       if (bad.length > 0) {
         throw new Error(`Team overlay cannot set ${role}.${bad.join(", ")}`);
       }
-      agents[role] = agentSettings(
-        {
-          framework: agents[role].framework,
-          model_ladder: settings.model_ladder ?? agents[role].modelLadder,
-          step_up_after_failures: settings.step_up_after_failures ?? agents[role].stepUpAfterFailures,
-        },
-        agents[role],
+      const current = readAt<AgentSettings>(agents, role);
+      if (!current) throw new Error(`Unknown agent in overlay: ${role}`);
+      writeAt(
+        agents,
+        role,
+        agentSettings(
+          {
+            framework: current.framework,
+            model_ladder: settings.model_ladder ?? current.modelLadder,
+            step_up_after_failures: settings.step_up_after_failures ?? current.stepUpAfterFailures,
+          },
+          current,
+        ),
       );
     }
   }
