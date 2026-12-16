@@ -65,12 +65,19 @@ jobs:
           TRIO_JSONSCHEMA_BIN: ${{ github.workspace }}/.venv/bin/check-jsonschema
         run: bash scripts/adopt-proof.sh
 
+      - name: Cache tflint plugins
+        uses: actions/cache@v4
+        with:
+          path: ~/.tflint.d
+          key: tflint-${{ hashFiles('deploy/aws/.tflint.hcl') }}
+
       - name: Check
         if: ${{ !inputs.adopt }}
         env:
           CI: "true"
           TRIO_JSONSCHEMA_BIN: ${{ github.workspace }}/.venv/bin/check-jsonschema
           GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           PR_AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
