@@ -3,9 +3,8 @@ import { dirname, join, relative } from "node:path";
 
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
+import { readScanRoots } from "./scan-roots.ts";
 import { analyzeTeamFiles, dataExtensions, type TeamFile } from "./team-source.ts";
-
-const areas = ["apis", "screens", "config/teams"];
 
 function readAllowedImports(start: string): readonly string[] {
   let dir = start;
@@ -54,7 +53,11 @@ function fix(display: string, name: string): string {
 
 function teamFiles(root: string): TeamFile[] {
   const paths: string[] = [];
-  for (const area of areas) walk(join(root, area), root, paths);
+  for (const area of ["config/teams", ...readScanRoots(root)]) {
+    const dir = join(root, area);
+    if (!existsSync(dir)) continue;
+    walk(dir, root, paths);
+  }
   return paths.map((file) => ({
     fileRel: relative(root, file).replaceAll("\\", "/"),
     text: readFileSync(file, "utf8"),

@@ -226,6 +226,12 @@ export interface ParsedNameStatus {
   renameOnly: string[];
   renames: { from: string; to: string; score: number }[];
   renamedFrom: Record<string, string>;
+  copiedFrom: Record<string, string>;
+}
+
+/** Path whose base text a rename or copy should be compared with. */
+export function changeBase(changes: ParsedNameStatus, path: string): string {
+  return changes.renamedFrom[path] ?? changes.copiedFrom[path] ?? path;
 }
 
 export function parseNameStatus(text: string): ParsedNameStatus {
@@ -234,6 +240,7 @@ export function parseNameStatus(text: string): ParsedNameStatus {
   const renameOnly: string[] = [];
   const renames: ParsedNameStatus["renames"] = [];
   const renamedFrom: Record<string, string> = {};
+  const copiedFrom: Record<string, string> = {};
   for (const line of text.split("\n")) {
     if (line.trim() === "") continue;
     const parts = line.split("\t");
@@ -246,6 +253,7 @@ export function parseNameStatus(text: string): ParsedNameStatus {
       files.push(destination);
       renames.push({ from: source, to: destination, score });
       if (status.startsWith("R") && source !== "") renamedFrom[destination] = source;
+      if (status.startsWith("C") && source !== "") copiedFrom[destination] = source;
       if (score === 100) renameOnly.push(destination);
       continue;
     }
@@ -254,7 +262,7 @@ export function parseNameStatus(text: string): ParsedNameStatus {
     files.push(path);
     if (status.startsWith("D")) deleted.push(path);
   }
-  return { files, deleted, renameOnly, renames, renamedFrom };
+  return { files, deleted, renameOnly, renames, renamedFrom, copiedFrom };
 }
 
 function workItemId(text: string): string | undefined {
@@ -330,7 +338,11 @@ function changedFiles(root: string, env: NodeJS.ProcessEnv): { text: string; bas
     }
   }
   if (base === "") throw new Error("Fix: no main ref. The evidence check fails closed.");
-  return { text: git(root, ["diff", "--name-status", "--find-renames", `${base}...${head}`]), base, head };
+  return {
+    text: git(root, ["diff", "--name-status", "--find-renames", "--find-copies-harder", `${base}...${head}`]),
+    base,
+    head,
+  };
 }
 
 function fileAt(root: string, rev: string, path: string): string | undefined {
@@ -343,7 +355,7 @@ export function evidenceProblems(root: string, env: NodeJS.ProcessEnv = process.
   const change = changedFiles(root, env);
   const changes = parseNameStatus(change.text);
   const mergeBase = git(root, ["merge-base", change.base, change.head]).trim();
-  const earlier = (path: string): string | undefined => fileAt(root, mergeBase, changes.renamedFrom[path] ?? path);
+  const earlier = (path: string): string | undefined => fileAt(root, mergeBase, changeBase(changes, path));
   return [
     ...duplicateSpecProblems(root),
     ...missingTeamTestProblems(changes.files, {

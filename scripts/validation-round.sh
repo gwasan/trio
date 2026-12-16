@@ -16,6 +16,8 @@
 # create-trio, trio add team, and trio check are the packaged commands.
 # A generated identities list loads. When deploy then fails, the step records the
 # command's error line. It does not skip the step.
+# TRIO_DEPLOY_CONFIG, when set, replaces the generated trio.config.yaml before
+# read-config so the step can record a read-config rejection.
 
 set -euo pipefail
 
@@ -368,6 +370,9 @@ deploy_app() {
   if [[ -z "$APP_DIR" || ! -f "$APP_DIR/trio.config.yaml" ]]; then
     STEP_DETAIL="fresh app has no trio.config.yaml"
     return 1
+  fi
+  if [[ -n "${TRIO_DEPLOY_CONFIG:-}" ]]; then
+    cp "$TRIO_DEPLOY_CONFIG" "$APP_DIR/trio.config.yaml"
   fi
   local parsed
   if ! parsed="$(node "$ROOT/deploy/aws/read-config.mjs" "$APP_DIR/trio.config.yaml" 2>&1)"; then

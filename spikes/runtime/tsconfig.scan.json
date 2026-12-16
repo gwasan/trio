@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "outDir": "dist"
+  },
+  "include": [
+    "src/check-timers.ts",
+    "src/check-timers-cli.ts",
+    "src/banned-identifiers.ts",
+    "src/scheduler.ts"
+  ]
+}

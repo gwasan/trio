@@ -42,3 +42,18 @@ export const gateSteps: readonly GateStep[] = [
     args: ["--experimental-strip-types", "platform/gate/src/check-work-item.ts", "--tlc"],
   },
 ];
+
+/** Step names written in this file. A trial merge must still contain every name from main. */
+export function gateStepNames(source: string): string[] {
+  const names: string[] = [];
+  for (const match of source.matchAll(/\{\s*name:\s*"([^"]+)"/g)) {
+    const name = match[1];
+    if (name !== undefined) names.push(name);
+  }
+  return names;
+}
+
+export function missingMainGateSteps(mainSource: string, mergedSource: string): string[] {
+  const merged = new Set(gateStepNames(mergedSource));
+  return gateStepNames(mainSource).filter((name) => !merged.has(name));
+}

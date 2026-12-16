@@ -357,6 +357,47 @@ test("Reflect is rejected", () => {
   }
 });
 
+test("a destructured constructor and a reassigned let key are rejected", () => {
+  const destructured = findTimerUses("const { constructor: c } = obj;\n", "escape.ts").map((hit) => hit.text);
+  assert.ok(destructured.includes("constructor"), destructured.join(", "));
+  const computed = findTimerUses('const key = "constructor";\nconst { [key]: c } = obj;\n', "escape.ts").map((hit) => hit.text);
+  assert.ok(computed.includes("constructor"), computed.join(", "));
+  const reassigned = findTimerUses('let k = "safe";\nk = "constructor";\nf[k];\n', "escape.ts").map((hit) => hit.text);
+  assert.ok(reassigned.includes("constructor"), reassigned.join(", "));
+  const safe = findTimerUses('let k = "safe";\nf[k];\n', "escape.ts").map((hit) => hit.text);
+  assert.equal(safe.includes("constructor"), false, safe.join(", "));
+});
+
+test("configured scan roots are scanned and a root left out of the config is not", () => {
+  const repo = mkdtempSync(path.join(tmpdir(), "trio-cli-roots-"));
+  try {
+    const cli = stageCliRepo(repo);
+    mkdirSync(path.join(repo, "config"), { recursive: true });
+    writeFileSync(
+      path.join(repo, "config/scan-roots.txt"),
+      "custom/apis\ncustom/screens\n",
+      "utf8",
+    );
+    const planted = path.join(repo, "custom/apis/orders/escape.ts");
+    mkdirSync(path.dirname(planted), { recursive: true });
+    writeFileSync(planted, "(function () {}).constructor;\n", "utf8");
+    mkdirSync(path.join(repo, "custom/screens/orders"), { recursive: true });
+    writeFileSync(path.join(repo, "custom/screens/orders/ok.ts"), "export const ok = 1;\n", "utf8");
+    const ignored = path.join(repo, "apis/orders/escape.ts");
+    mkdirSync(path.dirname(ignored), { recursive: true });
+    writeFileSync(ignored, "(function () {}).constructor;\n", "utf8");
+    const listed = spawnSync(process.execPath, [cli], { encoding: "utf8", timeout: 20_000 });
+    assert.equal(listed.status, 1, listed.stderr);
+    assert.match(listed.stderr ?? "", /orders\/src\/escape\.ts:\d+:\d+ constructor/);
+    writeFileSync(path.join(repo, "config/scan-roots.txt"), "custom/screens\n", "utf8");
+    const dropped = spawnSync(process.execPath, [cli], { encoding: "utf8", timeout: 20_000 });
+    assert.equal(dropped.status, 0, dropped.stderr);
+    assert.doesNotMatch(dropped.stderr ?? "", /constructor/);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
 test("property descriptor access is rejected", () => {
   const descriptor = findTimerUses("Object.getOwnPropertyDescriptor(function () {}, \"constructor\");\n", "github.ts").map(
     (hit) => hit.text,
