@@ -26,6 +26,7 @@
     "@playwright/test": "^1.57.0",
     "@types/node": "^22.19.0",
     "dependency-cruiser": "^16.10.4",
+    "fast-check": "^4.11.0",
     "typescript": "^5.9.3"
   }
 }

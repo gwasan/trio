@@ -1,0 +1,71 @@
+# Bug ledger
+
+Each row is a bug that was fixed on `main`. The property test generates many inputs with fast-check, seed `20261216`. The pre-fix column is the counterexample fast-check shrinks to when the same property is run against the behaviour from before that fix. The gate runs these tests.
+
+| Bug | Origin | Property test | Pre-fix counterexample |
+| --- | --- | --- | --- |
+| Retries can climb past the limit | PR 2 | `bug: PR2 retries stay within the bound` | 3 failures. The old counter becomes 3, which is past the limit of 2. |
+| A team tsconfig can restate `strict` | PR 3 | `bug: PR3 team tsconfig cannot turn strict off` | A team file sets `compilerOptions.strict` to false. |
+| An extra CODEOWNERS line such as `*` | PR 4 | `bug: PR4 extra CODEOWNERS line` | The pattern `*`. |
+| The same CODEOWNERS pattern twice | PR 4 | `bug: PR4 repeated CODEOWNERS line` | `/platform/` listed twice. |
+| An approval of an older commit counts | PR 4 | `bug: PR4 stale approval` | Head `aaaa1`, approval recorded on `bbbb1`. |
+| The author's review covers a team they do not own | PR 4 | `bug: PR4 author approval does not cover another team` | Author `ada` approves, and `ada` does not own orders. Input `a`. |
+| A password key holds a raw value | PR 4 | `bug: PR4 secret value in config` | `password: value1000`. |
+| A token-shaped string is committed | PR 4 | `bug: PR4 raw token in config` | `AKIA0000000000000000`. |
+| An overlay reorders the model ladder | PR 4 | `bug: PR4 model ladder order` | qwen, then gpt-oss-20b, then gpt-oss-120b. |
+| An overlay sets approval rules | PR 4 | `bug: PR4 overlay cannot set approvals` | A team file sets `approvals`. |
+| `createRequire` loads another team's file | PR 4 | `bug: PR4 createRequire cannot cross a team` | `import { createRequire } from "node:module"`. |
+| `test.only` focuses a run | PR 4 | `bug: PR4 test.only fails the gate` | A file that calls `test.only`. |
+| `test.skip` is allowed | PR 4 | `bug: PR4 skipped node test` | A file that calls `test.skip`. |
+| `test.todo` is allowed | PR 5 | `bug: PR5 test.todo fails the gate` | A file that calls `test.todo`. |
+| Playwright `retries` is greater than 0 | PR 5 | `bug: PR5 Playwright retries stay at 0` | `retries: 1`. |
+| A skipped Playwright test still passes the run | PR 5 | `bug: PR5 Playwright skip fails the run` | One skipped test, status `passed`. |
+| `.github/CODEOWNERS` shadows the root file | PR 5 | `bug: PR5 shadow CODEOWNERS file` | The file `.github/CODEOWNERS`. |
+| A hidden folder sits under a team root | PR 5 | `bug: PR5 dot folder under a team root` | `apis/.hidden`. |
+| A path contains `..` | PR 5 | `bug: PR5 path with dotdot` | `apis/payments/../orders/src/index.ts`. |
+| A cast hides `process` | PR 5 | `bug: PR5 cast still bans process` | `(process as any).binding("fs")`. |
+| A team file is not TypeScript | PR 5 | `bug: PR5 team file must be TypeScript` | `apis/payments/src/leak.cjs`. |
+| `import()` is built by concatenation | PR 5 | `bug: PR5 computed import` | `import("node:" + "fs")`. |
+| Two specs share one work item id | PR 7 | `bug: PR7 duplicate spec ids` | Id `a` under payments and orders. |
+| Team source changes with no test | PR 7 | `bug: PR7 team source without a test` | `apis/payments/src/a.ts` and no test file. |
+| A TLA action is not in the yaml | PR 9 | `bug: PR9 TLA move outside the yaml list` | The model moves `requested` to `building`. |
+| TLC is told to ignore deadlock | PR 9 | `bug: PR9 deadlock check stays on` | `CHECK_DEADLOCK FALSE` with one space. |
+| Destroy with no state still installs tools | PR 10 | `bug: PR10 destroy with no state` | Destroy output would contain `pw100000`. The current script exits before tofu. |
+| Generated passwords appear in Terraform outputs | PR 10 | `bug: PR10 outputs do not print a password` | An output whose value is `random_password`. |
+| The spike state table can drift from the yaml | issue #11, PR 12 | `bug: PR12 spike list matches transitions.yaml` | Spike `Cancelled` also lists `Requested`. |
+| The local gate skips TLC | issue #11, PR 12 | `bug: PR12 local gate runs TLC` | A gate script with the `--tlc` flag removed. |
+| The workflow grants `actions: write` | issue #11, PR 12 | `bug: PR12 workflow has no actions write` | A permissions block with two spaces then `actions: write`. |
+| Deleting a test counts as changing a test | PR 13 | `bug: PR13 deleted test does not count` | Source change plus deleted `apis/payments/tests/a.test.ts`. |
+| A comment-only file counts as a test | PR 13 | `bug: PR13 comment-only test file` | A comment and a string that contains `test(`. |
+| A pure rename counts as a new test | PR 13 | `bug: PR13 plain rename is not a changed test` | Git status `R100` of `a.test.ts`. |
+| `.MD` and specs outside a team folder hide a duplicate id | PR 13 | `bug: PR13 MD and specs root duplicates` | Id `a` also in `specs/payments/a-upper.MD`. |
+| `writeSpec` leaves a same-id copy in another team | PR 13 | `bug: PR13 writeSpec removes cross-team copies` | Id `a` also at `specs/orders/a-copy.md`. |
+| An aliased `test` import counts as a real call | PR 13 | `bug: PR13 aliased test import is not a real call` | `import { test as check }` and then `check()`. |
+
+37 properties. Seed `20261216`. Runs per property are 3 to 12, so this file stays a small part of the gate.
+
+## Pending
+
+These are not properties yet. The fixing code is not on `main`, or the check still accepts the bad input.
+
+| Bug | Origin | Why it is pending |
+| --- | --- | --- |
+| Prototype design document | PR 1 | A spec file only. There is no executable behaviour to generate inputs for. Later pull requests turned the rules in that spec into the checks above. |
+| A rename plus only whitespace, or plus a comment, still counts as a changed test (`R099`) | PR 13 QA | The check treats only a 100% rename as rename-only. See the counterexample in `docs/invariants.md`. |
+| An aliased `import { test as check }` should count as a real test | PR 13 QA | The gate rejects it on purpose today. The property above locks that. Counting the alias is a follow-up, not a fix that landed. |
+| Spike timer scan misses `f[k]` when `k` is `"constructor"`, and `f["con" + "structor"]` | issue #8 | Still open. The platform team-source check catches a computed element access. The spike team scan does not. |
+| Stale spec removed when the id is renamed | PR 15, gap 1 | The pull request is open. `main` does not have that writer behaviour. |
+| The tester plans every team test, and the engineer brief requires the gate | PR 15, gap 2 | Not on `main`. |
+| A draft that drops or renames a request, or the cents limit, is refused | PR 15, gap 3 | Not on `main`. |
+| The contract server awaits an async handler | PR 15, gap 4 | Not on `main`. |
+| The engineer task includes the model id and the gate-log tail | PR 15, gap 5 | Not on `main`. |
+| No throwaway `Role:` model call before a handoff | PR 15, gap 6 | Not on `main`. |
+| After the build pull request opens, the runtime runs `gate.command` | PR 15, gap 7 | Not on `main`. |
+| `repository.url` is used for pull-request links | PR 15, gap 8 | Not on `main`. |
+| `TRIO_BEDROCK_MODE` overrides `bedrock.mode` | PR 15, gap 9 | Not on `main`. |
+| Each agent sends its configured `max_tokens` | PR 15, gap 10 | Not on `main`. |
+| The engineer accepts the handoff and reports on `/events/agent` | PR 15, gap 11 | Not on `main`. |
+| A spend meter stalls the item at `spend_cap_usd` | PR 15, gap 12 | Not on `main`. |
+| The sync check compares spike guard conditions | PR 16 | Open. `main` compares the spike's from/to table only. |
+| The sync check compares the spike retry bound | PR 16 | Open. Changing `retryLimit > 3` to `> 5` is not in the `main` diff. |
+| The work-item command exits 1 when a mutated copy drifts | PR 16 QA | The library diff is tested. The process exit on a mutated tree is not. |

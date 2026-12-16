@@ -10,14 +10,7 @@ import { assertApprovedTeams, discoverTeamDirs, REQUIRED_TEAMS, unexpectedTeamRo
 const shadowCodeowners = [".github/CODEOWNERS", "docs/CODEOWNERS"] as const;
 
 function shadowProblems(root: string): string[] {
-  const problems: string[] = [];
-  for (const file of shadowCodeowners) {
-    if (!existsSync(join(root, file))) continue;
-    problems.push(
-      `Fix: remove ${file}. GitHub reads .github/CODEOWNERS before /CODEOWNERS, and docs/CODEOWNERS can replace it too. The gate only allows the root CODEOWNERS file.`,
-    );
-  }
-  return problems;
+  return shadowCodeownerProblems((file) => existsSync(join(root, file)));
 }
 
 export type CodeownerLine = { readonly pattern: string; readonly owners: readonly string[] };
@@ -35,6 +28,17 @@ export function parseCodeowners(text: string): readonly CodeownerLine[] {
   return lines;
 }
 
+export function shadowCodeownerProblems(exists: (file: string) => boolean): string[] {
+  const problems: string[] = [];
+  for (const file of shadowCodeowners) {
+    if (!exists(file)) continue;
+    problems.push(
+      `Fix: remove ${file}. GitHub reads .github/CODEOWNERS before /CODEOWNERS, and docs/CODEOWNERS can replace it too. The gate only allows the root CODEOWNERS file.`,
+    );
+  }
+  return problems;
+}
+
 const platformPatterns = [
   "/platform/",
   "/platform/gate/",
@@ -49,6 +53,18 @@ const platformPatterns = [
   "/Makefile",
   "/trio.config.yaml",
 ] as const;
+
+export function expectedCodeownerPatterns(): readonly string[] {
+  return [
+    ...platformPatterns,
+    ...REQUIRED_TEAMS.flatMap((team) => [
+      `/apis/${team}/`,
+      `/screens/${team}/`,
+      `/specs/${team}/`,
+      `/config/teams/${team}/`,
+    ]),
+  ];
+}
 
 export function checkOwnership(root: string): readonly string[] {
   const text = readFileSync(join(root, "CODEOWNERS"), "utf8");
@@ -69,15 +85,7 @@ export function checkOwnership(root: string): readonly string[] {
     .filter((identity) => identity.kind === "user")
     .map((identity) => identity.login);
 
-  const required = [
-    ...platformPatterns,
-    ...REQUIRED_TEAMS.flatMap((team) => [
-      `/apis/${team}/`,
-      `/screens/${team}/`,
-      `/specs/${team}/`,
-      `/config/teams/${team}/`,
-    ]),
-  ];
+  const required = expectedCodeownerPatterns();
 
   const expected = new Set<string>(required);
   const seen = new Set<string>();
