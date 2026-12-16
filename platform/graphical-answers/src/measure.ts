@@ -1,5 +1,5 @@
-import { readFileSync, realpathSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { parse } from "yaml";
@@ -7,7 +7,7 @@ import { parse } from "yaml";
 import { repoRoot } from "../../gate/src/repo-root.ts";
 import { answerTurn } from "./answer.ts";
 import { componentNames } from "./messages.ts";
-import { liveModel, type ModelClient } from "./model.ts";
+import { liveModel, type ModelClient, type ReplyAttempt } from "./model.ts";
 import { evalFile } from "./paths.ts";
 import { validateCatalog } from "./schema.ts";
 
@@ -43,6 +43,7 @@ export type Measurement = {
   readonly inputTokens: number;
   readonly outputTokens: number;
   readonly modelId: string;
+  readonly replyLog: string;
   readonly byRequest: Readonly<Record<string, RequestScore>>;
 };
 
@@ -106,6 +107,7 @@ export async function runMeasurement(input: {
     inputTokens: input.model?.usage?.().inputTokens ?? 0,
     outputTokens: input.model?.usage?.().outputTokens ?? 0,
     modelId: input.model?.modelId?.() ?? "",
+    replyLog: replyLogPath(),
     byRequest,
   };
 }
@@ -151,6 +153,33 @@ function readRequest(value: unknown): EvalRequest {
   return { id: request.id, text: request.text, expect: request.expect as string[], holdout: request.holdout === true };
 }
 
+export function replyLogPath(): string {
+  return "test-results/graphical-answers/replies.jsonl";
+}
+
+const secretText = /AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9]{8,}|Bearer\s+[A-Za-z0-9._-]+|github_pat_[A-Za-z0-9_]+/g;
+const secretKey = /^(authorization|api[-_]?key|token|secret|password)$/i;
+
+export function redactReply(value: unknown): unknown {
+  if (typeof value === "string") return value.replace(secretText, "[redacted]");
+  if (Array.isArray(value)) return value.map((item) => redactReply(item));
+  if (typeof value === "object" && value !== null) {
+    const copy: Record<string, unknown> = {};
+    for (const [key, child] of Object.entries(value)) copy[key] = secretKey.test(key) ? "[redacted]" : redactReply(child);
+    return copy;
+  }
+  return value;
+}
+
+export function writeReplyLog(file: string, replies: readonly ReplyAttempt[], requests: readonly { id: string; text: string }[] = []): void {
+  mkdirSync(dirname(file), { recursive: true });
+  const lines = replies.map((reply) => {
+    const id = requests.find((request) => request.text === reply.prompt)?.id ?? "";
+    return JSON.stringify(redactReply({ id, prompt: reply.prompt, attempt: reply.attempt, raw: reply.raw, errors: reply.errors }));
+  });
+  writeFileSync(file, lines.length === 0 ? "" : `${lines.join("\n")}\n`);
+}
+
 function fixtureReason(): string {
   return "Live measurement was not run. Set TRIO_PROVIDER=bedrock and TRIO_BEDROCK_MODE=aws to call the provider registry in the configured region. A shaped provider needs TRIO_BASE_URL and TRIO_API_KEY_ENV (an env:NAME reference, not a raw key). This run used the deterministic catalog fixture.";
 }
@@ -182,6 +211,8 @@ async function main(): Promise<void> {
     reason: live === undefined ? fixtureReason() : liveReason(),
     now: new Date("2026-12-16T00:00:00Z"),
   });
+  const root = repoRoot(import.meta.url);
+  writeReplyLog(join(root, measurement.replyLog), live?.replies?.() ?? [], evaluation.requests);
   process.stdout.write(`${JSON.stringify(measurement, null, 2)}\n`);
 }
 

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -18,7 +19,8 @@ import {
   type TransportRequest,
   type TransportResponse,
 } from "../src/model.ts";
-import { adaptRegistryResponse, providerSelection } from "../src/provider.ts";
+import { writeReplyLog } from "../src/measure.ts";
+import { adaptRegistryResponse, normaliseRenderInput, providerSelection } from "../src/provider.ts";
 import { acceptRenderInput, explainRenderInput, validateCatalog } from "../src/schema.ts";
 import { GRAPHICAL_FAILURE, recordGraphicalFailure } from "../src/telemetry.ts";
 
@@ -361,9 +363,13 @@ test("the prompt shows one catalog example and bedrock asks for a tool", async (
   assert.deepEqual(request.toolChoice, { mode: "any" });
   const renderTool = request.tools.find((tool) => tool.name === "render");
   assert.ok(renderTool !== undefined);
-  assert.match(renderTool.description, /fewest components/);
-  assert.match(request.system, /fewest components/);
+  assert.match(renderTool.description, /Use when/);
+  assert.match(request.system, /Use when/);
   assert.ok(request.system.includes(catalog.layout));
+  for (const component of catalog.components) {
+    assert.equal(component.useWhen.length > 0, true, component.id);
+    assert.ok(request.system.includes(component.useWhen), component.id);
+  }
   const start = renderTool.description.indexOf("{");
   const end = renderTool.description.lastIndexOf("}");
   const example = JSON.parse(renderTool.description.slice(start, end + 1)) as { components: { component: string }[] };
@@ -405,6 +411,73 @@ test("an unsupported tool choice is dropped without using a validation retry", a
   assert.equal(seen[0]?.toolChoice?.mode, "any");
   assert.equal(seen[1]?.toolChoice, undefined);
   assert.equal(seen.length, 2);
+});
+
+test("a grouped reply with a map of labels is normalised before validation", () => {
+  const grouping = catalog.components.find((component) => component.cues.includes("big and small"));
+  assert.ok(grouping !== undefined);
+  const raw = {
+    title: "Features",
+    components: [
+      {
+        id: "list",
+        component: grouping.id.toLowerCase(),
+        title: "Features",
+        groups: { big: ["Alpha"], small: ["Beta"] },
+      },
+    ],
+  };
+  assert.equal(acceptRenderInput(raw), undefined);
+  const normalised = normaliseRenderInput(raw);
+  assert.equal(validateCatalog(acceptRenderInput(normalised)), true);
+  const titled = normaliseRenderInput({
+    component: grouping.id,
+    title: "Features",
+    groups: [{ title: "big", rows: ["Alpha"] }],
+  });
+  assert.equal(validateCatalog(acceptRenderInput(titled)), true);
+  const explained = explainRenderInput({
+    title: "Features",
+    components: [{ id: "root", component: grouping.id, title: "Features", groups: { big: ["Alpha"] } }],
+  }).join("; ");
+  assert.match(explained, /expected array/);
+  assert.match(explained, /shape /);
+});
+
+test("numeric strings on a chart become numbers and an unknown component stays unknown", () => {
+  const chart = catalog.components.find((component) => component.cues.includes("chart"));
+  const diagram = catalog.components.find((component) => component.cues.includes("state machine"));
+  assert.ok(chart !== undefined && diagram !== undefined);
+  const normalised = normaliseRenderInput({
+    title: "Sizes",
+    components: [{ id: "chart", component: chart.id.toLowerCase(), title: "Sizes", kind: "bar", labels: ["big", "small"], values: ["3", "1"] }],
+  });
+  assert.equal(validateCatalog(acceptRenderInput(normalised)), true);
+  const explained = explainRenderInput({
+    title: "Work",
+    components: [{ id: "root", component: "Diagram", title: "Work", text: "Work" }],
+  }).join("; ");
+  assert.match(explained, /unknown component 'Diagram'/);
+  assert.match(explained, new RegExp(diagram.id));
+});
+
+test("the reply log records the raw call and the validation error", async () => {
+  const input = { title: "specs", components: [{ id: "root", component: "Stat", label: "specs", value: "4" }], extra: "x" };
+  const reply: TransportResponse = {
+    stopReason: "tool_use",
+    output: { message: { role: "assistant", content: [{ toolUse: { toolUseId: "bad", name: "render", input } }] } },
+  };
+  const log: { prompt: string; attempt: number; raw: unknown; errors: string[] }[] = [];
+  const { client } = transport(() => reply);
+  assert.equal(await composeWithTransport(client, { ...prompt, replyLog: log }), undefined);
+  assert.equal(log.length, 3);
+  assert.match(log[0]?.errors.join(" ") ?? "", /extra: unknown field 'extra'/);
+  const file = join(mkdtempSync(join(tmpdir(), "trio-replies-")), "replies.jsonl");
+  writeReplyLog(file, log, [{ id: "spec-count", text: prompt.text }]);
+  const text = readFileSync(file, "utf8");
+  assert.match(text, /spec-count/);
+  assert.match(text, /unknown field 'extra'/);
+  assert.match(text, /"extra":"x"/);
 });
 
 test("the graphical client does not keep its own completions endpoint", () => {

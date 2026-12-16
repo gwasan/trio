@@ -3,7 +3,11 @@ import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 
 import { repoRoot } from "../../gate/src/repo-root.ts";
-import { loadEval, replyCountedCorrect, runMeasurement, type Measurement } from "../src/measure.ts";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { loadEval, replyCountedCorrect, replyLogPath, runMeasurement, writeReplyLog, type Measurement } from "../src/measure.ts";
 import { surface } from "../src/messages.ts";
 import type { ModelClient } from "../src/model.ts";
 import { evalFile } from "../src/paths.ts";
@@ -27,6 +31,7 @@ test("the fixture evaluation scores the configured requests", async () => {
   assert.equal(measurement.inputTokens, 0);
   assert.equal(measurement.outputTokens, 0);
   assert.equal(measurement.modelId, "");
+  assert.equal(measurement.replyLog, replyLogPath());
   assert.equal(typeof measurement.elapsedMs, "number");
   assert.equal(measurement.holdouts, evaluation.requests.filter((request) => request.holdout).length);
   assert.equal(measurement.requests, evaluation.requests.length * evaluation.repeats);
@@ -89,6 +94,22 @@ test("the measurement script reports the fixture mode when no provider is set", 
   assert.equal(report.inputTokens, 0);
   assert.equal(report.outputTokens, 0);
   assert.equal(report.modelId, "");
+  assert.equal(report.replyLog, replyLogPath());
+});
+
+test("the reply log redacts a secret and keeps the validation error", () => {
+  const file = join(mkdtempSync(join(tmpdir(), "trio-replies-")), "replies.jsonl");
+  writeReplyLog(file, [
+    {
+      prompt: "how many specs are there",
+      attempt: 1,
+      raw: { token: "AKIAIOSFODNN7EXAMPLE", input: { title: "specs" } },
+      errors: ["components[0]: missing 'label'"],
+    },
+  ]);
+  const text = readFileSync(file, "utf8");
+  assert.match(text, /missing 'label'/);
+  assert.equal(text.includes("AKIAIOSFODNN7EXAMPLE"), false);
 });
 
 test("measurement reports token counts from the model", async () => {

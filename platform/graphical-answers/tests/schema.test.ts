@@ -10,7 +10,7 @@ import { replyCountedCorrect } from "../src/measure.ts";
 import { surface } from "../src/messages.ts";
 import { catalogFile } from "../src/paths.ts";
 import { acceptForRender } from "../src/schema-core.ts";
-import { acceptRenderInput, buildSchema, catalogSchema, renderToolSchema, validateCatalog } from "../src/schema.ts";
+import { acceptRenderInput, buildSchema, catalogSchema, explainRenderInput, renderToolSchema, validateCatalog } from "../src/schema.ts";
 import { GRAPHICAL_FAILURE } from "../src/telemetry.ts";
 
 const catalog = loadCatalog(catalogFile());
@@ -68,6 +68,9 @@ test("the render tool schema is generated from every catalog component", () => {
   });
   assert.equal(validateCatalog(stat), true);
   assert.equal(acceptRenderInput({ title: "specs", components: [{ id: "root", component: "Stat", label: "<script>", value: "4" }] }), undefined);
+  const extra = { title: "specs", components: [{ id: "root", component: "Stat", label: "specs", value: "4" }], extra: "x" };
+  assert.equal(acceptRenderInput(extra), undefined);
+  assert.match(explainRenderInput(extra).join("; "), /extra: unknown field 'extra'/);
   assert.equal(acceptRenderInput({ messages: ["not", "a", "surface"] }), undefined);
 });
 

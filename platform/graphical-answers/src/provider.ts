@@ -4,7 +4,9 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { repoRoot } from "../../gate/src/repo-root.ts";
+import { loadCatalog } from "./catalog.ts";
 import type { ModelTransport, TransportBlock, TransportRequest, TransportResponse } from "./model.ts";
+import { catalogFile } from "./paths.ts";
 
 export type ProviderSelection = { readonly provider: string };
 
@@ -186,7 +188,8 @@ function toRegistryRequest(request: TransportRequest): unknown {
 /** One normalisation of a registry reply, then the caller validates it. */
 export function adaptRegistryResponse(value: unknown): TransportResponse | undefined {
   const response = readResponse(value);
-  return response === undefined ? undefined : normaliseProviderResponse(response);
+  if (response === undefined) return undefined;
+  return { ...normaliseProviderResponse(response), raw: response };
 }
 
 export function normaliseProviderResponse(response: TransportResponse): TransportResponse {
@@ -207,12 +210,19 @@ export function normaliseToolName(name: string): string {
 }
 
 export function normaliseRenderInput(input: Record<string, unknown>): Record<string, unknown> {
-  const next: Record<string, unknown> = { ...input };
+  const next: Record<string, unknown> = { ...liftToolWrapper(input) };
   if (typeof next.components === "string") {
     const parsed = parseJson(stripChannelReasoning(next.components));
     if (parsed !== undefined) next.components = parsed;
   }
-  if (Array.isArray(next.components)) next.components = next.components.map((item) => normaliseComponent(item));
+  if (Array.isArray(next.components)) {
+    const components = next.components.map((item) => normaliseComponent(item));
+    if (components.length === 1 && isRecord(components[0]) && components[0].id !== "root") {
+      next.components = [{ ...components[0], id: "root" }];
+    } else {
+      next.components = components;
+    }
+  }
   return next;
 }
 
@@ -259,9 +269,26 @@ function recordFrom(input: unknown): Record<string, unknown> | undefined {
   return isRecord(input) ? input : undefined;
 }
 
+function liftToolWrapper(input: Record<string, unknown>): Record<string, unknown> {
+  if ("components" in input) return input;
+  if (typeof input.component === "string" || typeof input.type === "string") {
+    return { title: typeof input.title === "string" ? input.title : "Answer", components: [input] };
+  }
+  for (const [key, value] of Object.entries(input)) {
+    if (key === "title" || key === "messages" || !isRecord(value)) continue;
+    if (!("components" in value) && typeof value.component !== "string" && typeof value.type !== "string") continue;
+    const rest: Record<string, unknown> = { ...input };
+    delete rest[key];
+    const title = typeof rest.title === "string" ? rest.title : typeof value.title === "string" ? value.title : "Answer";
+    if ("components" in value) return { ...value, ...rest, title };
+    return { ...rest, title, components: [value] };
+  }
+  return input;
+}
+
 function normaliseComponent(value: unknown): unknown {
   if (!isRecord(value)) return value;
-  return renameType(liftProps(value));
+  return normaliseGroups(coerceNumbers(canonicalComponent(renameType(liftProps(value)))));
 }
 
 function liftProps(record: Record<string, unknown>): Record<string, unknown> {
@@ -273,6 +300,85 @@ function liftProps(record: Record<string, unknown>): Record<string, unknown> {
   }
   delete next.props;
   return next;
+}
+
+function canonicalComponent(record: Record<string, unknown>): Record<string, unknown> {
+  const next: Record<string, unknown> = { ...record };
+  if (typeof next.id === "string" && next.id.toLowerCase() === "root") next.id = "root";
+  const name = next.component;
+  if (typeof name !== "string") return next;
+  const ids = loadCatalog(catalogFile()).components.map((component) => component.id);
+  if (ids.includes(name)) return next;
+  const folded = ids.filter((id) => id.toLowerCase() === name.toLowerCase());
+  const canonical = folded.length === 1 ? folded[0] : undefined;
+  if (canonical !== undefined) next.component = canonical;
+  return next;
+}
+
+function coerceNumbers(record: Record<string, unknown>): Record<string, unknown> {
+  const name = record.component;
+  if (typeof name !== "string") return record;
+  const entry = loadCatalog(catalogFile()).components.find((component) => component.id === name);
+  if (entry === undefined) return record;
+  const next: Record<string, unknown> = { ...record };
+  for (const [key, schema] of Object.entries(entry.properties)) {
+    if (key in next) next[key] = coerceValue(next[key], schema);
+  }
+  return next;
+}
+
+function coerceValue(value: unknown, schema: unknown): unknown {
+  if (!isRecord(schema)) return value;
+  if ((schema.type === "number" || schema.type === "integer") && typeof value === "string" && /^-?\d+(\.\d+)?$/.test(value)) {
+    const number = Number(value);
+    return Number.isFinite(number) ? number : value;
+  }
+  if (schema.type === "array" && Array.isArray(value)) return value.map((item) => coerceValue(item, schema.items));
+  if (schema.type === "object" && isRecord(value) && isRecord(schema.properties)) {
+    const copy: Record<string, unknown> = { ...value };
+    for (const [key, child] of Object.entries(schema.properties)) {
+      if (key in copy) copy[key] = coerceValue(copy[key], child);
+    }
+    return copy;
+  }
+  return value;
+}
+
+function normaliseGroups(record: Record<string, unknown>): Record<string, unknown> {
+  if (Array.isArray(record.groups)) {
+    return { ...record, groups: record.groups.map((group) => normaliseGroup(group)) };
+  }
+  if (!isRecord(record.groups)) return record;
+  const groups = Object.entries(record.groups).map(([name, items]) => normaliseGroup({ name, items }));
+  return { ...record, groups };
+}
+
+function normaliseGroup(value: unknown): unknown {
+  if (!isRecord(value)) return value;
+  const next: Record<string, unknown> = { ...value };
+  if (typeof next.name !== "string" && typeof next.title === "string") {
+    next.name = next.title;
+    delete next.title;
+  }
+  if (!Array.isArray(next.items) && Array.isArray(next.rows)) {
+    next.items = next.rows;
+    delete next.rows;
+  }
+  if (Array.isArray(next.items)) next.items = next.items.map((item) => normaliseGroupItem(item));
+  return next;
+}
+
+function normaliseGroupItem(value: unknown): unknown {
+  if (typeof value === "string") {
+    const id = value.replace(/[^A-Za-z0-9._-]/g, "").slice(0, 64);
+    return { id: id === "" ? "item" : id, label: value.slice(0, 400) };
+  }
+  if (isRecord(value) && typeof value.label === "string" && typeof value.id !== "string") {
+    const label = value.label;
+    const id = label.replace(/[^A-Za-z0-9._-]/g, "").slice(0, 64);
+    return { ...value, id: id === "" ? "item" : id };
+  }
+  return value;
 }
 
 function renameType(record: Record<string, unknown>): Record<string, unknown> {

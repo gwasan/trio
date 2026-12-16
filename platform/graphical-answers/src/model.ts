@@ -3,10 +3,18 @@ import { CATALOG_ID, MESSAGE_VERSION, SURFACE_ID } from "./protocol.ts";
 import { openRegistryTransport, providerSelection } from "./provider.ts";
 import { acceptRenderInput, explainRenderInput, renderToolSchema } from "./schema.ts";
 
+export type ReplyAttempt = {
+  prompt: string;
+  attempt: number;
+  raw: unknown;
+  errors: string[];
+};
+
 export type ModelPrompt = {
   readonly catalog: ComponentCatalog;
   readonly text: string;
   readonly callTool: (name: string) => Promise<unknown>;
+  readonly replyLog?: ReplyAttempt[];
 };
 
 export type ModelUsage = { readonly inputTokens: number; readonly outputTokens: number };
@@ -16,6 +24,7 @@ export type ModelClient = {
   costUsd?: () => number;
   usage?: () => ModelUsage;
   modelId?: () => string;
+  replies?: () => readonly ReplyAttempt[];
 };
 
 export type ToolCall = {
@@ -56,6 +65,7 @@ export type TransportResponse = {
   readonly output: { readonly message: { readonly role: "assistant"; readonly content: readonly TransportBlock[] } };
   readonly usage?: { readonly inputTokens: number; readonly outputTokens: number };
   readonly cost?: number;
+  readonly raw?: unknown;
 };
 
 export type ModelTransport = {
@@ -77,7 +87,7 @@ const maxInvalidRetries = 2;
 
 export function liveModel(): ModelClient | undefined {
   if (providerSelection() === undefined) return undefined;
-  const state = { usd: 0, inputTokens: 0, outputTokens: 0, modelId: "" };
+  const state = { usd: 0, inputTokens: 0, outputTokens: 0, modelId: "", replies: [] as ReplyAttempt[] };
   let opened: Promise<ModelTransport> | undefined;
   return {
     costUsd() {
@@ -88,6 +98,9 @@ export function liveModel(): ModelClient | undefined {
     },
     modelId() {
       return state.modelId;
+    },
+    replies() {
+      return state.replies;
     },
     async compose(prompt) {
       opened ??= openRegistryTransport();
@@ -108,7 +121,7 @@ export function liveModel(): ModelClient | undefined {
           }
         },
       };
-      return composeWithTransport(wrapped, prompt);
+      return composeWithTransport(wrapped, { ...prompt, replyLog: state.replies });
     },
   };
 }
@@ -142,9 +155,11 @@ export async function composeWithTransport(transport: ModelTransport, prompt: Mo
   const messages: TransportMessage[] = [{ role: "user", content: [{ text: prompt.text }] }];
   let invalidRetries = 0;
   let force = initialToolChoice(transport);
+  let attempt = 0;
   for (let round = 0; round < maxRounds; round += 1) {
     let response: TransportResponse;
     const choice = toolChoiceFor(force);
+    attempt += 1;
     try {
       response = await transport.converse({
         modelId: transport.modelId,
@@ -157,6 +172,8 @@ export async function composeWithTransport(transport: ModelTransport, prompt: Mo
         ...(choice === undefined ? {} : { toolChoice: choice }),
       });
     } catch (error) {
+      const failure = safeError(error);
+      prompt.replyLog?.push({ prompt: prompt.text, attempt, raw: null, errors: [failure] });
       if (force !== "off" && toolChoiceUnsupported(error)) {
         force = force === "tool" ? "any" : "off";
         continue;
@@ -194,6 +211,8 @@ export async function composeWithTransport(transport: ModelTransport, prompt: Mo
       }
       ready.push({ id: block.toolUse.toolUseId, name: block.toolUse.name, input });
     }
+    const errors = [...new Set(problems)];
+    prompt.replyLog?.push({ prompt: prompt.text, attempt, raw: response.raw ?? response.output, errors });
     if (problems.length > 0) {
       if (invalidRetries >= maxInvalidRetries) return undefined;
       invalidRetries += 1;
@@ -232,23 +251,23 @@ function toolList(catalog: ComponentCatalog): TransportTool[] {
 }
 
 function instructions(catalog: ComponentCatalog): string {
-  const components = catalog.components
-    .map((component) => `${component.id} (${component.kind}): ${component.description} Required: ${component.required.join(", ") || "none"}.`)
-    .join("\n");
+  const components = catalog.components.map((component) => componentLine(component)).join("\n");
   const tools = catalog.tools.map((tool) => `${tool.name}: ${tool.description}`).join("\n");
   const example = exampleCall(catalog);
   const actions = catalog.actions.map((action) => action.name).join(", ");
+  const text = catalog.components.find((component) => component.required.includes("text") && component.kind === "basic");
   return [
     "Call a data tool when you need rows. Then call render once.",
-    "render.components is the catalog view. One component has id root. Use at most 8 components.",
-    shapeRules(catalog),
-    example === "" ? "" : `Example call: ${example}`,
-    "The example shows the shape only. Choose the component whose description matches the request.",
-    `Actions: ${actions}. Do not invent an action.`,
-    "Props are JSON values. Do not write a separate answer, and do not send HTML or JavaScript.",
-    `version is ${MESSAGE_VERSION}. surfaceId is ${SURFACE_ID}. catalogId is ${CATALOG_ID}.`,
+    "Choose the component whose Use when line matches the request. A component whose Use when line does not match is wrong.",
     "Components:",
     components,
+    shapeRules(),
+    example === "" ? "" : `Example call: ${example}`,
+    "The example shows the shape only. Do not copy its component when another Use when line matches.",
+    `Actions: ${actions}. Do not invent an action.`,
+    `When nothing matches, use ${catalog.layout}, ${text?.id ?? catalog.fallbackComponent}, and ${catalog.fallbackComponent}.`,
+    "Props are JSON values. Do not write a separate answer, and do not send HTML or JavaScript.",
+    `version is ${MESSAGE_VERSION}. surfaceId is ${SURFACE_ID}. catalogId is ${CATALOG_ID}.`,
     "Tools:",
     tools,
   ]
@@ -256,13 +275,21 @@ function instructions(catalog: ComponentCatalog): string {
     .join("\n");
 }
 
-function renderDescription(catalog: ComponentCatalog, example: string): string {
-  const sample = example === "" ? "" : ` Example: ${example}`;
-  return `Return the graphical answer. ${shapeRules(catalog)}${sample} The example shows the shape only.`;
+function componentLine(component: ComponentCatalog["components"][number]): string {
+  const use = component.useWhen === "" ? component.description : `Use when ${component.useWhen}`;
+  const together = component.together.length === 0 ? "" : ` Together: ${component.together.join(", ")}.`;
+  const required = component.required.join(", ");
+  return `${component.id}: ${use} Required: ${required === "" ? "none" : required}.${together}`;
 }
 
-function shapeRules(catalog: ComponentCatalog): string {
-  return `Use the fewest components. Do not add ${catalog.layout} unless the request asks for more than one part. Each component has id and component. Put every prop on the component. Do not use a field named type. Do not nest props. Do not send components as a string.`;
+function renderDescription(catalog: ComponentCatalog, example: string): string {
+  const lines = catalog.components.map((component) => componentLine(component)).join(" ");
+  const sample = example === "" ? "" : ` Example: ${example}`;
+  return `Return the graphical answer. Choose by Use when. ${lines} ${shapeRules()}${sample} The example shows the shape only.`;
+}
+
+function shapeRules(): string {
+  return "One component has id root. Each component has id and component. Put every prop on the component. Do not use a field named type. Do not nest props. Do not send components as a string.";
 }
 
 function exampleCall(catalog: ComponentCatalog): string {
@@ -313,7 +340,7 @@ function toolChoiceUnsupported(error: unknown): boolean {
 }
 
 function feedback(lines: readonly string[]): string {
-  const text = [...new Set(lines)].join("; ").replaceAll("<", "").replaceAll(">", "").slice(0, 700);
+  const text = [...new Set(lines)].join("; ").replaceAll("<", "").replaceAll(">", "").slice(0, 1200);
   return text === "" ? RENDER_REJECTED : text;
 }
 

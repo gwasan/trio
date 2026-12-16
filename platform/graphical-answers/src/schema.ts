@@ -70,6 +70,7 @@ export function explainRenderInput(input: Record<string, unknown>): string[] {
   else if (!Array.isArray(input.components)) problems.push("components: expected an array");
   if (typeof input.title !== "string" || input.title.trim() === "" || input.title.length > 400) problems.push("title: expected text");
   if (Array.isArray(input.components)) {
+    problems.push(...rootProblems(input.components));
     problems.push(...actionProblems(input.components));
     problems.push(...componentProblems(input.components));
   }
@@ -101,7 +102,12 @@ function componentProblems(components: readonly unknown[]): string[] {
     }
     const entry = catalog.components.find((component) => component.id === item.component);
     if (entry === undefined) {
-      problems.push(safeName.test(item.component) ? `${path}.component: unknown component '${item.component}'` : `${path}.component: unknown component`);
+      const allowed = catalog.components.map((component) => component.id).join(", ");
+      problems.push(
+        safeName.test(item.component)
+          ? `${path}.component: unknown component '${item.component}'; allowed: ${allowed}`
+          : `${path}.component: unknown component`,
+      );
       return;
     }
     problems.push(...componentErrors(entry, item, path));
@@ -114,7 +120,39 @@ function componentErrors(entry: CatalogComponent, item: Record<string, unknown>,
   const check = ajv.compile(bedrockComponent(entry));
   if (check(item) === true) return [];
   const lines = (check.errors ?? []).map((error) => formatError(error, path)).filter((line) => line !== "");
+  const example = lines.length > 0 ? exampleFor(entry) : undefined;
+  if (example !== undefined) lines.push(`${path}: shape ${JSON.stringify(example)}`);
   return lines.length > 0 ? lines : [`${path}: props are not valid for this component`];
+}
+
+function rootProblems(components: readonly unknown[]): string[] {
+  const roots = components.filter((item) => isRecord(item) && item.id === "root").length;
+  return roots === 1 ? [] : ["components: one component must have id 'root'"];
+}
+
+export function exampleFor(component: CatalogComponent): Record<string, unknown> | undefined {
+  const props: Record<string, unknown> = { id: "root", component: component.id };
+  for (const key of component.required) props[key] = exampleValue(component.properties[key], 0);
+  return acceptRenderInput({ title: "Answer", components: [props] }) === undefined ? undefined : props;
+}
+
+function exampleValue(schema: unknown, depth: number): unknown {
+  if (depth > 6 || !isRecord(schema)) return "value";
+  if (schema.$ref === "#/$defs/id") return loadCatalog(catalogFile()).actions[0]?.name ?? "item";
+  if (Array.isArray(schema.enum)) {
+    const first = schema.enum.find((item) => typeof item === "string");
+    return typeof first === "string" ? first : "value";
+  }
+  if (schema.type === "number" || schema.type === "integer") return 1;
+  if (schema.type === "array") return [exampleValue(schema.items, depth + 1)];
+  if (schema.type === "object" && isRecord(schema.properties) && Array.isArray(schema.required)) {
+    const object: Record<string, unknown> = {};
+    for (const key of schema.required) {
+      if (typeof key === "string") object[key] = exampleValue(schema.properties[key], depth + 1);
+    }
+    return object;
+  }
+  return "value";
 }
 
 function formatError(error: ErrorObject, path: string): string {
@@ -125,7 +163,15 @@ function formatError(error: ErrorObject, path: string): string {
     const field = params.additionalProperty;
     return safeName.test(field) ? `${where}.${field}: unknown field '${field}'` : `${where}: unknown field`;
   }
-  if (error.keyword === "type" || error.keyword === "enum" || error.keyword === "const" || error.keyword === "pattern") return `${where}: value is not allowed`;
+  if (error.keyword === "type") {
+    const type = Array.isArray(params.type) ? params.type.join(" or ") : params.type;
+    return `${where}: expected ${typeof type === "string" && type !== "" ? type : "value"}`;
+  }
+  if (error.keyword === "enum" && Array.isArray(params.allowedValues)) {
+    const allowed = params.allowedValues.filter((item): item is string => typeof item === "string").join(", ");
+    if (allowed !== "") return `${where}: value is not allowed; allowed: ${allowed}`;
+  }
+  if (error.keyword === "enum" || error.keyword === "const" || error.keyword === "pattern") return `${where}: value is not allowed`;
   if (error.keyword === "minItems" || error.keyword === "maxItems" || error.keyword === "minLength" || error.keyword === "maxLength" || error.keyword === "minContains" || error.keyword === "maxContains") {
     return `${where}: value is out of range`;
   }

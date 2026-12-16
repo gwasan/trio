@@ -3,8 +3,12 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { repoRoot } from "../../gate/src/repo-root.ts";
+import { answerTurn } from "../src/answer.ts";
 import { cueScore } from "../src/compose.ts";
 import { loadCatalog } from "../src/catalog.ts";
+import { componentNames } from "../src/messages.ts";
+import { validateCatalog } from "../src/schema.ts";
 import { featureSize } from "../src/features.ts";
 import { loadEval } from "../src/measure.ts";
 import { catalogFile, evalFile, moduleRoot } from "../src/paths.ts";
@@ -55,6 +59,32 @@ test("a trio component is a catalog entry plus a renderer, not an agent edit", (
   }
   const renderers = readdirSync(join(root, "src/renderers")).filter((name) => name.endsWith(".ts") && name !== "load.ts");
   assert.deepEqual(renderers.map((name) => name.slice(0, -3)).sort(), trio.map((component) => component.id).sort());
+});
+
+test("every component says when to use it", () => {
+  for (const component of catalog.components) assert.equal(component.useWhen.length > 0, true, component.id);
+});
+
+test("grouped feature requests bind a component that exists", async () => {
+  const grouping = catalog.components.find((component) => component.cues.includes("big and small"));
+  assert.ok(grouping !== undefined);
+  assert.equal(catalog.components.some((component) => component.id === grouping.id), true);
+  const root = repoRoot(import.meta.url);
+  for (const text of ["show me a list of big and small features", "group features into big and small"]) {
+    const reply = await answerTurn({
+      team: "payments",
+      body: { text },
+      appRoot: root,
+      transitionsFile: join(root, "config/transitions.yaml"),
+      fixtures: true,
+      now: new Date("2026-12-16T00:00:00Z"),
+      token: "",
+      tokenEnv: "GITHUB_TOKEN",
+      repository: "gwasan/trio",
+    });
+    assert.equal(validateCatalog(reply.body.messages), true, text);
+    assert.deepEqual(componentNames(reply.body.messages), [grouping.id], text);
+  }
 });
 
 test("holdout phrasings are not written into the catalog or the agent", () => {

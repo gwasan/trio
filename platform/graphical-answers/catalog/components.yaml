@@ -75,6 +75,7 @@ components:
   - id: Text
     kind: basic
     description: Plain text. Use for a short explanation or a button label.
+    use_when: a short explanation or a button label is enough, and the request is not a count, a list, a chart, or a state machine.
     cues: []
     required: [text]
     properties:
@@ -82,6 +83,7 @@ components:
   - id: Column
     kind: basic
     description: Vertical stack of child component ids. Use for mixed layouts and forms.
+    use_when: the answer has more than one component, such as a form or a mix. Do not add it around a single component.
     cues: []
     required: [children]
     properties:
@@ -93,6 +95,7 @@ components:
   - id: Row
     kind: basic
     description: Horizontal stack of child component ids.
+    use_when: the user asks for components side by side.
     cues: []
     required: [children]
     properties:
@@ -104,6 +107,7 @@ components:
   - id: Card
     kind: basic
     description: A frame around one child component id.
+    use_when: the user asks for a frame around one component. Do not add a frame around a chart, a count, or plain text.
     cues: []
     required: [child]
     properties:
@@ -111,6 +115,7 @@ components:
   - id: TextField
     kind: basic
     description: A text field so the user can give the next request more input.
+    use_when: the user asks to type a word or filter. Include the together components and the layout. Do not use it for a diagram or a count.
     cues: ["ask me", "filter", "form", "type a"]
     together: [Text, Button]
     prompt: Type a word to filter.
@@ -123,6 +128,7 @@ components:
   - id: Button
     kind: basic
     description: A button that sends a catalog action.
+    use_when: a button sends one catalog action.
     cues: []
     required: [child, action]
     properties:
@@ -141,6 +147,7 @@ components:
   - id: Table
     kind: trio
     description: Rows with a clickable first cell. Use for records the user may open.
+    use_when: a list of records the user may open. Not grouped records, a count, a chart, or a state machine.
     cues: ["list", "table", "rows"]
     required: [title, columns, rows]
     properties:
@@ -175,6 +182,7 @@ components:
   - id: GroupedList
     kind: trio
     description: Rows grouped by a field. Feature size uses the size rule in this file.
+    use_when: records split into groups, including big and small features. groups is an array of name plus items, and each item has id and label.
     cues: ["big and small", "grouped", "group", "big", "small"]
     required: [title, groups]
     properties:
@@ -205,6 +213,7 @@ components:
   - id: Chart
     kind: trio
     description: A bar or line chart of counts.
+    use_when: a bar or line chart. Do not wrap it in a frame. values are numbers.
     cues: ["chart", "bar chart", "line chart", "plot"]
     required: [title, kind, labels, values]
     properties:
@@ -227,6 +236,7 @@ components:
   - id: MermaidDiagram
     kind: trio
     description: A state diagram. Nodes send the show_state action.
+    use_when: a flow or a state machine. Not a table of work items and not a text field.
     cues: ["state machine", "diagram"]
     required: [title, diagram, states, action]
     properties:
@@ -248,6 +258,7 @@ components:
   - id: Stat
     kind: trio
     description: One number and a label, for a count or total.
+    use_when: one count or total, including how many. Do not answer a count with plain text or a frame.
     cues: ["how many", "total", "count", "number of"]
     required: [label, value]
     properties:

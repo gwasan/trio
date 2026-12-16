@@ -13,6 +13,7 @@ export type CatalogComponent = {
   readonly id: string;
   readonly kind: "basic" | "trio";
   readonly description: string;
+  readonly useWhen: string;
   readonly cues: readonly string[];
   readonly required: readonly string[];
   readonly properties: Readonly<Record<string, unknown>>;
@@ -134,6 +135,7 @@ function readComponent(value: unknown): CatalogComponent {
     id,
     kind,
     description: typeof component.description === "string" ? component.description : "",
+    useWhen: typeof component.use_when === "string" ? component.use_when : "",
     cues: stringList(component.cues),
     required: stringList(component.required),
     properties: properties as Record<string, unknown>,
