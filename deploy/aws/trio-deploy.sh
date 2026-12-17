@@ -102,6 +102,7 @@ if (problems.length > 0) {
   process.exit(1);
 }
 '
+  node "$HERE/aws-credentials.mjs"
 fi
 
 # shellcheck disable=SC1091

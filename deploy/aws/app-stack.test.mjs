@@ -2,13 +2,15 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
-import { readFileSync, readdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import fc from "fast-check";
 
+import { credentialProblem } from "./aws-credentials.mjs";
 import { loadConfig } from "./read-config.mjs";
 import { startAgent } from "../../template/app/deploy/agent.mjs";
 import {
@@ -483,4 +485,61 @@ test("smoke against a local server checks every team and does not call tofu", { 
     healthy.server.close();
     broken.server.close();
   }
+});
+
+test("deploy refuses to start OpenTofu when AWS credentials are missing", async () => {
+  const secret = "credential-planted-value";
+  const dir = mkdtempSync(join(tmpdir(), "trio-aws-"));
+  const credentials = join(dir, "credentials");
+  const config = join(dir, "config");
+  writeFileSync(credentials, `[other]\naws_secret_access_key = ${secret}\n`);
+  writeFileSync(config, `# ${secret}\n`);
+  const script = readFileSync(join(here, "trio-deploy.sh"), "utf8");
+  const credentialLine = script.indexOf('node "$HERE/aws-credentials.mjs"');
+  const installLine = script.indexOf("install_aws_tools");
+  const initLine = script.indexOf("init -input=false");
+  assert.ok(credentialLine > 0 && credentialLine < installLine && credentialLine < initLine);
+  const result = await runScript([join(here, "trio-deploy.sh"), "deploy", "--config", join(root, "trio.config.yaml")], {
+    AWS_PROFILE: "",
+    AWS_ACCESS_KEY_ID: "",
+    AWS_SECRET_ACCESS_KEY: secret,
+    AWS_SESSION_TOKEN: "",
+    AWS_WEB_IDENTITY_TOKEN_FILE: "",
+    AWS_CONTAINER_CREDENTIALS_RELATIVE_URI: "",
+    AWS_CONTAINER_CREDENTIALS_FULL_URI: "",
+    AWS_SHARED_CREDENTIALS_FILE: credentials,
+    AWS_CONFIG_FILE: config,
+    HOME: dir,
+  });
+  assert.equal(result.status, 1);
+  const output = `${result.stdout}${result.stderr}`;
+  assert.match(output, /Fix: set AWS_PROFILE to a profile with credentials\./);
+  assert.equal(output.includes(secret), false);
+  assert.equal(output.includes("No valid credential sources found"), false);
+  assert.equal(output.includes("OpenTofu"), false);
+});
+
+test("property: a credential error stays the fixed line and hides the secret", async () => {
+  const secretArb = fc.stringMatching(/^[a-z0-9]{8,16}$/).map((value) => `credential-${value}`);
+  await fc.assert(
+    fc.asyncProperty(secretArb, fc.stringMatching(/^[a-z]{1,12}$/), async (secret, profile) => {
+      const problem = credentialProblem({
+        env: { AWS_PROFILE: profile, AWS_SECRET_ACCESS_KEY: secret },
+        credentialsText: `[${profile}]\naws_secret_access_key = ${secret}\n`,
+        configText: "",
+        webIdentityFileExists: false,
+      });
+      assert.equal(problem, "Fix: set AWS_PROFILE to a profile with credentials.");
+      assert.equal(problem.includes(secret), false);
+      const ready = credentialProblem({
+        env: { AWS_PROFILE: profile, AWS_ACCESS_KEY_ID: "TESTACCESSKEY00000001", AWS_SECRET_ACCESS_KEY: secret },
+        credentialsText: "",
+        configText: "",
+        webIdentityFileExists: false,
+      });
+      assert.equal(ready, undefined);
+      return true;
+    }),
+    { seed: SEED, numRuns: RUNS },
+  );
 });
