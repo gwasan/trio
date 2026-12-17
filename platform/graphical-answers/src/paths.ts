@@ -9,6 +9,10 @@ export function catalogFile(): string {
   return join(moduleRoot(), "catalog/components.yaml");
 }
 
+export function clientBundleFile(): string {
+  return join(moduleRoot(), "chat.js");
+}
+
 export function evalFile(): string {
   return join(moduleRoot(), "eval/requests.yaml");
 }

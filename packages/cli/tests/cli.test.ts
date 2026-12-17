@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { test } from "node:test";
 
 import { parse, stringify } from "yaml";
@@ -12,7 +12,7 @@ import { releaseWorkspaceYaml } from "../../../platform/gate/src/runtime-pack.ts
 import { addTeam } from "../src/add-team.ts";
 import { appOverlayProblems, check, configGate } from "../src/check.ts";
 import { tarballPackageVersion } from "../src/gate-pack.ts";
-import { createApp } from "../src/new-app.ts";
+import { createApp, NEUTRAL_OWNER } from "../src/new-app.ts";
 import { missingReadmePaths } from "../src/readme-paths.ts";
 import { upgrade } from "../src/upgrade.ts";
 import { trioRootFrom } from "../src/version.ts";
@@ -32,9 +32,15 @@ test("create-trio writes a pinned app and refuses a second copy", () => {
     assert.match(config, /trio: "0\.2\.2"/);
     assert.match(config, /extends: trio\/defaults/);
     assert.doesNotMatch(config, /__TRIO_VERSION__/);
+    assert.doesNotMatch(config, /trio-demo/);
+    assert.doesNotMatch(config, /login: gwasan/);
+    assert.match(config, new RegExp(`^app: ${basename(dir).toLowerCase()}$`, "m"));
+    assert.match(config, new RegExp(`login: ${NEUTRAL_OWNER}`));
+    assert.match(config, new RegExp(`url: "https://example\\.invalid/${basename(dir).toLowerCase()}\\.git"`));
     const workflow = readFileSync(join(dir, ".github/workflows/gate.yml"), "utf8");
     assert.match(workflow, /uses: gwasan\/trio\/\.github\/workflows\/gate-reusable\.yml@v0\.2\.2/);
-    assert.match(readFileSync(join(dir, "CODEOWNERS"), "utf8"), /Placeholder owner: @gwasan/);
+    assert.match(readFileSync(join(dir, "CODEOWNERS"), "utf8"), /Placeholder owner: @app-owner/);
+    assert.match(readFileSync(join(dir, "CODEOWNERS"), "utf8"), new RegExp(`/\\.github/ @${NEUTRAL_OWNER}`));
     assert.equal(existsSync(join(dir, "apis")), false);
     assert.equal(existsSync(join(dir, "screens")), false);
     assert.match(readFileSync(join(dir, "pnpm-workspace.yaml"), "utf8"), /apps\/\*\/\*/);
@@ -62,9 +68,9 @@ test("trio add team payments writes the layout and a secret reference", () => {
     assert.match(config, /payments/);
     assert.doesNotMatch(readFileSync(join(dir, "deploy/helm/values.yaml"), "utf8"), /BEGIN |AKIA|ghp_|sk-/);
     const owners = readFileSync(join(dir, "CODEOWNERS"), "utf8");
-    assert.match(owners, /\/apps\/payments\/ @gwasan/);
-    assert.match(owners, /\/specs\/payments\/ @gwasan/);
-    assert.match(owners, /\/config\/teams\/payments\/ @gwasan/);
+    assert.match(owners, new RegExp(`/apps/payments/ @${NEUTRAL_OWNER}`));
+    assert.match(owners, new RegExp(`/specs/payments/ @${NEUTRAL_OWNER}`));
+    assert.match(owners, new RegExp(`/config/teams/payments/ @${NEUTRAL_OWNER}`));
     for (const relative of [
       "apps/payments/api/src/index.ts",
       "apps/payments/api/src/public.ts",
@@ -109,7 +115,7 @@ test("read-config accepts a generated app after trio add team x5", () => {
     });
     const config = JSON.parse(output) as { teams: string[]; app_name: string; region: string };
     assert.deepEqual(config.teams, ["x5"]);
-    assert.equal(config.app_name, "trio-app");
+    assert.equal(config.app_name, basename(dir).toLowerCase());
     assert.equal(config.region, "ap-southeast-2");
   } finally {
     rmSync(dir, { recursive: true, force: true });

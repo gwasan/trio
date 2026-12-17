@@ -54,6 +54,14 @@ import { checkOwnership } from "./check-ownership.ts";
 import { diffModels, workItemDrift } from "./check-work-item.ts";
 import { findSecretValues } from "./identities.ts";
 import { inspectTsconfig } from "./check-strict.ts";
+import {
+  documentedAddHolds,
+  newAppIdentityHolds,
+  oldDocumentedAddHolds,
+  oldNewAppIdentityHolds,
+  type AppIdentitySample,
+} from "./adoption-behaviour.ts";
+import { previousReleaseDeniesNativeBuild, releaseDeniesNativeBuild } from "./tarball-build.ts";
 import { repoRoot } from "./repo-root.ts";
 import { gateStatus } from "./fail-on-skip-reporter.ts";
 import { configuredRetryProblems, gateTestEnvironment, runNodeTests } from "./run-tests.ts";
@@ -1240,6 +1248,35 @@ export const bugCases: readonly BugCase[] = [
     fc.constantFrom("tarball", "runtime", "port", "group"),
     (piece) => readmeBehaviourHolds(piece),
     (piece) => oldReadmeBehaviourHolds(piece),
+  ),
+  make(
+    "bug: issue 87 a new app keeps the caller's git url and owner",
+    "issue 87",
+    100,
+    fc.record({
+      name: fc.string({ minLength: 1, maxLength: 8, unit: fc.constantFrom(..."abcdefghijklmnopqrstuvwxyz") }),
+      owner: fc.string({ minLength: 1, maxLength: 8, unit: fc.constantFrom(..."abcdefghijklmnopqrstuvwxyz") }),
+      host: fc.string({ minLength: 1, maxLength: 8, unit: fc.constantFrom(..."abcdefghijklmnopqrstuvwxyz") }),
+      supplied: fc.boolean(),
+    }),
+    (sample: AppIdentitySample) => newAppIdentityHolds(sample),
+    (sample: AppIdentitySample) => oldNewAppIdentityHolds(sample),
+  ),
+  make(
+    "bug: issue 88 the generated README add command creates the team",
+    "issue 88",
+    100,
+    fc.string({ minLength: 1, maxLength: 8, unit: fc.constantFrom(..."abcdefghijklmnopqrstuvwxyz") }),
+    (team) => documentedAddHolds(team),
+    (team) => oldDocumentedAddHolds(team),
+  ),
+  make(
+    "bug: issue 89 a release tarball install does not build cpu-features",
+    "issue 89",
+    100,
+    fc.string({ minLength: 1, maxLength: 8, unit: fc.constantFrom(..."abcdefghijklmnopqrstuvwxyz") }),
+    (token) => releaseDeniesNativeBuild(token),
+    (token) => previousReleaseDeniesNativeBuild(token),
   ),
   make(
     "bug: issue 92 the gate installs the commit tarball",
