@@ -1,0 +1,148 @@
+import assert from "node:assert/strict";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { createServer } from "node:http";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { repoRoot } from "../src/repo-root.ts";
+
+const root = repoRoot(import.meta.url);
+const version = (JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version: string }).version;
+const releaseUrl = `https://github.com/gwasan/trio/releases/download/v${version}/`;
+
+function tempDir(prefix: string): string {
+  return mkdtempSync(join(tmpdir(), prefix));
+}
+
+function newApplicationScript(): string {
+  const readme = readFileSync(join(root, "README.md"), "utf8");
+  const script = [...readme.matchAll(/```sh\n([\s\S]*?)```/g)]
+    .map((match) => match[1] ?? "")
+    .find((text) => text.includes("create-trio") && text.includes("trio-runtime-"));
+  if (script === undefined) throw new Error("README new application steps were not found");
+  return script;
+}
+
+function freePort(): Promise<number> {
+  const probe = createServer();
+  return new Promise((resolve, reject) => {
+    probe.once("error", reject);
+    probe.listen(0, "127.0.0.1", () => {
+      const address = probe.address();
+      const port = typeof address === "object" && address !== null ? address.port : 0;
+      probe.close(() => resolve(port));
+    });
+  });
+}
+
+// A server in this process cannot answer while spawnSync runs the install.
+function serveTarballs(dir: string, port: number): ChildProcess {
+  return spawn("python3", ["-m", "http.server", String(port), "--bind", "127.0.0.1", "--directory", dir], {
+    stdio: "ignore",
+  });
+}
+
+function pnpmBin(version: string, home: string): string {
+  const dir = join(home, "pnpm-pkg");
+  const installed = spawnSync("npm", ["install", "--silent", "--prefix", dir, `pnpm@${version}`], {
+    encoding: "utf8",
+    timeout: 120_000,
+  });
+  assert.equal(installed.status, 0, `${version}\n${installed.stdout ?? ""}\n${installed.stderr ?? ""}`);
+  return join(dir, "node_modules/.bin");
+}
+
+function directTarball(dependencies: Record<string, string> | undefined, name: string): void {
+  const spec = dependencies?.[name] ?? "";
+  assert.match(spec, /^https?:\/\/.+\.tgz$/, `${name} is a direct tarball (${spec})`);
+}
+
+test(
+  "the README new application block installs on pnpm 10.33.4 and pnpm 12.29.0",
+  { timeout: 1_200_000 },
+  async () => {
+    const packed = tempDir("trio-readme-pack-");
+    const packedResult = spawnSync(process.execPath, ["--experimental-strip-types", "scripts/pack-release.ts", packed], {
+      cwd: root,
+      encoding: "utf8",
+      timeout: 300_000,
+      maxBuffer: 20 * 1024 * 1024,
+    });
+    assert.equal(packedResult.status, 0, `${packedResult.stdout ?? ""}\n${packedResult.stderr ?? ""}`);
+    const port = await freePort();
+    const server = serveTarballs(packed, port);
+    const origin = `http://127.0.0.1:${port}/`;
+    const script = newApplicationScript().replaceAll(releaseUrl, origin);
+    const ready = spawnSync(
+      "curl",
+      ["--retry", "20", "--retry-connrefused", "--retry-all-errors", "-fsS", "-o", "/dev/null", origin],
+      { timeout: 10_000 },
+    );
+    assert.equal(ready.status, 0, "the tarball server did not start");
+    assert.equal(script.includes("github.com/gwasan/trio/releases/download"), false);
+    assert.equal(script.includes("blockExoticSubdeps"), false);
+    const schema = join(root, ".venv/bin/check-jsonschema");
+    try {
+      // pnpm 12 is first so a returning exotic subdependency fails before the longer install.
+      for (const pnpmVersion of ["12.29.0", "10.33.4"]) {
+        const home = tempDir("trio-readme-home-");
+        const parent = tempDir("trio-readme-app-");
+        const appPort = pnpmVersion.startsWith("12.") ? "18781" : "18780";
+        try {
+          const env: NodeJS.ProcessEnv = {
+            ...process.env,
+            HOME: home,
+            XDG_DATA_HOME: join(home, "xdg"),
+            PNPM_HOME: join(home, "pnpm-home"),
+            npm_config_cache: join(home, "npm-cache"),
+            npm_config_store_dir: join(home, "store"),
+            PATH: `${pnpmBin(pnpmVersion, home)}:${process.env.PATH ?? ""}`,
+            PORT: appPort,
+            CI: "1",
+          };
+          if (existsSync(schema)) env.TRIO_JSONSCHEMA_BIN = schema;
+          const started = Date.now();
+          const walk = spawnSync("sh", ["-c", script], {
+            cwd: parent,
+            encoding: "utf8",
+            env,
+            timeout: 420_000,
+            maxBuffer: 20 * 1024 * 1024,
+          });
+          const output = `${walk.stdout ?? ""}\n${walk.stderr ?? ""}`;
+          const elapsed = Date.now() - started;
+          assert.equal(walk.status, 0, `${pnpmVersion} ${elapsed}ms\n${output}`);
+          assert.equal(output.includes("ERR_PNPM_EXOTIC_SUBDEP"), false, pnpmVersion);
+          assert.match(output, /check: ok/);
+          assert.match(output, /\{"status":"ok"\}/);
+          const runnerPkg = JSON.parse(readFileSync(join(parent, "runner/package.json"), "utf8")) as {
+            dependencies?: Record<string, string>;
+          };
+          const appPkg = JSON.parse(readFileSync(join(parent, "trio-demo/package.json"), "utf8")) as {
+            dependencies?: Record<string, string>;
+          };
+          for (const name of ["trio", "@trio/runtime", "@trio/gate"]) {
+            directTarball(runnerPkg.dependencies, name);
+            directTarball(appPkg.dependencies, name);
+          }
+          for (const file of [
+            join(parent, "runner/pnpm-workspace.yaml"),
+            join(parent, "trio-demo/pnpm-workspace.yaml"),
+          ]) {
+            const yaml = readFileSync(file, "utf8");
+            assert.equal(yaml.includes("blockExoticSubdeps"), false, yaml);
+          }
+          console.log(`readme install ${pnpmVersion} ${elapsed}ms`);
+        } finally {
+          rmSync(home, { recursive: true, force: true });
+          rmSync(parent, { recursive: true, force: true });
+        }
+      }
+    } finally {
+      server.kill("SIGTERM");
+      rmSync(packed, { recursive: true, force: true });
+    }
+  },
+);

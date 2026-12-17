@@ -16,6 +16,37 @@ export function publishedRuntimeDependencies(
   return published;
 }
 
+/** A url, tarball, or git spec. pnpm 11+ rejects these on a subdependency. */
+function exoticSpec(spec: string): boolean {
+  return (
+    spec.startsWith("https:") ||
+    spec.startsWith("http:") ||
+    spec.startsWith("git+") ||
+    spec.startsWith("git:") ||
+    spec.startsWith("github:") ||
+    spec.startsWith("file:") ||
+    spec.startsWith("link:") ||
+    spec.endsWith(".tgz")
+  );
+}
+
+/**
+ * Another @trio package addressed by a tarball URL is a peer.
+ * The app lists that tarball as its own dependency, which pnpm still allows.
+ */
+export function peerExoticTrioDependencies(dependencies: Readonly<Record<string, string>>): {
+  readonly dependencies: Record<string, string>;
+  readonly peerDependencies: Record<string, string>;
+} {
+  const kept: Record<string, string> = {};
+  const peers: Record<string, string> = {};
+  for (const [name, spec] of Object.entries(dependencies)) {
+    if (name.startsWith("@trio/") && exoticSpec(spec)) peers[name] = spec;
+    else kept[name] = spec;
+  }
+  return { dependencies: kept, peerDependencies: peers };
+}
+
 /**
  * Install scripts in the runtime dependency tree. pnpm 12 refuses them unless
  * the consumer names each package. pnpm 10.33.4 accepts the same keys.

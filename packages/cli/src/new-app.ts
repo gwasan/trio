@@ -29,19 +29,29 @@ function replaceVersion(dir: string, version: string): void {
   }
 }
 
-function releaseTrioSpec(cwd: string): string | undefined {
+function directTarballSpec(spec: string | undefined): string | undefined {
+  if (spec === undefined) return undefined;
+  if (spec.includes(".tgz") || spec.startsWith("file:") || spec.startsWith("https://") || spec.startsWith("http://")) {
+    return spec;
+  }
+  return undefined;
+}
+
+/** Tarball specs the current folder already installed. The generated app depends on each one directly. */
+function installedReleaseSpecs(cwd: string): Record<string, string> {
   const file = join(cwd, "package.json");
-  if (!existsSync(file)) return undefined;
+  if (!existsSync(file)) return {};
   try {
     const installed = JSON.parse(readFileSync(file, "utf8")) as { dependencies?: Record<string, string> };
-    const spec = installed.dependencies?.trio;
-    if (spec === undefined) return undefined;
-    if (spec.includes(".tgz") || spec.startsWith("file:") || spec.startsWith("https://") || spec.startsWith("http://")) {
-      return spec;
+    const specs: Record<string, string> = {};
+    for (const [name, spec] of Object.entries(installed.dependencies ?? {})) {
+      if (name !== "trio" && !name.startsWith("@trio/")) continue;
+      const direct = directTarballSpec(spec);
+      if (direct !== undefined) specs[name] = direct;
     }
-    return undefined;
+    return specs;
   } catch {
-    return undefined;
+    return {};
   }
 }
 
@@ -86,9 +96,11 @@ export function createApp(dir: string | undefined, env: NodeJS.ProcessEnv = proc
   };
   pkg.name = packageName(dir);
   pkg.packageManager = `pnpm@${pnpm}`;
-  const release = releaseTrioSpec(cwd);
+  const release = installedReleaseSpecs(cwd);
   if (pkg.dependencies !== undefined) {
-    if (release !== undefined) pkg.dependencies.trio = release;
+    const pinned = release.trio;
+    delete release.trio;
+    if (pinned !== undefined) pkg.dependencies.trio = pinned;
     else {
       try {
         pkg.dependencies.trio = resolvedTrioPin(version, env, trio);
@@ -97,6 +109,10 @@ export function createApp(dir: string | undefined, env: NodeJS.ProcessEnv = proc
         console.error("Fix: pack trio from this commit before installing it.");
         return 1;
       }
+    }
+    for (const name of Object.keys(release).sort()) {
+      const spec = release[name];
+      if (spec !== undefined) pkg.dependencies[name] = spec;
     }
   }
   writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);

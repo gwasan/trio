@@ -137,6 +137,34 @@ test("the README release install workspace matches pnpm 10 and pnpm 12", () => {
   assert.deepEqual(blocks, [releaseWorkspaceYaml(version)]);
 });
 
+test("create-trio copies every installed trio tarball into the app", () => {
+  const runner = tempDir();
+  const parent = tempDir();
+  const app = join(parent, "demo");
+  const bin = tempDir();
+  const specs = {
+    trio: "/tmp/trio-0.2.2.tgz",
+    "@trio/runtime": "https://example.test/trio-runtime-0.2.2.tgz",
+    "@trio/gate": "http://127.0.0.1/trio-gate-0.2.2.tgz",
+  };
+  writeFileSync(
+    join(runner, "package.json"),
+    `${JSON.stringify({ dependencies: { ...specs, yaml: "^2.8.1" } })}\n`,
+  );
+  try {
+    assert.equal(createApp(app, fakePnpm(bin, "10.33.4"), runner), 0);
+    const pkg = JSON.parse(readFileSync(join(app, "package.json"), "utf8")) as { dependencies: Record<string, string> };
+    assert.equal(pkg.dependencies.trio, specs.trio);
+    assert.equal(pkg.dependencies["@trio/runtime"], specs["@trio/runtime"]);
+    assert.equal(pkg.dependencies["@trio/gate"], specs["@trio/gate"]);
+    assert.equal(pkg.dependencies.yaml, undefined);
+  } finally {
+    rmSync(runner, { recursive: true, force: true });
+    rmSync(parent, { recursive: true, force: true });
+    rmSync(bin, { recursive: true, force: true });
+  }
+});
+
 test("create-trio pins the release tarball installed in the current folder", () => {
   const runner = tempDir();
   const parent = tempDir();
