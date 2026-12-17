@@ -21,7 +21,7 @@ Run one work item on the configured model ladder. The engineer needs Docker:
 TRIO_PROVIDER=bedrock TRIO_BEDROCK_MODE=aws trio run payments "add GET /refunds/:id"
 ```
 
-`run.spend_cap_usd` in `trio.config.yaml` is the spend cap. Calls go through the adapter registry. If Docker is not running, the command stops before it calls a model.
+`run.spend_cap_usd` in `trio.config.yaml` is the spend cap. When that key is omitted, the cap is the runtime default of 5. Calls go through the adapter registry. If Docker is not running, the command stops before it calls a model.
 
 `pnpm gate` runs `trio check`, the same gate as `.github/workflows/gate.yml`. This app is a Turborepo workspace. The gate runs each package's `build`, `test`, `lint`, and `typecheck` through Turborepo and keeps the cache local.
 
