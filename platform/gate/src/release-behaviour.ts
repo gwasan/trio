@@ -449,7 +449,7 @@ pnpm dev
 `;
 
 function propertyReadme(): string {
-  // The file budget is 30s. Turbo and the gate run in the corepack walkthrough.
+  // Turbo and the gate run in the corepack walkthrough.
   // This run is the install and the real pnpm dev / curl health check.
   return localReadme(packedReleaseDir())
     .replace("pnpm exec turbo run build --cache=local:rw\n", "")

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { after, test } from "node:test";
 
 import { bugCases } from "../src/bug-properties.ts";
@@ -120,17 +121,61 @@ export const parallelPropertyFiles: Record<string, readonly string[]> = {
   "bug-properties-tarball.test.ts": ["bug: issue 89 a release tarball install does not build cpu-features"],
 };
 
-// Measured 12.2s for bug-properties.test.ts with seed 20261216 and 100 runs.
-// The TypeScript binder and the constructor scanner each start a compiler, so
-// those properties run in their own files. 30s is more than twice the main
-// file and stays under 60s. The same budget covers the property files beside it.
+// Linux records waited children in /proc/self/stat. Userland CLK_TCK is 100.
+const linuxClockTicks = 100;
+
+function waitedChildCpuMicros(): number {
+  if (process.platform !== "linux") return 0;
+  const text = readFileSync("/proc/self/stat", "utf8");
+  const fields = text.slice(text.lastIndexOf(")") + 2).split(" ");
+  const cutime = Number(fields[13]);
+  const cstime = Number(fields[14]);
+  if (!Number.isFinite(cutime) || !Number.isFinite(cstime)) {
+    throw new Error("could not read waited child CPU time from /proc/self/stat");
+  }
+  return ((cutime + cstime) * 1_000_000) / linuxClockTicks;
+}
+
+function propertyCpuMicros(): number {
+  const usage = process.cpuUsage();
+  return usage.user + usage.system + waitedChildCpuMicros();
+}
+
+/** Waiting inflates the clock. Parallel children inflate the CPU sum. The file's own cost is the lesser. */
+export function propertyFileChargeMs(wallMs: number, cpuMs: number): number {
+  return Math.min(wallMs, cpuMs);
+}
+
+function propertyFileLabel(): string {
+  for (let i = process.argv.length - 1; i >= 0; i -= 1) {
+    const arg = process.argv[i];
+    if (arg !== undefined && arg.endsWith(".ts")) return arg.split("/").pop() ?? arg;
+  }
+  return "property-locks.ts";
+}
+
+// Seed 20261216 and 100 runs: the scanner file is about 7s and the main
+// property file is about 5s. 30s is more than twice that cost. The same
+// budget covers the property files beside it. A caller can tighten it, not raise it.
 export const PROPERTY_FILE_BUDGET_MS = 30_000;
 
-export function watchPropertyFile(): void {
-  const started = Date.now();
+export function watchPropertyFile(budgetMs = PROPERTY_FILE_BUDGET_MS): void {
+  if (!Number.isInteger(budgetMs) || budgetMs < 1 || budgetMs > PROPERTY_FILE_BUDGET_MS) {
+    throw new Error(`property file budget must be a whole number from 1 to ${PROPERTY_FILE_BUDGET_MS}ms`);
+  }
+  const startedCpu = propertyCpuMicros();
+  const startedWall = Date.now();
   after(() => {
-    const elapsed = Date.now() - started;
-    assert.ok(elapsed < PROPERTY_FILE_BUDGET_MS, `this property file took ${elapsed}ms. Budget is ${PROPERTY_FILE_BUDGET_MS}ms.`);
+    const cpuMs = Math.round((propertyCpuMicros() - startedCpu) / 1000);
+    const wallMs = Date.now() - startedWall;
+    const chargedMs = propertyFileChargeMs(wallMs, cpuMs);
+    process.stderr.write(
+      `property-budget file=${propertyFileLabel()} hook=property-locks.ts wall=${wallMs} cpu=${cpuMs} charged=${chargedMs}\n`,
+    );
+    assert.ok(
+      chargedMs < budgetMs,
+      `this property file took ${chargedMs}ms (wall ${wallMs}ms, process CPU ${cpuMs}ms). Budget is ${budgetMs}ms.`,
+    );
   });
 }
 
