@@ -121,7 +121,7 @@ Apps install the `trio` package for the CLI, the starter, and `deploy/aws`. The 
 
 ## New application
 
-Install the release tarballs into an empty folder, then generate the app. The portal chat loads `@trio/runtime`, so the block installs that tarball with `trio`. `pnpm dev` answers `/health` once the portal is up. `--stack nextjs` copies the Next.js profile onto the team's web package. `--stack nestjs` copies the NestJS profile onto the team's api package. The default stack is `plain`.
+Install the release tarballs into an empty folder, then generate the app. The portal chat loads `@trio/runtime`, so the block installs that tarball with `trio`. `pnpm dev` answers `/health` once the portal is up. The block adds payments with `--web-stack nextjs --api-stack nestjs`, one profile per area. `--stack nextjs` copies the Next.js profile onto the team's web package and leaves api plain. `--stack nestjs` copies the NestJS profile onto the team's api package. The default stack is `plain`.
 
 ```sh
 set -eu
@@ -147,8 +147,8 @@ cd ../trio-demo
 # create-trio points trio at the tarball above, so this install updates that one lockfile entry.
 pnpm install --no-frozen-lockfile
 pnpm add -w https://github.com/gwasan/trio/releases/download/v0.2.1/trio-runtime-0.2.1.tgz
-pnpm exec trio add team payments
-# Next.js or NestJS: pnpm exec trio add team ledger --stack nextjs
+pnpm exec trio add team payments --web-stack nextjs --api-stack nestjs
+# One area only: pnpm exec trio add team ledger --stack nextjs
 # Corepack's pnpm 12 file has no shebang. Turbo execs pnpm, so the app launcher has to come first.
 export PATH="$PWD/bin:$PATH"
 pnpm exec turbo run build --cache=local:rw

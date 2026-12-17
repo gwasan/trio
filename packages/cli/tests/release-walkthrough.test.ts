@@ -164,28 +164,25 @@ test(
           assert.equal(dependency.trio?.includes(".tgz"), true, dependency.trio);
           assert.equal(existsSync(join(app, "node_modules/trio/dist/platform/portal/src/server.js")), true);
           assert.equal(existsSync(join(app, "node_modules/@trio/runtime/package.json")), true);
+          // The README block already added payments with both area stacks.
           for (const team of ["accounts", "catalog", "orders", "support"]) {
-            const added = spawnSync("pnpm", ["exec", "trio", "add", "team", team], {
-              cwd: app,
-              encoding: "utf8",
-              env,
-              timeout: 120_000,
-              maxBuffer: 20 * 1024 * 1024,
-            });
+            const added = spawnSync(
+              "pnpm",
+              ["exec", "trio", "add", "team", team, "--web-stack", "nextjs", "--api-stack", "nestjs"],
+              {
+                cwd: app,
+                encoding: "utf8",
+                env,
+                timeout: 120_000,
+                maxBuffer: 20 * 1024 * 1024,
+              },
+            );
             assert.equal(added.status, 0, `${pnpmVersion} ${team}\n${added.stdout ?? ""}\n${added.stderr ?? ""}`);
           }
-          for (const [team, stack] of [
-            ["billing", "nestjs"],
-            ["storefront", "nextjs"],
-          ] as const) {
-            const added = spawnSync("pnpm", ["exec", "trio", "add", "team", team, "--stack", stack], {
-              cwd: app,
-              encoding: "utf8",
-              env,
-              timeout: 180_000,
-              maxBuffer: 20 * 1024 * 1024,
-            });
-            assert.equal(added.status, 0, `${pnpmVersion} ${team}\n${added.stdout ?? ""}\n${added.stderr ?? ""}`);
+          for (const team of ["payments", "accounts", "catalog", "orders", "support"]) {
+            const yaml = readFileSync(join(app, "config/teams", team, "team.yaml"), "utf8");
+            assert.match(yaml, /web: nextjs/, `${pnpmVersion} ${team}\n${yaml}`);
+            assert.match(yaml, /api: nestjs/, `${pnpmVersion} ${team}\n${yaml}`);
           }
           const buildStarted = Date.now();
           const built = spawnSync("pnpm", ["exec", "turbo", "run", "build", "--cache=local:rw", "--output-logs=full"], {
