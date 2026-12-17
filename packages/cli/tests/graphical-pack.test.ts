@@ -8,6 +8,7 @@ import { after, test } from "node:test";
 
 import fc from "fast-check";
 
+import { applyAllowBuilds, pnpmVersion } from "../src/git-build.ts";
 import { trioRootFrom } from "../src/version.ts";
 
 const trio = trioRootFrom(import.meta.url);
@@ -72,9 +73,11 @@ after(async () => {
   if (result !== undefined) rmSync(result.dir, { recursive: true, force: true });
 });
 
+const packedChatScript = "package/dist/platform/graphical-answers/chat.js";
+
 function catalogStaysPacked(files: readonly string[], name: string, omitted: string): boolean {
   const catalog = `package/dist/platform/graphical-answers/catalog/${name}`;
-  return files.includes(catalog) && files.every((file) => !file.includes(omitted));
+  return files.includes(catalog) && files.includes(packedChatScript) && files.every((file) => !file.includes(omitted));
 }
 
 test("the packed file list keeps the graphical answers catalog", async () => {
@@ -97,6 +100,12 @@ test("the packed file list keeps the graphical answers catalog", async () => {
 
 function tempDir(): string {
   return mkdtempSync(join(tmpdir(), "trio-graphical-app-"));
+}
+
+function writeAllowBuilds(dir: string): void {
+  const version = pnpmVersion();
+  if (version === undefined) throw new Error("pnpm was not found");
+  writeFileSync(join(dir, "pnpm-workspace.yaml"), applyAllowBuilds("", version));
 }
 
 function unlinkInstalledTrio(root: string): void {
@@ -175,7 +184,8 @@ test("a packed app with graphical answers on gets a fake-provider answer", { tim
   let child: ChildProcess | undefined;
   try {
     writeFileSync(join(runner, "package.json"), `${JSON.stringify({ name: "trio-runner", private: true })}\n`);
-    execFileSync("pnpm", ["add", tarball], { cwd: runner, stdio: "pipe", timeout: 180_000 });
+    writeAllowBuilds(runner);
+    execFileSync("pnpm", ["add", "--config.strict-dep-builds=true", tarball], { cwd: runner, stdio: "pipe", timeout: 180_000 });
     execFileSync("pnpm", ["exec", "create-trio", app], { cwd: runner, stdio: "pipe", timeout: 60_000 });
     execFileSync("pnpm", ["exec", "trio", "add", "team", "payments", "--dir", app], {
       cwd: runner,
@@ -187,7 +197,7 @@ test("a packed app with graphical answers on gets a fake-provider answer", { tim
     };
     delete appPackage.dependencies.trio;
     writeFileSync(join(app, "package.json"), `${JSON.stringify(appPackage, null, 2)}\n`);
-    execFileSync("pnpm", ["add", "-w", tarball], { cwd: app, stdio: "pipe", timeout: 180_000 });
+    execFileSync("pnpm", ["add", "-w", "--config.strict-dep-builds=true", tarball], { cwd: app, stdio: "pipe", timeout: 180_000 });
     writeFileSync(
       join(app, "config/base.yaml"),
       "ui:\n  graphical_answers: true\n  github_token: env:GITHUB_TOKEN\n  github_repository: gwasan/trio\n",
@@ -220,6 +230,13 @@ test("a packed app with graphical answers on gets a fake-provider answer", { tim
     assert.equal(parsed.fallback, true);
     assert.ok(Array.isArray(parsed.messages) && parsed.messages.length > 0);
     assert.match(body, /merged pull requests/);
+    const script = await fetch(`http://127.0.0.1:${port}/graphical/chat.js`);
+    const scriptBody = await script.text();
+    const scriptType = script.headers.get("content-type") ?? "";
+    assert.equal(script.status, 200, scriptBody);
+    assert.match(scriptType, /javascript/);
+    assert.match(scriptBody, /graphical-form/);
+    assert.equal(scriptBody.includes("The chat script could not be built."), false);
   } finally {
     child?.kill("SIGTERM");
     unlinkInstalledTrio(runner);

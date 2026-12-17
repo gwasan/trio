@@ -206,6 +206,21 @@ export function buildDist(outDir = join(repo, "dist")) {
     for (const tree of copiedTrees) {
       cpSync(join(repo, tree), join(staging, tree), { recursive: true });
     }
+    // The packed portal serves this file. The installed package does not resolve esbuild.
+    const chatScript = join(staging, "platform/graphical-answers/chat.js");
+    const built = spawnSync(process.execPath, [
+      "--experimental-strip-types",
+      "--input-type=module",
+      "-e",
+      "import { writeClientBundle } from './platform/graphical-answers/src/bundle.ts'; await writeClientBundle(process.env.TRIO_CHAT_BUNDLE);",
+    ], {
+      cwd: repo,
+      env: { ...process.env, TRIO_CHAT_BUNDLE: chatScript },
+      encoding: "utf8",
+    });
+    if (built.status !== 0) {
+      throw new Error(built.stderr || built.stdout || "the chat script could not be built");
+    }
     publish(staging, outDir);
   } catch (error) {
     rmSync(staging, { recursive: true, force: true });
