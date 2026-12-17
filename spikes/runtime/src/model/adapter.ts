@@ -8,6 +8,14 @@ import type { BedrockConverseClient, ConverseRequest, ConverseResponse } from ".
 
 const invalidRetries = 2;
 
+/** A provider failure the caller can read. A secret-shaped line stays off the message. */
+function providerDetail(cause: unknown): string {
+  if (!(cause instanceof Error)) return "";
+  const line = cause.message.split("\n")[0] ?? "";
+  if (line === "" || /sk-|ghp_|github_pat_|AKIA|BEGIN |password|secret:\/\//i.test(line)) return "";
+  return line;
+}
+
 export interface ModelAttempt {
   provider: string;
   model: string;
@@ -23,7 +31,7 @@ export class ModelCallError extends Error {
     const named = tried
       .map((entry) => `${entry.provider} ${entry.model} (${entry.attempts} ${entry.attempts === 1 ? "attempt" : "attempts"})`)
       .join(", ");
-    const causeText = cause instanceof Error ? (cause.message.split("\n")[0] ?? "") : "";
+    const causeText = providerDetail(cause);
     super(`Model call failed after ${attempts} attempts. Providers tried: ${named}.${causeText === "" ? "" : ` ${causeText}`}`);
     this.name = "ModelCallError";
     this.attempts = attempts;

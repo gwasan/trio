@@ -280,7 +280,7 @@ export class ChiefRuntime {
     } catch (error) {
       this.seen.delete(event.id);
       if (isBedrockCredentialsError(error)) throw error;
-      if (isModelCallError(error) || isSpendCapError(error) || isUnmeteredCallError(error) || error instanceof Error) {
+      if (isModelCallError(error) || isSpendCapError(error) || isUnmeteredCallError(error)) {
         return this.stall(diagnosis(error, eventText(event)));
       }
       throw error;
