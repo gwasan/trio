@@ -92,6 +92,12 @@ export const parallelPropertyFiles: Record<string, readonly string[]> = {
     "bug: PR4 repeated CODEOWNERS line",
     "bug: PR5 shadow CODEOWNERS file",
   ],
+  "bug-properties-spike.test.ts": [
+    "bug: PR12 spike list matches transitions.yaml",
+    "bug: PR16 spike guard is compared",
+    "bug: PR16 spike retry bound is compared",
+  ],
+  "bug-properties-provider.test.ts": ["bug: issue 57 provider comes from the registry"],
   "bug-properties-git.test.ts": ["bug: issue 69 a git tag prepare is approved"],
   "bug-properties-release.test.ts": [
     "bug: issue 71 the portal starts without the runtime package",
@@ -101,9 +107,11 @@ export const parallelPropertyFiles: Record<string, readonly string[]> = {
 };
 
 // Measured 12.2s for bug-properties.test.ts with seed 20261216 and 100 runs.
-// The TypeScript binder and the constructor scanner each start a compiler, so
-// those properties run in their own files. 30s is more than twice the main
-// file and stays under 60s. The same budget covers the property files beside it.
+// The TypeScript binder, the constructor scanner, the spike source compare, and
+// the provider process each start work that does not fit beside the other
+// properties, so those properties run in their own files. 30s is more than
+// twice the main file and stays under 60s. The same budget covers the property
+// files beside it.
 export const PROPERTY_FILE_BUDGET_MS = 30_000;
 
 export function watchPropertyFile(): void {
