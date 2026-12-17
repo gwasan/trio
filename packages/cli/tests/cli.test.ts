@@ -774,10 +774,14 @@ test("trio check rejects an unregistered provider in defaults and in a team conf
   function app(passwords: string): string {
     const dir = tempDir();
     apps.push(dir);
-    writeFileSync(
-      join(dir, "trio.config.yaml"),
-      `trio: "0.2.1"\nextends: trio/defaults\nsecrets:\n  team_passwords:\n${passwords}`,
-    );
+    const parsed = parse(
+      readFileSync(join(trio, "template/app/trio.config.yaml"), "utf8").replace("__TRIO_VERSION__", "0.2.1"),
+    ) as { secrets: { team_passwords: Record<string, string> } };
+    if (passwords.trim() !== "") {
+      const extra = parse(`team_passwords:\n${passwords}`) as { team_passwords: Record<string, string> };
+      parsed.secrets.team_passwords = extra.team_passwords;
+    }
+    writeFileSync(join(dir, "trio.config.yaml"), stringify(parsed));
     return dir;
   }
   function team(dir: string, provider: string): void {

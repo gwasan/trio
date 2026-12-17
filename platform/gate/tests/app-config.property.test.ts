@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import fc from "fast-check";
+import { parse, stringify } from "yaml";
 
 import { appOverlayProblems } from "../../../packages/cli/src/check.ts";
 import { graphicalSettings, readGraphicalConfig } from "../../graphical-answers/src/config.ts";
@@ -75,6 +76,45 @@ test("property: an unknown or misplaced config key is rejected without echoing i
     ),
     { seed, numRuns: runs },
   );
+});
+
+const requiredAppKeys = [
+  "trio",
+  "extends",
+  "app",
+  "region",
+  "git",
+  "teams",
+  "models",
+  "aws",
+  "identities",
+  "secrets",
+] as const;
+
+test("property: a generated app missing one required key is rejected", () => {
+  const dir = createTempDir("trio-app-required-");
+  const file = join(dir, "trio.config.yaml");
+  try {
+    const valid = parse(appYaml()) as Record<string, unknown>;
+    writeFileSync(file, stringify(valid));
+    assert.deepEqual(appOverlayProblems(root, dir), []);
+    fc.assert(
+      fc.property(fc.constantFrom(...requiredAppKeys), (key) => {
+        const doc = { ...valid };
+        delete doc[key];
+        writeFileSync(file, stringify(doc));
+        const problems = appOverlayProblems(root, dir);
+        const text = problems.join("\n");
+        assert.equal(problems.length > 0, true);
+        if (key === "trio") assert.match(text, /trio must be a semver/);
+        else if (key === "extends") assert.match(text, /extends must be trio\/defaults/);
+        else assert.match(text, new RegExp(`is missing ${key}`));
+      }),
+      { seed, numRuns: runs },
+    );
+  } finally {
+    deleteTempDir(dir);
+  }
 });
 
 test("a partial ui.graphical_answers true turns the flag on and the gate accepts it", () => {
