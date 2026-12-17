@@ -70,6 +70,7 @@ export const counterexamples: Record<string, string> = {
   "bug: issue 72 the runtime tarball does not depend on itself":
     '[{"name":"yaml","spec":"^2.8.1","self":"file:../../platform/agent-runtime"}]',
   "bug: issue 76 a new app starts from an empty folder": '["tarball"]',
+  "bug: issue 92 the gate installs the commit tarball": '["0.0.0"]',
 };
 
 export const parallelPropertyFiles: Record<string, readonly string[]> = {
@@ -104,6 +105,11 @@ export const parallelPropertyFiles: Record<string, readonly string[]> = {
     "bug: issue 72 the runtime tarball does not depend on itself",
   ],
   "bug-properties-readme.test.ts": ["bug: issue 76 a new app starts from an empty folder"],
+  "bug-properties-gate-pack.test.ts": ["bug: issue 92 the gate installs the commit tarball"],
+  "bug-properties-provider.test.ts": [
+    "bug: issue 49 memory is sqlite",
+    "bug: issue 57 provider comes from the registry",
+  ],
 };
 
 // Measured 12.2s for bug-properties.test.ts with seed 20261216 and 100 runs.

@@ -28,12 +28,18 @@ const testLike = /\.(?:test|spec)\.(?:ts|tsx|mts|cts|js|mjs|cjs)$/;
 const allowedTestFolder =
   /^apps\/[a-z0-9-]+\/(?:api|web)\/tests\/|^platform\/(?:.+\/)?tests\/|^packages\/(?:.+\/)?tests\/|^template\/fixtures\/demo\/apps\/[a-z0-9-]+\/(?:api|web)\/tests\//;
 
-function testEnv(): NodeJS.ProcessEnv {
+export function gateTestEnvironment(): NodeJS.ProcessEnv {
   const env = { ...process.env };
   for (const key of Object.keys(env)) {
     if (key.startsWith("NODE_TEST_")) delete env[key];
   }
+  // packages/cli/src/gate-pack.ts reads this. Generated apps install a tarball of this commit.
+  env.TRIO_GATE_PACK = "1";
   return env;
+}
+
+function testEnv(): NodeJS.ProcessEnv {
+  return gateTestEnvironment();
 }
 
 function nodeTestFiles(root: string): string[] {
