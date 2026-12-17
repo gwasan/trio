@@ -173,16 +173,49 @@ function readLoaded(value: unknown): Loaded {
 }
 
 function toRegistryRequest(request: TransportRequest): unknown {
+  const prepared = normaliseRegistryRequest(request);
   return {
-    modelId: request.modelId,
-    provider: request.provider,
-    region: request.region,
-    system: request.system,
-    messages: request.messages,
-    tools: request.tools,
-    maxTokens: request.maxTokens,
-    ...(request.toolChoice === undefined ? {} : { toolChoice: request.toolChoice }),
+    modelId: prepared.modelId,
+    provider: prepared.provider,
+    region: prepared.region,
+    system: prepared.system,
+    messages: prepared.messages,
+    tools: prepared.tools,
+    maxTokens: prepared.maxTokens,
+    ...(prepared.toolChoice === undefined ? {} : { toolChoice: prepared.toolChoice }),
   };
+}
+
+/**
+ * The registry is the last place a tool call can be rewritten before Bedrock
+ * sees it. Data tools accept no arguments, so their input is an empty object.
+ * A render input that is not a JSON object is rejected here and is not sent.
+ */
+export function normaliseRegistryRequest(request: TransportRequest): TransportRequest {
+  return {
+    ...request,
+    messages: request.messages.map((message) => ({
+      role: message.role,
+      content: message.content.map((block) => normaliseOutgoingToolUse(block)),
+    })),
+  };
+}
+
+function normaliseOutgoingToolUse(block: TransportBlock): TransportBlock {
+  if (!("toolUse" in block)) return block;
+  const name = block.toolUse.name;
+  if (name !== "render") return { toolUse: { toolUseId: block.toolUse.toolUseId, name, input: {} } };
+  const input = objectInput(block.toolUse.input);
+  if (input === undefined) throw new Error("toolUse.input is invalid");
+  return { toolUse: { toolUseId: block.toolUse.toolUseId, name, input } };
+}
+
+function objectInput(input: unknown): Record<string, unknown> | undefined {
+  if (typeof input === "string") {
+    const parsed = parseJson(stripChannelReasoning(input));
+    return isRecord(parsed) ? parsed : undefined;
+  }
+  return isRecord(input) ? input : undefined;
 }
 
 /** One normalisation of a registry reply, then the caller validates it. */

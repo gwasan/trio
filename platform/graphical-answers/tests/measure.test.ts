@@ -146,6 +146,60 @@ test("redaction patterns for temporary keys and secret keys are present in the s
   assert.equal(source.includes("[A-Za-z0-9/+]{40}"), true);
 });
 
+test("removing the ASIA pattern leaves a temporary key visible", () => {
+  const source = measureSource();
+  const key = "ASIAIOSFODNN7EXAMPLE";
+  assert.equal(applyRedaction(source, key).includes(key), false);
+  const mutated = source.replace("ASIA[0-9A-Z]{16}|", "");
+  assert.notEqual(mutated, source);
+  assert.equal(applyRedaction(mutated, key).includes(key), true);
+});
+
+test("removing the 40-character pattern leaves a secret key visible", () => {
+  const source = measureSource();
+  const key = `${"Ab".repeat(13)}12345678901234`;
+  assert.equal(key.length, 40);
+  assert.equal(applyRedaction(source, key).includes(key), false);
+  const mutated = source.replace("[A-Za-z0-9/+]{40}", "[A-Za-z0-9/+]{41}");
+  assert.notEqual(mutated, source);
+  assert.equal(applyRedaction(mutated, key).includes(key), true);
+});
+
+test("requiring a symbol in the secret pattern leaves a letter-digit secret visible", () => {
+  const source = measureSource();
+  const key = `${"Ab".repeat(13)}12345678901234`;
+  assert.equal(source.includes("!/[+/]/.test(token)"), false);
+  assert.equal(applyRedaction(source, key).includes(key), false);
+  const mutated = source.replace(
+    "if (!/[A-Z]/.test(token) || !/[a-z]/.test(token) || !/\\d/.test(token)) return token;",
+    "if (!/[A-Z]/.test(token) || !/[a-z]/.test(token) || !/\\d/.test(token) || !/[+/]/.test(token)) return token;",
+  );
+  assert.notEqual(mutated, source);
+  assert.equal(applyRedaction(mutated, key).includes(key), true);
+});
+
+function measureSource(): string {
+  return readFileSync(join(repoRoot(import.meta.url), "platform/graphical-answers/src/measure.ts"), "utf8");
+}
+
+function applyRedaction(source: string, text: string): string {
+  const named = source.match(/const secretText =\s*\/(.+)\/g;/);
+  const secret = source.match(/const awsSecret = \/(.+)\/g;/);
+  if (named === null || secret === null || named[1] === undefined || secret[1] === undefined) {
+    throw new Error("Fix: the redaction patterns are not in the measure source.");
+  }
+  const namedText = text.replace(new RegExp(named[1], "g"), "[redacted]");
+  const requiresSymbol = source.includes("!/[+/]/.test(token)");
+  return namedText.replace(new RegExp(secret[1], "g"), (token, offset) => {
+    const before = namedText[offset - 1] ?? "";
+    const after = namedText[offset + token.length] ?? "";
+    if (/[A-Za-z0-9/+]/.test(before) || /[A-Za-z0-9/+]/.test(after)) return token;
+    if (!/[A-Z]/.test(token) || !/[a-z]/.test(token) || !/\d/.test(token)) return token;
+    if (requiresSymbol && !/[+/]/.test(token)) return token;
+    return "[redacted]";
+  });
+}
+
 test("invented rows are incorrect even when the component names match", async () => {
   const request = evaluation.requests.find((item) => item.id === "pr-merged");
   assert.ok(request !== undefined);

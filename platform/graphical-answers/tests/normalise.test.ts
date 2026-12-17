@@ -8,7 +8,8 @@ import fc from "fast-check";
 
 import { loadCatalog } from "../src/catalog.ts";
 import { catalogFile } from "../src/paths.ts";
-import { normaliseRenderInput, normaliseToolName, spikeSetupNeeded } from "../src/provider.ts";
+import { normaliseRegistryRequest, normaliseRenderInput, normaliseToolName, spikeSetupNeeded } from "../src/provider.ts";
+import type { TransportRequest } from "../src/model.ts";
 import { acceptRenderInput } from "../src/schema.ts";
 
 const catalog = loadCatalog(catalogFile());
@@ -113,6 +114,32 @@ test("a fresh spike checkout needs install and a newer source needs a rebuild", 
   assert.equal(stale.install, false);
   assert.equal(stale.build, true);
 });
+
+test("the registry boundary drops data-tool arguments and rejects a render input that is not an object", () => {
+  const noise = fc.string({ minLength: 1, maxLength: 12 }).filter((value) => /^[a-z][a-z0-9]*$/.test(value));
+  fc.assert(
+    fc.property(noise, (key) => {
+      const request = registryRequest([{ toolUse: { toolUseId: "data-1", name: "list_specs", input: { [key]: key } } }]);
+      const sent = normaliseRegistryRequest(request);
+      const block = sent.messages[0]?.content[0];
+      return block !== undefined && "toolUse" in block && JSON.stringify(block.toolUse.input) === "{}";
+    }),
+    { seed: 20261216, numRuns: 100 },
+  );
+  assert.throws(() => normaliseRegistryRequest(registryRequest([{ toolUse: { toolUseId: "render-1", name: "render", input: "not-json" } }])), /toolUse\.input is invalid/);
+});
+
+function registryRequest(content: TransportRequest["messages"][number]["content"]): TransportRequest {
+  return {
+    modelId: "recorded",
+    provider: "bedrock",
+    region: "ap-southeast-2",
+    system: "",
+    messages: [{ role: "assistant", content }],
+    tools: [],
+    maxTokens: 100,
+  };
+}
 
 function arrayRecord(value: unknown, index: number): Record<string, unknown> | undefined {
   if (!Array.isArray(value)) return undefined;
