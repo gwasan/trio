@@ -21,7 +21,7 @@ After `pnpm install`, pushing this repository to `git.url`, and adding teams wit
 export AWS_PROFILE=your-profile
 pnpm exec trio deploy aws
 pnpm exec trio deploy smoke
-pnpm exec trio destroy aws
+pnpm exec trio destroy aws --yes
 ```
 
 `smoke` checks `GET /<team>/health`, `GET /<team>/api/health`, and one `POST /agent/round-trip`. The instance is a t4g.medium with a 30 GB disk. `aws.budget_enabled` stays false so the existing account budget is left in place. `aws.ssh_cidr` empty keeps port 22 closed.

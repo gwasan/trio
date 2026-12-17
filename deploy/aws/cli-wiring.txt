@@ -4,14 +4,15 @@ trio deploy aws
 trio deploy smoke
   bash deploy/aws/trio-deploy.sh smoke
 
-trio destroy aws
-  bash deploy/aws/trio-deploy.sh destroy
+trio destroy aws --yes
+  bash deploy/aws/trio-deploy.sh destroy --yes
 
 `packages/cli` runs that script. The CLI sets TRIO_CONFIG to the app's
 trio.config.yaml and TRIO_STATE_FILE to deploy/aws-state/terraform.tfstate.
 A direct run of the script keeps deploy/aws/terraform.tfstate when
-TRIO_STATE_FILE is unset. Pass extra arguments through, including --base-url
-for a smoke check against a chosen host. AWS_PROFILE selects the AWS CLI
+TRIO_STATE_FILE is unset. Pass extra arguments through, including --yes for destroy and --base-url
+for a smoke check against a chosen host. A non-interactive destroy without
+--yes exits with a Fix: line before OpenTofu. At a terminal, type yes. AWS_PROFILE selects the AWS CLI
 profile. The script prints URLs and commands. It leaves passwords and other
 secret values out of the output. A generated app that contains
 deploy/render-stack.mjs boots one web and one api container per team, plus

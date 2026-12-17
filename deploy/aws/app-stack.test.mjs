@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
-import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import fc from "fast-check";
 
 import { credentialProblem } from "./aws-credentials.mjs";
+import { destroyDecision } from "./destroy-confirm.mjs";
 import { loadConfig } from "./read-config.mjs";
 import { startAgent } from "../../template/app/deploy/agent.mjs";
 import {
@@ -556,6 +557,73 @@ test("property: a credential error stays the fixed line and hides the secret", a
       assert.equal(ready, undefined);
       return true;
     }),
+    { seed: SEED, numRuns: RUNS },
+  );
+});
+
+test("destroy without confirmation never invokes tofu", async () => {
+  const secret = "credential-planted-value";
+  const dir = mkdtempSync(join(tmpdir(), "trio-destroy-"));
+  const state = join(dir, "terraform.tfstate");
+  const bin = join(dir, "bin");
+  const marker = join(dir, "tofu-called");
+  mkdirSync(bin);
+  writeFileSync(state, `{"secret":"${secret}"}\n`);
+  writeFileSync(join(bin, "tofu"), `#!/bin/sh\nprintf '%s\\n' called >> "${marker}"\nexit 99\n`);
+  chmodSync(join(bin, "tofu"), 0o755);
+  const script = readFileSync(join(here, "trio-deploy.sh"), "utf8");
+  const confirmLine = script.indexOf("destroy-confirm.mjs");
+  const installLine = script.indexOf("install_aws_tools");
+  const tofuLine = script.indexOf('"$TOFU" destroy');
+  assert.ok(confirmLine > 0 && confirmLine < installLine && confirmLine < tofuLine);
+  const result = await runScript([join(here, "trio-deploy.sh"), "destroy", "--config", join(root, "trio.config.yaml")], {
+    TRIO_STATE_FILE: state,
+    PATH: `${bin}:${process.env.PATH ?? ""}`,
+    AWS_SECRET_ACCESS_KEY: secret,
+  });
+  assert.notEqual(result.status, 0);
+  const lines = result.stderr
+    .trim()
+    .split("\n")
+    .filter((line) => line !== "");
+  assert.deepEqual(lines, [destroyDecision({ yes: false, tty: false, answer: "" }).message]);
+  assert.match(lines[0], /^Fix: /);
+  assert.equal(lines[0].includes("\n"), false);
+  assert.equal(existsSync(marker), false);
+  const output = `${result.stdout}${result.stderr}`;
+  assert.equal(output.includes(secret), false);
+  assert.equal(output.includes("tofu"), false);
+  const empty = await runScript([join(here, "trio-deploy.sh"), "destroy", "--config", join(root, "trio.config.yaml")], {
+    TRIO_STATE_FILE: join(dir, "missing.tfstate"),
+    PATH: `${bin}:${process.env.PATH ?? ""}`,
+  });
+  assert.equal(empty.status, 0);
+  assert.match(empty.stdout, /No local state and no backend.s3.tf. Nothing to destroy./);
+  assert.equal(existsSync(marker), false);
+});
+
+test("property: destroy calls tofu only after --yes or a typed yes on a terminal", async () => {
+  assert.equal(SEED, 20261216);
+  assert.ok(RUNS >= 100);
+  const secretArb = fc.stringMatching(/^[a-z0-9]{8,16}$/).map((value) => `credential-${value}`);
+  await fc.assert(
+    fc.asyncProperty(
+      fc.boolean(),
+      fc.boolean(),
+      fc.oneof(fc.constant("yes"), fc.constant("YES"), fc.constant(""), fc.constant("no"), secretArb),
+      async (yes, tty, answer) => {
+        const decision = destroyDecision({ yes, tty, answer });
+        assert.equal(decision.callTofu, yes || (tty && answer === "yes"));
+        if (decision.callTofu) {
+          assert.equal(decision.message, "");
+        } else {
+          assert.equal(decision.message.includes("\n"), false);
+          assert.match(decision.message, /^Fix: /);
+        }
+        if (answer.startsWith("credential-")) assert.equal(decision.message.includes(answer), false);
+        return true;
+      },
+    ),
     { seed: SEED, numRuns: RUNS },
   );
 });

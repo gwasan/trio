@@ -21,8 +21,13 @@ shift
 
 CONFIG="${TRIO_CONFIG:-$ROOT/trio.config.yaml}"
 BASE_URL="${TRIO_SMOKE_BASE:-}"
+YES=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --yes)
+      YES=1
+      shift
+      ;;
     --config)
       if [[ $# -lt 2 ]]; then
         echo "Fix: --config needs a path." >&2
@@ -51,6 +56,19 @@ STATE="${TRIO_STATE_FILE:-$HERE/terraform.tfstate}"
 if [[ "$cmd" == "destroy" && ! -f "$STATE" && ! -f "$HERE/backend.s3.tf" ]]; then
   echo "No local state and no backend.s3.tf. Nothing to destroy."
   exit 0
+fi
+
+if [[ "$cmd" == "destroy" ]]; then
+  tty=0
+  if [[ -t 0 ]]; then tty=1; fi
+  answer=""
+  if [[ "$YES" != 1 && "$tty" == 1 ]]; then
+    printf '%s\n' "Type yes to destroy."
+    IFS= read -r answer || answer=""
+  fi
+  if ! printf '%s' "$answer" | node "$HERE/destroy-confirm.mjs" --yes "$YES" --tty "$tty"; then
+    exit 1
+  fi
 fi
 
 if [[ ! -f "$CONFIG" ]]; then

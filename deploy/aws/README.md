@@ -12,16 +12,16 @@ From the repository root, with a profile that can create these resources in your
 export AWS_PROFILE=your-profile
 bash deploy/aws/trio-deploy.sh deploy
 bash deploy/aws/trio-deploy.sh smoke
-bash deploy/aws/trio-deploy.sh destroy
+bash deploy/aws/trio-deploy.sh destroy --yes
 ```
 
-From a generated app, `pnpm exec trio deploy aws`, `pnpm exec trio deploy smoke`, and `pnpm exec trio destroy aws` run the same script. State for that app is `deploy/aws-state/terraform.tfstate`.
+From a generated app, `pnpm exec trio deploy aws`, `pnpm exec trio deploy smoke`, and `pnpm exec trio destroy aws --yes` run the same script. State for that app is `deploy/aws-state/terraform.tfstate`.
 
 `deploy` prints each team's HTTPS URL and a `password_commands` entry. Run that command to read one password. The deploy command leaves the password out of its output. It refuses an instance type other than `t4g.medium`, an architecture other than `arm64`, a root volume other than 30 GB, and `aws.budget_enabled: true`.
 
 `smoke` requests `GET /<team>/health` and `GET /<team>/api/health` for every team, then `POST /agent/round-trip`. Pass `--base-url` to check a host without reading Terraform state. The command retries for about ten minutes. `TRIO_SMOKE_ATTEMPTS` and `TRIO_SMOKE_INTERVAL` change that wait.
 
-`destroy` is safe to run again. With no state file and no `backend.s3.tf`, it exits before installing OpenTofu and before calling AWS. Otherwise it deletes the instance, the root disk, the elastic IP, the secrets, the log group, the SNS topic, and the stop schedule. With `aws.budget_enabled: false` the existing account budget stays. A stopped instance leaves the disk and the elastic IP billed. Destroy removes those.
+`destroy` is safe to run again. With no state file and no `backend.s3.tf`, it exits before installing OpenTofu and before calling AWS. Otherwise it asks for `--yes`, or for the word yes on a terminal, and then deletes the instance, the root disk, the elastic IP, the secrets, the log group, the SNS topic, and the stop schedule. A non-interactive run without `--yes` exits with a `Fix:` line before OpenTofu. With `aws.budget_enabled: false` the existing account budget stays. A stopped instance leaves the disk and the elastic IP billed. Destroy removes those.
 
 `TRIO_CONFIG` or `--config` selects the YAML file. The default is `trio.config.yaml` at the repository root.
 
