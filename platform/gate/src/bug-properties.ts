@@ -70,6 +70,7 @@ import {
   teamInstallStackChoices,
   type TeamInstallSample,
 } from "./team-install.ts";
+import { devStopLeavesNoServer, oldDevStopLeavesNoServer, type DevStopSample } from "./dev-stop.ts";
 import { repoRoot } from "./repo-root.ts";
 import { classify, stackProfiles } from "./stack-profile.ts";
 import { gateStatus } from "./fail-on-skip-reporter.ts";
@@ -1328,6 +1329,17 @@ export const bugCases: readonly BugCase[] = [
     }),
     (sample) => nextDevLeavesAgentsFile(sample.team, sample.rooted, false),
     (sample) => nextDevLeavesAgentsFile(sample.team, sample.rooted, true),
+  ),
+  make(
+    "bug: issue 117 stopping dev leaves no server",
+    "issue #117",
+    100,
+    fc.record({
+      pnpm: fc.constantFrom("10.33.4", "12.29.0"),
+      area: fc.constantFrom("api", "web"),
+    }),
+    (sample: DevStopSample) => devStopLeavesNoServer(sample),
+    (sample: DevStopSample) => oldDevStopLeavesNoServer(sample),
   ),
 ];
 

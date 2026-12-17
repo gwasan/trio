@@ -176,17 +176,27 @@ export function planDev(
 
 // A team dev script stays under this process, not under pnpm. pnpm prints
 // ELIFECYCLE when its script dies from SIGTERM, including a clean stop.
+// The dev command gets its own process group. Stop signals that group, waits
+// briefly, then kills it, so a compiler cannot spawn a server after we exit.
 export const devScriptParent =
   "const {spawn}=require('node:child_process');" +
   "const parts=(process.env.TRIO_DEV_SCRIPT??'').trim().split(/\\s+/).filter(Boolean);" +
   "const command=parts[0];" +
   "if(!command) process.exit(1);" +
-  "const child=spawn(command, parts.slice(1), {stdio:'inherit'});" +
+  "const posix=process.platform!=='win32';" +
+  "const child=spawn(command, parts.slice(1), {stdio:'inherit', detached:posix});" +
   "let stopping=false;" +
-  "const stop=()=>{ if(stopping) return; stopping=true;" +
-  " if(child.exitCode===null && child.signalCode===null) child.kill('SIGTERM');" +
-  " const timer=setTimeout(()=>process.exit(0), 1000); timer.unref();" +
-  " child.once('exit', ()=>process.exit(0)); };" +
+  "let finished=false;" +
+  "const signalGroup=(signal)=>{" +
+  " const pid=child.pid;" +
+  " if(pid===undefined) return;" +
+  " try { process.kill(posix?-pid:pid, signal); } catch { /* The group is already gone. */ }" +
+  "};" +
+  "const finish=()=>{ if(finished) return; finished=true; signalGroup('SIGKILL'); process.exit(0); };" +
+  "const stop=()=>{ if(stopping) return; stopping=true; signalGroup('SIGTERM');" +
+  " const timer=setTimeout(finish, 1000);" +
+  " child.once('exit', ()=>{ clearTimeout(timer); finish(); });" +
+  "};" +
   "process.on('SIGTERM', stop); process.on('SIGINT', stop);" +
   "child.on('exit', (code, signal)=>{ if(stopping) return; process.exit(signal===null ? (code??1) : 1); });";
 
