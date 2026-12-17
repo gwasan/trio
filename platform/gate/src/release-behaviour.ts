@@ -400,8 +400,12 @@ export function readmeBehaviourHolds(piece: string): boolean {
   return pieceHolds(cachedBlock(propertyReadme(), 180_000, true), piece);
 }
 
-/** Fills the pnpm 10 store with the README tarballs before the timed property file. */
+/**
+ * Installs both pnpm binaries and fills the pnpm 10 store with the README tarballs
+ * before the timed property files. Those downloads are not what the properties test.
+ */
 export function warmReadmeStore(): void {
+  pnpmCommand("12.29.0");
   const script = localReadme(packedReleaseDir());
   const cut = script.indexOf("pnpm exec create-trio");
   const head = cut === -1 ? script : script.slice(0, cut);

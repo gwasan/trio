@@ -326,7 +326,7 @@ if (isDirectRun(import.meta.url)) {
   // wall clock exceeds 30s, so it runs alone after the store is warm.
   const readme = files.filter((file) => file.endsWith("bug-properties-readme.test.ts"));
   const rest = files.filter((file) => !file.endsWith("bug-properties-readme.test.ts"));
-  if (readme.length > 0) {
+  if (files.some((file) => /bug-properties-(?:readme|git|release)\.test\.ts$/.test(file))) {
     const warmed = warmReadmeStore(root);
     if (warmed !== 0) process.exit(warmed);
   }

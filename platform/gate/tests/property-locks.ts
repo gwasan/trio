@@ -90,8 +90,8 @@ export const parallelPropertyFiles: Record<string, readonly string[]> = {
     "bug: PR4 repeated CODEOWNERS line",
     "bug: PR5 shadow CODEOWNERS file",
   ],
+  "bug-properties-git.test.ts": ["bug: issue 69 a git tag prepare is approved"],
   "bug-properties-release.test.ts": [
-    "bug: issue 69 a git tag prepare is approved",
     "bug: issue 71 the portal starts without the runtime package",
     "bug: issue 72 the runtime tarball does not depend on itself",
   ],
