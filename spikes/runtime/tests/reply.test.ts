@@ -149,6 +149,49 @@ test("the AWS adapter normalises a recorded string tool input", async () => {
   client.destroy();
 });
 
+test("gpt-oss reasoning is kept and a tool call beside it is the turn", async () => {
+  const sent: ConverseCommand[] = [];
+  const client = new AwsBedrockConverseClient({
+    region,
+    createSdk: () => ({
+      async send(command: ConverseCommand): Promise<ConverseCommandOutput> {
+        sent.push(command);
+        return {
+          $metadata: {},
+          stopReason: "tool_use",
+          output: {
+            message: {
+              role: "assistant",
+              content: [
+                { reasoningContent: { reasoningText: { text: "Call the spec tool." } } },
+                {
+                  toolUse: {
+                    toolUseId: "tool-1",
+                    name: "write_work_item",
+                    input: { why: "Refunds", checks: [] },
+                  },
+                },
+              ],
+            },
+          },
+          usage: { inputTokens: 4, outputTokens: 2 },
+        } as ConverseCommandOutput;
+      },
+    }),
+  });
+  const response = await client.converse({
+    modelId: first,
+    region,
+    maxTokens: 2048,
+    messages: [{ role: "user", content: [{ text: "Draft the spec." }] }],
+  });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]?.input.outputConfig, undefined);
+  const tool = response.output.message.content.find((block) => "toolUse" in block);
+  assert.equal(tool !== undefined && "toolUse" in tool && tool.toolUse.name === "write_work_item", true);
+  client.destroy();
+});
+
 test("an invalid reply steps one ladder rung after two retries and meters every attempt", async () => {
   let seen = 0;
   const client = new ScriptedBedrockClient((request) => {

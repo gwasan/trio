@@ -26,7 +26,9 @@ export function validateChecks(checks: AcceptanceCheck[]): void {
       throw new Error(`Acceptance check ${check.number} has no text`);
     }
     if (typeof check.test !== "string" || !check.test.endsWith(".test.ts")) {
-      throw new Error(`Acceptance check ${check.number} has no test path`);
+      throw new Error(
+        `Acceptance check ${check.number} needs a TypeScript test path ending in .test.ts. A .test.ts path is required (not .py or missing).`,
+      );
     }
   }
 }

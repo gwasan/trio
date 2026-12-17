@@ -1,9 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { createTempDir, deleteTempDir } from "./temp-dir.ts";
+import { createTempDir, createTempDirIn, deleteTempDir } from "./temp-dir.ts";
 
 const scannableName = /\.(?:ts|tsx|js|jsx|cjs|mjs|mts|cts)$/;
 const scannerFiles = ["check-timers.js", "banned-identifiers.js", "scheduler.js", "check-timers-cli.js"];
@@ -47,22 +47,29 @@ function withDistLock(distDir: string, body: () => void): void {
 
 /** Copy the compiled scanner out of dist. A test rebuild replaces dist while a scan is starting. */
 function snapshotScanner(sourceDir: string): string {
-  const here = dirname(fileURLToPath(import.meta.url));
-  const stable = join(repoFromGateSrc(here), ".scanner");
-  mkdirSync(stable, { recursive: true });
+  const parent = join(repoFromGateSrc(dirname(fileURLToPath(import.meta.url))), ".scanner");
   const distDir = scannerDistDir(sourceDir);
-  for (let attempt = 0; attempt < 5; attempt += 1) {
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const stable = createTempDirIn(parent, "snap-");
     try {
       const copy = (): void => {
         for (const name of scannerFiles) copyFileSync(join(sourceDir, name), join(stable, name));
       };
       if (distDir === undefined) copy();
       else withDistLock(distDir, copy);
-      return join(stable, "check-timers.js");
+      const banned = readFileSync(join(stable, "banned-identifiers.js"), "utf8");
+      const timers = readFileSync(join(stable, "check-timers.js"), "utf8");
+      if (
+        banned.includes("export const PROTOTYPE_ESCAPE_NAMES") &&
+        timers.includes("export function scanConstructorSources")
+      ) {
+        return join(stable, "check-timers.js");
+      }
     } catch (error) {
       if (error instanceof Error && error.message.startsWith("Fix:")) throw error;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
     }
+    deleteTempDir(stable);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
   }
   throw new Error("constructor scan needs dist/spikes/runtime/src/check-timers.js. Run pnpm install.");
 }

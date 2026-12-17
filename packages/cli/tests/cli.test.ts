@@ -12,7 +12,7 @@ import { releaseWorkspaceYaml } from "../../../platform/gate/src/runtime-pack.ts
 import { addTeam } from "../src/add-team.ts";
 import { appOverlayProblems, check, configGate } from "../src/check.ts";
 import { tarballPackageVersion } from "../src/gate-pack.ts";
-import { createApp, NEUTRAL_OWNER } from "../src/new-app.ts";
+import { appGitignore, createApp, NEUTRAL_OWNER } from "../src/new-app.ts";
 import { missingReadmePaths } from "../src/readme-paths.ts";
 import { upgrade } from "../src/upgrade.ts";
 import { trioRootFrom } from "../src/version.ts";
@@ -47,9 +47,8 @@ test("create-trio writes a pinned app and refuses a second copy", () => {
     assert.equal(existsSync(join(dir, ".npmrc")), true);
     assert.equal(existsSync(join(dir, ".gitignore")), true);
     const ignore = readFileSync(join(dir, ".gitignore"), "utf8");
-    for (const line of [".next/", "out/", "next-env.d.ts"]) {
-      assert.ok(ignore.split("\n").includes(line), line);
-    }
+    assert.equal(ignore, appGitignore);
+    assert.equal(readFileSync(join(trio, "template/app/.gitignore"), "utf8"), appGitignore);
     assert.equal(createApp(dir), 1);
   } finally {
     rmSync(dir, { recursive: true, force: true });

@@ -115,6 +115,7 @@ export const parallelPropertyFiles: Record<string, readonly string[]> = {
   "bug-properties-spike.test.ts": [
     "bug: PR12 spike list matches transitions.yaml",
     "bug: PR16 spike guard is compared",
+    "bug: PR16 spike retry bound is compared",
   ],
   "bug-properties-identity.test.ts": ["bug: issue 87 a new app keeps the caller's git url and owner"],
   "bug-properties-commands.test.ts": ["bug: issue 88 the generated README add command creates the team"],

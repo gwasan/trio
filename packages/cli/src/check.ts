@@ -49,6 +49,7 @@ const allowedKeys = new Set([
   "teams",
   "models",
   "aws",
+  "run",
   "ui",
 ]);
 
@@ -76,6 +77,7 @@ function appKeyProblems(file: string, text: string, node: ReturnType<typeof pars
   const problems = unknownKeyErrors(file, text, node, allowedKeys, "the document", appRule);
   problems.push(
     ...unknownKeyErrors(file, text, mapChild(node, "secrets"), new Set(["team_passwords"]), "secrets", appRule),
+    ...unknownKeyErrors(file, text, mapChild(node, "run"), new Set(["spend_cap_usd"]), "run", appRule),
   );
   return problems;
 }
@@ -160,6 +162,17 @@ function deployProblems(overlay: YamlRecord): string[] {
     const models = overlay.models;
     if (!Array.isArray(models) || models.some((id) => typeof id !== "string" || !/^[a-z0-9][a-z0-9._:-]{0,127}$/.test(id))) {
       problems.push("Fix: models must be a list of Bedrock model ids.");
+    }
+  }
+  if ("run" in overlay) {
+    const run = overlay.run;
+    if (typeof run !== "object" || run === null || Array.isArray(run)) {
+      problems.push("Fix: run in trio.config.yaml must be a mapping.");
+    } else if ("spend_cap_usd" in run) {
+      const cap = (run as YamlRecord).spend_cap_usd;
+      if (typeof cap !== "number" || !Number.isFinite(cap) || cap < 0) {
+        problems.push("Fix: run.spend_cap_usd must be a non-negative number.");
+      }
     }
   }
   if ("aws" in overlay) {

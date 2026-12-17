@@ -185,6 +185,19 @@ export function openHandsLaunch(options: {
   token: string;
 }): OpenHandsLaunch;
 
+export const DOCKER_FIX: string;
+export function requireDocker(present: boolean): void;
+export function dockerDaemonRunning(): boolean;
+export type SpecAttempt = "written" | "retry" | "escalate" | "stall";
+export function specAttemptOutcome(input: {
+  claimedWritten: boolean;
+  fileExists: boolean;
+  rung: number;
+  ladderLength: number;
+}): SpecAttempt;
+export function claimsWrittenSpec(text: string): boolean;
+export function specFileReady(root: string, team: string, identifier: string): boolean;
+
 export const PROTOTYPE_ESCAPES: readonly string[];
 export const PROTOTYPE_ESCAPE_NAMES: ReadonlySet<string>;
 

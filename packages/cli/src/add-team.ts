@@ -4,6 +4,8 @@ import { dirname, join } from "node:path";
 
 import { parse, stringify } from "yaml";
 
+import { assignTeamPorts, devPortsFile, readDevPorts, writeDevPorts } from "./dev-ports.ts";
+
 import {
   areaRules,
   expectedScripts,
@@ -178,6 +180,14 @@ function addLink(root: string, name: string): void {
   writeFileSync(file, stringify(document));
 }
 
+function addDevPorts(root: string, name: string): void {
+  const file = devPortsFile(root);
+  const current = existsSync(file)
+    ? readDevPorts(file)
+    : { portal: 8080, webBase: 19000, apiBase: 19100, teams: {} };
+  writeDevPorts(file, assignTeamPorts(current, name));
+}
+
 function addHelm(root: string, name: string): void {
   const file = join(root, "deploy/helm/values.yaml");
   if (!existsSync(file)) return;
@@ -231,6 +241,7 @@ export function addTeam(name: string | undefined, root: string, stack: string | 
   addPassword(root, name);
   addLink(root, name);
   addHelm(root, name);
+  addDevPorts(root, name);
   console.log(`added team ${name}; password reference secret://team-${name}-password (AWS Secrets Manager at deploy, not git)`);
   return 0;
 }

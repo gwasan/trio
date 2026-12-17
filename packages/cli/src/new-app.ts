@@ -7,6 +7,10 @@ import { resolvedTrioPin } from "./gate-pack.ts";
 import { applyAllowBuilds, missingPnpmMessage, omitTrioPrepareAllow, pnpmVersion, releaseTarballSpec, supportedPnpm, unsupportedPnpmMessage } from "./git-build.ts";
 import { trioRootFrom, trioVersion } from "./version.ts";
 
+/** The gitignore create-trio writes. The packed app drops template/app/.gitignore, so this string is the list. */
+export const appGitignore =
+  "node_modules/\n.venv/\ndist/\n.next/\nout/\nnext-env.d.ts\n.turbo/\ntest-results/\nmemory.sqlite\n*.tsbuildinfo\ndeploy/aws-state/\ndeploy/stack.compose.yaml\ndeploy/Caddyfile\n";
+
 const APP_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 const GIT_URL = /^https:\/\/[A-Za-z0-9.-]+(\/[A-Za-z0-9._~!$&'()*+,;=%-]*)+$/;
 const OWNER = /^[A-Za-z0-9-]{1,39}$/;
@@ -157,14 +161,9 @@ export function createApp(
   if (existsSync(launcher)) chmodSync(launcher, 0o755);
   replaceTokens(dir, new Map([["__TRIO_VERSION__", version]]));
   writeIdentity(dir, app, repo, owner);
-  const dotfiles: ReadonlyArray<readonly [string, string]> = [
-    [".npmrc", "engine-strict=true\n"],
-    [".gitignore", "node_modules/\n.venv/\ndist/\n.next/\nout/\nnext-env.d.ts\n.turbo/\ntest-results/\n*.tsbuildinfo\n"],
-  ];
-  for (const [name, contents] of dotfiles) {
-    const path = join(dir, name);
-    if (!existsSync(path)) writeFileSync(path, contents);
-  }
+  const npmrc = join(dir, ".npmrc");
+  if (!existsSync(npmrc)) writeFileSync(npmrc, "engine-strict=true\n");
+  writeFileSync(join(dir, ".gitignore"), appGitignore);
   const release = installedReleaseSpecs(cwd);
   let pin = release.trio;
   delete release.trio;

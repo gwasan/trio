@@ -11,10 +11,24 @@ pnpm exec trio add team payments --web-stack nextjs --api-stack nestjs
 export PATH="$PWD/bin:$PATH"
 pnpm exec turbo run build --cache=local:rw
 pnpm gate
-pnpm dev
+TRIO_DEV_SECRETS=1 TRIO_SECRETS_FILE=$PWD/test-results/portal.secret pnpm dev
 ```
 
-`pnpm install --no-frozen-lockfile` installs the dependencies. create-trio can point `trio` at a packed tarball, which changes that one lockfile entry. CI runs a bare `pnpm install` with a frozen lockfile, so the flag is what lets that install finish. `pnpm add -w` installs `@trio/runtime` so the portal can answer a chat. `pnpm exec trio add team` writes the team folders. `--web-stack nextjs` and `--api-stack nestjs` set one profile per area. `export PATH` puts this app's `bin/pnpm` first, which pnpm 12 needs so Turbo does not exec a pnpm file with no shebang. `pnpm exec turbo run build` runs each package's `build` script. `pnpm gate` runs `trio check`. `pnpm dev` starts the portal. It listens on `PORT`, or 8080 when `PORT` is unset.
+`pnpm install --no-frozen-lockfile` installs the dependencies. create-trio can point `trio` at a packed tarball, which changes that one lockfile entry. CI runs a bare `pnpm install` with a frozen lockfile, so the flag is what lets that install finish. `pnpm add -w` installs `@trio/runtime` from the release tarball in the block above so the portal can answer a chat. `pnpm exec trio add team` writes the team folders. `--web-stack nextjs` and `--api-stack nestjs` set one profile per area. `export PATH` puts this app's `bin/pnpm` first, which pnpm 12 needs so Turbo does not exec a pnpm file with no shebang. `pnpm exec turbo run build` runs each package's `build` script. `pnpm gate` runs `trio check`.
+
+`pnpm dev` runs `trio dev`. It starts the portal and every team package that has a `dev` script: the team web app and the team API. Ports come from `config/dev-ports.yaml`: `portal`, and `teams.<name>.web` and `teams.<name>.api`. `trio add team` writes the next free ports above `web_base` and `api_base`. Next.js and the NestJS API read `PORT`. The plain stack has no dev server. The portal listens on `PORT`, or 8080 when `PORT` is unset.
+
+The team page password is the `team-<name>-password` value in `TRIO_SECRETS_FILE`. `TRIO_DEV_SECRETS=1` creates that file. The 401 page names a variable that is missing. It does not print the password.
+
+Run one work item on the real Bedrock model. `pnpm exec trio` is the release CLI from the install block. This command does not need Docker. It prints the measured spend and stops at WaitingOwnerYes:
+
+```sh
+export PATH="$PWD/bin:$PATH"
+export AWS_PROFILE=your-profile
+TRIO_PROVIDER=bedrock TRIO_BEDROCK_MODE=aws pnpm exec trio run payments "add GET /refunds/:id"
+```
+
+`run.spend_cap_usd` in `trio.config.yaml` is the spend cap. When that key is omitted, the cap is the runtime default of 5. Calls go through the adapter registry. `TRIO_BEDROCK_MODE=aws` uses the real Bedrock client and the AWS profile (`AWS_PROFILE`, or `bedrock.profile` when that variable is unset). `fake` is the only mode that uses the scripted client. A Bedrock error prints one Fix line with the provider's message. `trio run` stops at WaitingOwnerYes and does not call `docker info`. It does not move the item to Building, GateChecks, or Testing. There is no local approve command. The owner approves by merging the spec pull request on GitHub.
 
 `pnpm gate` runs the same gate as `.github/workflows/gate.yml`. This app is a Turborepo workspace. The gate runs each package's `build`, `test`, `lint`, and `typecheck` through Turborepo and keeps the cache local.
 
