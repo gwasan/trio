@@ -9,7 +9,7 @@ import { parse, stringify } from "yaml";
 
 import { migrate } from "../../../migrations/0.1.0.ts";
 import { addTeam } from "../src/add-team.ts";
-import { appOverlayProblems, check } from "../src/check.ts";
+import { appOverlayProblems, check, configGate } from "../src/check.ts";
 import { createApp, NEUTRAL_OWNER } from "../src/new-app.ts";
 import { missingReadmePaths } from "../src/readme-paths.ts";
 import { upgrade } from "../src/upgrade.ts";
@@ -764,6 +764,83 @@ test("a fresh app installs the pinned ref and passes trio check", { timeout: 300
     unlinkInstalledTrio(app);
     rmSync(app, { recursive: true, force: true });
     rmSync(mirror, { recursive: true, force: true });
+  }
+});
+
+test("trio check rejects an unregistered provider in defaults and in a team config", () => {
+  const schema = join(trio, ".venv/bin/check-jsonschema");
+  if (existsSync(schema)) process.env.TRIO_JSONSCHEMA_BIN = schema;
+  const word = "nope-unknown";
+  const logs: string[] = [];
+  const original = console.error;
+  console.error = (...args: unknown[]) => {
+    logs.push(args.map((arg) => String(arg)).join(" "));
+  };
+  const roots: string[] = [];
+  const apps: string[] = [];
+  const ladder = (provider: string): string =>
+    `    - { provider: ${provider}, name: "openai.gpt-oss-20b-1:0" }
+    - { provider: bedrock, name: "qwen.qwen3-coder-30b-a3b-v1:0" }
+    - { provider: bedrock, name: "openai.gpt-oss-120b-1:0" }`;
+  function app(passwords: string): string {
+    const dir = tempDir();
+    apps.push(dir);
+    writeFileSync(
+      join(dir, "trio.config.yaml"),
+      `trio: "0.2.1"\nextends: trio/defaults\nsecrets:\n  team_passwords:\n${passwords}`,
+    );
+    return dir;
+  }
+  function team(dir: string, provider: string): void {
+    const folder = join(dir, "config/teams/payments");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(
+      join(folder, "team.yaml"),
+      `team: payments\nextra_checks: []\ntools: []\nmodel_ladders:\n  chief_of_staff:\n${ladder(provider)}\n`,
+    );
+    writeFileSync(join(folder, "routines.yaml"), "team: payments\nroutines: []\n");
+  }
+  function rootWith(base: string): string {
+    const dir = tempDir();
+    roots.push(dir);
+    mkdirSync(join(dir, "config"));
+    symlinkSync(join(trio, "config/schema"), join(dir, "config/schema"));
+    writeFileSync(join(dir, "config/base.yaml"), base);
+    return dir;
+  }
+  try {
+    const defaults = readFileSync(join(trio, "config/base.yaml"), "utf8").replace(
+      "provider: bedrock",
+      `provider: ${word}`,
+    );
+    logs.length = 0;
+    assert.equal(configGate(rootWith(defaults), app("")), 1);
+    const refused = logs.join("\n");
+    assert.match(refused, /agents\.chief_of_staff\.model_ladder\[0\]\.provider is not a registered adapter/);
+    assert.equal(refused.includes(word), false);
+
+    logs.length = 0;
+    const badTeam = app("    payments: secret://team-payments-password\n");
+    team(badTeam, word);
+    assert.equal(configGate(trio, badTeam), 1);
+    const teamRefused = logs.join("\n");
+    assert.match(teamRefused, /model_ladders\.chief_of_staff\[0\]\.provider is not a registered adapter/);
+    assert.equal(teamRefused.includes(word), false);
+
+    const registered = `${readFileSync(join(trio, "config/base.yaml"), "utf8")}
+providers:
+  local:
+    adapter: openai-compatible
+    base_url: http://127.0.0.1:9/v1
+    api_key: env:TRIO_LOCAL_API_KEY
+`;
+    const goodTeam = app("    payments: secret://team-payments-password\n");
+    team(goodTeam, "local");
+    assert.equal(configGate(rootWith(registered), goodTeam), 0);
+  } finally {
+    console.error = original;
+    for (const dir of [...apps, ...roots]) rmSync(dir, { recursive: true, force: true });
+    delete process.env.TRIO_JSONSCHEMA_BIN;
   }
 });
 

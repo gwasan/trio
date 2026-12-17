@@ -36,6 +36,10 @@ agents:
       - { provider: bedrock, name: qwen.qwen3-coder-30b-a3b-v1:0 }
       - { provider: bedrock, name: openai.gpt-oss-120b-1:0 }
     step_up_after_failures: 1
+model_retry:
+  attempts: 3
+  backoff_ms: 100
+  on_outage: next_rung
 memory:
   backend: sqlite
 state_machine:
