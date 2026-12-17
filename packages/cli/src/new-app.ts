@@ -87,19 +87,29 @@ function writeIdentity(dir: string, app: string, repo: string, owner: string): v
   writeFileSync(ownersPath, readFileSync(ownersPath, "utf8").replaceAll("@app-owner", `@${owner}`));
 }
 
-function releaseTrioSpec(cwd: string): string | undefined {
+function directTarballSpec(spec: string | undefined): string | undefined {
+  if (spec === undefined) return undefined;
+  if (spec.includes(".tgz") || spec.startsWith("file:") || spec.startsWith("https://") || spec.startsWith("http://")) {
+    return spec;
+  }
+  return undefined;
+}
+
+/** Tarball specs the current folder already installed. The generated app depends on each one directly. */
+function installedReleaseSpecs(cwd: string): Record<string, string> {
   const file = join(cwd, "package.json");
-  if (!existsSync(file)) return undefined;
+  if (!existsSync(file)) return {};
   try {
     const installed = JSON.parse(readFileSync(file, "utf8")) as { dependencies?: Record<string, string> };
-    const spec = installed.dependencies?.trio;
-    if (spec === undefined) return undefined;
-    if (spec.includes(".tgz") || spec.startsWith("file:") || spec.startsWith("https://") || spec.startsWith("http://")) {
-      return spec;
+    const specs: Record<string, string> = {};
+    for (const [name, spec] of Object.entries(installed.dependencies ?? {})) {
+      if (name !== "trio" && !name.startsWith("@trio/")) continue;
+      const direct = directTarballSpec(spec);
+      if (direct !== undefined) specs[name] = direct;
     }
-    return undefined;
+    return specs;
   } catch {
-    return undefined;
+    return {};
   }
 }
 
@@ -155,7 +165,9 @@ export function createApp(
     const path = join(dir, name);
     if (!existsSync(path)) writeFileSync(path, contents);
   }
-  let pin = releaseTrioSpec(cwd);
+  const release = installedReleaseSpecs(cwd);
+  let pin = release.trio;
+  delete release.trio;
   if (pin === undefined) {
     try {
       pin = resolvedTrioPin(version, env, trio);
@@ -177,7 +189,13 @@ export function createApp(
   };
   pkg.name = app;
   pkg.packageManager = `pnpm@${pnpm}`;
-  if (pkg.dependencies !== undefined) pkg.dependencies.trio = pin;
+  if (pkg.dependencies !== undefined) {
+    pkg.dependencies.trio = pin;
+    for (const name of Object.keys(release).sort()) {
+      const spec = release[name];
+      if (spec !== undefined) pkg.dependencies[name] = spec;
+    }
+  }
   writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
   console.log(`created ${dir} on trio ${version}`);
   return 0;

@@ -69,6 +69,8 @@ export const counterexamples: Record<string, string> = {
   "bug: issue 71 the portal starts without the runtime package": '[{"team":"a","kind":"health"}]',
   "bug: issue 72 the runtime tarball does not depend on itself":
     '[{"name":"yaml","spec":"^2.8.1","self":"file:../../platform/agent-runtime"}]',
+  "bug: issue 107 a packed trio package does not depend on a tarball url":
+    '[{"field":"dependencies","name":"@trio/runtime","spec":"https://github.com/gwasan/trio/releases/download/v0.0.0/trio-runtime-0.0.0.tgz"}]',
   "bug: issue 76 a new app starts from an empty folder": '["tarball"]',
   "bug: issue 87 a new app keeps the caller's git url and owner":
     '[{"name":"a","owner":"a","host":"a","supplied":false}]',
@@ -101,6 +103,7 @@ export const parallelPropertyFiles: Record<string, readonly string[]> = {
   "bug-properties-release.test.ts": [
     "bug: issue 71 the portal starts without the runtime package",
     "bug: issue 72 the runtime tarball does not depend on itself",
+    "bug: issue 107 a packed trio package does not depend on a tarball url",
   ],
   "bug-properties-readme.test.ts": ["bug: issue 76 a new app starts from an empty folder"],
   "bug-properties-gate-pack.test.ts": ["bug: issue 92 the gate installs the commit tarball"],

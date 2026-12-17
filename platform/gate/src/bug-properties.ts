@@ -22,10 +22,12 @@ import { gitDepPath, type GitFetch } from "../../../packages/cli/src/git-build.t
 import {
   gitTagPrepareRuns,
   oldGitTagPrepareRuns,
+  oldPackedGateDependedOnRuntimeUrl,
   oldPackedRuntimeOmitsSelf,
   oldPortalAnswers,
   oldReadmeBehaviourHolds,
   packedRuntimeOmitsSelf,
+  packedTrioDepsStayDirect,
   portalAnswersWithoutRuntime,
   readmeBehaviourHolds,
 } from "./release-behaviour.ts";
@@ -1220,6 +1222,24 @@ export const bugCases: readonly BugCase[] = [
     }),
     (sample) => packedRuntimeOmitsSelf(sample.name, sample.spec, sample.self),
     () => oldPackedRuntimeOmitsSelf(),
+  ),
+  make(
+    "bug: issue 107 a packed trio package does not depend on a tarball url",
+    "issue 107",
+    100,
+    fc.record({
+      field: fc.constantFrom("dependencies" as const, "optionalDependencies" as const),
+      name: fc.constantFrom("@trio/runtime", "@trio/gate", "yaml"),
+      spec: fc.constantFrom(
+        "https://github.com/gwasan/trio/releases/download/v0.0.0/trio-runtime-0.0.0.tgz",
+        "git+https://github.com/gwasan/trio.git",
+        "github:gwasan/trio#v0.0.0",
+        "file:trio-runtime-0.0.0.tgz",
+        "^0.2.2",
+      ),
+    }),
+    (sample) => packedTrioDepsStayDirect(sample),
+    (sample) => oldPackedGateDependedOnRuntimeUrl(sample),
   ),
   make(
     "bug: issue 76 a new app starts from an empty folder",

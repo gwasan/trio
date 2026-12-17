@@ -16,6 +16,37 @@ export function publishedRuntimeDependencies(
   return published;
 }
 
+/** A url, tarball, or git spec. pnpm 11+ rejects these on a subdependency. */
+function exoticSpec(spec: string): boolean {
+  return (
+    spec.startsWith("https:") ||
+    spec.startsWith("http:") ||
+    spec.startsWith("git+") ||
+    spec.startsWith("git:") ||
+    spec.startsWith("github:") ||
+    spec.startsWith("file:") ||
+    spec.startsWith("link:") ||
+    spec.endsWith(".tgz")
+  );
+}
+
+/**
+ * Another @trio package addressed by a tarball URL is a peer.
+ * The app lists that tarball as its own dependency, which pnpm still allows.
+ */
+export function peerExoticTrioDependencies(dependencies: Readonly<Record<string, string>>): {
+  readonly dependencies: Record<string, string>;
+  readonly peerDependencies: Record<string, string>;
+} {
+  const kept: Record<string, string> = {};
+  const peers: Record<string, string> = {};
+  for (const [name, spec] of Object.entries(dependencies)) {
+    if (name.startsWith("@trio/") && exoticSpec(spec)) peers[name] = spec;
+    else kept[name] = spec;
+  }
+  return { dependencies: kept, peerDependencies: peers };
+}
+
 /**
  * Install scripts in the runtime dependency tree. pnpm 12 refuses them unless
  * the consumer names each package. pnpm 10.33.4 accepts the same keys.
@@ -35,12 +66,10 @@ export const runtimeBuildAllows = [
  * The packed `trio` package has no prepare script, so a `trio` build
  * permission matches nothing and pnpm warns. ssh2 and cpu-features are
  * optional native builds; leaving both false skips node-gyp.
- * pnpm 12 blocks the runtime tarball URL when it is a nested dependency.
- * blockExoticSubdeps turns that check off for this override.
+ * The packed gate lists @trio/runtime as a peer. The runner installs that tarball directly.
  */
 export function releaseWorkspaceYaml(version: string): string {
   return [
-    "blockExoticSubdeps: false",
     "overrides:",
     `  "${RUNTIME_PACKAGE}": "${runtimeReleaseUrl(version)}"`,
     "allowBuilds:",
