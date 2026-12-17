@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 
@@ -48,19 +48,20 @@ export function tarballPackageVersion(spec: string): string {
   return (JSON.parse(text) as { version: string }).version;
 }
 
-function pinThenResolve(version: string, root: string): string | undefined {
-  const dir = mkdtempSync(join(tmpdir(), "trio-unpublished-pin-"));
-  try {
-    writeFileSync(
-      join(dir, "package.json"),
-      `${JSON.stringify({ dependencies: { trio: `github:gwasan/trio#v${version}` } })}\n`,
-    );
-    if (useCommitTarball(dir, root) !== 0) return undefined;
-    const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as { dependencies?: { trio?: string } };
-    return pkg.dependencies?.trio;
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+/** The dependency `trio new` writes. The gate packs this commit. A user app pins the github tag. */
+export function resolvedTrioPin(version: string, env: NodeJS.ProcessEnv, root: string): string {
+  if (gatePackEnabled(env) && sourceCheckout(root)) return commitTarballSpec(root);
+  return `github:gwasan/trio#v${version}`;
+}
+
+function gateEnv(): NodeJS.ProcessEnv {
+  return { ...process.env, [GATE_PACK_ENV]: "1" };
+}
+
+function userEnv(): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  delete env[GATE_PACK_ENV];
+  return env;
 }
 
 /**
@@ -69,17 +70,23 @@ function pinThenResolve(version: string, root: string): string | undefined {
  */
 export function unpublishedTagResolvesToCommit(version: string, root: string): boolean {
   if (!/^\d+\.\d+\.\d+$/.test(version)) return false;
-  const spec = pinThenResolve(version, root);
-  if (spec === undefined || !spec.startsWith("file:")) return false;
+  const spec = resolvedTrioPin(version, gateEnv(), root);
+  if (!spec.startsWith("file:")) return false;
   const file = spec.slice("file:".length);
   if (file === "" || !existsSync(file)) return false;
   if (spec.includes(`github:gwasan/trio#v${version}`)) return false;
   return tarballPackageVersion(spec) === trioVersion(root);
 }
 
-/** The pre-fix resolver: the app was left asking GitHub for the tag, which does not exist yet. */
+/** With the gate flag unset, `trio new` pins the github tag of this package version. */
+export function userPinsGithubTag(version: string, root: string): boolean {
+  if (!/^\d+\.\d+\.\d+$/.test(version)) return false;
+  return resolvedTrioPin(version, userEnv(), root) === `github:gwasan/trio#v${version}`;
+}
+
+/** The pre-fix resolver: the gate still asked GitHub for the tag, which does not exist yet. */
 export function unpublishedTagUsesGithub(version: string, root: string): boolean {
-  return pinThenResolve(version, root) === `github:gwasan/trio#v${version}`;
+  return resolvedTrioPin(version, gateEnv(), root) === `github:gwasan/trio#v${version}`;
 }
 
 export function useCommitTarball(appDir: string, source: string): number {

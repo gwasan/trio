@@ -12,7 +12,12 @@ import fc from "fast-check";
 import ts from "typescript";
 
 import { forget, openMemory, recall, remember } from "../../../deploy/aws/memory.mjs";
-import { GATE_PACK_ENV, unpublishedTagResolvesToCommit, unpublishedTagUsesGithub } from "../../../packages/cli/src/gate-pack.ts";
+import {
+  GATE_PACK_ENV,
+  unpublishedTagResolvesToCommit,
+  unpublishedTagUsesGithub,
+  userPinsGithubTag,
+} from "../../../packages/cli/src/gate-pack.ts";
 import { gitDepPath, type GitFetch } from "../../../packages/cli/src/git-build.ts";
 import {
   gitTagPrepareRuns,
@@ -1223,7 +1228,10 @@ export const bugCases: readonly BugCase[] = [
     fc
       .tuple(fc.integer({ min: 0, max: 30 }), fc.integer({ min: 0, max: 30 }), fc.integer({ min: 0, max: 30 }))
       .map(([major, minor, patch]) => `${major}.${minor}.${patch}`),
-    (version) => unpublishedTagResolvesToCommit(version, root) && gateTestEnvironment()[GATE_PACK_ENV] === "1",
+    (version) =>
+      unpublishedTagResolvesToCommit(version, root) &&
+      userPinsGithubTag(version, root) &&
+      gateTestEnvironment()[GATE_PACK_ENV] === "1",
     (version) => unpublishedTagUsesGithub(version, root),
   ),
 ];
