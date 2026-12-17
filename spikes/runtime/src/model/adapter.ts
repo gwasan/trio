@@ -1,6 +1,7 @@
 import { DEFAULT_MODEL_RETRY, type AgentSettings, type ModelRef, type ModelRetryPolicy } from "../config.js";
 import { readAt } from "../scheduler.js";
 import { traceProviderCall } from "../telemetry.js";
+import { isBedrockCredentialsError } from "./aws-client.js";
 import { isSpendCapError, isUnmeteredCallError } from "./spend.js";
 import type { BedrockConverseClient, ConverseRequest, ConverseResponse } from "./types.js";
 
@@ -162,7 +163,7 @@ export class ModelAdapter {
         try {
           return await this.callRung(rung, input);
         } catch (error) {
-          if (isSpendCapError(error) || isUnmeteredCallError(error)) throw error;
+          if (isSpendCapError(error) || isUnmeteredCallError(error) || isBedrockCredentialsError(error)) throw error;
           lastError = error;
           if (attempt < this.policy.attempts) {
             await sleep(delay);

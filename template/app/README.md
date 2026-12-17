@@ -13,7 +13,7 @@ TRIO_DEV_SECRETS=1 TRIO_SECRETS_FILE=$PWD/test-results/portal.secret pnpm dev
 
 `pnpm dev` runs `trio dev`. It starts the portal and every team package that has a `dev` script. Ports come from `config/dev-ports.yaml`: `portal`, and `teams.<name>.web` and `teams.<name>.api`. `trio add team` writes the next free ports above `web_base` and `api_base`. Next.js `dev` and `start` read `PORT`. The NestJS API reads `PORT` from `src/env.ts`. `nest start` is the API dev script. `node dist/main.js` is the API start script, after `build:framework`. The plain stack has no dev server.
 
-Open a team page with `TRIO_DEV_SECRETS=1` and `TRIO_SECRETS_FILE`. The first starts a password file. The second is the path of that file. Keep it under `test-results/` or outside the repository. The 401 page names a variable that is missing. It does not print the password.
+Open a team page with `TRIO_DEV_SECRETS=1` and `TRIO_SECRETS_FILE`. The first starts a password file. The second is the path of that file. Keep it under `test-results/` or outside the repository. The team page password is the `team-<name>-password` value in `TRIO_SECRETS_FILE`. The 401 page names a variable that is missing. It does not print the password.
 
 Run one work item on the configured model ladder. The engineer needs Docker:
 
@@ -21,7 +21,7 @@ Run one work item on the configured model ladder. The engineer needs Docker:
 TRIO_PROVIDER=bedrock TRIO_BEDROCK_MODE=aws trio run payments "add GET /refunds/:id"
 ```
 
-`run.spend_cap_usd` in `trio.config.yaml` is the spend cap. When that key is omitted, the cap is the runtime default of 5. Calls go through the adapter registry. If Docker is not running, the command stops before it calls a model.
+`run.spend_cap_usd` in `trio.config.yaml` is the spend cap. When that key is omitted, the cap is the runtime default of 5. Calls go through the adapter registry. `TRIO_BEDROCK_MODE=aws` uses the real Bedrock client and the AWS profile (`AWS_PROFILE`, or `bedrock.profile` when that variable is unset). `fake` is the only mode that uses the scripted client. If Docker is not running, the command prints one Fix line and exits 1. `trio run` stops at WaitingOwnerYes. It does not move the item to Building, GateChecks, or Testing. There is no local approve command. The owner approves by merging the spec pull request on GitHub.
 
 `pnpm gate` runs `trio check`, the same gate as `.github/workflows/gate.yml`. This app is a Turborepo workspace. The gate runs each package's `build`, `test`, `lint`, and `typecheck` through Turborepo and keeps the cache local.
 

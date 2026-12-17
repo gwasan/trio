@@ -98,7 +98,6 @@ export const parallelPropertyFiles: Record<string, readonly string[]> = {
     "bug: PR16 spike guard is compared",
     "bug: PR16 spike retry bound is compared",
   ],
-  "bug-properties-provider.test.ts": ["bug: issue 57 provider comes from the registry"],
   "bug-properties-git.test.ts": ["bug: issue 69 a git tag prepare is approved"],
   "bug-properties-release.test.ts": [
     "bug: issue 71 the portal starts without the runtime package",

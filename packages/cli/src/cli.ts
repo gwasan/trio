@@ -2,7 +2,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 
-import { dockerDaemonRunning } from "../../../platform/agent-runtime/src/docker-required.ts";
+import { DOCKER_FIX, dockerDaemonRunning } from "../../../platform/agent-runtime/src/docker-required.ts";
 import { devPortsFile, packagesFromApp, planDev, portalPort, readDevPorts, spendCapFrom, startDev } from "./dev-ports.ts";
 
 import { addTeam, type AreaStacks } from "./add-team.ts";
@@ -112,36 +112,45 @@ export async function main(argv: readonly string[]): Promise<number> {
     return startDev(processes, dir);
   }
   if (command === "run") {
-    const dir = directory(rest);
-    const cleaned = withoutDir(rest);
-    const team = cleaned[0];
-    const request = cleaned.slice(1).join(" ").trim();
-    if (team === undefined || !/^[a-z][a-z0-9-]{0,31}$/.test(team)) {
-      console.error("Fix: trio run needs a team name and a request.");
+    try {
+      const dir = directory(rest);
+      const cleaned = withoutDir(rest);
+      const team = cleaned[0];
+      const request = cleaned.slice(1).join(" ").trim();
+      if (team === undefined || !/^[a-z][a-z0-9-]{0,31}$/.test(team)) {
+        console.error("Fix: trio run needs a team name and a request.");
+        return 1;
+      }
+      if (request === "") {
+        console.error("Fix: trio run needs the request text after the team name.");
+        return 1;
+      }
+      const configFile = join(dir, "trio.config.yaml");
+      const spendCapUsd = existsSync(configFile) ? spendCapFrom(readFileSync(configFile, "utf8")) : undefined;
+      if (!dockerDaemonRunning()) {
+        console.error(DOCKER_FIX);
+        return 1;
+      }
+      const trio = trioRootFrom(import.meta.url);
+      const runner = await loadWorkRunner(trio);
+      const result = await runner.runLocalWorkItem({
+        team,
+        request,
+        workRoot: dir,
+        dockerPresent: true,
+        ...(spendCapUsd === undefined ? {} : { spendCapUsd }),
+      });
+      if (!result.ok) {
+        console.error(result.error ?? "Fix: the work item did not finish.");
+        return 1;
+      }
+      if (result.specPath !== undefined) console.log(result.specPath);
+      if (result.state !== undefined) console.log(result.state);
+      return 0;
+    } catch (error) {
+      console.error(runFailureLine(error));
       return 1;
     }
-    if (request === "") {
-      console.error("Fix: trio run needs the request text after the team name.");
-      return 1;
-    }
-    const configFile = join(dir, "trio.config.yaml");
-    const spendCapUsd = existsSync(configFile) ? spendCapFrom(readFileSync(configFile, "utf8")) : undefined;
-    const trio = trioRootFrom(import.meta.url);
-    const runner = await loadWorkRunner(trio);
-    const result = await runner.runLocalWorkItem({
-      team,
-      request,
-      workRoot: dir,
-      dockerPresent: dockerDaemonRunning(),
-      ...(spendCapUsd === undefined ? {} : { spendCapUsd }),
-    });
-    if (!result.ok) {
-      console.error(result.error ?? "Fix: the work item did not finish.");
-      return 1;
-    }
-    if (result.specPath !== undefined) console.log(result.specPath);
-    if (result.state !== undefined) console.log(result.state);
-    return 0;
   }
   if (command === "version" || command === "--version") {
     const { printVersion } = await import("./check.ts");
@@ -150,6 +159,14 @@ export async function main(argv: readonly string[]): Promise<number> {
   }
   console.error("Fix: use trio new <dir>, trio add team <name> [--stack <id> | --web-stack <id> --api-stack <id>], trio add-team <name> [--stack <id> | --web-stack <id> --api-stack <id>], trio check, trio upgrade [version], trio dev, or trio run <team> \"<request>\".");
   return 1;
+}
+
+/** The one line a failed `trio run` prints. A stack stays off the terminal. */
+export function runFailureLine(error: unknown): string {
+  const message = error instanceof Error ? error.message : "";
+  const line = message.split("\n")[0] ?? "";
+  if (line.startsWith("Fix:")) return line;
+  return "Fix: the work item did not finish.";
 }
 
 async function loadWorkRunner(trioRoot: string): Promise<{
@@ -161,9 +178,9 @@ async function loadWorkRunner(trioRoot: string): Promise<{
     spendCapUsd?: number;
   }) => Promise<{ ok: boolean; specPath?: string; state?: string; error?: string }>;
 }> {
-  const local = join(trioRoot, "spikes/runtime/src/run-work.ts");
-  const packed = "@trio/runtime/agent";
-  return import(existsSync(local) ? pathToFileURL(local).href : packed);
+  const compiled = join(trioRoot, "spikes/runtime/dist/src/run-work.js");
+  if (existsSync(compiled)) return import(pathToFileURL(compiled).href);
+  return import("@trio/runtime/agent");
 }
 
 const invoked = process.argv[1];

@@ -19,6 +19,30 @@ export interface AwsClientOptions {
   createSdk?: (options: { region: string; profile?: string }) => AwsSdkLike;
 }
 
+export const BEDROCK_CREDENTIALS_FIX =
+  "Fix: Bedrock credentials were not found for the AWS profile. Set AWS_PROFILE, or bedrock.profile, to a profile that can call Bedrock.";
+
+export class BedrockCredentialsError extends Error {
+  constructor() {
+    super(BEDROCK_CREDENTIALS_FIX);
+    this.name = "BedrockCredentialsError";
+  }
+}
+
+export function isBedrockCredentialsError(error: unknown): boolean {
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+  for (let depth = 0; depth < 6 && current instanceof Error && !seen.has(current); depth += 1) {
+    seen.add(current);
+    if (current instanceof BedrockCredentialsError || current.name === "BedrockCredentialsError") return true;
+    if (current.name === "CredentialsProviderError") return true;
+    const text = current.message.toLowerCase();
+    if (text.includes("could not resolve credentials") || text.includes("could not load credentials")) return true;
+    current = current.cause;
+  }
+  return false;
+}
+
 export function defaultCreateAwsSdk(options: { region: string; profile?: string }): BedrockRuntimeClient {
   return new BedrockRuntimeClient({
     region: options.region,
@@ -118,7 +142,13 @@ export class AwsBedrockConverseClient implements BedrockConverseClient {
       toolConfig: toSdkTools(request) as ConverseCommandInput["toolConfig"],
       inferenceConfig: request.maxTokens === undefined ? undefined : { maxTokens: request.maxTokens },
     });
-    const response = await this.sdk.send(command);
+    let response: ConverseCommandOutput;
+    try {
+      response = await this.sdk.send(command);
+    } catch (error) {
+      if (isBedrockCredentialsError(error)) throw new BedrockCredentialsError();
+      throw error;
+    }
     return {
       stopReason: response.stopReason ?? "end_turn",
       output: {

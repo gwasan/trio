@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -7,7 +7,9 @@ import fc from "fast-check";
 
 import { DOCKER_FIX, requireDocker } from "../../agent-runtime/src/docker-required.ts";
 import { specAttemptOutcome, specFileReady } from "../../agent-runtime/src/spec-claim.ts";
+import { runFailureLine } from "../../../packages/cli/src/cli.ts";
 import { assignTeamPorts, planDev, portalPort, type DevPackage, type DevPorts } from "../../../packages/cli/src/dev-ports.ts";
+import { repoRoot } from "../src/repo-root.ts";
 import { missingPortalSettings } from "../../portal/src/access.ts";
 import { renderPassword } from "../../portal/src/page.ts";
 import { createTempDir, deleteTempDir } from "../src/temp-dir.ts";
@@ -108,6 +110,51 @@ test("a missing Docker daemon is not a successful engineer start", () => {
         return false;
       }
     }),
+    { seed: SEED, numRuns: RUNS },
+  );
+  assert.equal(slipped.failed, true);
+});
+
+test("a failed run prints one Fix line and leaves the secret out", () => {
+  assert.equal(SEED, 20261216);
+  assert.ok(RUNS >= 100);
+  const secret = fc.string({ minLength: 8, maxLength: 16, unit: fc.constantFrom(..."xyz") });
+  fc.assert(
+    fc.property(secret, fc.boolean(), (token, docker) => {
+      const failure = docker ? new Error(`${DOCKER_FIX}\n${token}\n    at run (cli.ts:1:1)`) : new Error(`boom ${token}`);
+      const line = runFailureLine(failure);
+      if (line.includes("\n") || line.includes(token) || line.includes("at run")) return false;
+      if (docker) return line === DOCKER_FIX;
+      return line === "Fix: the work item did not finish.";
+    }),
+    { seed: SEED, numRuns: RUNS },
+  );
+  const slipped = fc.check(
+    fc.property(secret, (token) => runFailureLine(new Error(`${DOCKER_FIX}\n${token}`)).includes(token)),
+    { seed: SEED, numRuns: RUNS },
+  );
+  assert.equal(slipped.failed, true);
+});
+
+test("the generated app ignores the sqlite memory file", () => {
+  assert.equal(SEED, 20261216);
+  assert.ok(RUNS >= 100);
+  const lines = readFileSync(join(repoRoot(import.meta.url), "template/app/.gitignore"), "utf8").split("\n");
+  const folder = fc.string({ minLength: 1, maxLength: 8, unit: letters }).filter((value) => !value.includes("/"));
+  const ignored = (relative: string): boolean => {
+    const base = relative.split("/").pop() ?? relative;
+    return lines.includes(base) || lines.includes(relative);
+  };
+  fc.assert(
+    fc.property(folder, (name) => {
+      const memory = ignored(`${name}/memory.sqlite`) && ignored("memory.sqlite");
+      const other = ignored(`${name}/note-${name}.txt`);
+      return memory && !other;
+    }),
+    { seed: SEED, numRuns: RUNS },
+  );
+  const slipped = fc.check(
+    fc.property(folder, (name) => ignored(`${name}/memory.sqlite`) === false),
     { seed: SEED, numRuns: RUNS },
   );
   assert.equal(slipped.failed, true);

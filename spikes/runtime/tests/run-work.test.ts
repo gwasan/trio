@@ -14,11 +14,15 @@ import { loadConfig } from "../src/config.js";
 import { SqliteTeamMemory } from "../src/memory.js";
 import { ScriptedBedrockClient, chiefDraftResponse } from "../src/model/fake-client.js";
 import type { ConverseResponse } from "../src/model/types.js";
-import { runLocalWorkItem } from "../src/run-work.js";
+import { runLocalWorkItem, runtimeConfigDir } from "../src/run-work.js";
 
 setLogger(null);
 
 const configDir = fileURLToPath(new URL("../../config", import.meta.url));
+
+test("the runner reads the spike config next to the source or the dist build", () => {
+  assert.equal(runtimeConfigDir(), configDir);
+});
 
 function claimWithoutFile(): ConverseResponse {
   return {
@@ -95,6 +99,51 @@ test("the fake provider writes a spec file and launches OpenHands headless", asy
   assert.ok(launched[0]?.includes("--headless"));
   assert.ok(bedrock.calls.length > 0);
   assert.ok(bedrock.calls.every((call) => call.provider === "bedrock"));
+});
+
+test("aws mode fails closed on a missing profile and an injected client still receives the call", async () => {
+  const previousMode = process.env.TRIO_BEDROCK_MODE;
+  const previousProfile = process.env.AWS_PROFILE;
+  process.env.TRIO_BEDROCK_MODE = "aws";
+  process.env.AWS_PROFILE = "nonexistent-profile-qa";
+  const request = "add GET /refunds/:id";
+  try {
+    const missing = await runLocalWorkItem({
+      team: "payments",
+      request,
+      workRoot: mkdtempSync(path.join(tmpdir(), "trio-run-aws-")),
+      configDir,
+      dockerPresent: true,
+      spawnEngineer: () => {
+        throw new Error("the engineer must not start");
+      },
+    });
+    assert.equal(missing.ok, false);
+    assert.match(missing.error ?? "", /^Fix: /);
+    assert.match(missing.error ?? "", /credential/i);
+    assert.equal((missing.error ?? "").includes("nonexistent-profile-qa"), false);
+    assert.equal((missing.error ?? "").includes(request), false);
+    assert.equal(missing.state, undefined);
+
+    const bedrock = new ScriptedBedrockClient(chiefDraftResponse);
+    const recorded = await runLocalWorkItem({
+      team: "payments",
+      request,
+      workRoot: mkdtempSync(path.join(tmpdir(), "trio-run-injected-")),
+      configDir,
+      dockerPresent: true,
+      bedrock,
+      spawnEngineer: () => ({ code: 0 }),
+    });
+    assert.equal(recorded.ok, true);
+    assert.equal(recorded.state, "WaitingOwnerYes");
+    assert.ok(bedrock.calls.length > 0);
+  } finally {
+    if (previousMode === undefined) delete process.env.TRIO_BEDROCK_MODE;
+    else process.env.TRIO_BEDROCK_MODE = previousMode;
+    if (previousProfile === undefined) delete process.env.AWS_PROFILE;
+    else process.env.AWS_PROFILE = previousProfile;
+  }
 });
 
 test("a missing Docker daemon fails before a model call", async () => {

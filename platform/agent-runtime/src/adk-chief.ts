@@ -98,6 +98,12 @@ export async function runChiefTurn(agent: LlmAgent, team: string, text: string):
         spent.name = "SpendCapError";
         throw spent;
       }
+      const line = event.errorMessage.split("\n")[0] ?? "";
+      if (line.startsWith("Fix:") && line.toLowerCase().includes("credential")) {
+        const missing = new Error(line);
+        missing.name = "BedrockCredentialsError";
+        throw missing;
+      }
       chunks.push(event.errorMessage);
     }
     if (isFinalResponse(event)) {

@@ -3,12 +3,15 @@ import { openHandsLaunch, requireDocker, specFileReady, type OpenHandsLaunch } f
 import { ChiefRuntime } from "./chief/runtime.js";
 import { loadConfig, type RuntimeConfig } from "./config.js";
 import { SqliteTeamMemory } from "./memory.js";
+import { createBedrockClient, isBedrockCredentialsError } from "./model/aws-client.js";
 import { ScriptedBedrockClient, chiefDraftResponse } from "./model/fake-client.js";
 import type { BedrockConverseClient } from "./model/types.js";
 import { createHash, envValue, fileURLToPath, path, runProcess } from "./scheduler.js";
 
 export function runtimeConfigDir(): string {
-  return path.join(path.dirname(fileURLToPath(import.meta.url)), "../config");
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const compiled = path.basename(here) === "src" && path.basename(path.dirname(here)) === "dist";
+  return path.join(here, compiled ? "../../config" : "../config");
 }
 
 export type EngineerSpawn = (launch: OpenHandsLaunch) => { code: number } | Promise<{ code: number }>;
@@ -23,6 +26,20 @@ export type WorkRun = {
 
 function defaultSpawn(launch: OpenHandsLaunch): Promise<{ code: number }> {
   return runProcess(launch.command, launch.args, launch.env);
+}
+
+/** Fake when mode is fake. The AWS client when mode is aws. An injected client is used as given. */
+export function bedrockForRun(options: {
+  mode: "fake" | "aws";
+  region: string;
+  profile?: string;
+  injected?: BedrockConverseClient;
+}): BedrockConverseClient {
+  if (options.injected) return options.injected;
+  return createBedrockClient(
+    { mode: options.mode, region: options.region, profile: options.profile },
+    new ScriptedBedrockClient(chiefDraftResponse),
+  );
 }
 
 /**
@@ -43,7 +60,13 @@ export async function runLocalWorkItem(options: {
   const loaded = loadConfig(options.configDir ?? runtimeConfigDir(), options.team);
   const config: RuntimeConfig =
     options.spendCapUsd === undefined ? loaded : { ...loaded, spendCapUsd: options.spendCapUsd };
-  const bedrock = options.bedrock ?? new ScriptedBedrockClient(chiefDraftResponse);
+  const profile = envValue("AWS_PROFILE") ?? config.bedrockProfile;
+  const bedrock = bedrockForRun({
+    mode: config.bedrockMode,
+    region: config.region,
+    profile,
+    injected: options.bedrock,
+  });
   const memory = new SqliteTeamMemory(path.join(options.workRoot, "memory.sqlite"));
   const runtime = new ChiefRuntime({
     config,
@@ -79,7 +102,7 @@ export async function runLocalWorkItem(options: {
     }
     const launch = openHandsLaunch({
       model: runtime.modelId("engineer"),
-      profile: config.bedrockProfile ?? "default",
+      profile: profile ?? "default",
       region: config.region,
       promptFile: path.join(options.workRoot, "specs", options.team, `${item.identifier}.prompt.txt`),
       taskFile: specPath,
@@ -109,6 +132,12 @@ export async function runLocalWorkItem(options: {
       };
     }
     return { ok: true, specPath, state: item.state, spentUsd: runtime.spentUsd() };
+  } catch (error) {
+    if (isBedrockCredentialsError(error)) {
+      const message = error instanceof Error ? error.message : "";
+      return { ok: false, spentUsd: runtime.spentUsd(), error: message };
+    }
+    throw error;
   } finally {
     runtime.stop();
     memory.close();
