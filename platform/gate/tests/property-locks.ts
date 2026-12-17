@@ -81,6 +81,7 @@ export const counterexamples: Record<string, string> = {
   "bug: issue 112 add team installs declared dependencies":
     '[{"pnpm":"10.33.4","team":"a","stack":"nextjs"}]',
   "bug: issue 114 next dev does not write AGENTS.md": '[{"team":"ta","rooted":false}]',
+  "bug: issue 117 stopping dev leaves no server": '[{"pnpm":"10.33.4","area":"api"}]',
 };
 
 export const parallelPropertyFiles: Record<string, readonly string[]> = {
@@ -124,6 +125,7 @@ export const parallelPropertyFiles: Record<string, readonly string[]> = {
   "bug-properties-commands.test.ts": ["bug: issue 88 the generated README add command creates the team"],
   "bug-properties-tarball.test.ts": ["bug: issue 89 a release tarball install does not build cpu-features"],
   "bug-properties-team-install.test.ts": ["bug: issue 112 add team installs declared dependencies"],
+  "bug-properties-dev-stop.test.ts": ["bug: issue 117 stopping dev leaves no server"],
 };
 
 // Linux records waited children in /proc/self/stat. Userland CLK_TCK is 100.
