@@ -6,7 +6,8 @@ import {
 } from "@aws-sdk/client-bedrock-runtime";
 import { fromIni } from "@aws-sdk/credential-providers";
 
-import type { BedrockConverseClient, ConverseBlock, ConverseRequest, ConverseResponse } from "./types.js";
+import { normaliseProviderResponse } from "./reply.js";
+import type { BedrockConverseClient, ConverseRequest, ConverseResponse } from "./types.js";
 
 export interface AwsSdkLike {
   send(command: ConverseCommand): Promise<ConverseCommandOutput>;
@@ -92,22 +93,27 @@ function toSdkMessages(request: ConverseRequest): ConverseCommandInput["messages
   })) as ConverseCommandInput["messages"];
 }
 
-function fromSdkContent(content: NonNullable<NonNullable<ConverseCommandOutput["output"]>["message"]>["content"]): ConverseBlock[] {
-  const blocks: ConverseBlock[] = [];
-  for (const block of content ?? []) {
+function rawFromSdk(response: ConverseCommandOutput): unknown {
+  const blocks: unknown[] = [];
+  for (const block of response.output?.message?.content ?? []) {
     if (block.text) blocks.push({ text: block.text });
     if (block.toolUse?.name && block.toolUse.toolUseId) {
-      const input = block.toolUse.input;
       blocks.push({
         toolUse: {
           toolUseId: block.toolUse.toolUseId,
           name: block.toolUse.name,
-          input: input && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>) : {},
+          input: block.toolUse.input ?? {},
         },
       });
     }
   }
-  return blocks;
+  return {
+    stopReason: response.stopReason ?? "end_turn",
+    output: { message: { role: "assistant", content: blocks } },
+    ...(response.usage
+      ? { usage: { inputTokens: response.usage.inputTokens ?? 0, outputTokens: response.usage.outputTokens ?? 0 } }
+      : {}),
+  };
 }
 
 /**
@@ -149,18 +155,7 @@ export class AwsBedrockConverseClient implements BedrockConverseClient {
       if (isBedrockCredentialsError(error)) throw new BedrockCredentialsError();
       throw error;
     }
-    return {
-      stopReason: response.stopReason ?? "end_turn",
-      output: {
-        message: {
-          role: "assistant",
-          content: fromSdkContent(response.output?.message?.content),
-        },
-      },
-      usage: response.usage
-        ? { inputTokens: response.usage.inputTokens ?? 0, outputTokens: response.usage.outputTokens ?? 0 }
-        : undefined,
-    };
+    return normaliseProviderResponse(rawFromSdk(response));
   }
 
   destroy(): void {

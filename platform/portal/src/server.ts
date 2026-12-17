@@ -295,12 +295,14 @@ function graphicalSession(root: string, portal: PortalOptions): GraphicalSession
   const configFile =
     portal.configFile ??
     (existsSync(join(root, "config/base.yaml")) ? join(root, "config/base.yaml") : join(frameworkRoot, "config/base.yaml"));
+  const appFile =
+    portal.configFile === undefined && existsSync(join(root, "trio.config.yaml")) ? join(root, "trio.config.yaml") : undefined;
   const transitionsFile = existsSync(join(root, "config/transitions.yaml"))
     ? join(root, "config/transitions.yaml")
     : join(frameworkRoot, "config/transitions.yaml");
   const now = portal.now === undefined ? new Date() : new Date(portal.now);
   return {
-    settings: readGraphicalConfig(configFile),
+    settings: readGraphicalConfig(configFile, appFile),
     fixtures: portal.graphicalFixtures === true,
     catalogModel: portal.graphicalModel === "catalog",
     now: Number.isNaN(now.getTime()) ? new Date() : now,

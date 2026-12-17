@@ -2,6 +2,10 @@ import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, st
 import { basename, join } from "node:path";
 
 import { resolvedTrioPin } from "./gate-pack.ts";
+
+/** The gitignore create-trio writes. The packed app drops template/app/.gitignore, so this string is the list. */
+export const appGitignore =
+  "node_modules/\n.venv/\ndist/\n.next/\nout/\nnext-env.d.ts\n.turbo/\ntest-results/\nmemory.sqlite\n*.tsbuildinfo\n";
 import { applyAllowBuilds, missingPnpmMessage, pnpmVersion, supportedPnpm, unsupportedPnpmMessage } from "./git-build.ts";
 import { trioRootFrom, trioVersion } from "./version.ts";
 
@@ -68,14 +72,9 @@ export function createApp(dir: string | undefined, env: NodeJS.ProcessEnv = proc
   const launcher = join(dir, "bin", "pnpm");
   if (existsSync(launcher)) chmodSync(launcher, 0o755);
   replaceVersion(dir, version);
-  const dotfiles: ReadonlyArray<readonly [string, string]> = [
-    [".npmrc", "engine-strict=true\n"],
-    [".gitignore", "node_modules/\n.venv/\ndist/\n.next/\nout/\nnext-env.d.ts\n.turbo/\ntest-results/\n*.tsbuildinfo\n"],
-  ];
-  for (const [name, contents] of dotfiles) {
-    const path = join(dir, name);
-    if (!existsSync(path)) writeFileSync(path, contents);
-  }
+  const npmrc = join(dir, ".npmrc");
+  if (!existsSync(npmrc)) writeFileSync(npmrc, "engine-strict=true\n");
+  writeFileSync(join(dir, ".gitignore"), appGitignore);
   const workspace = join(dir, "pnpm-workspace.yaml");
   writeFileSync(workspace, applyAllowBuilds(readFileSync(workspace, "utf8"), pnpm));
   const pkgPath = join(dir, "package.json");

@@ -283,7 +283,6 @@ export class ChiefRuntime {
       checkFailures: { chief_of_staff: 0, engineer: 0, tester: 0 },
     };
     this.item = item;
-    this.write(item);
     const ladder = this.options.config.agents.chief_of_staff.modelLadder.length;
     let failures = failureCounts(item).chief_of_staff;
     for (let attempt = 0; attempt < Math.max(ladder, 1); attempt += 1) {

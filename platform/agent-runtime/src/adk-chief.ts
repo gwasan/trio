@@ -78,7 +78,7 @@ export function createAdkChief(options: {
     name: "chief_of_staff",
     description: `Chief of staff for the ${team} team. Drafts a work item spec with acceptance checks.`,
     model: options.model,
-    instruction: `You are the chief of staff for one team. Team: ${team}. When a request arrives, call write_work_item with acceptance checks. Each check needs plain-language text and a test path. Use recall_memory for this team only. Do not change code.`,
+    instruction: `You are the chief of staff for one team. Team: ${team}. When a request arrives, call write_work_item with acceptance checks. Each check needs plain-language text and a test path under apps/${team}/api/tests or apps/${team}/web/tests. Use recall_memory for this team only. Do not change code. After the tools finish, reply with one plain-English sentence. Do not reply with JSON or an empty object.`,
     tools: [writeWorkItem, recallMemory],
     disallowTransferToParent: true,
     disallowTransferToPeers: true,

@@ -2,8 +2,11 @@ import { DEFAULT_MODEL_RETRY, type AgentSettings, type ModelRef, type ModelRetry
 import { readAt } from "../scheduler.js";
 import { traceProviderCall } from "../telemetry.js";
 import { isBedrockCredentialsError } from "./aws-client.js";
+import { feedbackRequest, replyProblems } from "./reply.js";
 import { isSpendCapError, isUnmeteredCallError } from "./spend.js";
 import type { BedrockConverseClient, ConverseRequest, ConverseResponse } from "./types.js";
+
+const invalidRetries = 2;
 
 export interface ModelAttempt {
   provider: string;
@@ -141,6 +144,33 @@ export class ModelAdapter {
   }
 
   /**
+   * One rung, as often as the policy says, with growing waits. A spend cap or
+   * a model with no configured price stops the call. Any other failure,
+   * including a reply with no usage block, is retried.
+   */
+  private async obtain(
+    rung: ModelRef,
+    input: Omit<ConverseRequest, "modelId" | "region">,
+    sleep: (ms: number) => Promise<void>,
+  ): Promise<ConverseResponse> {
+    let delay = this.policy.backoffMs;
+    let lastError: unknown;
+    for (let attempt = 1; attempt <= this.policy.attempts; attempt += 1) {
+      try {
+        return await this.callRung(rung, input);
+      } catch (error) {
+        if (isSpendCapError(error) || isUnmeteredCallError(error) || isBedrockCredentialsError(error)) throw error;
+        lastError = error;
+        if (attempt < this.policy.attempts) {
+          await sleep(delay);
+          delay *= 2;
+        }
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error("Model call failed");
+  }
+
+  /**
    * Outside failures (the model call itself) retry on one rung, with growing
    * waits, as often as the policy says. Then the next candidate is tried.
    * They do not step the ladder and they do not raise a limit. A reply with
@@ -156,22 +186,80 @@ export class ModelAdapter {
     const tried: ModelAttempt[] = [];
     let lastError: unknown;
     for (const rung of this.candidates()) {
-      let delay = this.policy.backoffMs;
-      let made = 0;
-      for (let attempt = 1; attempt <= this.policy.attempts; attempt += 1) {
-        made = attempt;
-        try {
-          return await this.callRung(rung, input);
-        } catch (error) {
-          if (isSpendCapError(error) || isUnmeteredCallError(error) || isBedrockCredentialsError(error)) throw error;
-          lastError = error;
-          if (attempt < this.policy.attempts) {
-            await sleep(delay);
-            delay *= 2;
-          }
-        }
+      try {
+        return await this.obtain(rung, input, sleep);
+      } catch (error) {
+        if (isSpendCapError(error) || isUnmeteredCallError(error) || isBedrockCredentialsError(error)) throw error;
+        lastError = error;
+        tried.push({ provider: rung.provider, model: rung.name, attempts: this.policy.attempts });
       }
-      tried.push({ provider: rung.provider, model: rung.name, attempts: made });
+    }
+    throw new ModelCallError(tried, lastError);
+  }
+
+  /**
+   * A final answer has to be a sentence. `{}` and raw tool JSON are refused.
+   * The same rung is tried at most twice more, with the failing path and no
+   * copy of the payload, then the next ladder rung. A transport failure,
+   * including a reply with no usage, still follows the outage policy onto the
+   * later rungs or the fallback. Each provider response goes through the
+   * wrapped client, so the spend meter records it. The ladder position for
+   * later turns stays where noteCheckFailed left it.
+   */
+  async answer(
+    input: Omit<ConverseRequest, "modelId" | "region">,
+    sleep: (ms: number) => Promise<void> = async () => undefined,
+  ): Promise<ConverseResponse> {
+    const tried: ModelAttempt[] = [];
+    const ladder = this.settings.modelLadder;
+    for (let index = this.rung; index < ladder.length; index += 1) {
+      const rung = readAt<ModelRef>(ladder, index) ?? ladder[0]!;
+      const result = await this.acceptOrRetry(rung, input, sleep);
+      if (result.response) return result.response;
+      tried.push({ provider: rung.provider, model: rung.name, attempts: result.attempts });
+      if (result.outage) return this.answerRest(rung, input, sleep, tried);
+    }
+    throw new ModelCallError(tried, new Error("invalid reply"));
+  }
+
+  private async acceptOrRetry(
+    rung: ModelRef,
+    input: Omit<ConverseRequest, "modelId" | "region">,
+    sleep: (ms: number) => Promise<void>,
+  ): Promise<{ response?: ConverseResponse; attempts: number; outage: boolean }> {
+    let request = input;
+    let responses = 0;
+    for (let retry = 0; retry <= invalidRetries; retry += 1) {
+      try {
+        const response = await this.obtain(rung, request, sleep);
+        responses += 1;
+        const problems = replyProblems(response);
+        if (problems.length === 0) return { response, attempts: responses, outage: false };
+        if (retry === invalidRetries) return { attempts: responses, outage: false };
+        request = feedbackRequest(input, response, problems);
+      } catch (error) {
+        if (isSpendCapError(error) || isUnmeteredCallError(error) || isBedrockCredentialsError(error)) throw error;
+        return { attempts: this.policy.attempts, outage: true };
+      }
+    }
+    return { attempts: responses, outage: false };
+  }
+
+  private async answerRest(
+    failed: ModelRef,
+    input: Omit<ConverseRequest, "modelId" | "region">,
+    sleep: (ms: number) => Promise<void>,
+    tried: ModelAttempt[],
+  ): Promise<ConverseResponse> {
+    const rest = this.candidates().filter(
+      (candidate) => candidate.provider !== failed.provider || candidate.name !== failed.name,
+    );
+    let lastError: unknown = new Error("invalid reply");
+    for (const rung of rest) {
+      const result = await this.acceptOrRetry(rung, input, sleep);
+      if (result.response) return result.response;
+      tried.push({ provider: rung.provider, model: rung.name, attempts: result.attempts });
+      if (result.outage) lastError = new Error("model outage");
     }
     throw new ModelCallError(tried, lastError);
   }

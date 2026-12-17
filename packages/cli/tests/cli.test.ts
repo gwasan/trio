@@ -11,7 +11,7 @@ import { migrate } from "../../../migrations/0.1.0.ts";
 import { addTeam } from "../src/add-team.ts";
 import { appOverlayProblems, check, configGate } from "../src/check.ts";
 import { tarballPackageVersion } from "../src/gate-pack.ts";
-import { createApp } from "../src/new-app.ts";
+import { appGitignore, createApp } from "../src/new-app.ts";
 import { missingReadmePaths } from "../src/readme-paths.ts";
 import { upgrade } from "../src/upgrade.ts";
 import { trioRootFrom } from "../src/version.ts";
@@ -40,9 +40,8 @@ test("create-trio writes a pinned app and refuses a second copy", () => {
     assert.equal(existsSync(join(dir, ".npmrc")), true);
     assert.equal(existsSync(join(dir, ".gitignore")), true);
     const ignore = readFileSync(join(dir, ".gitignore"), "utf8");
-    for (const line of [".next/", "out/", "next-env.d.ts", "memory.sqlite"]) {
-      assert.ok(ignore.split("\n").includes(line), line);
-    }
+    assert.equal(ignore, appGitignore);
+    assert.equal(readFileSync(join(trio, "template/app/.gitignore"), "utf8"), appGitignore);
     assert.equal(createApp(dir), 1);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -776,10 +775,14 @@ test("trio check rejects an unregistered provider in defaults and in a team conf
   function app(passwords: string): string {
     const dir = tempDir();
     apps.push(dir);
-    writeFileSync(
-      join(dir, "trio.config.yaml"),
-      `trio: "0.2.1"\nextends: trio/defaults\nsecrets:\n  team_passwords:\n${passwords}`,
-    );
+    const parsed = parse(
+      readFileSync(join(trio, "template/app/trio.config.yaml"), "utf8").replace("__TRIO_VERSION__", "0.2.1"),
+    ) as { secrets: { team_passwords: Record<string, string> } };
+    if (passwords.trim() !== "") {
+      const extra = parse(`team_passwords:\n${passwords}`) as { team_passwords: Record<string, string> };
+      parsed.secrets.team_passwords = extra.team_passwords;
+    }
+    writeFileSync(join(dir, "trio.config.yaml"), stringify(parsed));
     return dir;
   }
   function team(dir: string, provider: string): void {
