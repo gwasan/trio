@@ -24,7 +24,7 @@ export function isSpendCapError(error: unknown): error is SpendCapError {
   return false;
 }
 
-/** A provider answered, and the answer cannot be priced. Another call would be unmetered too. */
+/** A model has no configured price. Another call of that model would be unmetered too. */
 export class UnmeteredCallError extends Error {
   constructor(message: string) {
     super(message);
@@ -42,12 +42,25 @@ export function isUnmeteredCallError(error: unknown): error is UnmeteredCallErro
   return false;
 }
 
+export interface SpendAttempt {
+  readonly workItem: string;
+  readonly provider: string;
+  readonly model: string;
+  readonly outcome: "ok" | "failed" | "capped";
+  readonly inputTokens?: number;
+  readonly outputTokens?: number;
+  readonly costUsd: number;
+}
+
 /**
- * Counts tokens and US$ for one work item. Bedrock usage comes from the
- * wrapped client. OpenHands usage is added from base_state.json.
+ * One ledger row per attempt, plus a running US$ total. Bedrock usage comes
+ * from the wrapped client. OpenHands usage is added from base_state.json.
+ * A reply with no usage is a failed attempt at zero cost.
  */
 export class SpendMeter implements BedrockConverseClient {
   private usd = 0;
+  private workItem = "";
+  private readonly attempts: SpendAttempt[] = [];
 
   constructor(
     private readonly inner: BedrockConverseClient,
@@ -59,25 +72,67 @@ export class SpendMeter implements BedrockConverseClient {
     return this.usd;
   }
 
-  add(model: string, inputTokens: number, outputTokens: number): void {
-    const price = readAt<ModelPrice>(this.prices, model);
-    if (!price) throw new UnmeteredCallError(`No configured price for ${model}`);
+  setWorkItem(workItem: string): void {
+    this.workItem = workItem;
+  }
+
+  attemptsFor(workItem: string): readonly SpendAttempt[] {
+    return this.attempts.filter((entry) => entry.workItem === workItem);
+  }
+
+  add(model: string, inputTokens: number, outputTokens: number, provider = ""): void {
     if (!Number.isFinite(inputTokens) || !Number.isFinite(outputTokens) || inputTokens < 0 || outputTokens < 0) {
       throw new Error(`Token counts for ${model} must be non-negative numbers`);
     }
-    this.usd += (inputTokens * price.inputPerMillion + outputTokens * price.outputPerMillion) / 1_000_000;
-    if (this.usd > this.capUsd) throw new SpendCapError(this.usd, this.capUsd);
+    const price = readAt<ModelPrice>(this.prices, model);
+    if (!price) {
+      this.record({ provider, model, outcome: "failed", costUsd: 0, inputTokens, outputTokens });
+      throw new UnmeteredCallError(`No configured price for ${model}`);
+    }
+    const costUsd = (inputTokens * price.inputPerMillion + outputTokens * price.outputPerMillion) / 1_000_000;
+    this.usd += costUsd;
+    const outcome = this.usd > this.capUsd ? "capped" : "ok";
+    this.record({ provider, model, outcome, costUsd, inputTokens, outputTokens });
+    if (outcome === "capped") throw new SpendCapError(this.usd, this.capUsd);
   }
 
   async converse(request: ConverseRequest): Promise<ConverseResponse> {
     if (this.usd > this.capUsd) throw new SpendCapError(this.usd, this.capUsd);
-    const response = await this.inner.converse(request);
+    const provider = request.provider ?? "";
+    let response: ConverseResponse;
+    try {
+      response = await this.inner.converse(request);
+    } catch (error) {
+      this.record({ provider, model: request.modelId, outcome: "failed", costUsd: 0 });
+      throw error;
+    }
     const usage = response.usage;
     if (!usage) {
-      throw new UnmeteredCallError(`Provider response for ${request.modelId} has no usage block. Spend cannot be counted.`);
+      this.record({ provider, model: request.modelId, outcome: "failed", costUsd: 0 });
+      throw new Error(`Provider response for ${request.modelId} has no usage block. Spend cannot be counted.`);
     }
-    this.add(request.modelId, usage.inputTokens, usage.outputTokens);
+    this.add(request.modelId, usage.inputTokens, usage.outputTokens, provider);
     return response;
+  }
+
+  private record(entry: {
+    provider: string;
+    model: string;
+    outcome: SpendAttempt["outcome"];
+    costUsd: number;
+    inputTokens?: number;
+    outputTokens?: number;
+  }): void {
+    const row: SpendAttempt = {
+      workItem: this.workItem,
+      provider: entry.provider,
+      model: entry.model,
+      outcome: entry.outcome,
+      costUsd: entry.costUsd,
+      ...(entry.inputTokens !== undefined ? { inputTokens: entry.inputTokens } : {}),
+      ...(entry.outputTokens !== undefined ? { outputTokens: entry.outputTokens } : {}),
+    };
+    this.attempts.push(row);
   }
 }
 

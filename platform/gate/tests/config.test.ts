@@ -214,6 +214,7 @@ test("a registered provider is accepted and an unknown one is refused without ec
     assert.equal(rejected.ok, false);
     assert.equal(rejected.message.includes(other), false);
     assert.match(rejected.message, /memory\.backend/);
+    assert.match(rejected.message, /sqlite is the only supported value/);
   } finally {
     deleteTempDir(dir);
   }

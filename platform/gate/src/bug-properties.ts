@@ -24,7 +24,7 @@ import {
   readmeBehaviourHolds,
 } from "./release-behaviour.ts";
 import { gateSteps } from "../../../packages/cli/src/gate-steps.ts";
-import { BUILT_IN_ADAPTERS, isModulePath, isRegisteredProvider } from "../../agent-runtime/src/providers.ts";
+import { BUILT_IN_ADAPTERS, isRegisteredProvider } from "../../agent-runtime/src/providers.ts";
 import { parseConfigText, unknownKeyErrors } from "../../agent-runtime/src/config-error.ts";
 import { routineSettingsError } from "../../agent-runtime/src/routines.ts";
 import { applyMove, TransitionConditionError, type WorkItem } from "../../agent-runtime/src/state-machine.ts";
@@ -33,7 +33,7 @@ import { renderPage } from "../../portal/src/page.ts";
 import { areaForPath } from "./areas.ts";
 import { checkScope, type Identity, type OwnedIdentity } from "./check-scope.ts";
 import { approvalsFromReviews } from "./check-scope-cli.ts";
-import { adapterEnumProblems, overlayProblems } from "./check-config.ts";
+import { adapterEnumProblems, overlayProblems, unregisteredProviderProblems } from "./check-config.ts";
 import {
   changeBase,
   duplicateSpecProblems,
@@ -1241,10 +1241,64 @@ function registeredProviderHolds(sample: { name: string; configured: string[] })
     const schema = JSON.parse(readFileSync(join(root, relative), "utf8")) as unknown;
     if (adapterEnumProblems(schema).length > 0) return false;
   }
-  const accepted = isRegisteredProvider(sample.name, sample.configured);
-  const builtIn = (BUILT_IN_ADAPTERS as readonly string[]).includes(sample.name);
-  const expected = builtIn || sample.configured.includes(sample.name) || isModulePath(sample.name);
-  return accepted === expected;
+  const banned = unregisteredId(sample);
+  const rejected = unregisteredProviderProblems({
+    providers: Object.fromEntries(sample.configured.map((id) => [id, { adapter: "bedrock" }])),
+    agents: { chief_of_staff: { model_ladder: [{ provider: banned, name: "m" }] } },
+  }).problems;
+  const rejection = rejected.join("\n");
+  if (rejected.length === 0 || rejection.includes(banned)) return false;
+  const bedrock = unregisteredProviderProblems({
+    agents: { chief_of_staff: { model_ladder: [{ provider: "bedrock", name: "m" }] } },
+  }).problems;
+  if (bedrock.length > 0) return false;
+  return registeredAdapterCalled(sample);
+}
+
+function unregisteredId(sample: { name: string; configured: readonly string[] }): string {
+  const body = sample.name.replace(/[^a-z0-9]/g, "") || "x";
+  let id = `nope-${body}`.slice(0, 32);
+  if (sample.configured.includes(id)) id = `${id}z`.slice(0, 32);
+  return id;
+}
+
+function registeredAdapterCalled(sample: { configured: readonly string[] }): boolean {
+  return withDir("trio-provider-", (dir) => {
+    const adapter = join(dir, "adapter.mjs");
+    writeFileSync(
+      adapter,
+      `export function createProvider() {
+  return { async converse() {
+    return { stopReason: "end_turn", output: { message: { role: "assistant", content: [{ text: "ok" }] } } };
+  } };
+}
+`,
+    );
+    const providers: Record<string, { adapter: string }> = { local: { adapter: "./adapter.mjs" } };
+    for (const id of sample.configured) {
+      if (id !== "local") providers[id] = { adapter: "bedrock" };
+    }
+    const accepted = unregisteredProviderProblems({
+      providers,
+      agents: { chief_of_staff: { model_ladder: [{ provider: "local", name: "m" }] } },
+    }).problems;
+    if (accepted.length > 0) return false;
+    const script = `
+      import { pathToFileURL } from "node:url";
+      const loaded = await import(pathToFileURL(process.argv[1]).href);
+      const provider = await loaded.createProvider({ id: "local", headers: {} });
+      const response = await provider.converse({
+        modelId: "m",
+        region: "ap-southeast-2",
+        messages: [{ role: "user", content: [{ text: "ping" }] }],
+      });
+      const block = response.output.message.content[0];
+      if (!block || block.text !== "ok") process.exit(2);
+      process.stdout.write("called");
+    `;
+    const result = spawnSync(process.execPath, ["--input-type=module", "-e", script, adapter], { encoding: "utf8" });
+    return result.status === 0 && result.stdout === "called";
+  });
 }
 
 function envDeclarations(): number {

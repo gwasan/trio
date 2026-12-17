@@ -155,6 +155,7 @@ export class ChiefRuntime {
   private adapterFor(role: AgentRole, failures: number): ModelAdapter {
     const settings = readAt<AgentSettings>(this.options.config.agents, role);
     if (!settings) throw new Error(`Unknown agent ${role}`);
+    if (this.meter && this.item) this.meter.setWorkItem(this.item.identifier);
     return new ModelAdapter(
       this.bedrock,
       settings,
@@ -400,7 +401,9 @@ export class ChiefRuntime {
       result = await this.expectReport(item.identifier);
     }
     if (result.usage && this.meter) {
-      this.meter.add(task.model, result.usage.inputTokens, result.usage.outputTokens);
+      this.meter.setWorkItem(item.identifier);
+      const provider = this.adapterFor("engineer", readAt<number>(failureCounts(item), "engineer") ?? 0).currentProvider();
+      this.meter.add(task.model, result.usage.inputTokens, result.usage.outputTokens, provider);
     }
     const expectedBranch = `work/${item.team}/${item.identifier}`;
     if (result.branch !== expectedBranch || !result.pullRequest || !result.commit) {

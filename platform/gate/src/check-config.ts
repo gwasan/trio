@@ -118,7 +118,8 @@ function readSchema(schemaFile: string): SchemaNode {
 function schemaLines(file: string, schema: SchemaNode, stdout: string): string[] {
   return schemaErrors(stdout).flatMap((error) =>
     leaves(error).map(
-      (leaf) => `Fix: ${file} ${displayPointer(leaf.path)}: ${ruleText(leaf.message, patternsAt(schema, leaf.path))}`,
+      (leaf) =>
+        `Fix: ${file} ${displayPointer(leaf.path)}: ${ruleText(leaf.message, patternsAt(schema, leaf.path), leaf.path)}`,
     ),
   );
 }
@@ -222,7 +223,10 @@ function safeTest(pattern: string, token: string): boolean {
   }
 }
 
-function ruleText(message: string, patterns: readonly string[]): string {
+function ruleText(message: string, patterns: readonly string[], pointer = ""): string {
+  if (pointer.endsWith("memory.backend") || pointer.endsWith("/memory/backend")) {
+    return "sqlite is the only supported value";
+  }
   if (message.includes("does not match")) {
     const reference = patterns.some((pattern) => pattern.includes("secret://") || pattern.includes("env:"));
     return reference ? "must match secret:// or env:NAME" : "must match its schema pattern";

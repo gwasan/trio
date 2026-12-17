@@ -142,9 +142,11 @@ export class ModelAdapter {
   /**
    * Outside failures (the model call itself) retry on one rung, with growing
    * waits, as often as the policy says. Then the next candidate is tried.
-   * They do not step the ladder and they do not raise a limit. A spend cap or
-   * an uncountable response stops the call: no further provider is tried.
-   * Every attempt goes through the same client, so the spend meter sees each one.
+   * They do not step the ladder and they do not raise a limit. A reply with
+   * no usage block is one of those failures: it is recorded at zero cost and
+   * the next attempt still runs. A spend cap, or a model with no configured
+   * price, stops the call: no further provider is tried. Every attempt goes
+   * through the same client, so the spend meter sees each one.
    */
   async converseReliably(
     input: Omit<ConverseRequest, "modelId" | "region">,
