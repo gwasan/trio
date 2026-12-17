@@ -43,7 +43,7 @@ export function documentedAddCreatesTeam(readme: string, appDir: string, team: s
 
 /** The command the old README printed. It is not installed on PATH. */
 export function bareTrioAddSucceeds(team: string, appDir: string, env: NodeJS.ProcessEnv): boolean {
-  const result = spawnSync("trio", ["add", "team", team, "--web-stack", "nextjs", "--api-stack", "nestjs"], {
+  const result = spawnSync("trio", ["add", "team", team], {
     cwd: appDir,
     env,
     encoding: "utf8",

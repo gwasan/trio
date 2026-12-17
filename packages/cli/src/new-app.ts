@@ -75,6 +75,17 @@ function replaceTokens(dir: string, replacements: ReadonlyMap<string, string>): 
   }
 }
 
+function writeIdentity(dir: string, app: string, repo: string, owner: string): void {
+  const configPath = join(dir, "trio.config.yaml");
+  const config = readFileSync(configPath, "utf8")
+    .replace(/^app: .+$/m, `app: ${app}`)
+    .replace(/^ {2}url: .+$/m, `  url: "${repo}"`)
+    .replace(/^ {4}login: .+$/m, `    login: ${owner}`);
+  writeFileSync(configPath, config);
+  const ownersPath = join(dir, "CODEOWNERS");
+  writeFileSync(ownersPath, readFileSync(ownersPath, "utf8").replaceAll("@app-owner", `@${owner}`));
+}
+
 function releaseTrioSpec(cwd: string): string | undefined {
   const file = join(cwd, "package.json");
   if (!existsSync(file)) return undefined;
@@ -133,15 +144,8 @@ export function createApp(
   // corepack's shebang-less pnpm 12 file (Exec format error, os error 8).
   const launcher = join(dir, "bin", "pnpm");
   if (existsSync(launcher)) chmodSync(launcher, 0o755);
-  replaceTokens(
-    dir,
-    new Map([
-      ["__TRIO_VERSION__", version],
-      ["__TRIO_APP__", app],
-      ["__TRIO_GIT_URL__", repo],
-      ["__TRIO_OWNER__", owner],
-    ]),
-  );
+  replaceTokens(dir, new Map([["__TRIO_VERSION__", version]]));
+  writeIdentity(dir, app, repo, owner);
   const dotfiles: ReadonlyArray<readonly [string, string]> = [
     [".npmrc", "engine-strict=true\n"],
     [".gitignore", "node_modules/\n.venv/\ndist/\n.next/\nout/\nnext-env.d.ts\n.turbo/\ntest-results/\n*.tsbuildinfo\n"],

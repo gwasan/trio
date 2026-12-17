@@ -1,10 +1,10 @@
 trio: "__TRIO_VERSION__"
 extends: trio/defaults
-app: __TRIO_APP__
+app: app
 # Default is Sydney. Any AWS region name is accepted.
 region: ap-southeast-2
 git:
-  url: "__TRIO_GIT_URL__"
+  url: "https://example.invalid/app.git"
   ref: main
 teams: []
 models:
@@ -24,7 +24,7 @@ aws:
   acme_email: ""
 identities:
   - kind: user
-    login: __TRIO_OWNER__
+    login: app-owner
     owns: all
 secrets:
   team_passwords: {}
