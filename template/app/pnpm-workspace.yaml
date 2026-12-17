@@ -6,4 +6,4 @@ allowBuilds:
   "@google/genai": true
   cpu-features: false
   protobufjs: true
-  ssh2: true
+  ssh2: false

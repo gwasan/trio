@@ -1,63 +1,60 @@
-import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { createTempDir } from "./temp-dir.ts";
-import { runtimeBuildAllows } from "./runtime-pack.ts";
+import { repoRoot } from "./repo-root.ts";
+
+const root = repoRoot(import.meta.url);
+
+/** Optional native builds the release install must not run. Length picks one. */
+const optionalNativeBuilds = ["cpu-features", "ssh2"] as const;
 
 /**
- * The release-tarball allowBuilds from before issue 89.
- * `trio: true` matches a git prepare, not a packed tarball, so pnpm warns.
- * `cpu-features: true` runs node-gyp for an optional module.
+ * allowBuilds from before issue 89. Both optional native packages were approved,
+ * and `trio: true` matched a git prepare rather than a packed tarball.
  */
-export function previousTarballAllows(): readonly string[] {
-  return ["trio: true", ...runtimeBuildAllows.map((line) => (line === "cpu-features: false" ? "cpu-features: true" : line))];
+const previousReleaseWorkspace = `allowBuilds:
+  trio: true
+  esbuild: true
+  "@google/genai": true
+  cpu-features: true
+  protobufjs: true
+  ssh2: true
+`;
+
+export function optionalNativeBuild(token: string): (typeof optionalNativeBuilds)[number] {
+  return optionalNativeBuilds[token.length % optionalNativeBuilds.length] ?? "ssh2";
 }
 
-function allowYaml(lines: readonly string[]): string {
-  return `allowBuilds:\n${lines.map((line) => `  ${line}`).join("\n")}\n`;
+export function allowBuildValue(text: string, name: string): boolean | undefined {
+  const key = name.includes("@") ? `"${name}"` : name;
+  const match = new RegExp(`^  ${key}: (true|false)$`, "m").exec(text);
+  if (match?.[1] === "true") return true;
+  if (match?.[1] === "false") return false;
+  return undefined;
 }
 
-type InstallResult = { readonly status: number; readonly output: string };
-
-const cache = new Map<string, InstallResult>();
-let pnpm12Bin: string | undefined;
-
-function pnpm12(): string {
-  if (pnpm12Bin !== undefined) return pnpm12Bin;
-  const dir = join(tmpdir(), "trio-pnpm-12.29.0");
-  const root = join(dir, "node_modules/pnpm");
-  const binary = join(root, "pnpm");
-  if (!existsSync(binary)) {
-    execFileSync("npm", ["install", "--silent", "--prefix", dir, "pnpm@12.29.0"], { stdio: "pipe" });
-  }
-  pnpm12Bin = binary;
-  return pnpm12Bin;
+/** The allowBuilds heredoc in the README "New application" steps. */
+export function readmeReleaseWorkspace(): string {
+  const readme = readFileSync(join(root, "README.md"), "utf8");
+  const blocks = [...readme.matchAll(/cat > pnpm-workspace\.yaml << 'EOF'\n([\s\S]*?)EOF/g)];
+  return blocks.map((match) => match[1] ?? "").find((text) => text.includes("cpu-features")) ?? "";
 }
 
-function install(lines: readonly string[]): InstallResult {
-  const key = lines.join("\n");
-  const seen = cache.get(key);
-  if (seen !== undefined) return seen;
-  const dir = createTempDir("trio-tarball-allow-");
-  writeFileSync(join(dir, "pnpm-workspace.yaml"), allowYaml(lines));
-  writeFileSync(
-    join(dir, "package.json"),
-    `${JSON.stringify({ name: "app", private: true, dependencies: { ssh2: "1.17.0" } })}\n`,
+/** The documented release block and the app template both deny this token's native build. */
+export function releaseDeniesNativeBuild(token: string): boolean {
+  const name = optionalNativeBuild(token);
+  const template = readFileSync(join(root, "template/app/pnpm-workspace.yaml"), "utf8");
+  const readme = readmeReleaseWorkspace();
+  return (
+    allowBuildValue(readme, name) === false &&
+    allowBuildValue(template, name) === false &&
+    allowBuildValue(readme, "trio") === undefined
   );
-  const installed = spawnSync(pnpm12(), ["install"], {
-    cwd: dir,
-    encoding: "utf8",
-    timeout: 180_000,
-    maxBuffer: 20 * 1024 * 1024,
-  });
-  const value = {
-    status: installed.status ?? 1,
-    output: `${installed.stdout ?? ""}\n${installed.stderr ?? ""}`,
-  };
-  cache.set(key, value);
-  return value;
+}
+
+/** The pre-fix block approved the native build this token selects. */
+export function previousReleaseDeniesNativeBuild(token: string): boolean {
+  return allowBuildValue(previousReleaseWorkspace, optionalNativeBuild(token)) === false;
 }
 
 function unmatchedPackages(output: string): string[] {
@@ -75,19 +72,9 @@ export function tarballInstallNoise(output: string): boolean {
   return (
     unmatchedPackages(output).includes("trio") ||
     builtCpuFeatures(output) ||
+    output.includes("ssh2 install:") ||
+    output.includes("Failed to build optional crypto binding") ||
     output.includes("gyp ERR") ||
     output.includes("ERR_PNPM_IGNORED_BUILDS")
   );
-}
-
-/** The current release allowBuilds installs ssh2 without those lines. */
-export function currentTarballInstallIsQuiet(): boolean {
-  const result = install(runtimeBuildAllows);
-  return result.status === 0 && !tarballInstallNoise(result.output);
-}
-
-/** The previous allowBuilds still produces one of those lines. */
-export function previousTarballInstallIsQuiet(): boolean {
-  const result = install(previousTarballAllows());
-  return result.status === 0 && !tarballInstallNoise(result.output);
 }

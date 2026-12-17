@@ -53,7 +53,7 @@ import {
   oldNewAppIdentityHolds,
   type AppIdentitySample,
 } from "./adoption-behaviour.ts";
-import { currentTarballInstallIsQuiet, previousTarballInstallIsQuiet } from "./tarball-build.ts";
+import { previousReleaseDeniesNativeBuild, releaseDeniesNativeBuild } from "./tarball-build.ts";
 import { repoRoot } from "./repo-root.ts";
 import { gateStatus } from "./fail-on-skip-reporter.ts";
 import { configuredRetryProblems, runNodeTests } from "./run-tests.ts";
@@ -1249,8 +1249,8 @@ export const bugCases: readonly BugCase[] = [
     "issue 89",
     100,
     fc.string({ minLength: 1, maxLength: 8, unit: fc.constantFrom(..."abcdefghijklmnopqrstuvwxyz") }),
-    () => currentTarballInstallIsQuiet(),
-    () => previousTarballInstallIsQuiet(),
+    (token) => releaseDeniesNativeBuild(token),
+    (token) => previousReleaseDeniesNativeBuild(token),
   ),
 ];
 

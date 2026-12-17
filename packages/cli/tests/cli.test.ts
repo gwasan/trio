@@ -37,7 +37,7 @@ test("create-trio writes a pinned app and refuses a second copy", () => {
     assert.match(config, new RegExp(`url: "https://example\\.invalid/${basename(dir).toLowerCase()}\\.git"`));
     const workflow = readFileSync(join(dir, ".github/workflows/gate.yml"), "utf8");
     assert.match(workflow, /uses: gwasan\/trio\/\.github\/workflows\/gate-reusable\.yml@v0\.2\.1/);
-    assert.match(readFileSync(join(dir, "CODEOWNERS"), "utf8"), /Placeholder owner: @gwasan/);
+    assert.match(readFileSync(join(dir, "CODEOWNERS"), "utf8"), /Placeholder owner: @app-owner/);
     assert.match(readFileSync(join(dir, "CODEOWNERS"), "utf8"), new RegExp(`/\\.github/ @${NEUTRAL_OWNER}`));
     assert.equal(existsSync(join(dir, "apis")), false);
     assert.equal(existsSync(join(dir, "screens")), false);
@@ -730,7 +730,9 @@ test("a fresh app installs the pinned ref and passes trio check", { timeout: 300
     };
     assert.equal(pkg.dependencies.trio, pin);
     assert.equal(version, "0.2.1");
-    // The lockfile records a codeload commit. Point it at this checkout so pnpm downloads this commit, not the last release tag.
+    // pnpm installs the commit in the lockfile's codeload tarball URL. That commit is the last
+    // published release, and its template disagrees with this checkout once allowBuilds changes.
+    // GIT_CONFIG insteadOf does not rewrite a codeload URL, so point the lockfile at this commit.
     const lockPath = join(app, "pnpm-lock.yaml");
     const lock = readFileSync(lockPath, "utf8");
     const recorded = /codeload\.github\.com\/gwasan\/trio\/tar\.gz\/([0-9a-f]{40})/.exec(lock)?.[1];

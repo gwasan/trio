@@ -19,20 +19,22 @@ export function publishedRuntimeDependencies(
 /**
  * Install scripts in the runtime dependency tree. pnpm 12 refuses them unless
  * the consumer names each package. pnpm 10.33.4 accepts the same keys.
+ * ssh2's optional native crypto binding falls back to JavaScript, so its
+ * build and the cpu-features module it would compile stay off.
  */
 export const runtimeBuildAllows = [
   "esbuild: true",
   '"@google/genai": true',
   "cpu-features: false",
   "protobufjs: true",
-  "ssh2: true",
+  "ssh2: false",
 ] as const;
 
 /**
  * Workspace for a release-tarball install.
  * The packed `trio` package has no prepare script, so a `trio` build
- * permission matches nothing and pnpm warns. cpu-features is optional;
- * leaving it false skips node-gyp instead of printing a build error.
+ * permission matches nothing and pnpm warns. ssh2 and cpu-features are
+ * optional native builds; leaving both false skips node-gyp.
  */
 export function releaseWorkspaceYaml(version: string): string {
   return [

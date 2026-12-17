@@ -64,11 +64,6 @@ export function checkOwnership(root: string): readonly string[] {
     ...unexpectedTeamRootProblems(root),
     ...shadowProblems(root),
   ];
-  if (!text.includes("Placeholder owner: @gwasan")) {
-    problems.push(
-      "Fix: note in a CODEOWNERS comment that @gwasan is the placeholder owner, and that a GitHub App identity can be added later in config/base.yaml.",
-    );
-  }
   const lines = parseCodeowners(text);
   const identities = loadIdentities(root);
   const userLogins = identities
@@ -119,6 +114,11 @@ export function checkOwnership(root: string): readonly string[] {
   }
 
   const owner = userLogins[0] ?? "gwasan";
+  if (!text.includes(`Placeholder owner: @${owner}`)) {
+    problems.push(
+      `Fix: note in a CODEOWNERS comment that @${owner} is the placeholder owner, and that a GitHub App identity can be added later in config/base.yaml.`,
+    );
+  }
   for (const pattern of required) {
     if (seen.has(pattern)) continue;
     problems.push(`Fix: add this line to CODEOWNERS: ${pattern} @${owner}`);
