@@ -68,6 +68,7 @@ export const ALLOWED_PACKAGES = [
   "@aws-sdk/client-bedrock-runtime",
   "@aws-sdk/credential-providers",
   "@google/adk",
+  "ajv/dist/2020.js",
   "express",
   "typescript",
   "yaml",
