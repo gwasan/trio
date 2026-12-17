@@ -62,6 +62,8 @@ export const counterexamples: Record<string, string> = {
   "bug: a registry rate limit is retried": '["a"]',
   "bug: an image digest is not an email": '["public.ecr.aws/docker/library/a:a@sha256:0000000000000000000000000000000000000000000000000000000000000000"]',
   "bug: the constructor scanner is not deleted with dist": '["a"]',
+  "bug: issue 49 memory is sqlite": '[{"backend":"mem0","team":"a","other":"a","text":"a"}]',
+  "bug: issue 57 provider comes from the registry": '[{"name":"openai-compatible","configured":[]}]',
 };
 
 export const parallelPropertyFiles: Record<string, readonly string[]> = {

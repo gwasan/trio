@@ -63,6 +63,15 @@ export class ModelAdapter {
     if (!Number.isInteger(failureCount) || failureCount < 0) {
       throw new Error("Failure count must be a non-negative integer");
     }
+    if (!Number.isInteger(policy.attempts) || policy.attempts < 1 || policy.attempts > 10) {
+      throw new Error("model_retry.attempts must be an integer from 1 to 10");
+    }
+    if (!Number.isInteger(policy.backoffMs) || policy.backoffMs < 0) {
+      throw new Error("model_retry.backoff_ms must be a non-negative integer");
+    }
+    if (policy.onOutage !== "stay" && policy.onOutage !== "next_rung") {
+      throw new Error("model_retry.on_outage must be stay or next_rung");
+    }
     this.failureCount = failureCount;
   }
 

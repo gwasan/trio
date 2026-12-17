@@ -60,8 +60,11 @@ Each row is a bug that was fixed on `main`. The property test generates many inp
 | Docker Hub HTTP 429 fails the local stack on the first try | PR 19 CI | `bug: a registry rate limit is retried` | Token `a`. The check did not mention `429 Too Many Requests`, and the images were `FROM node:22-bookworm-slim`. |
 | Rebuilding dist deletes the constructor scanner mid-import | PR 19 CI | `bug: the constructor scanner is not deleted with dist` | Token `a`. The scanner path still sits under `dist/spikes`. |
 | A pinned image digest is rejected as an email address | PR 19 CI | `bug: an image digest is not an email` | A `name:tag@sha256:` reference. The old check treated every `@` as an email. |
+| Memory accepts a backend other than sqlite | issue #49 | `bug: issue 49 memory is sqlite` | Backend `mem0`, teams `a` and `a`, text `a`. The schema const is `sqlite`, and the service keeps one team's fact after the other team forgets it. |
+| The model ladder accepts only Bedrock | issue #57 | `bug: issue 57 provider comes from the registry` | Provider `openai-compatible` with no extra `providers` entry. The old schema const was `bedrock`. |
+| A provider outage retries the same model and never a backup | issue #55 | `spikes/runtime/tests/fallback.property.test.ts` | `attempts` 1, `dead` 1, `onOutage` stay, secret `sk-a`. The old call stopped on the first provider. |
 
-56 properties above hold on this tree. Seed `20261216`. Each property runs 100 times. The slow property files run as separate test files so the runner executes them concurrently. The CODEOWNERS and work-item properties copy only the files those checks read.
+58 gate properties, plus the outage row which runs in the runtime spike. Seed `20261216`. Each property runs 100 times. The slow property files run as separate test files so the runner executes them concurrently. The CODEOWNERS and work-item properties copy only the files those checks read.
 
 ## Known counterexamples
 

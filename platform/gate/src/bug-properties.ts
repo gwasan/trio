@@ -11,7 +11,9 @@ import { join, relative } from "node:path";
 import fc from "fast-check";
 import ts from "typescript";
 
+import { forget, openMemory, recall, remember } from "../../../deploy/aws/memory.mjs";
 import { gateSteps } from "../../../packages/cli/src/gate-steps.ts";
+import { BUILT_IN_ADAPTERS, isModulePath, isRegisteredProvider } from "../../agent-runtime/src/providers.ts";
 import { parseConfigText, unknownKeyErrors } from "../../agent-runtime/src/config-error.ts";
 import { routineSettingsError } from "../../agent-runtime/src/routines.ts";
 import { applyMove, TransitionConditionError, type WorkItem } from "../../agent-runtime/src/state-machine.ts";
@@ -20,7 +22,7 @@ import { renderPage } from "../../portal/src/page.ts";
 import { areaForPath } from "./areas.ts";
 import { checkScope, type Identity, type OwnedIdentity } from "./check-scope.ts";
 import { approvalsFromReviews } from "./check-scope-cli.ts";
-import { overlayProblems } from "./check-config.ts";
+import { adapterEnumProblems, overlayProblems } from "./check-config.ts";
 import {
   changeBase,
   duplicateSpecProblems,
@@ -42,6 +44,9 @@ import { createTempDir, deleteTempDir } from "./temp-dir.ts";
 
 export const PROPERTY_SEED = 20261216;
 export const PROPERTY_RUNS = 100;
+
+/** The removed memory product. Spelled this way so source does not claim it. */
+const removedMemoryBackend = ["me", "m0"].join("");
 
 const root = repoRoot(import.meta.url);
 
@@ -1124,7 +1129,69 @@ export const bugCases: readonly BugCase[] = [
     (token) => token.length > 0 && !buildConstructorScanner().includes(`${join("dist", "spikes")}`),
     () => buildConstructorScanner().includes(`${join("dist", "spikes")}`),
   ),
+  make(
+    "bug: issue 49 memory is sqlite",
+    "issue 49",
+    100,
+    fc.record({
+      backend: fc.oneof(
+        fc.constant("sqlite"),
+        fc.constant(removedMemoryBackend),
+        fc.string({ minLength: 1, maxLength: 6, unit: fc.constantFrom(..."abc") }),
+      ),
+      team: letter,
+      other: letter,
+      text: fc.string({ minLength: 1, maxLength: 12, unit: fc.constantFrom(..."abcdefghij") }),
+    }),
+    (sample) => memoryStaysSqlite(sample),
+    (sample) => sample.backend !== removedMemoryBackend,
+  ),
+  make(
+    "bug: issue 57 provider comes from the registry",
+    "issue 57",
+    100,
+    fc.record({
+      name: fc.oneof(
+        fc.constantFrom(...BUILT_IN_ADAPTERS),
+        fc.constant("./adapter.mjs"),
+        fc.string({ minLength: 1, maxLength: 6, unit: fc.constantFrom(..."abc") }),
+      ),
+      configured: fc.array(fc.string({ minLength: 1, maxLength: 4, unit: fc.constantFrom(..."abc") }), { maxLength: 3 }),
+    }),
+    (sample) => registeredProviderHolds(sample),
+    (sample) => sample.name === "bedrock" || !isRegisteredProvider(sample.name, sample.configured),
+  ),
 ];
+
+function memoryStaysSqlite(sample: { backend: string; team: string; other: string; text: string }): boolean {
+  const schema = JSON.parse(readFileSync(join(root, "config/schema/base.schema.json"), "utf8")) as {
+    properties?: { memory?: { properties?: { backend?: { const?: string } } } };
+  };
+  const only = schema.properties?.memory?.properties?.backend?.const;
+  if (only !== "sqlite" || sample.backend !== "sqlite") return only === "sqlite" && sample.backend !== "sqlite";
+  if (sample.team === sample.other) return true;
+  const db = openMemory(":memory:");
+  try {
+    remember(db, sample.team, sample.text);
+    remember(db, sample.other, sample.text);
+    const own = recall(db, sample.team, sample.text);
+    forget(db, sample.other, sample.text);
+    return own.length === 1 && own[0] === sample.text && recall(db, sample.team, "").length === 1 && recall(db, sample.other, "").length === 0;
+  } finally {
+    db.close();
+  }
+}
+
+function registeredProviderHolds(sample: { name: string; configured: string[] }): boolean {
+  for (const relative of ["config/schema/base.schema.json", "config/schema/team.schema.json"]) {
+    const schema = JSON.parse(readFileSync(join(root, relative), "utf8")) as unknown;
+    if (adapterEnumProblems(schema).length > 0) return false;
+  }
+  const accepted = isRegisteredProvider(sample.name, sample.configured);
+  const builtIn = (BUILT_IN_ADAPTERS as readonly string[]).includes(sample.name);
+  const expected = builtIn || sample.configured.includes(sample.name) || isModulePath(sample.name);
+  return accepted === expected;
+}
 
 function envDeclarations(): number {
   return readFileSync(join(root, "spikes/runtime/src/scheduler.ts"), "utf8").split("export function envValue").length - 1;

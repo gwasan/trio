@@ -53,7 +53,7 @@ services:
       - "8000:8000"
     environment:
       PORT: "8000"
-      MEMORY_FILE: /data/memory.json
+      MEMORY_FILE: /data/memory.sqlite
     volumes:
       - memory:/data
     healthcheck:

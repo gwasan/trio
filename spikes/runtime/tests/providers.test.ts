@@ -563,7 +563,10 @@ providers:
       "- { provider: missing, name: nope }",
     ),
   );
-  assert.throws(() => loadConfig(directory, "payments"), /Unknown provider missing/);
+  assert.throws(() => loadConfig(directory, "payments"), (error: unknown) => {
+    const message = error instanceof Error ? error.message : "";
+    return message.includes("Unknown provider") && !message.includes("missing");
+  });
 
   writeBase(
     directory,

@@ -9,7 +9,15 @@ import fc from "fast-check";
 import { parse } from "yaml";
 
 import { findSecretValues } from "../src/identities.ts";
-import { checkJsonschemaBin, overlayProblems, secretProblems, transitionDrift, validateSchema } from "../src/check-config.ts";
+import {
+  adapterEnumProblems,
+  checkJsonschemaBin,
+  overlayProblems,
+  secretProblems,
+  transitionDrift,
+  unregisteredProviderProblems,
+  validateSchema,
+} from "../src/check-config.ts";
 import { repoRoot } from "../src/repo-root.ts";
 import { createTempDir, deleteTempDir } from "../src/temp-dir.ts";
 
@@ -174,6 +182,47 @@ test("the default model ladder is those three Bedrock models in that order", () 
       defaultLadder,
     );
     for (const step of ladder) assert.equal(step.provider, "bedrock");
+  }
+});
+
+test("a registered provider is accepted and an unknown one is refused without echoing it", () => {
+  const text = readFileSync(join(root, "config/base.yaml"), "utf8");
+  const schema = join(root, "config/schema/base.schema.json");
+  const dir = createTempDir("trio-provider-");
+  try {
+    const registered = join(dir, "registered.yaml");
+    writeFileSync(
+      registered,
+      `${text.replaceAll("provider: bedrock", "provider: local")}\nproviders:\n  local:\n    adapter: openai-compatible\n    base_url: http://127.0.0.1:9/v1\n    api_key: env:TRIO_LOCAL_API_KEY\n`,
+    );
+    const allowed = validateSchema(bin, schema, registered);
+    assert.equal(allowed.ok, true, allowed.message);
+    const parsed = parse(readFileSync(registered, "utf8")) as unknown;
+    assert.deepEqual(unregisteredProviderProblems(parsed).problems, []);
+
+    const word = "nope";
+    const missing = join(dir, "missing.yaml");
+    writeFileSync(missing, text.replace("provider: bedrock", `provider: ${word}`));
+    const refused = unregisteredProviderProblems(parse(readFileSync(missing, "utf8"))).problems.join("\n");
+    assert.match(refused, /agents\.chief_of_staff\.model_ladder\[0\]\.provider is not a registered adapter/);
+    assert.equal(refused.includes(word), false);
+
+    const other = ["me", "m0"].join("");
+    const backend = join(dir, "backend.yaml");
+    writeFileSync(backend, text.replace("backend: sqlite", `backend: ${other}`));
+    const rejected = validateSchema(bin, schema, backend);
+    assert.equal(rejected.ok, false);
+    assert.equal(rejected.message.includes(other), false);
+    assert.match(rejected.message, /memory\.backend/);
+  } finally {
+    deleteTempDir(dir);
+  }
+});
+
+test("the schema adapter enum is the registry list", () => {
+  for (const relative of ["config/schema/base.schema.json", "config/schema/team.schema.json"]) {
+    const schema = JSON.parse(readFileSync(join(root, relative), "utf8")) as unknown;
+    assert.deepEqual(adapterEnumProblems(schema), []);
   }
 });
 

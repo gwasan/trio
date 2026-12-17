@@ -110,7 +110,7 @@ export class RegistryClient implements BedrockConverseClient {
     const key = request.provider ?? "bedrock";
     const client = registry.get(key);
     if (!client) {
-      throw new Error(unknownProviderMessage(key));
+      throw new Error(unknownProviderMessage());
     }
     return client.converse(request);
   }

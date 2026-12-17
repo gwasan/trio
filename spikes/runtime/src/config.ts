@@ -251,11 +251,12 @@ export function providerDefinition(
   if (provider === "openai-compatible") {
     throw new Error("openai-compatible needs a providers.openai-compatible entry with base_url");
   }
-  throw new Error(unknownProviderMessage(provider));
+  throw new Error(unknownProviderMessage());
 }
 
-export function unknownProviderMessage(provider: string): string {
-  return `Unknown provider ${provider}. Built-ins are ${BUILT_IN_ADAPTERS.join(" and ")}. Add a providers entry or a module path.`;
+/** Names the registry. The rejected provider is omitted so a secret-shaped id is not echoed. */
+export function unknownProviderMessage(): string {
+  return `Unknown provider. Built-ins are ${BUILT_IN_ADAPTERS.join(" and ")}. Add a providers entry or a module path.`;
 }
 
 /**
