@@ -108,7 +108,12 @@ run "custom_hostname" {
 
   assert {
     condition     = toset(values(local.ingress_ports)) == toset([80, 443])
-    error_message = "only ports 80 and 443 may be opened"
+    error_message = "only ports 80 and 443 may be opened to the world"
+  }
+
+  assert {
+    condition     = length(aws_vpc_security_group_ingress_rule.ssh) == 0
+    error_message = "SSH stays closed when ssh_cidr is empty"
   }
 
   assert {
@@ -284,4 +289,64 @@ run "custom_stop" {
     condition     = aws_scheduler_schedule.stop[0].schedule_expression == "cron(15 4 * * ? *)" && output.auto_stop == "cron(15 4 * * ? *)"
     error_message = "auto-stop must use the configured expression, not a hardcoded clock"
   }
+}
+
+run "ssh_cidr" {
+  command = plan
+
+  variables {
+    app_name         = "trio"
+    region           = "ap-southeast-2"
+    git_url          = "https://github.com/gwasan/trio.git"
+    git_ref          = "main"
+    teams            = ["payments"]
+    model_ids        = ["openai.gpt-oss-20b-1:0"]
+    instance_type    = "t4g.medium"
+    architecture     = "arm64"
+    root_volume_gb   = 30
+    subnet_id        = "subnet-test"
+    hostname_service = "sslip.io"
+    hostname         = ""
+    budget_enabled   = false
+    budget_usd       = 50
+    auto_stop        = ""
+    ssh_cidr         = "203.0.113.4/32"
+    acme_email       = ""
+  }
+
+  assert {
+    condition     = length(aws_vpc_security_group_ingress_rule.ssh) == 1 && aws_vpc_security_group_ingress_rule.ssh[0].cidr_ipv4 == "203.0.113.4/32" && aws_vpc_security_group_ingress_rule.ssh[0].from_port == 22 && aws_vpc_security_group_ingress_rule.ssh[0].to_port == 22
+    error_message = "SSH opens only to the configured CIDR"
+  }
+
+  assert {
+    condition     = aws_instance.app.instance_type == "t4g.medium" && aws_instance.app.root_block_device[0].volume_size == 30
+    error_message = "the instance stays a t4g.medium with its 30 GB disk"
+  }
+}
+
+run "ssh_world_rejected" {
+  command = plan
+
+  variables {
+    app_name         = "trio"
+    region           = "ap-southeast-2"
+    git_url          = "https://github.com/gwasan/trio.git"
+    git_ref          = "main"
+    teams            = ["payments"]
+    model_ids        = ["openai.gpt-oss-20b-1:0"]
+    instance_type    = "t4g.medium"
+    architecture     = "arm64"
+    root_volume_gb   = 30
+    subnet_id        = "subnet-test"
+    hostname_service = "sslip.io"
+    hostname         = ""
+    budget_enabled   = false
+    budget_usd       = 50
+    auto_stop        = ""
+    ssh_cidr         = "0.0.0.0/0"
+    acme_email       = ""
+  }
+
+  expect_failures = [var.ssh_cidr]
 }

@@ -19,10 +19,10 @@ An organisation that adopts trio accepts the conditions below. Each one is marke
 - **Evidence at merge. Hard limit.** A change to a team's source must add or change a test for that team. Evidence named in a spec must exist as a file for the head commit. A screen-facing acceptance check needs a passing result plus a screenshot, a trace and a snapshot for that commit.
 - **APIs are OpenAPI files. Hard limit.** Each team must have `apps/<team>/api/openapi.yaml`. The gate lints it with Spectral and fails on a breaking change found by oasdiff. Any backend that serves that contract fits. The `plain` stack keeps `apps/<team>/api/src/index.ts` as the implementation entry. The `nestjs` stack also requires `apps/<team>/api/src/main.ts` (`config/stacks/nestjs/src/main.ts` is the shipped file). That file starts the server and stays internal. Other teams import `apps/<team>/api/src/public.ts`.
 - **Secrets by reference only. Hard limit.** Team passwords are `secret://` references, and Model Context Protocol server settings use `env:NAME` references. The gitleaks scan checks the pull request diff for leaked secrets.
-- **Models.** The configured model ladder uses Amazon Bedrock, with three default model ids. At run time `TRIO_PROVIDER` can select `bedrock`, or an OpenAI-compatible endpoint such as LiteLLM or Portkey. An app cannot change the model ladder in configuration.
-- **Deploy. Default you can change.** Deploy to AWS with the OpenTofu module, or to your own Kubernetes with the Helm chart.
+- **Models.** The configured model ladder uses Amazon Bedrock, with three default model ids. At run time `TRIO_PROVIDER` can select `bedrock`, or an OpenAI-compatible endpoint such as LiteLLM or Portkey. An app cannot change the model ladder in configuration. The AWS deploy calls Bedrock with the instance role. The instance environment holds the region and the model id.
+- **Deploy. Default you can change.** `trio deploy aws` deploys a generated app as one t4g.medium (arm64) in `ap-southeast-2` with a 30 GB disk. The security group opens 80 and 443. SSH stays closed unless `aws.ssh_cidr` names one CIDR. Caddy serves HTTPS on an sslip.io name. The command refuses a larger instance, a larger disk, and `aws.budget_enabled: true`. Teardown is `trio destroy aws`. The Helm chart remains for a cluster you already run.
 - **Region. Default you can change.** The default is `ap-southeast-2` (Sydney). Any AWS region name is accepted.
-- **AWS budget. Default you can change.** The monthly budget is on by default at 50 US dollars, and can be set from 1 to 1000 or turned off.
+- **AWS budget. Default you can change.** The account already has the budget `trio-monthly-50usd`. Checked-in `aws.budget_enabled` is false, so this deploy leaves that budget in place. The amount can be a whole number from 1 to 1000 when an OpenTofu plan sets the flag in an account that still needs a budget. `trio deploy aws` refuses `aws.budget_enabled: true`.
 - **Install from GitHub. Hard limit.** trio is installed from a GitHub release tarball or a GitHub tag. It is not published to npm.
 - **Memory: SQLite. Hard limit.** `config/base.yaml` sets the memory backend to `sqlite`, and `config/schema/base.schema.json` accepts only `sqlite`.
 - **Limits. Not built yet.** The defaults allow 3 open work items per team and 30 sandbox minutes. An app cannot change them, and no code enforces them yet ([issue 53](https://github.com/gwasan/trio/issues/53)).
@@ -237,15 +237,61 @@ agents:
 
 ## Deploy to AWS
 
-`deploy/aws/` is an OpenTofu module for one app. The gate checks it and does not call AWS. Deploy and destroy run on your machine with your AWS CLI profile:
+`deploy/aws/` is an OpenTofu module for one app. `bash deploy/aws/check.sh` checks it with `tofu validate` and a mocked `tofu test`. That check does not call AWS. Apply runs on your machine, with your AWS CLI profile, after the app is on the git URL in `trio.config.yaml`.
+
+Generate the five-team app, install it, and push `git.url` at `git.ref`:
+
+```sh
+pnpm exec trio new trio-demo
+cd trio-demo
+pnpm install
+pnpm exec trio add team payments --web-stack nextjs --api-stack nestjs
+pnpm exec trio add team orders --web-stack nextjs --api-stack nestjs
+pnpm exec trio add team catalog --web-stack nextjs --api-stack nestjs
+pnpm exec trio add team accounts --web-stack nextjs --api-stack nestjs
+pnpm exec trio add team support --web-stack nextjs --api-stack nestjs
+```
+
+From that app:
+
+```sh
+export AWS_PROFILE=your-profile
+pnpm exec trio deploy aws
+pnpm exec trio deploy smoke
+pnpm exec trio destroy aws
+```
+
+The same three actions through the script, with state kept in the app:
+
+```sh
+export AWS_PROFILE=your-profile
+export TRIO_CONFIG="$PWD/trio.config.yaml"
+export TRIO_STATE_FILE="$PWD/deploy/aws-state/terraform.tfstate"
+bash node_modules/trio/deploy/aws/trio-deploy.sh deploy
+bash node_modules/trio/deploy/aws/trio-deploy.sh smoke
+bash node_modules/trio/deploy/aws/trio-deploy.sh destroy
+```
+
+From this framework repository the script still deploys the portal stack and stores state in `deploy/aws/terraform.tfstate`:
 
 ```sh
 export AWS_PROFILE=your-profile
 bash deploy/aws/trio-deploy.sh deploy
+bash deploy/aws/trio-deploy.sh smoke
 bash deploy/aws/trio-deploy.sh destroy
 ```
 
-`deploy` prints each team's HTTPS URL, a command that reads that team's password, and the UTC auto-stop schedule. It does not print the password. The default schedule is `cron(0 13 * * ? *)` (13:00 UTC). Set `aws.auto_stop` to empty to leave the instance running. The monthly budget is named `trio-monthly-50usd`. It emails `aws.budget_email` at 80 percent of actual spend and at 100 percent of forecast spend. Leave that value empty in the repository. `destroy` deletes the instance, disk, address, secrets, logs, budget, and schedule. Settings come from `trio.config.yaml`. The S3 state option and the note for wiring `trio deploy aws` are in `deploy/aws/README.md`.
+`deploy` prints each team's HTTPS URL, a command that reads that team's password, and the UTC auto-stop schedule. It leaves the password out of the output. The framework schedule is `cron(0 13 * * ? *)` (13:00 UTC). A generated app leaves `aws.auto_stop` empty, so the instance keeps running until destroy. `aws.ssh_cidr` empty means port 22 has no rule. Set it to one CIDR, such as `203.0.113.4/32`, to open SSH to that range. `0.0.0.0/0` is rejected.
+
+`smoke` checks, over HTTPS on the sslip.io hostname:
+
+- `GET /<team>/health` for every team's Next.js web
+- `GET /<team>/api/health` for every team's NestJS api
+- `POST /agent/round-trip` for one Bedrock reply through the instance role
+
+Compose health checks call `/health` and do not call Bedrock. The round trip is the one `Converse` request, with `maxTokens` 32. A failure prints `Fix:` and leaves secret values out of the message.
+
+`destroy` deletes the instance, the 30 GB disk, the elastic IP, the team secrets, the log group, and the stop schedule. With `aws.budget_enabled: false` it leaves the existing account budget `trio-monthly-50usd` in place. A destroy with no state file exits before installing OpenTofu. The account budget `trio-monthly-50usd` already exists, so the command refuses to create another one. Settings come from `trio.config.yaml`. Remote state is described in `deploy/aws/README.md`.
 
 ## Kubernetes
 
@@ -289,5 +335,5 @@ These are not open-source libraries, and this repository does not call them:
 - GitHub Actions, the hosted service that runs the workflows, is not open source. `actions/checkout@v4`, `actions/setup-node@v4`, `actions/setup-java@v4`, `actions/cache@v4`, and `pnpm/action-setup@v4` are MIT. The Actions runner is MIT.
 - The gate downloads TLA+ tools (`tla2tools.jar`, MIT) at the pinned release v1.8.0 and runs TLC on Eclipse Temurin (GPLv2 with the Classpath Exception). Those are check tools, not runtime dependencies.
 - The gate downloads gitleaks 8.30.1 (MIT) as a pinned linux x64 archive, checks its SHA-256, and scans the pull request diff. It is a check tool, not a runtime dependency.
-- Amazon Bedrock is named in configuration as the later model host. It is a hosted service. The model ids are data. No model call is made here.
-- AWS Secrets Manager is the deploy-time store for a team's portal password. Helm and Compose record a secret id. The released runtime package declares `@aws-sdk/client-bedrock-runtime` for the agent runtime. The gate does not call Bedrock or Secrets Manager.
+- Amazon Bedrock is named in configuration as the later model host. It is a hosted service. The model ids are data. The generated app signs one `Converse` request with Node's `node:crypto` (the Node.js licence). That signer is in this repository. It adds no package. The gate does not call Bedrock.
+- AWS Secrets Manager is the deploy-time store for a team's portal password. Helm and Compose record a secret id. The released runtime package declares `@aws-sdk/client-bedrock-runtime` for the agent runtime. The instance agent does not use that package. The gate does not call Secrets Manager.

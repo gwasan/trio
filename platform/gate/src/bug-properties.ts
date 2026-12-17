@@ -1174,6 +1174,9 @@ const stackDockerfiles = [
   "deploy/aws/agent.Dockerfile",
   "deploy/aws/memory.Dockerfile",
   "template/app/deploy/Dockerfile",
+  "template/app/deploy/web.Dockerfile",
+  "template/app/deploy/api.Dockerfile",
+  "template/app/deploy/agent.Dockerfile",
 ];
 
 let helmEmail: RegExp | undefined;

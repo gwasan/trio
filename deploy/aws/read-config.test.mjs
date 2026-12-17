@@ -27,7 +27,8 @@ test("trio.config.yaml matches the platform config and the deploy defaults", () 
   assert.equal(config.root_volume_gb, 30);
   assert.equal(config.hostname_service, "sslip.io");
   assert.equal(config.hostname, "");
-  assert.equal(config.budget_enabled, true);
+  assert.equal(config.budget_enabled, false);
+  assert.equal(config.ssh_cidr, "");
   assert.equal(config.budget_usd, 50);
   assert.equal(config.auto_stop, "cron(0 13 * * ? *)");
   assert.equal(config.budget_email, "");

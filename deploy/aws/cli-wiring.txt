@@ -1,11 +1,18 @@
 trio deploy aws
   bash deploy/aws/trio-deploy.sh deploy
 
+trio deploy smoke
+  bash deploy/aws/trio-deploy.sh smoke
+
 trio destroy aws
   bash deploy/aws/trio-deploy.sh destroy
 
-The trio CLI package is not in this repository yet. When it is added, call this
-script for those two commands. Do not copy the OpenTofu module into the CLI
-package. Pass extra arguments through. TRIO_CONFIG selects trio.config.yaml.
-AWS_PROFILE selects the AWS CLI profile. The script prints URLs and commands,
-never passwords.
+`packages/cli` runs that script. The CLI sets TRIO_CONFIG to the app's
+trio.config.yaml and TRIO_STATE_FILE to deploy/aws-state/terraform.tfstate.
+A direct run of the script keeps deploy/aws/terraform.tfstate when
+TRIO_STATE_FILE is unset. Pass extra arguments through, including --base-url
+for a smoke check against a chosen host. AWS_PROFILE selects the AWS CLI
+profile. The script prints URLs and commands. It leaves passwords and other
+secret values out of the output. A generated app that contains
+deploy/render-stack.mjs boots one web and one api container per team, plus
+the Bedrock agent. This repository keeps the portal compose file.

@@ -11,32 +11,37 @@ From the repository root, with a profile that can create these resources in your
 ```sh
 export AWS_PROFILE=your-profile
 bash deploy/aws/trio-deploy.sh deploy
+bash deploy/aws/trio-deploy.sh smoke
 bash deploy/aws/trio-deploy.sh destroy
 ```
 
-`deploy` prints each team's `https://…/team/<team>` URL and a `password_commands` entry. Run that command to read one password. The deploy command does not print the password.
+From a generated app, `pnpm exec trio deploy aws`, `pnpm exec trio deploy smoke`, and `pnpm exec trio destroy aws` run the same script. State for that app is `deploy/aws-state/terraform.tfstate`.
 
-`destroy` is safe to run again. With no state file and no `backend.s3.tf`, it exits before installing OpenTofu and before calling AWS. Otherwise it deletes the instance, the root disk, the elastic IP, the secrets, the log group, the budget, the SNS topic, and the stop schedule. A stopped instance is not enough: the disk and the elastic IP would still be billed. Destroy is what leaves nothing billable.
+`deploy` prints each team's HTTPS URL and a `password_commands` entry. Run that command to read one password. The deploy command leaves the password out of its output. It refuses an instance type other than `t4g.medium`, an architecture other than `arm64`, a root volume other than 30 GB, and `aws.budget_enabled: true`.
+
+`smoke` requests `GET /<team>/health` and `GET /<team>/api/health` for every team, then `POST /agent/round-trip`. Pass `--base-url` to check a host without reading Terraform state. The command retries for about ten minutes. `TRIO_SMOKE_ATTEMPTS` and `TRIO_SMOKE_INTERVAL` change that wait.
+
+`destroy` is safe to run again. With no state file and no `backend.s3.tf`, it exits before installing OpenTofu and before calling AWS. Otherwise it deletes the instance, the root disk, the elastic IP, the secrets, the log group, the SNS topic, and the stop schedule. With `aws.budget_enabled: false` the existing account budget stays. A stopped instance leaves the disk and the elastic IP billed. Destroy removes those.
 
 `TRIO_CONFIG` or `--config` selects the YAML file. The default is `trio.config.yaml` at the repository root.
 
 ## CLI wiring
 
-The `trio` CLI package is not in this repository yet. `deploy/aws/cli-wiring.txt` is the contract: `trio deploy aws` runs `deploy/aws/trio-deploy.sh deploy`, and `trio destroy aws` runs `deploy/aws/trio-deploy.sh destroy`.
+`packages/cli` runs this script. `deploy/aws/cli-wiring.txt` records the three commands. The module stays in `deploy/aws`.
 
 ## What it creates
 
 Names start with the `app` value, so more than one app can share an account.
 
-- One Amazon Linux 2023 instance, default `t4g.medium` in `ap-southeast-2`, in a public subnet of the default VPC. Set `aws.subnet_id` to choose the subnet. Set `aws.instance_type` and `aws.architecture` together (`arm64` or `x86_64`).
-- IMDSv2 required. No SSH key and no inbound port 22. Inbound traffic is 443 and 80 (the HTTP redirect).
-- Encrypted gp3 root volume, 30 GB, deleted with the instance.
-- An elastic IP. Session Manager is attached through the instance role (the SSM managed policy). No port 22.
-- Docker and a pinned Compose plugin. User-data checks out `git.url` at `git.ref` and runs `docker compose up -d --build` for the portal, the memory service, and the three idle agent services (chief of staff, engineer, tester).
-- Caddy on ports 80 and 443. With `aws.hostname` empty, the hostname is derived from the elastic IP: dashed `sslip.io` (default) or dotted `nip.io` when `aws.hostname_service` is `nip.io`. Set `aws.hostname` to a name you already control and point its A record at the elastic IP printed after deploy. `aws.hostname_service: dns` requires that name.
+- One Amazon Linux 2023 instance. The one-command deploy keeps `t4g.medium` and `arm64` in `ap-southeast-2`, in a public subnet of the default VPC. Set `aws.subnet_id` to choose the subnet. OpenTofu still accepts another instance type and architecture for a plan you run yourself. `trio deploy aws` refuses those values.
+- IMDSv2 required, hop limit 2. No SSH key. Port 22 is absent when `aws.ssh_cidr` is empty, and opens only to that CIDR otherwise. `0.0.0.0/0` is rejected. World inbound traffic is 443 and 80 (the HTTP redirect).
+- Encrypted gp3 root volume, 30 GB, deleted with the instance. The command refuses a larger disk. There is no load balancer, NAT gateway, extra volume, or database.
+- An elastic IP. Session Manager is attached through the instance role (the SSM managed policy).
+- Docker and a pinned Compose plugin. User-data checks out `git.url` at `git.ref`. A repository that contains `deploy/render-stack.mjs` renders one Next.js web and one NestJS api per team, plus a small agent, and starts that compose file. This repository has no such file, so user-data starts `deploy/aws/compose.yaml`: the portal, the memory service, and the three idle agent services.
+- Caddy on ports 80 and 443, image pinned by digest on the public ECR mirror. With `aws.hostname` empty, the hostname is derived from the elastic IP: dashed `sslip.io` (default) or dotted `nip.io` when `aws.hostname_service` is `nip.io`. Set `aws.hostname` to a name you already control and point its A record at the elastic IP printed after deploy. `aws.hostname_service: dns` requires that name. On a generated app, Caddy sends `/<team>/api` to that team's api and `/<team>` to that team's web.
 - One Secrets Manager secret per team, `<app>/team/<team>/password`, generated at apply time, recovery window 0 so the name can be created again after destroy. User-data writes them to `/var/lib/trio/passwords.json` on the instance. The portal reads that file and asks for the password on `/team/<team>` and `/v1/payments`. Health stays open.
-- Instance role: `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` only for the model ids in `models`, `secretsmanager:GetSecretValue` and `DescribeSecret` only on `<app>/*`, and log writes only on this app's log group. The agent containers start idle and do not call a model. The role is there for when they do.
-- A monthly cost budget named `<app>-monthly-<usd>usd` (`trio-monthly-50usd` at the default), notifying an SNS topic `<app>-budget` in us-east-1 at 80 percent actual spend and at 100 percent forecast spend. Set `aws.budget_email` to also email that address. Leave it empty in the repository. The budget watches the whole account. It warns. It does not stop spending. Set `aws.budget_enabled: false` to skip it.
+- Instance role: `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` only for the model ids in `models`, `secretsmanager:GetSecretValue` and `DescribeSecret` only on `<app>/*`, and log writes only on this app's log group. The generated-app agent calls Bedrock with that role. Its environment has the region and the model id. Compose health checks stay on `/health` and do not call Bedrock. The framework portal agents stay idle.
+- A monthly cost budget named `<app>-monthly-<usd>usd` when `aws.budget_enabled` is true, notifying an SNS topic `<app>-budget` in us-east-1 at 80 percent actual spend and at 100 percent forecast spend. Set `aws.budget_email` to also email that address. Leave it empty in the repository. The budget watches the whole account. It warns. It does not stop spending. Checked-in configs set `aws.budget_enabled: false` because the account already has `trio-monthly-50usd`. `trio deploy aws` refuses to turn the flag on.
 - `aws.auto_stop` defaults to `cron(0 13 * * ? *)`, a nightly stop at 13:00 UTC. `deploy` prints that schedule. Set it to empty to leave the instance running, or to another UTC `cron(...)` or `rate(...)` expression. The disk and elastic IP remain until you destroy.
 
 Burstable instance types (`t…`) use standard CPU credits.

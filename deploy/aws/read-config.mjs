@@ -3,6 +3,8 @@ import { pathToFileURL } from "node:url";
 
 import { parse } from "yaml";
 
+import { sshCidrProblem } from "../../template/app/deploy/app-stack.mjs";
+
 function fail(message) {
   throw new Error(message.startsWith("Fix:") ? message : `Fix: ${message}`);
 }
@@ -102,6 +104,9 @@ export function loadConfig(text) {
   }
   const acme = asString(aws.acme_email, "aws.acme_email");
   if (acme !== "" && !/^[^\s@]+@[^\s@]+$/.test(acme)) fail("aws.acme_email must be empty or an email address.");
+  const sshCidr = aws.ssh_cidr === undefined ? "" : asString(aws.ssh_cidr, "aws.ssh_cidr");
+  const sshProblem = sshCidrProblem(sshCidr);
+  if (sshProblem !== undefined) fail(sshProblem);
   return {
     app_name: appName,
     region,
@@ -120,6 +125,7 @@ export function loadConfig(text) {
     auto_stop: autoStop,
     budget_email: budgetEmail,
     acme_email: acme,
+    ssh_cidr: sshCidr,
   };
 }
 
