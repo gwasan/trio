@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
@@ -9,6 +10,30 @@ import { check } from "./check.ts";
 import { createApp, type CreateAppIdentity } from "./new-app.ts";
 import { upgrade } from "./upgrade.ts";
 import { trioRootFrom } from "./version.ts";
+
+function runAws(kind: "deploy" | "destroy", rest: readonly string[]): number {
+  const sub = rest[0];
+  let scriptCommand = "";
+  if (kind === "destroy" && sub === "aws") scriptCommand = "destroy";
+  if (kind === "deploy" && sub === "aws") scriptCommand = "deploy";
+  if (kind === "deploy" && sub === "smoke") scriptCommand = "smoke";
+  if (scriptCommand === "") {
+    console.error("Fix: use trio deploy aws, trio deploy smoke, or trio destroy aws.");
+    return 2;
+  }
+  const dir = directory(rest);
+  const trio = trioRootFrom(import.meta.url);
+  const script = join(trio, "deploy/aws/trio-deploy.sh");
+  const config = join(dir, "trio.config.yaml");
+  const state = join(dir, "deploy/aws-state/terraform.tfstate");
+  const extra = withoutDir(rest).slice(1);
+  const result = spawnSync("bash", [script, scriptCommand, "--config", config, ...extra], {
+    cwd: dir,
+    stdio: "inherit",
+    env: { ...process.env, TRIO_CONFIG: config, TRIO_STATE_FILE: state },
+  });
+  return result.status ?? 1;
+}
 
 function directory(args: readonly string[]): string {
   const index = args.indexOf("--dir");
@@ -127,6 +152,7 @@ export async function main(argv: readonly string[]): Promise<number> {
   }
   if (command === "check") return check(directory(rest));
   if (command === "upgrade") return upgrade(withoutDir(rest)[0], directory(rest));
+  if (command === "deploy" || command === "destroy") return runAws(command, rest);
   if (command === "dev") {
     const dir = directory(rest);
     const trio = trioRootFrom(import.meta.url);
@@ -189,7 +215,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     printVersion();
     return 0;
   }
-  console.error("Fix: use trio new <dir> [--repo <url>] [--owner <login>], trio add team <name> [--stack <id> | --web-stack <id> --api-stack <id>], trio add-team <name> [--stack <id> | --web-stack <id> --api-stack <id>], trio check, trio upgrade [version], trio dev, or trio run <team> \"<request>\".");
+  console.error("Fix: use trio new <dir> [--repo <url>] [--owner <login>], trio add team <name> [--stack <id> | --web-stack <id> --api-stack <id>], trio add-team <name> [--stack <id> | --web-stack <id> --api-stack <id>], trio check, trio upgrade [version], trio dev, trio run <team> \"<request>\", trio deploy aws, trio deploy smoke, or trio destroy aws.");
   return 1;
 }
 

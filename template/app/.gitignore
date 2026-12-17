@@ -8,3 +8,6 @@ next-env.d.ts
 test-results/
 memory.sqlite
 *.tsbuildinfo
+deploy/aws-state/
+deploy/stack.compose.yaml
+deploy/Caddyfile

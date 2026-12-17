@@ -1,0 +1,211 @@
+import { createHash, createHmac } from "node:crypto";
+
+export function sha256Hex(data) {
+  return createHash("sha256").update(data).digest("hex");
+}
+
+function hmac(key, data) {
+  return createHmac("sha256", key).update(data, "utf8").digest();
+}
+
+export function signingKey(secret, dateStamp, region, service) {
+  const dateKey = hmac(`AWS4${secret}`, dateStamp);
+  const regionKey = hmac(dateKey, region);
+  const serviceKey = hmac(regionKey, service);
+  return hmac(serviceKey, "aws4_request");
+}
+
+export function redact(text, secrets = []) {
+  let out = String(text);
+  const list = secrets.filter((item) => typeof item === "string" && item.length >= 6);
+  list.sort((left, right) => right.length - left.length);
+  for (const secret of list) out = out.split(secret).join("[redacted]");
+  return out
+    .replace(/A[KS]IA[0-9A-Z]{16}/g, "[redacted]")
+    .replace(/ghp_[A-Za-z0-9]{20,}/g, "[redacted]")
+    .replace(/github_pat_[A-Za-z0-9_]{20,}/g, "[redacted]");
+}
+
+function encodePath(pathname) {
+  return pathname
+    .split("/")
+    .map((part) => encodeURIComponent(part))
+    .join("/");
+}
+
+function amzDate(now) {
+  return now.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
+}
+
+export function signBedrockRequest({ region, modelId, body, credentials, now }) {
+  if (typeof credentials?.accessKeyId !== "string" || credentials.accessKeyId === "") {
+    throw new Error("Fix: the instance role did not provide credentials.");
+  }
+  if (typeof credentials.secretAccessKey !== "string" || credentials.secretAccessKey === "") {
+    throw new Error("Fix: the instance role did not provide credentials.");
+  }
+  const stamp = amzDate(now);
+  const dateStamp = stamp.slice(0, 8);
+  const host = `bedrock-runtime.${region}.amazonaws.com`;
+  const path = encodePath(`/model/${modelId}/converse`);
+  const payload = typeof body === "string" ? body : JSON.stringify(body);
+  const payloadHash = sha256Hex(payload);
+  const headers = {
+    "content-type": "application/json",
+    host,
+    "x-amz-content-sha256": payloadHash,
+    "x-amz-date": stamp,
+  };
+  if (typeof credentials.sessionToken === "string" && credentials.sessionToken !== "") {
+    headers["x-amz-security-token"] = credentials.sessionToken;
+  }
+  const names = Object.keys(headers).sort();
+  const canonicalHeaders = names.map((name) => `${name}:${headers[name].trim()}\n`).join("");
+  const signedHeaders = names.join(";");
+  const canonical = `POST\n${path}\n\n${canonicalHeaders}${signedHeaders}\n${payloadHash}`;
+  const scope = `${dateStamp}/${region}/bedrock/aws4_request`;
+  const stringToSign = `AWS4-HMAC-SHA256\n${stamp}\n${scope}\n${sha256Hex(canonical)}`;
+  const signature = createHmac("sha256", signingKey(credentials.secretAccessKey, dateStamp, region, "bedrock"))
+    .update(stringToSign, "utf8")
+    .digest("hex");
+  const requestHeaders = {
+    "content-type": "application/json",
+    "x-amz-content-sha256": payloadHash,
+    "x-amz-date": stamp,
+    authorization: `AWS4-HMAC-SHA256 Credential=${credentials.accessKeyId}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`,
+  };
+  if (headers["x-amz-security-token"] !== undefined) {
+    requestHeaders["x-amz-security-token"] = headers["x-amz-security-token"];
+  }
+  return {
+    url: `https://${host}${path}`,
+    method: "POST",
+    headers: requestHeaders,
+    body: payload,
+  };
+}
+
+function safeMessage(error, secrets) {
+  const raw = error instanceof Error ? error.message : "request failed";
+  return redact(raw, secrets);
+}
+
+function replyText(parsed) {
+  const content = parsed?.output?.message?.content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .map((part) => (typeof part?.text === "string" ? part.text : ""))
+    .join("")
+    .trim();
+}
+
+export async function converse({ region, modelId, message, credentials, fetchImpl, now }) {
+  const secrets = [credentials?.secretAccessKey, credentials?.sessionToken].filter(
+    (item) => typeof item === "string" && item !== "",
+  );
+  const body = JSON.stringify({
+    messages: [{ role: "user", content: [{ text: message }] }],
+    inferenceConfig: { maxTokens: 32, temperature: 0 },
+  });
+  let signed;
+  try {
+    signed = signBedrockRequest({
+      region,
+      modelId,
+      body,
+      credentials,
+      now: now ?? new Date(),
+    });
+  } catch (error) {
+    throw new Error(safeMessage(error, secrets));
+  }
+  let response;
+  try {
+    response = await fetchImpl(signed.url, {
+      method: "POST",
+      headers: signed.headers,
+      body: signed.body,
+    });
+  } catch (error) {
+    throw new Error(`Fix: Bedrock did not answer. ${safeMessage(error, secrets)}`);
+  }
+  const raw = await response.text();
+  if (!response.ok) {
+    let detail = "";
+    try {
+      const parsed = JSON.parse(raw);
+      if (typeof parsed.message === "string") detail = parsed.message.slice(0, 300);
+    } catch {
+      detail = "";
+    }
+    const suffix = detail === "" ? "" : ` ${redact(detail, secrets)}`;
+    throw new Error(`Fix: Bedrock returned ${response.status}.${suffix}`);
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error("Fix: Bedrock returned a response that was not JSON.");
+  }
+  const text = replyText(parsed);
+  if (text === "") throw new Error("Fix: Bedrock returned no text.");
+  return text;
+}
+
+export async function credentialsFromImds(fetchImpl) {
+  const fail = "Fix: the instance role credentials could not be read.";
+  let tokenResponse;
+  try {
+    tokenResponse = await fetchImpl("http://169.254.169.254/latest/api/token", {
+      method: "PUT",
+      headers: { "X-aws-ec2-metadata-token-ttl-seconds": "21600" },
+    });
+  } catch {
+    throw new Error(fail);
+  }
+  if (!tokenResponse.ok) throw new Error(fail);
+  const token = (await tokenResponse.text()).trim();
+  if (token === "") throw new Error(fail);
+  let roleResponse;
+  try {
+    roleResponse = await fetchImpl("http://169.254.169.254/latest/meta-data/iam/security-credentials/", {
+      headers: { "X-aws-ec2-metadata-token": token },
+    });
+  } catch {
+    throw new Error(fail);
+  }
+  if (!roleResponse.ok) throw new Error(fail);
+  const roleName = (await roleResponse.text()).split("\n")[0]?.trim() ?? "";
+  if (!/^[A-Za-z0-9+=,.@_-]{1,128}$/.test(roleName)) throw new Error(fail);
+  let credResponse;
+  try {
+    credResponse = await fetchImpl(`http://169.254.169.254/latest/meta-data/iam/security-credentials/${roleName}`, {
+      headers: { "X-aws-ec2-metadata-token": token },
+    });
+  } catch {
+    throw new Error(fail);
+  }
+  if (!credResponse.ok) throw new Error(fail);
+  let body;
+  try {
+    body = await credResponse.json();
+  } catch {
+    throw new Error(fail);
+  }
+  if (
+    body?.Code !== "Success" ||
+    typeof body.AccessKeyId !== "string" ||
+    typeof body.SecretAccessKey !== "string" ||
+    typeof body.Token !== "string" ||
+    body.AccessKeyId === "" ||
+    body.SecretAccessKey === "" ||
+    body.Token === ""
+  ) {
+    throw new Error(fail);
+  }
+  return {
+    accessKeyId: body.AccessKeyId,
+    secretAccessKey: body.SecretAccessKey,
+    sessionToken: body.Token,
+  };
+}
