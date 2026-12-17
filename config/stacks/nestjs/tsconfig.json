@@ -1,0 +1,9 @@
+{
+  "extends": "../../../node_modules/trio/platform/tsconfig/base.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": true
+  },
+  "include": ["src/**/*.ts", "types/**/*.ts", "tests/**/*.ts"]
+}

@@ -62,7 +62,7 @@ function item(state: WorkState, retryCount = 0): WorkItem {
     retryCount,
     stalled: false,
     why: "Refuse a refund over the paid amount",
-    checks: [{ number: 1, says: "A refund over the paid amount is refused", test: "apis/payments/tests/check-1.test.ts" }],
+    checks: [{ number: 1, says: "A refund over the paid amount is refused", test: "apps/payments/api/tests/check-1.test.ts" }],
     checksLocked: state !== "Requested" && state !== "SpecDrafted" && state !== "WaitingOwnerYes",
   };
 }

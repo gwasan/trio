@@ -2,11 +2,22 @@ import ts from "typescript";
 
 import { PROTOTYPE_ESCAPE_NAMES } from "../../agent-runtime/src/escapes.ts";
 import { constructorHitNames } from "./constructor-scan.ts";
+import { TEAM_NAME } from "./teams.ts";
+import {
+  areaRules,
+  builtinPermits,
+  builtinsForFile,
+  classify,
+  specifierMatches,
+  type AreaRules,
+  type FileClass,
+} from "./stack-profile.ts";
 
 /**
  * Team folders are checked by structure, not by a scan for banned words.
  *
- * A team file may import only its own folder or a specifier listed in
+ * A team file may import its own folder, another team's public entry from
+ * that package's stack profile, or a specifier listed in
  * config/allowed-imports.txt. Timer and I/O bindings are resolved with the
  * TypeScript binder: an alias, a rename, whitespace, or a comment does not
  * hide the binding.
@@ -43,8 +54,10 @@ export const KEPT_RULES: readonly { readonly rule: StructuralRule; readonly why:
   },
 ];
 
-export const sourceExtensions = new Set([".ts", ".tsx"]);
-export const dataExtensions = new Set([".json", ".yaml"]);
+export const sourceExtensions = new Set(areaRules("plain", "api").sourceExtensions);
+export const dataExtensions = new Set(areaRules("plain", "api").dataExtensions);
+
+export type StackLookup = (fileRel: string) => string;
 
 const parsedExtensions = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"]);
 
@@ -111,82 +124,141 @@ function isNumericKey(node: ts.Expression | undefined): boolean {
   return node !== undefined && (ts.isNumericLiteral(node) || ts.isBigIntLiteral(node));
 }
 
-function locateTeam(fileRel: string): { prefix: string; area: string; team: string } | undefined {
+export function locateTeam(fileRel: string): { prefix: string; area: string; team: string } | undefined {
   const parts = fileRel.split("/");
   for (let index = 0; index < parts.length - 1; index += 1) {
-    const area = parts[index];
+    const marker = parts[index];
     const team = parts[index + 1];
-    if ((area === "apis" || area === "screens") && team !== undefined && team !== "" && team !== "src" && team !== "tests") {
-      return { prefix: parts.slice(0, index).join("/"), area, team };
+    const packageArea = parts[index + 2];
+    if (
+      marker === "apps" &&
+      team !== undefined &&
+      team !== "" &&
+      TEAM_NAME.test(team) &&
+      (packageArea === "api" || packageArea === "web")
+    ) {
+      return { prefix: parts.slice(0, index).join("/"), area: packageArea, team };
     }
     const owned = parts[index + 2];
-    if (area === "config" && team === "teams" && owned !== undefined && owned !== "") {
+    if (marker === "config" && team === "teams" && owned !== undefined && owned !== "" && TEAM_NAME.test(owned)) {
       return { prefix: parts.slice(0, index).join("/"), area: "config/teams", team: owned };
     }
   }
   return undefined;
 }
 
-function relativeStaysInTeam(fileRel: string, specifier: string): boolean {
-  const here = locateTeam(fileRel);
-  if (here === undefined) return false;
+export function teamRelative(
+  fileRel: string,
+  located: { prefix: string; area: string; team: string } | undefined,
+): string {
+  if (located === undefined) return fileRel;
+  const tail = located.area === "config/teams" ? `config/teams/${located.team}/` : `apps/${located.team}/${located.area}/`;
+  const marker = located.prefix === "" ? tail : `${located.prefix}/${tail}`;
+  return fileRel.startsWith(marker) ? fileRel.slice(marker.length) : fileRel;
+}
+
+export function rulesForTeamFile(
+  fileRel: string,
+  stackId: string,
+): { readonly rules: AreaRules; readonly relative: string } {
+  const located = locateTeam(fileRel);
+  const area = located?.area === "web" ? "web" : "api";
+  const stack = located?.area === "api" || located?.area === "web" ? stackId : "plain";
+  return { rules: areaRules(stack, area), relative: teamRelative(fileRel, located) };
+}
+
+export function teamFileClass(fileRel: string, stackId: string): FileClass {
+  const context = rulesForTeamFile(fileRel, stackId);
+  return classify(context.relative, context.rules);
+}
+
+function resolvedRelative(fileRel: string, specifier: string): string | undefined {
   const parts = fileRel.split("/");
   parts.pop();
   for (const segment of specifier.replaceAll("\\", "/").split("/")) {
     if (segment === "" || segment === ".") continue;
     if (segment === "..") {
-      if (parts.length === 0) return false;
+      if (parts.length === 0) return undefined;
       parts.pop();
       continue;
     }
     parts.push(segment);
   }
-  if (parts.includes("..") || parts.includes("")) return false;
-  const there = locateTeam(parts.join("/"));
-  if (there === undefined) return false;
-  if (here.prefix === there.prefix && here.area === there.area && here.team === there.team) return true;
-  // A prefixed fixture may let a screen import its own team's API by a relative path.
-  return here.prefix !== "" && here.prefix === there.prefix && here.team === there.team;
+  if (parts.includes("..") || parts.includes("")) return undefined;
+  return parts.join("/");
 }
 
-function specifierAllowed(fileRel: string, specifier: string, allowed: readonly string[]): boolean {
-  if (specifier.startsWith(".")) return relativeStaysInTeam(fileRel, specifier);
-  return allowed.includes(specifier);
+function relativeStaysInTeam(fileRel: string, specifier: string): boolean {
+  const here = locateTeam(fileRel);
+  const target = resolvedRelative(fileRel, specifier);
+  if (here === undefined || target === undefined) return false;
+  const there = locateTeam(target);
+  if (there === undefined) return false;
+  return here.prefix === there.prefix && here.team === there.team;
+}
+
+function isPublicEntry(target: string, stackFor: StackLookup): boolean {
+  const there = locateTeam(target);
+  if (there === undefined || (there.area !== "api" && there.area !== "web")) return false;
+  const relative = teamRelative(target, there);
+  const entries = areaRules(stackFor(target), there.area).publicEntries;
+  if (entries.files.includes(relative)) return true;
+  return entries.directories.some((dir) => relative === dir || relative.startsWith(`${dir}/`));
+}
+
+function specifierAllowed(
+  fileRel: string,
+  specifier: string,
+  allowed: readonly string[],
+  prefixes: readonly string[],
+  stackFor: StackLookup,
+): boolean {
+  if (!specifier.startsWith(".")) return specifierMatches(specifier, allowed, prefixes);
+  if (relativeStaysInTeam(fileRel, specifier)) return true;
+  const target = resolvedRelative(fileRel, specifier);
+  return target !== undefined && isPublicEntry(target, stackFor);
 }
 
 function isTimerModule(specifier: string): boolean {
   return TIMER_MODULES.has(specifier);
 }
 
-function capFromImport(specifier: string, exportName: string, allowed: readonly string[]): Cap | undefined {
+function capFromImport(
+  specifier: string,
+  exportName: string,
+  allowed: readonly string[],
+  prefixes: readonly string[],
+): Cap | undefined {
   if (TIMER_NAMES.has(exportName)) return { kind: "timer", name: exportName };
   if (isTimerModule(specifier)) return { kind: "timer", name: exportName === "*" || exportName === "default" ? "setTimeout" : exportName };
   if (specifier.startsWith(".")) return undefined;
-  if (allowed.includes(specifier)) return undefined;
+  if (specifierMatches(specifier, allowed, prefixes)) return undefined;
   if (exportName === "require" || exportName === "createRequire") return { kind: "require", name: exportName };
   if (exportName === "*" || exportName === "default") return { kind: "io", name: specifier };
   if (ESCAPE_METHODS.has(exportName) || IO_GLOBALS.has(exportName)) return { kind: "io", name: exportName };
   return { kind: "io", name: exportName };
 }
 
+function ioBinding(name: string | undefined): name is string {
+  return (
+    name === "process" ||
+    name === "globalThis" ||
+    name === "global" ||
+    name === "module" ||
+    name === "exports" ||
+    name === "Reflect"
+  );
+}
+
 function propertyCap(object: Cap | undefined, prop: string): Cap | undefined {
   if (TIMER_NAMES.has(prop)) return { kind: "timer", name: prop };
   if (prop === "require" || prop === "createRequire") {
     const base = object?.kind === "io" ? object.name : undefined;
-    if (
-      base === "process" ||
-      base === "globalThis" ||
-      base === "global" ||
-      base === "module" ||
-      base === "exports"
-    ) {
-      return { kind: "require", name: `${base}.${prop}` };
-    }
+    if (ioBinding(base)) return { kind: "require", name: `${base}.${prop}` };
     return { kind: "require", name: prop };
   }
   const base = object?.kind === "io" ? object.name : undefined;
-  const qualified =
-    base === "process" || base === "globalThis" || base === "global" || base === "module" || base === "exports";
+  const qualified = ioBinding(base);
   if (ESCAPE_METHODS.has(prop)) {
     if (qualified && base !== undefined) return { kind: "io", name: `${base}.${prop}` };
     return { kind: "io", name: prop };
@@ -281,10 +353,14 @@ interface Session {
   checker: ts.TypeChecker;
   fileNames: ReadonlySet<string>;
   allowed: readonly string[];
+  prefixes: readonly string[];
+  builtins: ReturnType<typeof builtinsForFile>;
+  imported: ReadonlySet<string>;
   disabled: ReadonlySet<string>;
   fileRel: string;
   found: Map<string, Finding>;
   constants: ReadonlyMap<string, string>;
+  stackFor: StackLookup;
 }
 
 function foldString(node: ts.Node | undefined, constants: ReadonlyMap<string, string>): string | undefined {
@@ -346,12 +422,12 @@ function resolveSymbol(session: Session, symbol: ts.Symbol, seen: Set<ts.Symbol>
     const specifier = moduleSpecifierText(declaration);
     if (specifier === undefined) return undefined;
     const exportName = declaration.propertyName?.text ?? declaration.name.text;
-    return capFromImport(specifier, exportName, session.allowed);
+    return capFromImport(specifier, exportName, session.allowed, session.prefixes);
   }
   if (ts.isNamespaceImport(declaration) || ts.isImportClause(declaration)) {
     const specifier = moduleSpecifierText(declaration);
     if (specifier === undefined) return undefined;
-    return capFromImport(specifier, "*", session.allowed);
+    return capFromImport(specifier, "*", session.allowed, session.prefixes);
   }
   if (ts.isImportEqualsDeclaration(declaration)) {
     return { kind: "require", name: "require" };
@@ -408,6 +484,7 @@ function add(session: Session, rule: StructuralRule, name: string): void {
 
 function addCap(session: Session, cap: Cap | undefined): void {
   if (cap === undefined) return;
+  if (cap.kind === "io" && builtinPermits(session.builtins, session.imported, cap.name)) return;
   if (cap.kind === "timer") add(session, "timers", cap.name);
   else if (cap.kind === "require") add(session, "require", cap.name);
   else add(session, "io", cap.name);
@@ -419,30 +496,30 @@ function noteSpecifier(session: Session, specifierNode: ts.Expression | undefine
     else add(session, "require", "a computed require()");
     return;
   }
-  if (!specifierAllowed(session.fileRel, specifierNode.text, session.allowed)) {
+  if (!specifierAllowed(session.fileRel, specifierNode.text, session.allowed, session.prefixes, session.stackFor)) {
     add(session, "import-boundary", specifierNode.text);
   }
 }
 
 function noteNamedImports(session: Session, specifier: string, clause: ts.ImportClause | undefined): void {
   if (clause === undefined) return;
-  if (clause.name !== undefined) addCap(session, capFromImport(specifier, "default", session.allowed));
+  if (clause.name !== undefined) addCap(session, capFromImport(specifier, "default", session.allowed, session.prefixes));
   const bindings = clause.namedBindings;
   if (bindings === undefined) return;
   if (ts.isNamespaceImport(bindings)) {
-    addCap(session, capFromImport(specifier, "*", session.allowed));
+    addCap(session, capFromImport(specifier, "*", session.allowed, session.prefixes));
     return;
   }
   for (const element of bindings.elements) {
     const exportName = element.propertyName?.text ?? element.name.text;
-    addCap(session, capFromImport(specifier, exportName, session.allowed));
+    addCap(session, capFromImport(specifier, exportName, session.allowed, session.prefixes));
   }
 }
 
 function visit(session: Session, node: ts.Node): void {
   if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier !== undefined) {
     if (!ts.isStringLiteral(node.moduleSpecifier)) add(session, "dynamic-import", "a computed import()");
-    else if (!specifierAllowed(session.fileRel, node.moduleSpecifier.text, session.allowed)) {
+    else if (!specifierAllowed(session.fileRel, node.moduleSpecifier.text, session.allowed, session.prefixes, session.stackFor)) {
       add(session, "import-boundary", node.moduleSpecifier.text);
     }
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
@@ -460,7 +537,7 @@ function visit(session: Session, node: ts.Node): void {
     const argument = node.arguments[0];
     if (node.arguments.length !== 1 || argument === undefined || !ts.isStringLiteral(argument)) {
       add(session, "dynamic-import", "a computed import()");
-    } else if (!specifierAllowed(session.fileRel, argument.text, session.allowed)) {
+    } else if (!specifierAllowed(session.fileRel, argument.text, session.allowed, session.prefixes, session.stackFor)) {
       add(session, "import-boundary", argument.text);
     }
   }
@@ -474,7 +551,7 @@ function visit(session: Session, node: ts.Node): void {
       const argument = node.arguments[0];
       if (node.arguments.length !== 1 || argument === undefined || !ts.isStringLiteral(argument)) {
         add(session, "require", "a computed require()");
-      } else if (!specifierAllowed(session.fileRel, argument.text, session.allowed)) {
+      } else if (!specifierAllowed(session.fileRel, argument.text, session.allowed, session.prefixes, session.stackFor)) {
         add(session, "import-boundary", argument.text);
       }
     }
@@ -504,7 +581,7 @@ function visit(session: Session, node: ts.Node): void {
   }
 
   if (ts.isIdentifier(node) && !isTypePosition(node) && !isSkippedIdentifier(node)) {
-    addCap(session, resolveExpression(session, node, new Set()));
+    if (!identifierMemberPermitted(session, node)) addCap(session, resolveExpression(session, node, new Set()));
   } else if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
     const prop = ts.isPropertyAccessExpression(node)
       ? node.name.text
@@ -521,10 +598,39 @@ function analyzeParsed(session: Session, source: ts.SourceFile): void {
   visit(session, source);
 }
 
+function importedSpecifiers(source: ts.SourceFile): Set<string> {
+  const found = new Set<string>();
+  const walk = (node: ts.Node): void => {
+    if (
+      (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
+      node.moduleSpecifier !== undefined &&
+      ts.isStringLiteral(node.moduleSpecifier)
+    ) {
+      found.add(node.moduleSpecifier.text);
+    }
+    ts.forEachChild(node, walk);
+  };
+  walk(source);
+  return found;
+}
+
+function identifierMemberPermitted(session: Session, node: ts.Identifier): boolean {
+  const parent = node.parent;
+  if (parent === undefined) return false;
+  let member: string | undefined;
+  if (ts.isPropertyAccessExpression(parent) && parent.expression === node) member = parent.name.text;
+  else if (ts.isElementAccessExpression(parent) && parent.expression === node) {
+    member = foldString(parent.argumentExpression, session.constants);
+  }
+  if (member === undefined) return false;
+  return builtinPermits(session.builtins, session.imported, `${node.text}.${member}`);
+}
+
 export function analyzeTeamFiles(
   files: readonly TeamFile[],
   allowed: readonly string[],
   disabled: readonly string[] = [],
+  stackFor: StackLookup = () => "plain",
 ): Map<string, readonly string[]> {
   const texts = new Map(files.map((file) => [file.fileRel, file.text]));
   const options: ts.CompilerOptions = {
@@ -563,18 +669,28 @@ export function analyzeTeamFiles(
   for (const file of files) {
     const found = new Map<string, Finding>();
     const extension = extensionOf(file.fileRel);
+    const context = rulesForTeamFile(file.fileRel, stackFor(file.fileRel));
+    const kind = classify(context.relative, context.rules);
+    if (kind === "data" || kind === "asset") {
+      out.set(file.fileRel, []);
+      continue;
+    }
     const source = program.getSourceFile(file.fileRel);
     const session: Session = {
       checker,
       fileNames,
-      allowed,
+      allowed: [...allowed, ...context.rules.importExact],
+      prefixes: context.rules.importPrefixes,
+      builtins: builtinsForFile(context.rules, context.relative),
+      imported: source === undefined ? new Set() : importedSpecifiers(source),
       disabled: disabledSet,
       fileRel: file.fileRel,
       found,
       constants: source === undefined ? new Map() : constStrings(source),
+      stackFor,
     };
     for (const name of constructorHits.get(file.fileRel) ?? []) add(session, "constructor", name);
-    if (!sourceExtensions.has(extension)) {
+    if (kind === "reject") {
       add(session, "source-extension", extension === "" ? "an extensionless file" : `a ${extension} file`);
     }
     if (parsedExtensions.has(extension) && source !== undefined) analyzeParsed(session, source);
@@ -591,6 +707,7 @@ export function teamSourceFindings(
   fileRel: string,
   allowed: readonly string[],
   disabled: readonly string[] = [],
+  stackFor: StackLookup = () => "plain",
 ): string[] {
-  return [...(analyzeTeamFiles([{ fileRel, text }], allowed, disabled).get(fileRel) ?? [])];
+  return [...(analyzeTeamFiles([{ fileRel, text }], allowed, disabled, stackFor).get(fileRel) ?? [])];
 }

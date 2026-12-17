@@ -11,10 +11,11 @@ import {
   lockedCheckProblems,
 } from "../src/check-acceptance.ts";
 import { repoRoot } from "../src/repo-root.ts";
+import { parseSpec } from "../src/spec-front.ts";
 import { createTempDir } from "../src/temp-dir.ts";
 
 const root = repoRoot(import.meta.url);
-const refund = "apis/payments/tests/refund.test.ts";
+const refund = "apps/payments/api/tests/refund.test.ts";
 
 function spec(says: string, testPath = refund): string {
   return `---
@@ -43,7 +44,7 @@ test("an acceptance check names a test the gate runs", () => {
 });
 
 test("mutating an acceptance check onto a missing test fails the gate", () => {
-  const missing = spec("refused", "apis/payments/tests/missing.test.ts");
+  const missing = spec("refused", "apps/payments/api/tests/missing.test.ts");
   const problems = acceptanceProblemsForSpecs(
     [{ path: "specs/payments/payments-20261217-01.md", text: missing }],
     runs,
@@ -116,15 +117,47 @@ test("a build branch may change the spec body and may add a new spec", () => {
 });
 
 test("a build branch with no spec changes passes on this repository", () => {
+  const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" });
+  assert.equal(head.status, 0, head.stderr);
   const result = spawnSync(
     process.execPath,
     ["--experimental-strip-types", "platform/gate/src/check-acceptance.ts"],
-    { cwd: root, encoding: "utf8", env: { ...process.env, HEAD_REF: "work/payments/x" } },
+    {
+      cwd: root,
+      encoding: "utf8",
+      env: { ...process.env, HEAD_REF: "work/payments/x", BASE_SHA: head.stdout.trim() },
+    },
   );
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
   assert.match(result.stdout, /acceptance: ok/);
   assert.doesNotMatch(`${result.stdout}\n${result.stderr}`, /platform\/gate\/fixtures/);
+  for (const path of [
+    "template/fixtures/demo/specs/payments/payments-20261216-01.md",
+    "template/fixtures/demo/specs/payments/payments-20261217-02.md",
+  ]) {
+    const main = spawnSync("git", ["show", `origin/main:${path}`], { cwd: root, encoding: "utf8" });
+    assert.equal(main.status, 0, main.stderr);
+    const before = parseSpec(main.stdout, path);
+    const after = parseSpec(readFileSync(join(root, path), "utf8"), path);
+    assert.equal(before.ok, true, path);
+    assert.equal(after.ok, true, path);
+    if (!before.ok || !after.ok) continue;
+    assert.deepEqual(
+      after.checks.map((check) => check.says),
+      before.checks.map((check) => check.says),
+    );
+    assert.deepEqual(
+      after.checks.map((check) => check.test),
+      before.checks.map((check) => migratedTestPath(check.test)),
+    );
+  }
 });
+
+function migratedTestPath(path: string): string {
+  return path
+    .replace(/^(template\/fixtures\/demo\/)?apis\/([^/]+)\//, "$1apps/$2/api/")
+    .replace(/^(template\/fixtures\/demo\/)?screens\/([^/]+)\//, "$1apps/$2/web/");
+}
 
 test("editing or deleting the payments spec fails on a build branch", () => {
   const real = readFileSync(join(root, "template/fixtures/demo/specs/payments/payments-20261216-01.md"), "utf8");
@@ -145,10 +178,10 @@ test("a fixture spec is ignored and deleting the payments spec is caught", () =>
   const dir = createTempDir("trio-fixture-spec-");
   const payments = "template/fixtures/demo/specs/payments/payments-20261216-01.md";
   const fixture = "platform/gate/fixtures/duplicate-specs/specs/payments/old.md";
-  const testPath = "template/fixtures/demo/apis/payments/tests/payments.test.ts";
+  const testPath = "template/fixtures/demo/apps/payments/api/tests/payments.test.ts";
   mkdirSync(join(dir, "template/fixtures/demo/specs/payments"), { recursive: true });
   mkdirSync(join(dir, "platform/gate/fixtures/duplicate-specs/specs/payments"), { recursive: true });
-  mkdirSync(join(dir, "template/fixtures/demo/apis/payments/tests"), { recursive: true });
+  mkdirSync(join(dir, "template/fixtures/demo/apps/payments/api/tests"), { recursive: true });
   writeFileSync(join(dir, testPath), realTest);
   const real = readFileSync(join(root, payments), "utf8");
   writeFileSync(join(dir, payments), real);
@@ -207,8 +240,8 @@ test("a build branch in git that mutates acceptance-check text fails the gate", 
   const dir = createTempDir("trio-acceptance-");
   const specPath = join(dir, "specs/payments/payments-20261217-01.md");
   mkdirSync(join(dir, "specs/payments"), { recursive: true });
-  mkdirSync(join(dir, "apis/payments/tests"), { recursive: true });
-  writeFileSync(join(dir, "apis/payments/tests/refund.test.ts"), realTest);
+  mkdirSync(join(dir, "apps/payments/api/tests"), { recursive: true });
+  writeFileSync(join(dir, "apps/payments/api/tests/refund.test.ts"), realTest);
   writeFileSync(specPath, spec("refused"));
   const git = (args: string[]) => {
     const result = spawnSync("git", ["-C", dir, ...args], { encoding: "utf8" });

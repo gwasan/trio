@@ -12,7 +12,7 @@ function directoryExists(dir: string): boolean {
   }
 }
 
-/** Paths in config/scan-roots.txt. Absent file keeps the built-in apis and screens roots. */
+/** Paths in config/scan-roots.txt. Absent file keeps the built-in apps root. */
 function configuredRoots(): string[] | undefined {
   try {
     return readFileSync(path.join(root, "config", "scan-roots.txt"), "utf8")
@@ -26,38 +26,21 @@ function configuredRoots(): string[] | undefined {
 
 function scanExisting(rels: readonly string[]) {
   const present = rels.filter((rel) => directoryExists(path.join(root, rel)));
-  if (present.length === 0) return scanConstructorSources(path.join(root, rels[0] ?? "apis"));
+  if (present.length === 0) return scanConstructorSources(path.join(root, rels[0] ?? "apps"));
   const hits: ReturnType<typeof scanConstructorSources> = [];
   for (const rel of present) hits.push(...scanConstructorSources(path.join(root, rel)));
   return hits;
 }
 
-function teamHits(area: "apis" | "screens") {
+function teamHits() {
   const configured = configuredRoots();
-  if (configured !== undefined) {
-    const matches = configured.filter((rel) => rel === area || rel.endsWith(`/${area}`));
-    if (matches.length === 0) return [];
-    return scanExisting(matches);
-  }
-  const direct = path.join(root, area);
-  try {
-    return scanConstructorSources(direct);
-  } catch (error) {
-    if (!(error instanceof Error) || error.message !== `scan root does not exist: ${direct}`) throw error;
-    const fixture = path.join(root, "template", "fixtures", "demo", area);
-    try {
-      return scanConstructorSources(fixture);
-    } catch (fixtureError) {
-      if (fixtureError instanceof Error && fixtureError.message.startsWith("scan root does not exist:")) throw error;
-      throw fixtureError;
-    }
-  }
+  if (configured !== undefined) return scanExisting(configured);
+  return scanExisting(["apps", "template/fixtures/demo/apps"]);
 }
 
 const hits = [
   ...scanTimerSources(path.join(root, "spikes/runtime/src")),
-  ...teamHits("apis"),
-  ...teamHits("screens"),
+  ...teamHits(),
 ];
 if (hits.length > 0) {
   for (const hit of hits) {

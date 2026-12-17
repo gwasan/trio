@@ -27,9 +27,10 @@ import { findSecretValues } from "./identities.ts";
 import { unreachableTransitions } from "./transition-graph.ts";
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
+import { teamStackProblems } from "./stack-profile.ts";
 import { approvedTeams } from "./teams.ts";
 
-const overlayKeys = new Set(["team", "extra_checks", "tools", "model_ladders"]);
+const overlayKeys = new Set(["team", "extra_checks", "tools", "model_ladders", "stack"]);
 
 const defaultLadder = [
   "openai.gpt-oss-20b-1:0",
@@ -461,6 +462,7 @@ export function teamFolderProblems(root: string): string[] {
     }
     problems.push(...overlayProblems(teamFile));
   }
+  problems.push(...teamStackProblems(root));
   return problems;
 }
 
@@ -476,6 +478,13 @@ export function configProblems(root: string): string[] {
       { schema: "config/schema/team.schema.json", file: `config/teams/${team}/team.yaml` },
       { schema: "config/schema/routines.schema.json", file: `config/teams/${team}/routines.yaml` },
     );
+  }
+  const stacks = join(root, "config/stacks");
+  if (existsSync(stacks)) {
+    for (const name of readdirSync(stacks).sort()) {
+      if (!name.endsWith(".yaml")) continue;
+      files.push({ schema: "config/schema/stack.schema.json", file: `config/stacks/${name}` });
+    }
   }
   for (const entry of files) {
     const file = join(root, entry.file);

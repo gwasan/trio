@@ -7,9 +7,9 @@ A work item spec lists the evidence the tester returns. The gate checks each ite
 identifier: payments-20261217-01
 team: payments
 checks:
-  - { number: 1, says: "The refund screen shows the refused message", test: "apis/payments/tests/refund.test.ts" }
+  - { number: 1, says: "The refund screen shows the refused message", test: "apps/payments/api/tests/refund.test.ts" }
 evidence:
-  - { kind: test, ref: "apis/payments/tests/refund.test.ts" }
+  - { kind: test, ref: "apps/payments/api/tests/refund.test.ts" }
   - { kind: screenshot, ref: "payments/refund.png" }
   - { kind: trace, ref: "payments/trace.zip" }
   - { kind: file, ref: "payments/notes.txt" }

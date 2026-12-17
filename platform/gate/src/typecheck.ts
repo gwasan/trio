@@ -6,11 +6,17 @@ import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
 import { approvedTeams } from "./teams.ts";
 
-function configsIn(dir: string): string[] {
-  if (!existsSync(dir)) return [];
-  return readdirSync(dir)
-    .filter((name) => existsSync(join(dir, name, "tsconfig.json")))
-    .map((name) => join(dir, name, "tsconfig.json"));
+function packageConfigs(root: string): string[] {
+  const apps = join(root, "apps");
+  if (!existsSync(apps)) return [];
+  const projects: string[] = [];
+  for (const team of readdirSync(apps)) {
+    for (const area of ["api", "web"]) {
+      const file = join(apps, team, area, "tsconfig.json");
+      if (existsSync(file)) projects.push(file);
+    }
+  }
+  return projects;
 }
 
 export function typecheckProjects(root: string): number {
@@ -22,11 +28,10 @@ export function typecheckProjects(root: string): number {
     join(root, "platform/graphical-answers/tsconfig.json"),
     join(root, "packages/cli/tsconfig.json"),
     ...approvedTeams(root).flatMap((team) => [
-      join(root, "apis", team, "tsconfig.json"),
-      join(root, "screens", team, "tsconfig.json"),
+      join(root, "apps", team, "api", "tsconfig.json"),
+      join(root, "apps", team, "web", "tsconfig.json"),
     ]),
-    ...configsIn(join(root, "template/fixtures/demo/apis")),
-    ...configsIn(join(root, "template/fixtures/demo/screens")),
+    ...packageConfigs(join(root, "template/fixtures/demo")),
   ];
   for (const project of projects) {
     console.log(`typecheck ${project.slice(root.length + 1)}`);

@@ -21,13 +21,13 @@ Each row is a bug that was fixed on `main`. The property test generates many inp
 | Playwright `retries` is greater than 0 | PR 5 | `bug: PR5 Playwright retries stay at 0` | `retries: 1`. |
 | A skipped Playwright test still passes the run | PR 5 | `bug: PR5 Playwright skip fails the run` | One skipped test, status `passed`. |
 | `.github/CODEOWNERS` shadows the root file | PR 5 | `bug: PR5 shadow CODEOWNERS file` | The file `.github/CODEOWNERS`. |
-| A hidden folder sits under a team root | PR 5 | `bug: PR5 dot folder under a team root` | `apis/.hidden`. |
-| A path contains `..` | PR 5 | `bug: PR5 path with dotdot` | `apis/payments/../orders/src/index.ts`. |
+| A hidden folder sits under a team root | PR 5 | `bug: PR5 dot folder under a team root` | `apps/.hidden`. |
+| A path contains `..` | PR 5 | `bug: PR5 path with dotdot` | `apps/payments/api/../orders/src/index.ts`. |
 | A cast hides `process` | PR 5 | `bug: PR5 cast still bans process` | `(process as any).binding("fs")`. |
-| A team file is not TypeScript | PR 5 | `bug: PR5 team file must be TypeScript` | `apis/payments/src/leak.cjs`. |
+| A team file is not TypeScript | PR 5 | `bug: PR5 team file must be TypeScript` | `apps/payments/api/src/leak.cjs`. |
 | `import()` is built by concatenation | PR 5 | `bug: PR5 computed import` | `import("node:" + "fs")`. |
 | Two specs share one work item id | PR 7 | `bug: PR7 duplicate spec ids` | Id `a` under payments and orders. |
-| Team source changes with no test | PR 7 | `bug: PR7 team source without a test` | `apis/payments/src/a.ts` and no test file. |
+| Team source changes with no test | PR 7 | `bug: PR7 team source without a test` | `apps/payments/api/src/a.ts` and no test file. |
 | A TLA action is not in the yaml | PR 9 | `bug: PR9 TLA move outside the yaml list` | The model moves `requested` to `building`. |
 | TLC is told to ignore deadlock | PR 9 | `bug: PR9 deadlock check stays on` | `CHECK_DEADLOCK FALSE` with one space. |
 | Destroy with no state still installs tools | PR 10 | `bug: PR10 destroy with no state` | Destroy output would contain `pw100000`. The current script exits before tofu. |
@@ -35,7 +35,7 @@ Each row is a bug that was fixed on `main`. The property test generates many inp
 | The spike state table can drift from the yaml | issue #11, PR 12 | `bug: PR12 spike list matches transitions.yaml` | Spike `Cancelled` also lists `Requested`. |
 | The local gate skips TLC | issue #11, PR 12 | `bug: PR12 local gate runs TLC` | A gate script with the `--tlc` flag removed. |
 | The workflow grants `actions: write` | issue #11, PR 12 | `bug: PR12 workflow has no actions write` | A permissions block with two spaces then `actions: write`. |
-| Deleting a test counts as changing a test | PR 13 | `bug: PR13 deleted test does not count` | Source change plus deleted `apis/payments/tests/a.test.ts`. |
+| Deleting a test counts as changing a test | PR 13 | `bug: PR13 deleted test does not count` | Source change plus deleted `apps/payments/api/tests/a.test.ts`. |
 | A comment-only file counts as a test | PR 13 | `bug: PR13 comment-only test file` | A comment and a string that contains `test(`. |
 | A pure rename counts as a new test | PR 13 | `bug: PR13 plain rename is not a changed test` | Git status `R100` of `a.test.ts`. |
 | `.MD` and specs outside a team folder hide a duplicate id | PR 13 | `bug: PR13 MD and specs root duplicates` | Id `a` also in `specs/payments/a-upper.MD`. |

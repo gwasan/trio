@@ -254,7 +254,7 @@ test("a playwright report with retries above 0 fails", () => {
     config: { projects: [{ name: "chromium", retries: 0 }] },
     suites: [
       {
-        specs: [{ file: "screens/payments/tests/payments.spec.ts", tests: [{ results: [{ retry: 1 }] }] }],
+        specs: [{ file: "apps/payments/web/tests/payments.spec.ts", tests: [{ results: [{ retry: 1 }] }] }],
         suites: [],
       },
     ],
@@ -303,8 +303,8 @@ test("a deploy test the check script does not name is rejected", () => {
 test("a nested test file is part of the run without a manifest", () => {
   const dir = createTempDir("trio-nested-");
   try {
-    const rel = "apis/payments/tests/nested/more.test.ts";
-    mkdirSync(join(dir, "apis/payments/tests/nested"), { recursive: true });
+    const rel = "apps/payments/api/tests/nested/more.test.ts";
+    mkdirSync(join(dir, "apps/payments/api/tests/nested"), { recursive: true });
     writeFileSync(join(dir, rel), "import { test } from 'node:test';\ntest('ok', () => {});\n");
     assert.deepEqual(unrunTestProblems(dir), []);
   } finally {
@@ -315,20 +315,20 @@ test("a nested test file is part of the run without a manifest", () => {
 test("a spec the playwright run does not include is rejected", () => {
   const dir = createTempDir("trio-spec-");
   try {
-    mkdirSync(join(dir, "apis/payments/tests"), { recursive: true });
-    mkdirSync(join(dir, "screens/payments/tests/nested"), { recursive: true });
-    mkdirSync(join(dir, "screens/payments/tests"), { recursive: true });
-    writeFileSync(join(dir, "apis/payments/tests/flow.spec.ts"), "test('nope', () => {});\n");
-    writeFileSync(join(dir, "screens/payments/tests/nested/extra.spec.ts"), "test('nope', () => {});\n");
-    writeFileSync(join(dir, "screens/payments/tests/payments.spec.ts"), "test('seen', () => {});\n");
+    mkdirSync(join(dir, "apps/payments/api/tests"), { recursive: true });
+    mkdirSync(join(dir, "apps/payments/web/tests/nested"), { recursive: true });
+    mkdirSync(join(dir, "apps/payments/web/tests"), { recursive: true });
+    writeFileSync(join(dir, "apps/payments/api/tests/flow.spec.ts"), "test('nope', () => {});\n");
+    writeFileSync(join(dir, "apps/payments/web/tests/nested/extra.spec.ts"), "test('nope', () => {});\n");
+    writeFileSync(join(dir, "apps/payments/web/tests/payments.spec.ts"), "test('seen', () => {});\n");
     writeFileSync(
       join(dir, "playwright.config.ts"),
-      'export default { testDir: "./screens/payments/tests", testMatch: "*.spec.ts", retries: 0 };\n',
+      'export default { testDir: "./apps/payments/web/tests", testMatch: "*.spec.ts", retries: 0 };\n',
     );
     const problems = unrunTestProblems(dir).join("\n");
     assert.match(problems, /Fix:/);
-    assert.match(problems, /apis\/payments\/tests\/flow\.spec\.ts/);
-    assert.match(problems, /screens\/payments\/tests\/nested\/extra\.spec\.ts/);
+    assert.match(problems, /apps\/payments\/api\/tests\/flow\.spec\.ts/);
+    assert.match(problems, /apps\/payments\/web\/tests\/nested\/extra\.spec\.ts/);
     assert.doesNotMatch(problems, /payments\.spec\.ts/);
   } finally {
     deleteTempDir(dir);
@@ -347,7 +347,7 @@ test("deleting or gutting one test is a code-owner review", () => {
   );
   assert.match(
     spec,
-    /The dynamic-load ban applies to team folders only \(apis\/, screens\/, and config\/teams\/\), not to platform\/\./,
+    /The dynamic-load ban applies to team folders only \(apps\/<team>\/api, apps\/<team>\/web, and config\/teams\/\), not to platform\/\./,
   );
   assert.match(
     spec,
@@ -363,11 +363,11 @@ test("deleting or gutting one test is a code-owner review", () => {
   );
   assert.match(
     spec,
-    /Team folders accept only \.ts and \.tsx source\. Data files may use \.json or \.yaml\. Any other extension is rejected\./,
+    /The plain stack accepts only \.ts and \.tsx source\. Data files may use \.json or \.yaml\. A stack profile in config\/stacks may add extensions, and an extension it does not list is rejected\. The profile id is the stack field on the team file\. Omitted, the stack is plain\./,
   );
   assert.match(
     spec,
-    /The only way to bring code into a team folder is a static import or export with a string literal specifier\. The gate resolves timer and I\/O bindings with the TypeScript compiler, so a rename, an alias, whitespace, or a comment cannot hide them\. Dynamic import\(\), require\(\), and import\.meta\.resolve are rejected\. process, globalThis, global, module, exports, eval, and Function are rejected, including through an alias\. Reading the constructor property is rejected, including a key that folds to constructor, a binding that destructures constructor, and a let that is assigned constructor\. The imports check and the timer scan use that one constructor scan\. A computed element access whose key does not fold is rejected because the property cannot be resolved\. A copied test file that only adds a comment does not count as a new test\./,
+    /The only way to bring code into a team folder is a static import or export with a string literal specifier\. The gate resolves timer and I\/O bindings with the TypeScript compiler, so a rename, an alias, whitespace, or a comment cannot hide them\. Dynamic import\(\), require\(\), and import\.meta\.resolve are rejected\. process, globalThis, global, module, exports, eval, and Function are rejected, including through an alias, unless the team's stack profile lists that binding and the file is one the profile allows\. Reading the constructor property is rejected, including a key that folds to constructor, a binding that destructures constructor, and a let that is assigned constructor\. The imports check and the timer scan use that one constructor scan\. A computed element access whose key does not fold is rejected because the property cannot be resolved\. A copied test file that only adds a comment does not count as a new test\./,
   );
 });
 
@@ -380,9 +380,9 @@ test("the test runner main rejects a raised retry and does not need a manifest",
     }
     writeFileSync(join(dir, "pnpm-workspace.yaml"), "packages: []\n");
     symlinkSync(join(root, "node_modules"), join(dir, "node_modules"), "dir");
-    mkdirSync(join(dir, "apis/payments/tests/nested"), { recursive: true });
+    mkdirSync(join(dir, "apps/payments/api/tests/nested"), { recursive: true });
     writeFileSync(
-      join(dir, "apis/payments/tests/nested/more.test.ts"),
+      join(dir, "apps/payments/api/tests/nested/more.test.ts"),
       "import { test } from 'node:test';\ntest('ok', () => {});\n",
     );
     writeFileSync(
@@ -414,11 +414,11 @@ test("the test runner main rejects a spec it does not run", () => {
     }
     writeFileSync(join(dir, "pnpm-workspace.yaml"), "packages: []\n");
     symlinkSync(join(root, "node_modules"), join(dir, "node_modules"), "dir");
-    mkdirSync(join(dir, "apis/payments/tests"), { recursive: true });
-    const testFile = "apis/payments/tests/ok.test.ts";
+    mkdirSync(join(dir, "apps/payments/api/tests"), { recursive: true });
+    const testFile = "apps/payments/api/tests/ok.test.ts";
     writeFileSync(join(dir, testFile), "import { test } from 'node:test';\ntest('ok', () => {});\n");
     writeFileSync(join(dir, "playwright.config.ts"), "export default { retries: 0 };\n");
-    writeFileSync(join(dir, "apis/payments/tests/flow.spec.ts"), "test('nope', () => {});\n");
+    writeFileSync(join(dir, "apps/payments/api/tests/flow.spec.ts"), "test('nope', () => {});\n");
     const result = spawnSync(
       process.execPath,
       ["--experimental-strip-types", "platform/gate/src/run-tests.ts"],
@@ -427,7 +427,7 @@ test("the test runner main rejects a spec it does not run", () => {
     const output = `${result.stdout}\n${result.stderr}`;
     assert.notEqual(result.status, 0, output);
     assert.match(output, /Fix:/);
-    assert.match(output, /apis\/payments\/tests\/flow\.spec\.ts/);
+    assert.match(output, /apps\/payments\/api\/tests\/flow\.spec\.ts/);
   } finally {
     deleteTempDir(dir);
   }

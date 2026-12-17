@@ -94,12 +94,14 @@ Unverified: Agent2Agent exposure in the TypeScript version of Google Agent Devel
 trio/
   CODEOWNERS
   Makefile                       # make start, make gate TEAM=<team>, make gate-all
-  apis/<team>/                   # team-owned: OpenAPI file, source, tests
+  apps/<team>/api/                   # team-owned: OpenAPI file, source, tests
     openapi.yaml
-    src/index.ts                 # the only public entry point
+    src/index.ts                 # implementation entry. a nestjs stack also has src/main.ts
+    src/public.ts                # the one file another team may import
     tests/
-  screens/<team>/                # team-owned: the team's screen and its Playwright tests
-    src/index.ts
+  apps/<team>/web/                # team-owned: the team's screen and its Playwright tests
+    src/index.ts                 # implementation entry. a nextjs stack also has app or pages
+    src/public.ts                # the one file another team may import
     tests/
   specs/
     platform/                    # shared design, platform-owned (this file lives here)
@@ -108,8 +110,9 @@ trio/
     base.yaml                    # platform-owned
     schema/                      # JSON Schema files, platform-owned
     transitions.yaml             # platform-owned, must equal the table in code
+    stacks/                      # one YAML profile per stack, platform-owned
     teams/<team>/                # team-owned
-      team.yaml                  # overlay: model ladder, extra checks, tools
+      team.yaml                  # overlay: stack, model ladder, extra checks, tools
       routines.yaml              # the team's routines
   platform/                      # all platform-owned
     tsconfig/                    # strict TypeScript settings
@@ -208,7 +211,7 @@ Count of moves: Requested 2, Spec drafted 2, Waiting for owner's yes 3, Building
 | Actor | Can | Cannot |
 |---|---|---|
 | Chief of staff (one per team) | Read the repository. Open spec pull requests that change only `specs/<team>/` and `config/teams/<team>/`. Read and write its own team's memory. Hand tasks to the engineer and tester over Agent2Agent. Answer chat | Change code. Touch another team's folders or memory. Merge. Deploy. Send anything. Change platform files or approval rules |
-| Engineer (sandbox per task) | Change only `apis/<team>/` and `screens/<team>/`. Push to branches named `work/<team>/<identifier>`. Open a build pull request. Run commands inside its sandbox | Push to main. Merge. Change another team's folder, the platform area or CODEOWNERS. Hold deploy or production credentials. Reach production data |
+| Engineer (sandbox per task) | Change only `apps/<team>/api/` and `apps/<team>/web/`. Push to branches named `work/<team>/<identifier>`. Open a build pull request. Run commands inside its sandbox | Push to main. Merge. Change another team's folder, the platform area or CODEOWNERS. Hold deploy or production credentials. Reach production data |
 | Tester (sandbox per task) | Read the repository. Start the app at one exact commit with test data. Run the acceptance checks and explore with Playwright. Post a verdict and evidence on that commit | Change code. Merge. Deploy. Hold production credentials |
 | Team owner (Gaurav in the prototype) | Approve or merge the spec and build pull requests. Approve cross-team changes for that team's folders. Cancel or send back | Nothing is blocked, but each action is recorded |
 | Platform group (Gaurav in the prototype) | Change platform-owned files. Approve cross-team changes in them | Teams cannot loosen what the platform group owns |
@@ -343,12 +346,13 @@ Unverified: that SQLite keeps teams apart reliably. S8 tests it. If S8 fails, ea
 
 - Every spec lists acceptance checks. Each has a number, plain-language text, and the path of the test that proves it. The gate fails if a check has no test or a test has no check.
 - Deleting or gutting an individual test is caught by required code-owner review, not by the gate.
-- The dynamic-load ban applies to team folders only (apis/, screens/, and config/teams/), not to platform/.
+- The dynamic-load ban applies to team folders only (apps/<team>/api, apps/<team>/web, and config/teams/), not to platform/.
 - Team folders may import a relative path only when it stays inside that team's own folder, or a package named in config/allowed-imports.txt. Any node: builtin or other package that is not on that list is rejected.
 - Allow-list matching is exact: a listed package does not allow a deeper path, so node:fs/promises and @playwright/test/lib/internal are rejected unless that exact path is listed.
-- Team folders accept only .ts and .tsx source. Data files may use .json or .yaml. Any other extension is rejected.
-- The only way to bring code into a team folder is a static import or export with a string literal specifier. The gate resolves timer and I/O bindings with the TypeScript compiler, so a rename, an alias, whitespace, or a comment cannot hide them. Dynamic import(), require(), and import.meta.resolve are rejected. process, globalThis, global, module, exports, eval, and Function are rejected, including through an alias. Reading the constructor property is rejected, including a key that folds to constructor, a binding that destructures constructor, and a let that is assigned constructor. The imports check and the timer scan use that one constructor scan. A computed element access whose key does not fold is rejected because the property cannot be resolved. A copied test file that only adds a comment does not count as a new test. The runtime spike still allows an ordinary index such as items[i], and it rejects a constructor key once that key folds. A team source change counts only when a test adds an assertion the base revision does not have. `import { test as check } from "node:test"` followed by `check()` counts as that call, and so does a const bound to the alias.
-- The engineer writes the tests. When a change touches `apis/<team>/src` or `screens/<team>/src`, it must add or change a test for that team, or the gate fails. A rename, or an edit that is only comments or whitespace, does not count. The gate compares the TypeScript syntax tree with comments removed. The tester checks each acceptance check independently from the spec text, so weakened tests are caught. The engineer brief is `platform/agent-runtime/briefs/engineer.md`.
+- The plain stack accepts only .ts and .tsx source. Data files may use .json or .yaml. A stack profile in config/stacks may add extensions, and an extension it does not list is rejected. The profile id is the stack field on the team file. Omitted, the stack is plain.
+- A generated app is a pnpm workspace. turbo.json at the app root lists build, test, lint, and typecheck. Each package's scripts come from its stack profile, and a hand edit fails the gate. The gate runs those scripts through Turborepo when the file is present, with telemetry off, and on a pull request limits that run to teams whose files changed plus packages that depend on them. The cache stays on the local disk. Structural, boundary, and comment checks still read the whole repository. Without turbo.json the gate runs the profile test command directly.
+- The only way to bring code into a team folder is a static import or export with a string literal specifier. The gate resolves timer and I/O bindings with the TypeScript compiler, so a rename, an alias, whitespace, or a comment cannot hide them. Dynamic import(), require(), and import.meta.resolve are rejected. process, globalThis, global, module, exports, eval, and Function are rejected, including through an alias, unless the team's stack profile lists that binding and the file is one the profile allows. Reading the constructor property is rejected, including a key that folds to constructor, a binding that destructures constructor, and a let that is assigned constructor. The imports check and the timer scan use that one constructor scan. A computed element access whose key does not fold is rejected because the property cannot be resolved. A copied test file that only adds a comment does not count as a new test. The runtime spike still allows an ordinary index such as items[i], and it rejects a constructor key once that key folds. A team source change counts only when a test adds an assertion the base revision does not have. `import { test as check } from "node:test"` followed by `check()` counts as that call, and so does a const bound to the alias.
+- The engineer writes the tests. When a change touches `apps/<team>/api/src` or `apps/<team>/web/src`, it must add or change a test for that team, or the gate fails. A rename, or an edit that is only comments or whitespace, does not count. The gate compares the TypeScript syntax tree with comments removed. The tester checks each acceptance check independently from the spec text, so weakened tests are caught. The engineer brief is `platform/agent-runtime/briefs/engineer.md`.
 - The tester works in a throwaway sandbox at one exact commit, with test data. It posts a verdict naming that commit: pass or fail per check, plus screenshots and a Playwright trace as evidence.
 - A screen-facing check, marked `screen: true`, fails the gate unless a Playwright test named with its id (AC1 for check 1) passed on the head commit and saved `<id>-<sha>.png` and a trace zip for that commit. The browser evidence step reads `browser.driver`: `playwright` runs Playwright Test, and `playwright-mcp` runs the same check through @playwright/mcp and writes the same files.
 - Evidence is kept as GitHub Actions artifacts and linked from the work page. Retention length is unverified.
@@ -362,8 +366,8 @@ identifier: payments-20261217-01
 team: payments
 state: spec-drafted
 checks:
-  - { number: 1, says: "A refund over the paid amount is refused with a clear message", test: "apis/payments/tests/check-1.test.ts" }
-  - { number: 2, says: "The refund screen shows the refused message", test: "screens/payments/tests/check-2.test.ts" }
+  - { number: 1, says: "A refund over the paid amount is refused with a clear message", test: "apps/payments/api/tests/check-1.test.ts" }
+  - { number: 2, says: "The refund screen shows the refused message", test: "apps/payments/web/tests/check-2.test.ts" }
 ---
 Why: ...
 ```

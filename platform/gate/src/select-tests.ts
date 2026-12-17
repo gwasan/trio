@@ -12,8 +12,10 @@ function normalise(file: string): string {
 }
 
 function teamOf(file: string, areas: "source" | "test"): string | undefined {
-  const pattern = areas === "source" ? /^(?:apis|screens|specs)\/([a-z0-9-]+)\// : /^(?:apis|screens)\/([a-z0-9-]+)\//;
-  return pattern.exec(file)?.[1];
+  const app = /^apps\/([a-z0-9-]+)\/(?:api|web)\//.exec(file)?.[1];
+  if (app !== undefined) return app;
+  if (areas === "source") return /^specs\/([a-z0-9-]+)\//.exec(file)?.[1];
+  return undefined;
 }
 
 /**

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -26,13 +26,15 @@ test("create-trio writes a pinned app and refuses a second copy", () => {
   try {
     assert.equal(createApp(dir), 0);
     const config = readFileSync(join(dir, "trio.config.yaml"), "utf8");
-    assert.match(config, /trio: "0\.1\.0"/);
+    assert.match(config, /trio: "0\.2\.0"/);
     assert.match(config, /extends: trio\/defaults/);
     assert.doesNotMatch(config, /__TRIO_VERSION__/);
     const workflow = readFileSync(join(dir, ".github/workflows/gate.yml"), "utf8");
-    assert.match(workflow, /uses: gwasan\/trio\/\.github\/workflows\/gate-reusable\.yml@v0\.1\.0/);
+    assert.match(workflow, /uses: gwasan\/trio\/\.github\/workflows\/gate-reusable\.yml@v0\.2\.0/);
     assert.match(readFileSync(join(dir, "CODEOWNERS"), "utf8"), /Placeholder owner: @gwasan/);
-    assert.equal(existsSync(join(dir, "apis/.gitkeep")), true);
+    assert.equal(existsSync(join(dir, "apis")), false);
+    assert.equal(existsSync(join(dir, "screens")), false);
+    assert.match(readFileSync(join(dir, "pnpm-workspace.yaml"), "utf8"), /apps\/\*\/\*/);
     assert.equal(existsSync(join(dir, ".npmrc")), true);
     assert.equal(existsSync(join(dir, ".gitignore")), true);
     assert.equal(createApp(dir), 1);
@@ -53,15 +55,16 @@ test("trio add team payments writes the layout and a secret reference", () => {
     assert.match(config, /payments/);
     assert.doesNotMatch(readFileSync(join(dir, "deploy/helm/values.yaml"), "utf8"), /BEGIN |AKIA|ghp_|sk-/);
     const owners = readFileSync(join(dir, "CODEOWNERS"), "utf8");
-    assert.match(owners, /\/apis\/payments\/ @gwasan/);
-    assert.match(owners, /\/screens\/payments\/ @gwasan/);
+    assert.match(owners, /\/apps\/payments\/ @gwasan/);
     assert.match(owners, /\/specs\/payments\/ @gwasan/);
     assert.match(owners, /\/config\/teams\/payments\/ @gwasan/);
     for (const relative of [
-      "apis/payments/src/index.ts",
-      "apis/payments/tests/entry.test.ts",
-      "screens/payments/src/index.ts",
-      "screens/payments/tests/entry.test.ts",
+      "apps/payments/api/src/index.ts",
+      "apps/payments/api/src/public.ts",
+      "apps/payments/api/tests/entry.test.ts",
+      "apps/payments/web/src/index.ts",
+      "apps/payments/web/src/public.ts",
+      "apps/payments/web/tests/entry.test.ts",
       "specs/payments/.gitkeep",
       "config/teams/payments/team.yaml",
       "config/teams/payments/routines.yaml",
@@ -135,13 +138,17 @@ function gitHubFilterMatches(pattern: string, value: string): boolean {
   return new RegExp(`${source}$`).test(value);
 }
 
-test("tag v0.1.0 publishes the trio, runtime, and gate tarballs", () => {
+test("tag v0.2.0 publishes the trio, runtime, and gate tarballs", () => {
   const release = readFileSync(join(trio, ".github/workflows/release.yml"), "utf8");
   const patterns = [...release.matchAll(/- "([^"]+)"/g)].map((match) => match[1] ?? "");
   assert.equal(gitHubFilterMatches("v[12].[0-9]+.[0-9]+", "v1.10.1"), true);
   assert.equal(gitHubFilterMatches("v[12].[0-9]+.[0-9]+", "v3.0.0"), false);
   assert.equal(
     patterns.some((pattern) => gitHubFilterMatches(pattern, "v0.1.0")),
+    true,
+  );
+  assert.equal(
+    patterns.some((pattern) => gitHubFilterMatches(pattern, "v0.2.0")),
     true,
   );
   assert.match(release, /contents: write/);
@@ -157,10 +164,10 @@ test("tag v0.1.0 publishes the trio, runtime, and gate tarballs", () => {
   assert.equal(scripts.scripts.gate, "node --experimental-strip-types packages/cli/src/check.ts");
   assert.match(readFileSync(join(trio, "template/app/package.json"), "utf8"), /github:gwasan\/trio#v__TRIO_VERSION__/);
   const version = (JSON.parse(readFileSync(join(trio, "package.json"), "utf8")) as { version: string }).version;
-  assert.equal(version, "0.1.0");
+  assert.equal(version, "0.2.0");
   execFileSync(process.execPath, ["--experimental-strip-types", "scripts/verify-release-tag.ts"], {
     cwd: trio,
-    env: { ...process.env, GITHUB_REF_NAME: "v0.1.0" },
+    env: { ...process.env, GITHUB_REF_NAME: "v0.2.0" },
     stdio: "pipe",
   });
   assert.throws(
@@ -170,7 +177,7 @@ test("tag v0.1.0 publishes the trio, runtime, and gate tarballs", () => {
         env: { ...process.env, GITHUB_REF_NAME: "v9.9.9" },
         stdio: "pipe",
       }),
-    /must be v0\.1\.0/,
+    /must be v0\.2\.0/,
   );
 });
 
@@ -187,7 +194,7 @@ test("the release tarballs exclude deploy tool binaries and stay under 2 MiB", (
       cwd: trio,
       stdio: "pipe",
     });
-    for (const name of ["trio-0.1.0.tgz", "trio-runtime-0.1.0.tgz", "trio-gate-0.1.0.tgz"]) {
+    for (const name of ["trio-0.2.0.tgz", "trio-runtime-0.2.0.tgz", "trio-gate-0.2.0.tgz"]) {
       const tarball = join(destination, name);
       const listing = execFileSync("tar", ["-tzf", tarball], { encoding: "utf8" });
       assert.doesNotMatch(listing, /\.tools/, name);
@@ -213,7 +220,7 @@ test("packed create-trio and five teams load, and bad configs fail", () => {
   const app = tempDir();
   try {
     execFileSync("pnpm", ["pack", "--pack-destination", packed], { cwd: trio, stdio: "pipe" });
-    const tarball = join(packed, "trio-0.1.0.tgz");
+    const tarball = join(packed, "trio-0.2.0.tgz");
     writeFileSync(join(runner, "package.json"), `${JSON.stringify({ name: "trio-runner", private: true })}\n`);
     execFileSync("pnpm", ["add", tarball], { cwd: runner, stdio: "pipe" });
     execFileSync("pnpm", ["exec", "create-trio", app], { cwd: runner, stdio: "pipe" });
@@ -367,7 +374,7 @@ test("apps install the agent runtime from the runtime package", () => {
   const readme = readFileSync(join(trio, "README.md"), "utf8");
   assert.match(readme, /The `trio` package does not include the agent runtime/);
   assert.match(readme, /@trio\/runtime/);
-  assert.match(readme, /trio-runtime-0\.1\.0\.tgz/);
+  assert.match(readme, /trio-runtime-0\.2\.0\.tgz/);
   const pkg = JSON.parse(readFileSync(join(trio, "package.json"), "utf8")) as { files: string[] };
   assert.equal(
     pkg.files.some((entry) => entry === "spikes" || entry.startsWith("spikes/")),
@@ -412,22 +419,150 @@ test("an app cannot replace platform checks", () => {
   }
 });
 
-test("upgrade runs the no-op migration and bumps the pin", async () => {
+test("upgrade moves apis and screens into apps and bumps the pin", async () => {
   const dir = tempDir();
   try {
     assert.equal(createApp(dir), 0);
     const config = join(dir, "trio.config.yaml");
-    writeFileSync(config, readFileSync(config, "utf8").replaceAll("0.1.0", "0.0.0"));
+    writeFileSync(config, readFileSync(config, "utf8").replaceAll("0.2.0", "0.0.0"));
     const workflow = join(dir, ".github/workflows/gate.yml");
-    writeFileSync(workflow, readFileSync(workflow, "utf8").replaceAll("@v0.1.0", "@v0.0.0"));
+    writeFileSync(workflow, readFileSync(workflow, "utf8").replaceAll("@v0.2.0", "@v0.0.0"));
     writeFileSync(join(dir, "KEEP.txt"), "keep\n");
-    const files = new Map([["KEEP.txt", "keep\n"]]);
-    assert.deepEqual([...migrate(files)], [...files]);
+    const kept = new Map([["KEEP.txt", "keep\n"]]);
+    assert.deepEqual([...migrate(kept)], [...kept]);
+    mkdirSync(join(dir, "apis/payments/src"), { recursive: true });
+    mkdirSync(join(dir, "screens/payments/src"), { recursive: true });
+    const source = 'export const team = "payments";\n';
+    writeFileSync(join(dir, "apis/payments/src/index.ts"), source);
+    writeFileSync(join(dir, "apis/.gitkeep"), "");
+    writeFileSync(join(dir, "screens/payments/src/index.ts"), source);
+    writeFileSync(join(dir, "pnpm-workspace.yaml"), 'packages:\n  - "apis/*"\n  - "screens/*"\n');
+    writeFileSync(join(dir, "deploy/Dockerfile"), "COPY apis ./apis\nCOPY screens ./screens\nRUN pnpm install --ignore-scripts\n");
+    writeFileSync(join(dir, "CODEOWNERS"), "/apis/payments/ @gwasan\n/screens/payments/ @gwasan\n");
+    const moved = migrate(
+      new Map([
+        ["KEEP.txt", "keep\n"],
+        ["apis/payments/src/index.ts", source],
+        ["screens/payments/src/index.ts", source],
+        ["apis/.gitkeep", ""],
+        ["pnpm-workspace.yaml", 'packages:\n  - "apis/*"\n  - "screens/*"\n'],
+        ["CODEOWNERS", "/apis/payments/ @gwasan\n/screens/payments/ @gwasan\n"],
+      ]),
+    );
+    assert.equal(moved.get("apps/payments/api/src/index.ts"), source);
+    assert.equal(moved.get("apps/payments/web/src/index.ts"), source);
+    assert.equal(moved.has("apis/.gitkeep"), false);
+    assert.equal(moved.has("apis/payments/src/index.ts"), false);
+    assert.match(moved.get("pnpm-workspace.yaml") ?? "", /apps\/\*\/\*/);
+    assert.match(moved.get("pnpm-workspace.yaml") ?? "", /allowBuilds:\n {2}trio: true/);
+    assert.equal(moved.get("CODEOWNERS"), "/apps/payments/api/ @gwasan\n/apps/payments/web/ @gwasan\n");
+    const ledger = 'import { health } from "../../../apis/billing/src/public.ts";\nexport const probe = health;\n';
+    const internal = 'import { health } from "../../../apis/billing/src/index.ts";\nexport const probe = health;\n';
+    const imports = migrate(
+      new Map([
+        ["screens/ledger/src/index.ts", ledger],
+        ["screens/ledger/src/other.ts", internal],
+        ["apis/billing/src/public.ts", "export {};\n"],
+        ["apis/billing/src/index.ts", 'export function health(): { readonly status: "ok" } {\n  return { status: "ok" };\n}\n'],
+      ]),
+    );
+    assert.equal(
+      imports.get("apps/ledger/web/src/index.ts"),
+      'import { health } from "../../../billing/api/src/public.ts";\nexport const probe = health;\n',
+    );
+    const other = imports.get("apps/ledger/web/src/other.ts") ?? "";
+    assert.match(other, /from "\.\.\/\.\.\/\.\.\/billing\/api\/src\/index\.ts"/);
+    assert.match(other, /Fix: change \.\.\/\.\.\/\.\.\/billing\/api\/src\/index\.ts to \.\.\/\.\.\/\.\.\/billing\/api\/src\/public\.ts/);
+    assert.equal(other.includes("apps/billing"), false);
     assert.equal(await upgrade("0.1.0", dir), 0);
     assert.equal(readFileSync(join(dir, "KEEP.txt"), "utf8"), "keep\n");
+    assert.equal(readFileSync(join(dir, "apps/payments/api/src/index.ts"), "utf8"), source);
+    assert.equal(readFileSync(join(dir, "apps/payments/web/src/index.ts"), "utf8"), source);
+    assert.equal(existsSync(join(dir, "apis")), false);
+    assert.equal(existsSync(join(dir, "screens")), false);
+    const workspace = readFileSync(join(dir, "pnpm-workspace.yaml"), "utf8");
+    assert.match(workspace, /apps\/\*\/\*/);
+    assert.match(workspace, /allowBuilds:\n {2}trio: true/);
+    const dockerfile = readFileSync(join(dir, "deploy/Dockerfile"), "utf8");
+    assert.match(dockerfile, /COPY apps \.\/apps/);
+    assert.equal(dockerfile.includes("screens"), false);
+    assert.equal(dockerfile.includes("ignore-scripts"), false);
+    assert.equal(readFileSync(join(dir, "CODEOWNERS"), "utf8"), "/apps/payments/api/ @gwasan\n/apps/payments/web/ @gwasan\n");
     assert.match(readFileSync(config, "utf8"), /trio: "0\.1\.0"/);
     assert.match(readFileSync(workflow, "utf8"), /@v0\.1\.0/);
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a plain package typechecks every stack public file", () => {
+  const dir = tempDir();
+  const link = join(dir, "node_modules/trio");
+  const types = join(dir, "node_modules/@types/node");
+  try {
+    assert.equal(createApp(dir), 0);
+    assert.equal(addTeam("payments", dir), 0);
+    assert.equal(addTeam("billing", dir, "nestjs"), 0);
+    assert.equal(addTeam("catalog", dir, "nextjs"), 0);
+    mkdirSync(join(dir, "node_modules/@types"), { recursive: true });
+    symlinkSync(trio, link, "dir");
+    symlinkSync(join(trio, "node_modules/@types/node"), types, "dir");
+    const entry = join(dir, "apps/payments/web/src/index.ts");
+    writeFileSync(
+      entry,
+      `import "../../../billing/api/src/public.ts";\nimport "../../../catalog/web/src/public.ts";\n${readFileSync(entry, "utf8")}`,
+    );
+    const result = spawnSync(join(trio, "node_modules/.bin/tsc"), ["--noEmit", "-p", join(dir, "apps/payments/web/tsconfig.json")], {
+      cwd: dir,
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0, `${result.stdout ?? ""}\n${result.stderr ?? ""}`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("upgrade recomputes a cross-team import, moves a binary, and the gate passes", { timeout: 180_000 }, async () => {
+  const dir = tempDir();
+  const link = join(dir, "node_modules/trio");
+  const types = join(dir, "node_modules/@types/node");
+  const previous = process.env.TRIO_JSONSCHEMA_BIN;
+  try {
+    assert.equal(createApp(dir), 0);
+    mkdirSync(join(dir, "node_modules/@types"), { recursive: true });
+    symlinkSync(trio, link, "dir");
+    symlinkSync(join(trio, "node_modules/@types/node"), types, "dir");
+    assert.equal(addTeam("billing", dir), 0);
+    assert.equal(addTeam("ledger", dir, "nextjs"), 0);
+    mkdirSync(join(dir, "apis"), { recursive: true });
+    mkdirSync(join(dir, "screens"), { recursive: true });
+    renameSync(join(dir, "apps/billing/api"), join(dir, "apis/billing"));
+    renameSync(join(dir, "apps/billing/web"), join(dir, "screens/billing"));
+    renameSync(join(dir, "apps/ledger/api"), join(dir, "apis/ledger"));
+    renameSync(join(dir, "apps/ledger/web"), join(dir, "screens/ledger"));
+    const entry = join(dir, "screens/ledger/src/index.ts");
+    writeFileSync(entry, `import "../../../apis/billing/src/public.ts";\n${readFileSync(entry, "utf8")}`);
+    const icon = readFileSync(join(dir, "screens/ledger/public/favicon.ico"));
+    assert.ok(icon.includes(0));
+    const config = join(dir, "trio.config.yaml");
+    writeFileSync(config, readFileSync(config, "utf8").replaceAll("0.2.0", "0.0.0"));
+    const workflow = join(dir, ".github/workflows/gate.yml");
+    writeFileSync(workflow, readFileSync(workflow, "utf8").replaceAll("@v0.2.0", "@v0.0.0"));
+    assert.equal(await upgrade("0.1.0", dir), 0);
+    const upgraded = readFileSync(join(dir, "apps/ledger/web/src/index.ts"), "utf8");
+    assert.match(upgraded, /import "\.\.\/\.\.\/\.\.\/billing\/api\/src\/public\.ts"/);
+    assert.equal(upgraded.includes("apis/"), false);
+    assert.equal(upgraded.includes("apps/billing"), false);
+    assert.equal(existsSync(join(dir, "screens")), false);
+    assert.equal(existsSync(join(dir, "apis")), false);
+    assert.ok(readFileSync(join(dir, "apps/ledger/web/public/favicon.ico")).equals(icon));
+    assert.equal(existsSync(join(dir, "apps/ledger/web/public/icon.png")), true);
+    const schema = join(trio, ".venv/bin/check-jsonschema");
+    if (existsSync(schema)) process.env.TRIO_JSONSCHEMA_BIN = schema;
+    assert.equal(check(dir), 0);
+  } finally {
+    if (previous === undefined) delete process.env.TRIO_JSONSCHEMA_BIN;
+    else process.env.TRIO_JSONSCHEMA_BIN = previous;
     rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -451,7 +586,7 @@ test("packed trio check passes on a generated app with a team", () => {
   const app = tempDir();
   try {
     execFileSync("pnpm", ["pack", "--pack-destination", packed], { cwd: trio, stdio: "pipe" });
-    const tarball = join(packed, "trio-0.1.0.tgz");
+    const tarball = join(packed, "trio-0.2.0.tgz");
     writeFileSync(join(runner, "package.json"), `${JSON.stringify({ name: "trio-runner", private: true })}\n`);
     execFileSync("pnpm", ["add", tarball], { cwd: runner, stdio: "pipe" });
     execFileSync("pnpm", ["exec", "create-trio", app], { cwd: runner, stdio: "pipe" });
@@ -480,6 +615,63 @@ test("packed trio check passes on a generated app with a team", () => {
     rmSync(runner, { recursive: true, force: true });
     unlinkInstalledTrio(app);
     rmSync(app, { recursive: true, force: true });
+  }
+});
+
+test("a fresh app installs the pinned ref and passes trio check", { timeout: 300_000 }, () => {
+  const version = (JSON.parse(readFileSync(join(trio, "package.json"), "utf8")) as { version: string }).version;
+  const pin = `github:gwasan/trio#v${version}`;
+  const app = tempDir();
+  const mirror = tempDir();
+  const repo = join(mirror, "repo.git");
+  try {
+    const created = spawnSync(process.execPath, [join(trio, "packages/cli/bin/trio.js"), "new", app], {
+      cwd: trio,
+      encoding: "utf8",
+    });
+    assert.equal(created.status, 0, `${created.stdout ?? ""}\n${created.stderr ?? ""}`);
+    const pkg = JSON.parse(readFileSync(join(app, "package.json"), "utf8")) as {
+      dependencies: Record<string, string>;
+    };
+    assert.equal(pkg.dependencies.trio, pin);
+    assert.equal(version, "0.2.0");
+    execFileSync("git", ["clone", "--bare", "--shared", trio, repo], { stdio: "pipe" });
+    const sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: trio, encoding: "utf8" }).trim();
+    execFileSync("git", ["--git-dir", repo, "tag", `v${version}`, sha], { stdio: "pipe" });
+    // The tag is not on GitHub yet. Git resolves the pin to this commit; pnpm then downloads that commit.
+    const env = {
+      ...process.env,
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: `url.${repo}.insteadOf`,
+      GIT_CONFIG_VALUE_0: "https://github.com/gwasan/trio.git",
+    };
+    const install = spawnSync("pnpm", ["install"], { cwd: app, encoding: "utf8", env, timeout: 240_000 });
+    assert.equal(install.status, 0, `${install.stdout ?? ""}\n${install.stderr ?? ""}`);
+    const after = JSON.parse(readFileSync(join(app, "package.json"), "utf8")) as {
+      dependencies: Record<string, string>;
+    };
+    assert.equal(after.dependencies.trio, pin);
+    const installedRoot = realpathSync(join(app, "node_modules/trio"));
+    const modules = realpathSync(join(app, "node_modules"));
+    assert.ok(installedRoot.startsWith(`${modules}/`), installedRoot);
+    assert.notEqual(installedRoot, realpathSync(trio));
+    const installedPkg = JSON.parse(readFileSync(join(installedRoot, "package.json"), "utf8")) as { version: string };
+    assert.equal(installedPkg.version, version);
+    const schema = join(trio, ".venv/bin/check-jsonschema");
+    const checkEnv = { ...process.env };
+    if (existsSync(schema)) checkEnv.TRIO_JSONSCHEMA_BIN = schema;
+    const result = spawnSync("pnpm", ["exec", "trio", "check"], {
+      cwd: app,
+      encoding: "utf8",
+      env: checkEnv,
+      timeout: 180_000,
+    });
+    assert.equal(result.status, 0, `${result.stdout ?? ""}\n${result.stderr ?? ""}`);
+    assert.match(result.stdout ?? "", /check: ok/);
+  } finally {
+    unlinkInstalledTrio(app);
+    rmSync(app, { recursive: true, force: true });
+    rmSync(mirror, { recursive: true, force: true });
   }
 });
 

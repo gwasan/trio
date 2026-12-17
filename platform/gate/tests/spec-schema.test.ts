@@ -18,7 +18,7 @@ const root = repoRoot(import.meta.url);
 
 const validCheck = `  - number: 1
     says: show the fare
-    test: screens/payments/tests/fare.spec.ts
+    test: apps/payments/web/tests/fare.spec.ts
     screen: false
 `;
 
@@ -47,7 +47,7 @@ function problemsFor(text: string, team = "payments", name = "pay-1.md", files: 
   }
 }
 
-const fareTest = "screens/payments/tests/fare.spec.ts";
+const fareTest = "apps/payments/web/tests/fare.spec.ts";
 
 test("a spec with no front matter fails", () => {
   const rel = "specs/payments/pay-1.md";
@@ -116,7 +116,7 @@ state: spec-drafted
 checks:
   - number: 1
     says: show the fare
-    test: screens/payments/tests/fare.spec.ts
+    test: apps/payments/web/tests/fare.spec.ts
     screen: true
     see:
       - { text: fare }
@@ -143,16 +143,16 @@ state: spec-drafted
 checks:
   - number: 1
     says: show the fare
-    test: screens/payments/tests/fare.spec.ts
+    test: apps/payments/web/tests/fare.spec.ts
     screen: false
 evidence:
-  - { kind: test, ref: screens/payments/tests/fare.spec.ts }
+  - { kind: test, ref: apps/payments/web/tests/fare.spec.ts }
 ---
 
 Why: show the fare.
 `;
   assert.deepEqual(problemsFor(listed, "payments", "pay-1.md", [fareTest]), []);
-  const missing = listed.replace(", ref: screens/payments/tests/fare.spec.ts", "");
+  const missing = listed.replace(", ref: apps/payments/web/tests/fare.spec.ts", "");
   const problems = problemsFor(missing);
   assert.equal(problems.length, 1);
   assert.match(problems[0] ?? "", /^Fix: specs\/payments\/pay-1\.md /);
@@ -167,16 +167,16 @@ state: spec-drafted
 checks:
   - number: 1
     says: show the fare
-    test: screens/payments/tests/fare.spec.ts
+    test: apps/payments/web/tests/fare.spec.ts
     screen: false
 evidence:
-  - { kind: test, ref: screens/payments/tests/fare.spec.ts }
+  - { kind: test, ref: apps/payments/web/tests/fare.spec.ts }
 ---
 
 Why: show the fare.
 `;
   assert.deepEqual(problemsFor(listed, "payments", "pay-1.md", [fareTest]), []);
-  const empty = listed.replace("ref: screens/payments/tests/fare.spec.ts", 'ref: ""');
+  const empty = listed.replace("ref: apps/payments/web/tests/fare.spec.ts", 'ref: ""');
   const problems = problemsFor(empty, "payments", "pay-1.md", [fareTest]);
   assert.equal(problems.length, 1);
   assert.match(problems[0] ?? "", /^Fix: specs\/payments\/pay-1\.md /);
@@ -184,7 +184,7 @@ Why: show the fare.
 });
 
 test("an evidence ref or screen path that is not a file fails", () => {
-  const screen = "screens/payments/src/App.tsx";
+  const screen = "apps/payments/web/src/App.tsx";
   const files = [fareTest, screen];
   const listedFor = (kind: string) => `---
 identifier: pay-1
@@ -193,13 +193,13 @@ state: spec-drafted
 checks:
   - number: 1
     says: show the fare
-    test: screens/payments/tests/fare.spec.ts
+    test: apps/payments/web/tests/fare.spec.ts
     screen: true
-    path: screens/payments/src/App.tsx
+    path: apps/payments/web/src/App.tsx
     see:
       - { text: fare }
 evidence:
-  - { kind: ${kind}, ref: screens/payments/tests/fare.spec.ts }
+  - { kind: ${kind}, ref: apps/payments/web/tests/fare.spec.ts }
 ---
 
 Why: show the fare.
@@ -213,8 +213,8 @@ Why: show the fare.
     const listed = listedFor(kind);
     assert.deepEqual(problemsFor(listed, "payments", "pay-1.md", files), [], kind);
     const missingRef = listed.replace(
-      "ref: screens/payments/tests/fare.spec.ts",
-      "ref: screens/payments/tests/missing.spec.ts",
+      "ref: apps/payments/web/tests/fare.spec.ts",
+      "ref: apps/payments/web/tests/missing.spec.ts",
     );
     const refProblems = problemsFor(missingRef, "payments", "pay-1.md", files);
     assert.equal(refProblems.length, 1, kind);
@@ -223,8 +223,8 @@ Why: show the fare.
     assert.equal((refProblems[0] ?? "").includes("missing.spec.ts"), false);
   }
   const missingPath = listedFor("test").replace(
-    "path: screens/payments/src/App.tsx",
-    "path: screens/payments/src/Missing.tsx",
+    "path: apps/payments/web/src/App.tsx",
+    "path: apps/payments/web/src/Missing.tsx",
   );
   const pathProblems = problemsFor(missingPath, "payments", "pay-1.md", files);
   assert.equal(pathProblems.length, 1);
@@ -235,7 +235,7 @@ Why: show the fare.
 
 test("an evidence list is kind and ref, and an unknown kind fails", () => {
   const listed = `${specFile("payments", "pay-1.md", validCheck).replace("---\n\nWhy:", `evidence:
-  - { kind: test, ref: screens/payments/tests/fare.spec.ts }
+  - { kind: test, ref: apps/payments/web/tests/fare.spec.ts }
 ---
 
 Why:`)}`;
@@ -256,7 +256,7 @@ test("demo fixture specs pass", () => {
     const folder = join(dir, "template/fixtures/demo/specs/payments");
     mkdirSync(folder, { recursive: true });
     writeFileSync(join(folder, "payments-20261217-02.md"), demo);
-    const evidence = "template/fixtures/demo/screens/payments/tests/payments.spec.ts";
+    const evidence = "template/fixtures/demo/apps/payments/web/tests/payments.spec.ts";
     mkdirSync(join(dir, evidence, ".."), { recursive: true });
     writeFileSync(join(dir, evidence), "export {}\n");
     assert.deepEqual(specFrontMatterProblems(dir, root), []);
@@ -403,7 +403,7 @@ test("any valid generated spec passes and a spec with a required key removed fai
     .record({
       number: fc.integer({ min: 1, max: 20 }),
       says: word,
-      test: fc.constant("screens/payments/tests/fare.spec.ts"),
+      test: fc.constant("apps/payments/web/tests/fare.spec.ts"),
       screen: fc.boolean(),
       see: word,
     })

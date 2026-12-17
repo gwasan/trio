@@ -1,8 +1,9 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 import { parse, stringify } from "yaml";
 
+import { areaRules, expectedScripts, stackProfiles, stacksDirectory } from "../../../platform/gate/src/stack-profile.ts";
 import { TEAM_NAME } from "../../../platform/gate/src/teams.ts";
 
 const reserved = new Set(["platform", "fixtures", "node_modules", "dist"]);
@@ -27,18 +28,18 @@ function ownerLogin(root: string): string {
   return "gwasan";
 }
 
-function teamFiles(name: string): ReadonlyArray<readonly [string, string]> {
+function teamFiles(name: string, stack: string): ReadonlyArray<readonly [string, string]> {
   const title = name;
   return [
     [
-      `apis/${name}/package.json`,
+      `apps/${name}/api/package.json`,
       `${JSON.stringify({ name: `@app/${name}-api`, private: true, type: "module", exports: { ".": "./src/index.ts" } }, null, 2)}\n`,
     ],
     [
-      `apis/${name}/tsconfig.json`,
+      `apps/${name}/api/tsconfig.json`,
       `${JSON.stringify(
         {
-          extends: "../../node_modules/trio/platform/tsconfig/base.json",
+          extends: "../../../node_modules/trio/platform/tsconfig/base.json",
           compilerOptions: { types: ["node"] },
           include: ["src", "tests"],
         },
@@ -47,23 +48,24 @@ function teamFiles(name: string): ReadonlyArray<readonly [string, string]> {
       )}\n`,
     ],
     [
-      `apis/${name}/openapi.yaml`,
+      `apps/${name}/api/openapi.yaml`,
       `openapi: 3.0.3\ninfo:\n  title: ${title}\n  version: 0.0.1\npaths: {}\n`,
     ],
-    [`apis/${name}/src/index.ts`, `export const team = "${name}" as const;\n\nexport function health(): { readonly status: "ok" } {\n  return { status: "ok" };\n}\n`],
+    [`apps/${name}/api/src/index.ts`, `export const team = "${name}" as const;\n\nexport function health(): { readonly status: "ok" } {\n  return { status: "ok" };\n}\n`],
+    [`apps/${name}/api/src/public.ts`, "export {};\n"],
     [
-      `apis/${name}/tests/entry.test.ts`,
+      `apps/${name}/api/tests/entry.test.ts`,
       `import assert from "node:assert/strict";\nimport { test } from "node:test";\n\nimport { health, team } from "../src/index.ts";\n\ntest("the public entry point names the team", () => {\n  assert.equal(team, "${name}");\n  assert.deepEqual(health(), { status: "ok" });\n});\n`,
     ],
     [
-      `screens/${name}/package.json`,
-      `${JSON.stringify({ name: `@app/${name}-screen`, private: true, type: "module", exports: { ".": "./src/index.ts" } }, null, 2)}\n`,
+      `apps/${name}/web/package.json`,
+      `${JSON.stringify({ name: `@app/${name}-web`, private: true, type: "module", exports: { ".": "./src/index.ts" } }, null, 2)}\n`,
     ],
     [
-      `screens/${name}/tsconfig.json`,
+      `apps/${name}/web/tsconfig.json`,
       `${JSON.stringify(
         {
-          extends: "../../node_modules/trio/platform/tsconfig/base.json",
+          extends: "../../../node_modules/trio/platform/tsconfig/base.json",
           compilerOptions: { types: ["node"] },
           include: ["src", "tests"],
         },
@@ -72,15 +74,19 @@ function teamFiles(name: string): ReadonlyArray<readonly [string, string]> {
       )}\n`,
     ],
     [
-      `screens/${name}/src/index.ts`,
+      `apps/${name}/web/src/index.ts`,
       `export const team = "${name}" as const;\n\nexport function renderScreen(): string {\n  return \`<h1>${name}</h1><p>No screen in this step.</p>\`;\n}\n`,
     ],
+    [`apps/${name}/web/src/public.ts`, "export {};\n"],
     [
-      `screens/${name}/tests/entry.test.ts`,
+      `apps/${name}/web/tests/entry.test.ts`,
       `import assert from "node:assert/strict";\nimport { test } from "node:test";\n\nimport { renderScreen, team } from "../src/index.ts";\n\ntest("the screen names the team", () => {\n  assert.equal(team, "${name}");\n  assert.match(renderScreen(), /No screen in this step/);\n});\n`,
     ],
     [`specs/${name}/.gitkeep`, ""],
-    [`config/teams/${name}/team.yaml`, `team: ${name}\nextra_checks: []\ntools: []\n`],
+    [
+      `config/teams/${name}/team.yaml`,
+      stack === "plain" ? `team: ${name}\nextra_checks: []\ntools: []\n` : `team: ${name}\nstack: ${stack}\nextra_checks: []\ntools: []\n`,
+    ],
     [`config/teams/${name}/routines.yaml`, `team: ${name}\nroutines: []\n`],
   ];
 }
@@ -89,8 +95,7 @@ function addCodeowners(root: string, name: string, login: string): void {
   const file = join(root, "CODEOWNERS");
   const text = readFileSync(file, "utf8");
   const lines = [
-    `/apis/${name}/ @${login}`,
-    `/screens/${name}/ @${login}`,
+    `/apps/${name}/ @${login}`,
     `/specs/${name}/ @${login}`,
     `/config/teams/${name}/ @${login}`,
   ];
@@ -156,9 +161,18 @@ function addHelm(root: string, name: string): void {
   writeFileSync(file, stringify(document));
 }
 
-export function addTeam(name: string | undefined, root: string): number {
+export function addTeam(name: string | undefined, root: string, stack = "plain"): number {
   if (name === undefined || !TEAM_NAME.test(name) || reserved.has(name)) {
     console.error("Fix: team name must match [a-z][a-z0-9-]{0,31} and must not be platform, fixtures, node_modules, or dist.");
+    return 1;
+  }
+  if (!stackProfiles().has(stack)) {
+    console.error(`Fix: stack ${stack} is not a profile. Profiles: ${[...stackProfiles().keys()].sort().join(", ")}.`);
+    return 1;
+  }
+  const scaffold = join(stacksDirectory(), stack);
+  if (stack !== "plain" && !existsSync(scaffold)) {
+    console.error(`Fix: config/stacks/${stack}/ scaffold is missing. The profile is valid. Add that directory, or scaffold the team by hand.`);
     return 1;
   }
   if (!existsSync(join(root, "trio.config.yaml"))) {
@@ -169,11 +183,15 @@ export function addTeam(name: string | undefined, root: string): number {
     console.error(`Fix: team ${name} already exists.`);
     return 1;
   }
-  for (const [relative, contents] of teamFiles(name)) {
+  for (const [relative, contents] of teamFiles(name, stack)) {
     const path = join(root, relative);
     mkdirSync(join(path, ".."), { recursive: true });
     writeFileSync(path, contents);
   }
+  const profile = stackProfiles().get(stack);
+  if (profile !== undefined && profile.area !== "both") copyScaffold(scaffold, join(root, "apps", name, profile.area), name);
+  applyScripts(root, name, stack);
+  if (ensureTurbo(root) !== 0) return 1;
   const login = ownerLogin(root);
   addCodeowners(root, name, login);
   addPassword(root, name);
@@ -181,4 +199,43 @@ export function addTeam(name: string | undefined, root: string): number {
   addHelm(root, name);
   console.log(`added team ${name}; password reference secret://team-${name}-password (AWS Secrets Manager at deploy, not git)`);
   return 0;
+}
+
+function applyScripts(root: string, name: string, stack: string): void {
+  for (const area of ["api", "web"] as const) {
+    const file = join(root, "apps", name, area, "package.json");
+    if (!existsSync(file)) continue;
+    const pkg = JSON.parse(readFileSync(file, "utf8")) as { scripts?: Record<string, string> };
+    pkg.scripts = { ...expectedScripts(areaRules(stack, area)) };
+    writeFileSync(file, `${JSON.stringify(pkg, null, 2)}\n`);
+  }
+}
+
+function ensureTurbo(root: string): number {
+  const destination = join(root, "turbo.json");
+  if (existsSync(destination)) return 0;
+  const source = join(dirname(dirname(stacksDirectory())), "template/app/turbo.json");
+  if (!existsSync(source)) {
+    console.error("Fix: template/app/turbo.json is missing. create-trio and add-team keep a turbo.json with build, test, lint, and typecheck.");
+    return 1;
+  }
+  writeFileSync(destination, readFileSync(source, "utf8"));
+  return 0;
+}
+
+function copyScaffold(from: string, to: string, team: string): void {
+  mkdirSync(to, { recursive: true });
+  for (const entry of readdirSync(from, { withFileTypes: true })) {
+    const source = join(from, entry.name);
+    const destination = join(to, entry.name);
+    if (entry.isDirectory()) {
+      copyScaffold(source, destination, team);
+      continue;
+    }
+    if (/\.(?:png|ico|woff2)$/.test(entry.name)) {
+      copyFileSync(source, destination);
+      continue;
+    }
+    writeFileSync(destination, readFileSync(source, "utf8").replaceAll("{{team}}", team));
+  }
 }

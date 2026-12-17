@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
+import { areaRules, readTeamStack } from "./stack-profile.ts";
 
 const allowedChildOptions = new Set(["rootDir", "outDir", "types", "lib", "noEmit"]);
 
@@ -51,6 +52,16 @@ function walk(dir: string, found: string[]): void {
   }
 }
 
+function stackCompilerOptions(root: string, file: string): ReadonlyMap<string, readonly (string | boolean)[]> {
+  const rel = relative(root, file).replaceAll("\\", "/");
+  const match = /^(?:template\/fixtures\/demo\/)?apps\/([^/]+)\/(api|web)\/tsconfig\.json$/.exec(rel);
+  const team = match?.[1];
+  const area = match?.[2];
+  if ((area !== "api" && area !== "web") || team === undefined) return new Map();
+  const rules = areaRules(readTeamStack(root, team), area);
+  return new Map(rules.compilerOptions.map((option) => [option.name, option.values]));
+}
+
 function readJson(path: string): Tsconfig {
   return JSON.parse(readFileSync(path, "utf8")) as Tsconfig;
 }
@@ -78,11 +89,23 @@ export function inspectTsconfig(root: string, file: string): readonly StrictProb
     });
   }
   const options = parsed.compilerOptions ?? {};
+  const extras = stackCompilerOptions(root, file);
   for (const key of Object.keys(options)) {
-    if (!allowedChildOptions.has(key)) {
+    if (allowedChildOptions.has(key)) continue;
+    const allowedValues = extras.get(key);
+    if (allowedValues === undefined) {
       problems.push({
         file: display,
         message: `Fix: delete compilerOptions.${key} from ${display}. Strict settings, including strict and noUncheckedIndexedAccess, come from platform/tsconfig/base.json and a team cannot restate or turn them off.`,
+      });
+      continue;
+    }
+    const value = options[key];
+    const listed = typeof value === "string" || typeof value === "boolean";
+    if (!listed || !allowedValues.some((item) => item === value)) {
+      problems.push({
+        file: display,
+        message: `Fix: compilerOptions.${key} in ${display} must be ${allowedValues.map(String).join(" or ")}. The stack profile lists the allowed values.`,
       });
     }
   }
@@ -98,11 +121,10 @@ export function inspectTsconfig(root: string, file: string): readonly StrictProb
 export function checkStrict(root: string): readonly StrictProblem[] {
   const problems: StrictProblem[] = [];
   const configs: string[] = [];
-  for (const dir of ["apis", "screens", "platform", "packages", "migrations"]) {
+  for (const dir of ["apps", "platform", "packages", "migrations"]) {
     walk(join(root, dir), configs);
   }
-  walk(join(root, "template/fixtures/demo/apis"), configs);
-  walk(join(root, "template/fixtures/demo/screens"), configs);
+  walk(join(root, "template/fixtures/demo/apps"), configs);
   configs.push(join(root, "tsconfig.json"));
   const base = join(root, "platform/tsconfig/base.json");
 
@@ -113,12 +135,10 @@ export function checkStrict(root: string): readonly StrictProblem[] {
   }
 
   for (const dir of [
-    "apis",
-    "screens",
+    "apps",
     "packages",
     "migrations",
-    "template/fixtures/demo/apis",
-    "template/fixtures/demo/screens",
+    "template/fixtures/demo/apps",
   ]) {
     scanSuppressions(join(root, dir), root, problems);
   }

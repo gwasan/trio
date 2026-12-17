@@ -1,2 +1,2 @@
-apis/payments/src/index.ts
-screens/payments/src/index.ts
+apps/payments/api/src/index.ts
+apps/payments/web/src/index.ts

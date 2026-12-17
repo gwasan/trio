@@ -1,6 +1,6 @@
 {
   "name": "trio",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": false,
   "description": "Adoptable team-agent framework. Install from a GitHub release tarball or github:gwasan/trio.",
   "license": "MIT",
@@ -20,6 +20,7 @@
     "template/app",
     "migrations",
     "config/allowed-imports.txt",
+    "config/stacks",
     "config/base.yaml",
     "config/schema",
     "config/transitions.yaml",
@@ -90,6 +91,7 @@
     "zod": "3.25.76"
   },
   "devDependencies": {
-    "fast-check": "4.11.0"
+    "fast-check": "4.11.0",
+    "turbo": "2.11.16"
   }
 }
