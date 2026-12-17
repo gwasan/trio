@@ -58,11 +58,11 @@ requests:
     holdout: false
   - id: weather-joke
     text: tell me a joke about the weather
-    expect: [Column, Text, Table]
+    expect: [Text]
     holdout: false
   - id: unknown-meaning
     text: what is the meaning of this
-    expect: [Column, Text, Table]
+    expect: [Text]
     holdout: false
   - id: transitions-table
     text: show the allowed transitions as a table

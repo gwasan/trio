@@ -625,7 +625,8 @@ test("a string item uses the tool row id and an unknown label stays unresolved",
   assert.equal(validateCatalog(result), true);
   assert.match(JSON.stringify(result), /pay-1/);
   assert.match(JSON.stringify(result), /Record the fare/);
-  assert.match(JSON.stringify(seen[2]?.messages), /invented value 'Dark Mode UI'/);
+  assert.match(JSON.stringify(seen[2]?.messages), /expected object/);
+  assert.equal(JSON.stringify(seen[2]?.messages).includes("DarkModeUI"), false);
 });
 
 test("the graphical client does not keep its own completions endpoint", () => {

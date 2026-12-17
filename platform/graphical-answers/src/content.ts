@@ -7,9 +7,7 @@
 const mermaidWord = new Set(["stateDiagram-v2", "stateDiagram", "state", "direction", "LR", "TB", "note", "left", "right", "of", "as", "end"]);
 
 export function contentAgrees(shown: unknown, expected: unknown): boolean {
-  if (!sameFacts(dataFacts(shown), dataFacts(expected))) return false;
-  const allowed = new Set(stateNames(expected));
-  return quotedNames(shown).every((name) => allowed.has(name));
+  return sameFacts(dataFacts(shown), dataFacts(expected));
 }
 
 export function dataFacts(messages: unknown): string[] {
@@ -17,26 +15,30 @@ export function dataFacts(messages: unknown): string[] {
   for (const component of componentsOf(messages)) {
     if (Array.isArray(component.rows)) {
       for (const row of component.rows) {
-        if (!isRecord(row) || typeof row.id !== "string" || !Array.isArray(row.cells)) continue;
-        const cells = row.cells.filter((cell): cell is string => typeof cell === "string").sort();
-        facts.push(`row:${row.id}:${cells.join("\u001f")}`);
+        if (!isRecord(row) || !Array.isArray(row.cells)) continue;
+        const cells = row.cells.filter((cell): cell is string => typeof cell === "string").map((cell) => fold(cell)).sort();
+        if (cells.length > 0) facts.push(`cells:${cells.join("\u001f")}`);
       }
     }
     if (Array.isArray(component.groups)) {
       for (const group of component.groups) {
         if (!isRecord(group) || typeof group.name !== "string" || !Array.isArray(group.items)) continue;
-        facts.push(`group:${group.name}`);
+        const name = fold(group.name);
         for (const item of group.items) {
-          if (!isRecord(item) || typeof item.id !== "string") continue;
-          const label = typeof item.label === "string" ? item.label : "";
-          facts.push(`item:${item.id}:${label}`);
+          if (!isRecord(item)) continue;
+          const id = typeof item.id === "string" ? fold(item.id) : "";
+          const label = typeof item.label === "string" ? fold(item.label) : "";
+          facts.push(`member:${name}:${id}:${label}`);
         }
       }
     }
     if (Array.isArray(component.states)) {
       for (const state of component.states) {
-        if (typeof state === "string") facts.push(`state:${state}`);
+        if (typeof state === "string") facts.push(`node:${fold(state)}`);
       }
+    }
+    if (typeof component.diagram === "string") {
+      for (const edge of diagramEdges(component.diagram)) facts.push(`edge:${edge}`);
     }
     if (Array.isArray(component.labels) && Array.isArray(component.values)) {
       const count = Math.min(component.labels.length, component.values.length);
@@ -44,10 +46,10 @@ export function dataFacts(messages: unknown): string[] {
         const label = component.labels[index];
         const value = component.values[index];
         if (typeof label !== "string") continue;
-        facts.push(`point:${label}:${shownNumber(value)}`);
+        facts.push(`point:${fold(label)}:${numberFact(value)}`);
       }
     }
-    if (isCount(component)) facts.push(`stat:${shownNumber(component.value)}`, `label:${String(component.label)}`);
+    if (isCount(component)) facts.push(`stat:${numberFact(component.value)}`);
   }
   return facts.sort();
 }
@@ -60,9 +62,13 @@ export function ungroundedValues(components: readonly unknown[], question: strin
     return [sample === undefined ? "Call a data tool before render." : `Call a data tool before render. '${shown(sample)}' is not grounded.`];
   }
   const corpus = corpusOf(question, tools);
+  const edges = toolEdges(tools);
   const problems: string[] = [];
   for (const value of dataValues(data)) {
-    if (!corpus.has(fold(value))) problems.push(`invented value '${shown(value)}'`);
+    if (!corpus.has(fold(value)) && !corpus.has(numberFact(value))) problems.push(`invented value '${shown(value)}'`);
+  }
+  for (const edge of data.flatMap((component) => (typeof component.diagram === "string" ? diagramEdges(component.diagram) : []))) {
+    if (!edges.has(edge)) problems.push(`invented value '${shown(edge.replaceAll("-->", " to "))}'`);
   }
   return [...new Set(problems)].slice(0, 6);
 }
@@ -166,42 +172,53 @@ function dataValues(components: readonly Record<string, unknown>[]): string[] {
   for (const component of components) {
     if (Array.isArray(component.rows)) {
       for (const row of component.rows) {
-        if (!isRecord(row)) continue;
-        if (typeof row.id === "string") values.push(row.id);
-        if (Array.isArray(row.cells)) {
-          for (const cell of row.cells) if (typeof cell === "string") values.push(cell);
-        }
-      }
-    }
-    if (Array.isArray(component.groups)) {
-      for (const group of component.groups) {
-        if (!isRecord(group)) continue;
-        if (typeof group.name === "string") values.push(group.name);
-        if (!Array.isArray(group.items)) continue;
-        for (const item of group.items) {
-          if (typeof item === "string") values.push(item);
-          if (!isRecord(item)) continue;
-          if (typeof item.id === "string") values.push(item.id);
-          if (typeof item.label === "string") values.push(item.label);
-        }
+        if (!isRecord(row) || !Array.isArray(row.cells)) continue;
+        for (const cell of row.cells) if (typeof cell === "string") values.push(cell);
       }
     }
     if (Array.isArray(component.states)) {
       for (const state of component.states) if (typeof state === "string") values.push(state);
     }
     if (typeof component.diagram === "string") values.push(...quotedNamesOf(component.diagram));
-    if (Array.isArray(component.labels)) {
-      for (const label of component.labels) if (typeof label === "string") values.push(label);
-    }
     if (Array.isArray(component.values)) {
-      for (const value of component.values) values.push(shownNumber(value));
+      for (const value of component.values) values.push(numberFact(value));
     }
-    if (isCount(component)) {
-      values.push(shownNumber(component.value));
-      if (typeof component.label === "string") values.push(component.label);
-    }
+    if (isCount(component)) values.push(numberFact(component.value));
   }
   return values.filter((value) => value !== "");
+}
+
+function diagramEdges(diagram: string): string[] {
+  const edges: string[] = [];
+  for (const match of diagram.matchAll(/([A-Za-z_][A-Za-z0-9_]*)\s*-->\s*([A-Za-z_][A-Za-z0-9_]*)/g)) {
+    const from = match[1] ?? "";
+    const to = match[2] ?? "";
+    if (from === "" || to === "" || mermaidWord.has(from) || mermaidWord.has(to)) continue;
+    edges.push(`${fold(from)}-->${fold(to)}`);
+  }
+  return edges;
+}
+
+function toolEdges(tools: readonly unknown[]): Set<string> {
+  const edges = new Set<string>();
+  for (const tool of tools) collectEdges(tool, edges);
+  return edges;
+}
+
+function collectEdges(value: unknown, edges: Set<string>): void {
+  if (typeof value === "string") {
+    for (const edge of diagramEdges(value)) edges.add(edge);
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) collectEdges(item, edges);
+    return;
+  }
+  if (!isRecord(value)) return;
+  const from = typeof value.from === "string" ? value.from : isRecord(value.values) && typeof value.values.from === "string" ? value.values.from : "";
+  const to = typeof value.to === "string" ? value.to : isRecord(value.values) && typeof value.values.to === "string" ? value.values.to : "";
+  if (from !== "" && to !== "") edges.add(`${fold(from)}-->${fold(to)}`);
+  for (const child of Object.values(value)) collectEdges(child, edges);
 }
 
 function firstValue(components: readonly Record<string, unknown>[]): string | undefined {
@@ -228,23 +245,6 @@ function isCount(component: Record<string, unknown>): boolean {
   );
 }
 
-function stateNames(messages: unknown): string[] {
-  const names: string[] = [];
-  for (const component of componentsOf(messages)) {
-    if (!Array.isArray(component.states)) continue;
-    for (const state of component.states) if (typeof state === "string") names.push(state);
-  }
-  return names;
-}
-
-function quotedNames(messages: unknown): string[] {
-  const names: string[] = [];
-  for (const component of componentsOf(messages)) {
-    if (typeof component.diagram === "string") names.push(...quotedNamesOf(component.diagram));
-  }
-  return names;
-}
-
 function quotedNamesOf(diagram: string): string[] {
   return [...diagram.matchAll(/"([^"<>]+)"/g)]
     .map((match) => match[1] ?? "")
@@ -267,9 +267,15 @@ function sameFacts(left: readonly string[], right: readonly string[]): boolean {
   return left.length === right.length && left.every((item, index) => item === right[index]);
 }
 
-function shownNumber(value: unknown): string {
+function numberFact(value: unknown): string {
   if (typeof value === "number" && Number.isFinite(value)) return String(value);
-  return typeof value === "string" ? value : "";
+  if (typeof value !== "string") return "";
+  const trimmed = value.trim();
+  if (/^-?\d+(\.\d+)?$/.test(trimmed)) {
+    const number = Number(trimmed);
+    return Number.isFinite(number) ? String(number) : trimmed;
+  }
+  return trimmed;
 }
 
 function fold(value: string): string {

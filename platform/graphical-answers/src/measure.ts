@@ -205,7 +205,7 @@ function redactSecrets(text: string): string {
     const before = named[offset - 1] ?? "";
     const after = named[offset + token.length] ?? "";
     if (/[A-Za-z0-9/+]/.test(before) || /[A-Za-z0-9/+]/.test(after)) return token;
-    if (!/[A-Z]/.test(token) || !/[a-z]/.test(token) || !/\d/.test(token) || !/[+/]/.test(token)) return token;
+    if (!/[A-Z]/.test(token) || !/[a-z]/.test(token) || !/\d/.test(token)) return token;
     return "[redacted]";
   });
 }

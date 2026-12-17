@@ -131,6 +131,19 @@ test("the reply log redacts a secret and keeps the validation error", () => {
   assert.equal(redacted.includes("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"), false);
   assert.equal(redacted.includes("IQoJb3JpZ2luX2VjEAbEXAMPLESESSIONTOKEN"), false);
   assert.equal(redacted.includes("plain-secret"), false);
+  const letters = "Ab".repeat(13) + "12345678901234";
+  assert.equal(letters.length, 40);
+  const plain = join(mkdtempSync(join(tmpdir(), "trio-replies-")), "replies.jsonl");
+  writeReplyLog(plain, [{ prompt: "how many specs are there", attempt: 1, raw: { secret: letters, temporary: "ASIAIOSFODNN7EXAMPLE" }, errors: [] }]);
+  const scrubbed = readFileSync(plain, "utf8");
+  assert.equal(scrubbed.includes(letters), false);
+  assert.equal(scrubbed.includes("ASIAIOSFODNN7EXAMPLE"), false);
+});
+
+test("redaction patterns for temporary keys and secret keys are present in the source", () => {
+  const source = readFileSync(join(repoRoot(import.meta.url), "platform/graphical-answers/src/measure.ts"), "utf8");
+  assert.equal(source.includes("ASIA[0-9A-Z]{16}"), true);
+  assert.equal(source.includes("[A-Za-z0-9/+]{40}"), true);
 });
 
 test("invented rows are incorrect even when the component names match", async () => {

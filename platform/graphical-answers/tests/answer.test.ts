@@ -80,7 +80,7 @@ test("the three catalog requests build validated answers from fixtures", async (
   assert.match(JSON.stringify(detail.body.messages), /"big"/);
   const unknown = await ask({ text: "draw html" });
   assert.equal(unknown.status, 200);
-  assert.deepEqual(componentNames(unknown.body.messages).sort(), ["Column", "Table", "Text"]);
+  assert.deepEqual(componentNames(unknown.body.messages), ["Text"]);
   assert.equal(JSON.stringify(unknown.body.messages).includes("<"), false);
 
   const chart = await ask({ text: "show me a chart of feature sizes" });

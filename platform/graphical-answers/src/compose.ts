@@ -40,9 +40,17 @@ export async function composeFixture(catalog: ComponentCatalog, turn: Turn, cont
   const ranked = plans(catalog, turn.text);
   if (ranked.length >= 2) return composeMany(catalog, context, ranked);
   const only = ranked[0];
-  if (only === undefined) return composeNearest(catalog, context, turn.text, bestTool(catalog, turn.text)?.name);
+  if (only === undefined) {
+    if (bestContent(catalog, turn.text) === undefined && bestTool(catalog, turn.text) === undefined) return composeText(catalog);
+    return composeNearest(catalog, context, turn.text, bestTool(catalog, turn.text)?.name);
+  }
   if (only.component.together.length > 0) return composeTogether(catalog, context, only);
   return composeOne(catalog, context, only);
+}
+
+function composeText(catalog: ComponentCatalog): Composed {
+  const note = { id: "root", component: textComponent(catalog), text: catalog.fallbackText };
+  return { messages: surface([note], "Answer"), fallback: true };
 }
 
 export async function composeNearest(

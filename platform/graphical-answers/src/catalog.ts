@@ -53,6 +53,7 @@ export type ComponentCatalog = {
   readonly fallbackText: string;
   readonly fallbackComponent: string;
   readonly fallbackTool: string;
+  readonly maxDataCalls: number;
   readonly tools: readonly CatalogTool[];
   readonly components: readonly CatalogComponent[];
   readonly actions: readonly CatalogAction[];
@@ -88,9 +89,14 @@ export function loadCatalog(file: string): ComponentCatalog {
   if (record.version !== 1 || typeof record.state_window_days !== "number") {
     throw new Error("Fix: the component catalog is missing its version or window.");
   }
+  const maxDataCalls = record.max_data_calls;
+  if (typeof maxDataCalls !== "number" || !Number.isInteger(maxDataCalls) || maxDataCalls < 1) {
+    throw new Error("Fix: the component catalog is missing its data call budget.");
+  }
   return {
     version: 1,
     windowDays: record.state_window_days,
+    maxDataCalls,
     size,
     layout,
     mixCues: stringList(record.mix_cues),

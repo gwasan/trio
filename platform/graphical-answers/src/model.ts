@@ -82,6 +82,7 @@ export const TOOL_ARGUMENTS_REJECTED =
 export const RENDER_REJECTED =
   "The render tool input did not match the catalog schema. Include one component with id root and only catalog props.";
 export const PLAIN_REJECTED = "Plain content is not a graphical answer. Call the render tool.";
+export const INSTRUCTION_LEAD = "Instruction for your next tool call. Do not copy this instruction into the answer.";
 
 const maxRounds = 6;
 const maxInvalidRetries = 2;
@@ -167,14 +168,18 @@ export async function composeWithTransport(transport: ModelTransport, prompt: Mo
         modelId: transport.modelId,
         provider: transport.provider,
         region: transport.region,
-        system: instructions(prompt.catalog),
+        system: modelInstructions(prompt.catalog),
         messages: messages.map((message) => ({ role: message.role, content: [...message.content] })),
         tools,
         maxTokens: 4096,
         ...(choice === undefined ? {} : { toolChoice: choice }),
       });
     } catch (error) {
-      const failure = safeError(error);
+      const invalidInput = invalidToolInput(error);
+      if (invalidInput) stripLastToolExchange(messages);
+      const failure = invalidInput
+        ? "The tool input was invalid. Call render with one JSON object. Do not repeat the previous tool input."
+        : safeError(error);
       prompt.replyLog?.push({ prompt: prompt.text, attempt, raw: null, errors: [failure] });
       if (force !== "off" && toolChoiceUnsupported(error)) {
         force = force === "tool" ? "any" : "off";
@@ -182,14 +187,14 @@ export async function composeWithTransport(transport: ModelTransport, prompt: Mo
       }
       if (invalidRetries >= maxInvalidRetries) return undefined;
       invalidRetries += 1;
-      messages.push({ role: "user", content: [{ text: `${safeError(error)} Call the render tool.` }] });
+      messages.push({ role: "user", content: [{ text: feedback([failure]) }] });
       continue;
     }
     const calls = response.output.message.content.filter(isToolUse);
     if (calls.length === 0) {
       if (invalidRetries >= maxInvalidRetries) return undefined;
       invalidRetries += 1;
-      messages.push({ role: "user", content: [{ text: PLAIN_REJECTED }] });
+      messages.push({ role: "user", content: [{ text: feedback([PLAIN_REJECTED]) }] });
       continue;
     }
     const problems: string[] = [];
@@ -206,23 +211,29 @@ export async function composeWithTransport(transport: ModelTransport, prompt: Mo
       if (block.toolUse.name === "render") {
         if (renders.length !== 1) {
           const prepared = attachKnownIds(normaliseRenderInput(input), seenResults);
+          if (echoesInstruction(prepared)) problems.push("Do not copy the instruction into the answer.");
           problems.push(...ungroundedValues(componentsFrom(prepared), prompt.text, seenResults));
           if (acceptRenderInput(prepared) === undefined) problems.push(...explainRenderInput(prepared));
           continue;
         }
         const prepared = attachKnownIds(normaliseRenderInput(input), seenResults);
+        if (echoesInstruction(prepared)) problems.push("Do not copy the instruction into the answer.");
         const invented = ungroundedValues(componentsFrom(prepared), prompt.text, seenResults);
         if (invented.length > 0) problems.push(...invented);
         const accepted = acceptRenderInput(prepared);
         if (accepted === undefined) problems.push(...explainRenderInput(prepared));
-        else if (invented.length === 0) rendered = accepted;
+        else if (invented.length === 0 && !echoesInstruction(prepared)) rendered = accepted;
         continue;
       }
       if (!prompt.catalog.tools.some((tool) => tool.name === block.toolUse.name)) {
         problems.push(unknownTool(block.toolUse.name, prompt.catalog));
         continue;
       }
-      ready.push({ id: block.toolUse.toolUseId, name: block.toolUse.name, input });
+      if (seenResults.length + ready.length >= prompt.catalog.maxDataCalls) {
+        problems.push(`Data call budget is ${prompt.catalog.maxDataCalls}. Call render now.`);
+        continue;
+      }
+      ready.push({ id: block.toolUse.toolUseId, name: block.toolUse.name, input: {} });
     }
     const errors = [...new Set(problems)];
     prompt.replyLog?.push({ prompt: prompt.text, attempt, raw: response.raw ?? response.output, errors });
@@ -264,7 +275,7 @@ function toolList(catalog: ComponentCatalog): TransportTool[] {
   ];
 }
 
-function instructions(catalog: ComponentCatalog): string {
+export function modelInstructions(catalog: ComponentCatalog): string {
   const components = catalog.components.map((component) => componentLine(component)).join("\n");
   const tools = catalog.tools.map((tool) => `${tool.name}: ${tool.description}`).join("\n");
   const example = exampleCall(catalog);
@@ -280,7 +291,7 @@ function instructions(catalog: ComponentCatalog): string {
     "The example shows the shape only. Do not copy its component when another Use when line matches.",
     formExample(catalog),
     `Actions: ${actions}. Do not invent an action.`,
-    `When nothing matches, use ${catalog.layout}, ${text?.id ?? catalog.fallbackComponent}, and ${catalog.fallbackComponent}.`,
+    `When nothing matches, use only ${text?.id ?? catalog.fallbackComponent}. Do not call a data tool.`,
     "Props are JSON values. Do not write a separate answer, and do not send HTML or JavaScript.",
     `version is ${MESSAGE_VERSION}. surfaceId is ${SURFACE_ID}. catalogId is ${CATALOG_ID}.`,
     "Tools:",
@@ -294,7 +305,12 @@ function componentLine(component: ComponentCatalog["components"][number]): strin
   const use = component.useWhen === "" ? component.description : `Use when ${component.useWhen}`;
   const together = component.together.length === 0 ? "" : ` Together: ${component.together.join(", ")}.`;
   const required = component.required.join(", ");
-  return `${component.id}: ${use} Required: ${required === "" ? "none" : required}.${together}`;
+  const shapes = Object.entries(component.properties)
+    .map(([key, schema]) => propertyPhrase(key, schema))
+    .join("; ");
+  const series = component.bind.series;
+  const grouped = isRecord(series) && typeof series.by === "string" ? ` Labels are one per ${series.by} group, not one label per row.` : "";
+  return `${component.id}: ${use} Required: ${required === "" ? "none" : required}.${together} Shapes: ${shapes}.${grouped}`;
 }
 
 function renderDescription(catalog: ComponentCatalog, example: string): string {
@@ -304,7 +320,24 @@ function renderDescription(catalog: ComponentCatalog, example: string): string {
 }
 
 function shapeRules(): string {
-  return "One component has id root. Each component has id and component. Put every prop on the component. Do not use a field named type. Do not nest props. Do not send components as a string. Send exactly one render call. children is an array of ids, not a string. action is an object with event.name, not a string.";
+  return "One component has id root. Each component has id and component. Put every prop on the component. Do not use a field named type. Do not nest props. Do not send components as a string. Send exactly one render call.";
+}
+
+export function propertyPhrase(name: string, schema: unknown): string {
+  if (!isRecord(schema)) return `${name} is a value`;
+  if (schema.$ref === "#/$defs/id") return `${name} is a string id`;
+  if (schema.$ref === "#/$defs/text" || schema.$ref === "#/$defs/longText" || schema.type === "string") return `${name} is a string`;
+  if (schema.type === "number" || schema.type === "integer") return `${name} is a number`;
+  if (Array.isArray(schema.enum)) {
+    const values = schema.enum.filter((item): item is string => typeof item === "string");
+    return values.length > 0 ? `${name} is one of ${values.join(", ")}` : `${name} is a value`;
+  }
+  if (schema.type === "array") {
+    return isRecord(schema.items) && schema.items.$ref === "#/$defs/id" ? `${name} is an array of string ids` : `${name} is an array`;
+  }
+  if (schema.type === "object" && isRecord(schema.properties) && isRecord(schema.properties.event)) return `${name} is an object with event.name`;
+  if (schema.type === "object") return `${name} is an object`;
+  return `${name} is a value`;
 }
 
 function formExample(catalog: ComponentCatalog): string {
@@ -323,7 +356,13 @@ function formExample(catalog: ComponentCatalog): string {
     ],
   };
   if (acceptRenderInput(input) === undefined) return "";
-  return `Form example: ${JSON.stringify(input)} children is an array of ids. action is an object with event.name, not a string.`;
+  const layout = catalog.components.find((component) => component.id === catalog.layout);
+  const button = catalog.components.find((component) => component.id === buttonId);
+  const phrases = [
+    layout === undefined ? "" : propertyPhrase("children", layout.properties.children),
+    button === undefined ? "" : propertyPhrase("action", button.properties.action),
+  ].filter((line) => line !== "");
+  return `Form example: ${JSON.stringify(input)} ${phrases.join(". ")}.`;
 }
 
 function componentsFrom(input: Record<string, unknown>): unknown[] {
@@ -384,8 +423,30 @@ function toolChoiceUnsupported(error: unknown): boolean {
 }
 
 function feedback(lines: readonly string[]): string {
-  const text = [...new Set(lines)].join("; ").replaceAll("<", "").replaceAll(">", "").slice(0, 1200);
-  return text === "" ? RENDER_REJECTED : text;
+  const text = [...new Set(lines)].join("; ").replaceAll("<", "").replaceAll(">", "").slice(0, 900);
+  return text === "" ? `${INSTRUCTION_LEAD} ${RENDER_REJECTED}` : `${INSTRUCTION_LEAD} ${text}`;
+}
+
+export function echoesInstruction(value: unknown): boolean {
+  const blob = JSON.stringify(value) ?? "";
+  return [INSTRUCTION_LEAD, "invented value", "Call a data tool before render", "send exactly one render call", "Data call budget", "Do not copy the instruction"].some((phrase) =>
+    blob.includes(phrase),
+  );
+}
+
+function invalidToolInput(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : "";
+  return /toolUse\.input is invalid/i.test(message);
+}
+
+function stripLastToolExchange(messages: TransportMessage[]): void {
+  const last = messages[messages.length - 1];
+  const previous = messages[messages.length - 2];
+  if (last?.role !== "user" || previous?.role !== "assistant") return;
+  if (!last.content.some((block) => "toolResult" in block)) return;
+  if (!previous.content.some((block) => "toolUse" in block)) return;
+  messages.pop();
+  messages.pop();
 }
 
 function isToolUse(block: TransportBlock): block is { toolUse: ToolCall } {
