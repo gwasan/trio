@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 
 import { parse, stringify } from "yaml";
 
@@ -174,15 +174,25 @@ export function planDev(
   return processes;
 }
 
+// A team dev script stays under this process, not under pnpm. pnpm prints
+// ELIFECYCLE when its script dies from SIGTERM, including a clean stop.
+export const devScriptParent =
+  "const {spawn}=require('node:child_process');" +
+  "const parts=(process.env.TRIO_DEV_SCRIPT??'').trim().split(/\\s+/).filter(Boolean);" +
+  "const command=parts[0];" +
+  "if(!command) process.exit(1);" +
+  "const child=spawn(command, parts.slice(1), {stdio:'inherit'});" +
+  "let stopping=false;" +
+  "const stop=()=>{ if(stopping) return; stopping=true;" +
+  " if(child.exitCode===null && child.signalCode===null) child.kill('SIGTERM');" +
+  " const timer=setTimeout(()=>process.exit(0), 1000); timer.unref();" +
+  " child.once('exit', ()=>process.exit(0)); };" +
+  "process.on('SIGTERM', stop); process.on('SIGINT', stop);" +
+  "child.on('exit', (code, signal)=>{ if(stopping) return; process.exit(signal===null ? (code??1) : 1); });";
+
 export function startDev(processes: readonly DevProcess[], appRoot: string): Promise<number> {
   if (processes.length === 0) return Promise.resolve(1);
-  const children = processes.map((proc) =>
-    spawn(proc.command, [...proc.args], {
-      cwd: proc.cwd,
-      env: { ...process.env, PORT: String(proc.port), TRIO_APP_ROOT: appRoot },
-      stdio: "inherit",
-    }),
-  );
+  const children = processes.map((proc) => startProcess(proc, appRoot));
   return new Promise((resolve) => {
     let settled = false;
     const stop = (code: number) => {
@@ -214,6 +224,27 @@ export function startDev(processes: readonly DevProcess[], appRoot: string): Pro
     const portal = children[0];
     if (portal !== undefined) portal.once("exit", (code) => stop(code ?? 1));
   });
+}
+
+function startProcess(proc: DevProcess, appRoot: string): ChildProcess {
+  const env = { ...process.env, PORT: String(proc.port), TRIO_APP_ROOT: appRoot };
+  if (proc.role === "portal") {
+    return spawn(proc.command, [...proc.args], { cwd: proc.cwd, env, stdio: "inherit" });
+  }
+  const path = [join(proc.cwd, "node_modules/.bin"), join(appRoot, "node_modules/.bin"), env.PATH ?? ""].join(delimiter);
+  const script = devScript(proc.cwd);
+  return spawn(process.execPath, ["-e", devScriptParent], {
+    cwd: proc.cwd,
+    env: { ...env, PATH: path, TRIO_DEV_SCRIPT: script },
+    stdio: "inherit",
+  });
+}
+
+function devScript(cwd: string): string {
+  const pkg = JSON.parse(readFileSync(join(cwd, "package.json"), "utf8")) as { scripts?: { dev?: string } };
+  const script = pkg.scripts?.dev;
+  if (script === undefined || script.trim() === "") throw new Error("Fix: the package has no dev script.");
+  return script;
 }
 
 function running(child: ChildProcess): boolean {
