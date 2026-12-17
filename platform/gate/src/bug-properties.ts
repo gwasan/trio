@@ -12,6 +12,12 @@ import fc from "fast-check";
 import ts from "typescript";
 
 import { forget, openMemory, recall, remember } from "../../../deploy/aws/memory.mjs";
+import {
+  GATE_PACK_ENV,
+  unpublishedTagResolvesToCommit,
+  unpublishedTagUsesGithub,
+  userPinsGithubTag,
+} from "../../../packages/cli/src/gate-pack.ts";
 import { gitDepPath, type GitFetch } from "../../../packages/cli/src/git-build.ts";
 import {
   gitTagPrepareRuns,
@@ -56,7 +62,7 @@ import {
 import { previousReleaseDeniesNativeBuild, releaseDeniesNativeBuild } from "./tarball-build.ts";
 import { repoRoot } from "./repo-root.ts";
 import { gateStatus } from "./fail-on-skip-reporter.ts";
-import { configuredRetryProblems, runNodeTests } from "./run-tests.ts";
+import { configuredRetryProblems, gateTestEnvironment, runNodeTests } from "./run-tests.ts";
 import { teamSourceFindings } from "./team-source.ts";
 import { unexpectedTeamRootProblems } from "./teams.ts";
 import { createTempDir, deleteTempDir } from "./temp-dir.ts";
@@ -1251,6 +1257,19 @@ export const bugCases: readonly BugCase[] = [
     fc.string({ minLength: 1, maxLength: 8, unit: fc.constantFrom(..."abcdefghijklmnopqrstuvwxyz") }),
     (token) => releaseDeniesNativeBuild(token),
     (token) => previousReleaseDeniesNativeBuild(token),
+  ),
+  make(
+    "bug: issue 92 the gate installs the commit tarball",
+    "issue 92",
+    100,
+    fc
+      .tuple(fc.integer({ min: 0, max: 30 }), fc.integer({ min: 0, max: 30 }), fc.integer({ min: 0, max: 30 }))
+      .map(([major, minor, patch]) => `${major}.${minor}.${patch}`),
+    (version) =>
+      unpublishedTagResolvesToCommit(version, root) &&
+      userPinsGithubTag(version, root) &&
+      gateTestEnvironment()[GATE_PACK_ENV] === "1",
+    (version) => unpublishedTagUsesGithub(version, root),
   ),
 ];
 

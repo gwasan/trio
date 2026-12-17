@@ -13,6 +13,8 @@ import {
   type PackageArea,
 } from "../../../platform/gate/src/stack-profile.ts";
 import { TEAM_NAME } from "../../../platform/gate/src/teams.ts";
+import { gatePackEnabled, sourceCheckout, useCommitTarball } from "./gate-pack.ts";
+import { trioRootFrom } from "./version.ts";
 
 const reserved = new Set(["platform", "fixtures", "node_modules", "dist"]);
 
@@ -293,6 +295,9 @@ function recordLockfile(root: string, name: string): number {
   if (!existsSync(join(root, "pnpm-lock.yaml"))) return 0;
   const packages = ["api", "web"].map((area) => join(root, "apps", name, area, "package.json"));
   if (!packages.some(declaredDependencies)) return 0;
+  const trio = trioRootFrom(import.meta.url);
+  // Inside this repo's gate the app must not ask GitHub for a tag that the bump has not pushed.
+  if (gatePackEnabled() && sourceCheckout(trio) && useCommitTarball(root, trio) !== 0) return 1;
   // CI makes pnpm install frozen. The new package.json files are not in the
   // lockfile yet, so record them here. A later install can stay frozen.
   const result = spawnSync("pnpm", ["install", "--lockfile-only", "--no-frozen-lockfile"], {

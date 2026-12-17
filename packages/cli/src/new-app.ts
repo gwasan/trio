@@ -3,6 +3,7 @@ import { basename, join } from "node:path";
 
 import { parse } from "yaml";
 
+import { resolvedTrioPin } from "./gate-pack.ts";
 import { applyAllowBuilds, missingPnpmMessage, omitTrioPrepareAllow, pnpmVersion, supportedPnpm, unsupportedPnpmMessage } from "./git-build.ts";
 import { trioRootFrom, trioVersion } from "./version.ts";
 
@@ -154,10 +155,19 @@ export function createApp(
     const path = join(dir, name);
     if (!existsSync(path)) writeFileSync(path, contents);
   }
-  const spec = releaseTrioSpec(cwd);
+  let pin = releaseTrioSpec(cwd);
+  if (pin === undefined) {
+    try {
+      pin = resolvedTrioPin(version, env, trio);
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : String(error));
+      console.error("Fix: pack trio from this commit before installing it.");
+      return 1;
+    }
+  }
   const workspace = join(dir, "pnpm-workspace.yaml");
   let workspaceText = applyAllowBuilds(readFileSync(workspace, "utf8"), pnpm);
-  if (spec !== undefined && (spec.includes(".tgz") || spec.startsWith("https://") || spec.startsWith("http://"))) {
+  if (pin.includes(".tgz") || pin.startsWith("https://") || pin.startsWith("http://")) {
     workspaceText = omitTrioPrepareAllow(workspaceText);
   }
   writeFileSync(workspace, workspaceText);
@@ -169,7 +179,7 @@ export function createApp(
   };
   pkg.name = app;
   pkg.packageManager = `pnpm@${pnpm}`;
-  if (spec !== undefined && pkg.dependencies !== undefined) pkg.dependencies.trio = spec;
+  if (pkg.dependencies !== undefined) pkg.dependencies.trio = pin;
   writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
   console.log(`created ${dir} on trio ${version}`);
   return 0;

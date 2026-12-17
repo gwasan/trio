@@ -70,8 +70,9 @@ Each row is a bug that was fixed on `main`. The property test generates many inp
 | A new app copies the framework author's git url and login | issue #87 | `bug: issue 87 a new app keeps the caller's git url and owner` | Directory `a`, no `--repo` and no `--owner`. The old writer stored app `trio-app`, `https://github.com/gwasan/trio-demo.git`, and login `gwasan`. |
 | The generated README's add-team line is a bare `trio` command | issue #88 | `bug: issue 88 the generated README add command creates the team` | Team `a`. The old line is not on `PATH`, so the team directory is never created. |
 | The release install approves an optional native build and a name that matches nothing | issue #89 | `bug: issue 89 a release tarball install does not build cpu-features` | Token `a` (length 1) selects `ssh2`. The old allowBuilds sets `ssh2: true` and `cpu-features: true`. pnpm runs ssh2's node-gyp build, which prints `gyp ERR` when `make` is missing. |
+| The gate installs a GitHub tag that is not published yet | issue #92 | `bug: issue 92 the gate installs the commit tarball` | Version `0.0.0`. The old pin is `github:gwasan/trio#v0.0.0`. The gate packs this commit. |
 
-65 gate properties, plus the outage row and the registered-adapter row, which run in the runtime spike. Seed `20261216`. Each property runs 100 times. The slow property files run as separate test files so the runner executes them concurrently. The CODEOWNERS and work-item properties copy only the files those checks read.
+66 gate properties, plus the outage row and the registered-adapter row, which run in the runtime spike. Seed `20261216`. Each property runs 100 times. The slow property files run as separate test files so the runner executes them concurrently. The CODEOWNERS and work-item properties copy only the files those checks read.
 
 ## Known counterexamples
 

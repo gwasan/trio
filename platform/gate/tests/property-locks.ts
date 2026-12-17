@@ -74,6 +74,7 @@ export const counterexamples: Record<string, string> = {
     '[{"name":"a","owner":"a","host":"a","supplied":false}]',
   "bug: issue 88 the generated README add command creates the team": '["a"]',
   "bug: issue 89 a release tarball install does not build cpu-features": '["a"]',
+  "bug: issue 92 the gate installs the commit tarball": '["0.0.0"]',
 };
 
 export const parallelPropertyFiles: Record<string, readonly string[]> = {
@@ -102,7 +103,11 @@ export const parallelPropertyFiles: Record<string, readonly string[]> = {
     "bug: issue 72 the runtime tarball does not depend on itself",
   ],
   "bug-properties-readme.test.ts": ["bug: issue 76 a new app starts from an empty folder"],
-  "bug-properties-provider.test.ts": ["bug: issue 57 provider comes from the registry"],
+  "bug-properties-gate-pack.test.ts": ["bug: issue 92 the gate installs the commit tarball"],
+  "bug-properties-provider.test.ts": [
+    "bug: issue 49 memory is sqlite",
+    "bug: issue 57 provider comes from the registry",
+  ],
   "bug-properties-spike.test.ts": [
     "bug: PR12 spike list matches transitions.yaml",
     "bug: PR16 spike guard is compared",
