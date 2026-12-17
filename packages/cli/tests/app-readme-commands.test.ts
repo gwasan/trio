@@ -41,7 +41,10 @@ test("each command in the generated README runs in a fresh app", { timeout: 900_
     const runtimeCommand = commands.find((command) => command.startsWith("pnpm add -w "));
     const addCommand = commands.find((command) => command.startsWith("pnpm exec trio add team "));
     assert.equal(commands[0], "pnpm install --no-frozen-lockfile");
-    assert.equal(commands.at(-1), "pnpm dev");
+    assert.equal(
+      commands.at(-1),
+      "TRIO_DEV_SECRETS=1 TRIO_SECRETS_FILE=$PWD/test-results/portal.secret pnpm dev",
+    );
     assert.match(runtimeCommand ?? "", /^pnpm add -w https:\/\/github\.com\/gwasan\/trio\/releases\/download\/v.+\/trio-runtime-.+\.tgz$/);
     assert.match(addCommand ?? "", /^pnpm exec trio add team \S+ --web-stack nextjs --api-stack nestjs$/);
     assert.ok(commands.includes('export PATH="$PWD/bin:$PATH"'));
@@ -50,7 +53,7 @@ test("each command in the generated README runs in a fresh app", { timeout: 900_
     const script = [
       "set -eu",
       ...commands
-        .filter((command) => command !== "pnpm dev")
+        .filter((command) => command !== "pnpm dev" && !command.endsWith(" pnpm dev"))
         .map((command) => (command.startsWith("pnpm add -w ") ? `pnpm add -w ${runtime}` : command)),
     ].join("\n");
     const env: NodeJS.ProcessEnv = { ...process.env, CI: "true" };

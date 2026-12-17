@@ -20,15 +20,20 @@ export function sourceCheckout(root: string): boolean {
   return existsSync(join(root, "packages/cli/src/add-team.ts")) && !root.split(sep).includes("node_modules");
 }
 
-export function commitTarballSpec(root: string): string {
-  if (packed?.root === root && existsSync(packed.spec.slice("file:".length))) return packed.spec;
-  const dir = mkdtempSync(join(tmpdir(), "trio-commit-pack-"));
-  const result = spawnSync("pnpm", ["pack", "--pack-destination", dir], {
+function packRoot(root: string, dir: string): ReturnType<typeof spawnSync> {
+  return spawnSync("pnpm", ["pack", "--pack-destination", dir], {
     cwd: root,
     encoding: "utf8",
     timeout: 180_000,
     maxBuffer: 20 * 1024 * 1024,
   });
+}
+
+export function commitTarballSpec(root: string): string {
+  if (packed?.root === root && existsSync(packed.spec.slice("file:".length))) return packed.spec;
+  const dir = mkdtempSync(join(tmpdir(), "trio-commit-pack-"));
+  let result = packRoot(root, dir);
+  if (result.status !== 0) result = packRoot(root, dir);
   if (result.status !== 0) {
     const output = `${result.stdout ?? ""}${result.stderr ?? ""}${result.error?.message ?? ""}`.trim();
     throw new Error(output === "" ? "pnpm pack failed." : output);
