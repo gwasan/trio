@@ -38,7 +38,10 @@ test("a fresh app installs trio and the scaffolds build", { timeout: 600_000 }, 
     assert.match(readFileSync(join(dir, "pnpm-workspace.yaml"), "utf8"), /allowBuilds:\n {2}trio: true/);
     const version = packageVersion(trio);
     assert.match(readFileSync(join(dir, "package.json"), "utf8"), new RegExp(`github:gwasan/trio#v${version.split(".").join("\\.")}`));
-    const install = run("pnpm", ["install"], dir, pinnedRefEnv(mirror));
+    // The committed lockfile pins the empty app. Adding a team changes package.json,
+    // so this install records those dependencies. CI stays on, which is what makes
+    // pnpm refuse ignored builds.
+    const install = run("pnpm", ["install", "--no-frozen-lockfile"], dir, pinnedRefEnv(mirror));
     assert.equal(install.status, 0, install.output);
     assert.equal(install.output.includes("ERR_PNPM_IGNORED_BUILDS"), false);
     const next = run("pnpm", ["exec", "next", "build"], join(dir, "apps/payments/web"));

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -77,6 +77,7 @@ test("create-trio writes the pnpm 12 allowBuilds block and keeps the workspace o
     const workspace = readFileSync(join(dir, "pnpm-workspace.yaml"), "utf8");
     const template = readFileSync(join(trio, "template/app/pnpm-workspace.yaml"), "utf8");
     assert.equal(workspace, applyAllowBuilds(template, "12.29.0"));
+    assert.equal(statSync(join(dir, "bin", "pnpm")).mode & 0o111, 0o111);
     assert.match(readFileSync(join(dir, "package.json"), "utf8"), /"packageManager": "pnpm@12\.29\.0"/);
     assert.deepEqual(platformDriftProblems(dir, trio), []);
   } finally {

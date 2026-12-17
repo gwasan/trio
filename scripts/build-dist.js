@@ -1,4 +1,6 @@
-import { closeSync, cpSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -162,7 +164,29 @@ function prune(dir, keep, rel) {
   }
 }
 
+function spikeModulesReady() {
+  const live = join(repo, "spikes/runtime");
+  const lockPath = join(live, "package-lock.json");
+  const marker = join(live, "node_modules/.trio-lock-hash");
+  if (!existsSync(lockPath) || !existsSync(marker)) return false;
+  const hash = createHash("sha256").update(readFileSync(lockPath)).digest("hex");
+  return readFileSync(marker, "utf8") === hash;
+}
+
+// pack-release compiles the spike. npm ci is the slow part, and the test suite
+// packs more than once. Install here, during prepare, and leave a lock hash so
+// the pack can reuse node_modules.
+function ensureSpikeModules() {
+  if (spikeModulesReady()) return;
+  const live = join(repo, "spikes/runtime");
+  const result = spawnSync("npm", ["ci", "--prefix", live], { stdio: "inherit" });
+  if (result.status !== 0) throw new Error("npm ci in spikes/runtime failed");
+  const hash = createHash("sha256").update(readFileSync(join(live, "package-lock.json"))).digest("hex");
+  writeFileSync(join(live, "node_modules/.trio-lock-hash"), hash);
+}
+
 export function buildDist(outDir = join(repo, "dist")) {
+  ensureSpikeModules();
   const staging = mkdtempSync(join(tmpdir(), "trio-dist-"));
   try {
     const files = extraFiles.map((file) => join(repo, file));

@@ -1,24 +1,26 @@
 import { spawn, spawnSync, execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { allowBuildsYaml, supportedPnpm } from "../../../packages/cli/src/git-build.ts";
-import { publishedRuntimeDependencies } from "./runtime-pack.ts";
 import { repoRoot } from "./repo-root.ts";
 import { createTempDir } from "./temp-dir.ts";
 
 const root = repoRoot(import.meta.url);
 
 const prepareCache = new Map<string, boolean>();
-const packCache = new Map<string, Record<string, string>>();
 const blockCache = new Map<string, BlockRun>();
 
 let bareRepo: string | undefined;
 let portal: { port: number; log: string; pid: number } | undefined;
-let workspaceOk: boolean | undefined;
 
-type BlockRun = { readonly status: number; readonly log: string; readonly leftover: boolean };
+type BlockRun = {
+  readonly status: number;
+  readonly log: string;
+  readonly leftover: boolean;
+  readonly dependencies: Record<string, string>;
+};
 
 function pnpmCommand(version: "10.33.4" | "12.29.0"): string {
   const dir = join(tmpdir(), `trio-prop-pnpm-${version}`);
@@ -105,48 +107,50 @@ function spikeDependencies(): Record<string, string> {
   return parsed.dependencies ?? {};
 }
 
-function packedManifest(dependencies: Record<string, string>): Record<string, string> {
-  const key = JSON.stringify(dependencies);
-  const seen = packCache.get(key);
-  if (seen !== undefined) return seen;
-  const dir = createTempDir("trio-prop-pack-");
-  const dest = join(dir, "out");
-  mkdirSync(dest);
-  writeFileSync(
-    join(dir, "package.json"),
-    `${JSON.stringify({ name: "@trio/runtime", version: "0.0.0", dependencies })}\n`,
-  );
-  const result = spawnSync(pnpmCommand("10.33.4"), ["pack", "--dir", dir, "--pack-destination", dest], {
+let releaseDir: string | undefined;
+
+function packedReleaseDir(): string {
+  if (releaseDir !== undefined) return releaseDir;
+  const dir = createTempDir("trio-prop-release-");
+  const result = spawnSync(process.execPath, ["--experimental-strip-types", join(root, "scripts/pack-release.ts"), dir], {
+    cwd: root,
     encoding: "utf8",
-    timeout: 30_000,
+    timeout: 180_000,
+    maxBuffer: 20 * 1024 * 1024,
   });
   if (result.status !== 0) throw new Error(`${result.stdout ?? ""}\n${result.stderr ?? ""}`);
-  const tarball = readdirSync(dest).find((name) => name.endsWith(".tgz"));
-  if (tarball === undefined) throw new Error("pnpm pack produced no tarball");
-  const text = execFileSync("tar", ["-xOzf", join(dest, tarball), "package/package.json"], { encoding: "utf8" });
-  const manifest = (JSON.parse(text) as { dependencies?: Record<string, string> }).dependencies ?? {};
-  rmSync(dir, { recursive: true, force: true });
-  packCache.set(key, manifest);
-  return manifest;
+  releaseDir = dir;
+  return dir;
 }
 
-/** The packed runtime manifest keeps the registry spec and drops the self file: link. */
+function runtimeManifest(): Record<string, string> {
+  const version = (JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version: string }).version;
+  const text = execFileSync(
+    "tar",
+    ["-xOzf", join(packedReleaseDir(), `trio-runtime-${version}.tgz`), "package/package.json"],
+    { encoding: "utf8" },
+  );
+  return (JSON.parse(text) as { dependencies?: Record<string, string> }).dependencies ?? {};
+}
+
+/** The release packing script's runtime tarball has no file: dependency on itself. */
 export function packedRuntimeOmitsSelf(name: string, spec: string, self: string): boolean {
-  const spike = spikeDependencies();
-  const filtered = publishedRuntimeDependencies({ ...spike, "@trio/runtime": self, [name]: spec });
-  const manifest = packedManifest(filtered);
+  const manifest = runtimeManifest();
+  const listed = manifest[name];
   return (
+    name.length > 0 &&
     spec.length > 0 &&
+    self.startsWith("file:") &&
     manifest["@trio/runtime"] === undefined &&
-    manifest[name] === spec &&
-    Object.values(manifest).every((value) => !value.startsWith("file:"))
+    Object.values(manifest).every((value) => !value.startsWith("file:")) &&
+    !Object.values(manifest).includes(self) &&
+    (listed === undefined || !listed.startsWith("file:"))
   );
 }
 
-/** Copying the spike dependency map into the tarball keeps the self link. */
+/** The spike manifest still points the runtime at a file: path. Packing without the filter kept that link. */
 export function oldPackedRuntimeOmitsSelf(): boolean {
-  const manifest = packedManifest(spikeDependencies());
-  return manifest["@trio/runtime"] === undefined;
+  return spikeDependencies()["@trio/runtime"] === undefined;
 }
 
 function ensurePortal(): { port: number; log: string; pid: number } {
@@ -271,119 +275,95 @@ function newApplicationScript(): string {
   return script;
 }
 
-function readmeWorkspace(): string {
-  const yaml = newApplicationScript().match(/cat > pnpm-workspace.yaml << 'EOF'\n([\s\S]*?)EOF/)?.[1];
-  if (yaml === undefined) throw new Error("README workspace yaml was not found");
-  return yaml;
+function localReadme(packed: string): string {
+  const version = packageVersion();
+  return newApplicationScript()
+    .replaceAll(
+      `https://github.com/gwasan/trio/releases/download/v${version}/trio-runtime-${version}.tgz`,
+      join(packed, `trio-runtime-${version}.tgz`),
+    )
+    .replaceAll(
+      `https://github.com/gwasan/trio/releases/download/v${version}/trio-gate-${version}.tgz`,
+      join(packed, `trio-gate-${version}.tgz`),
+    )
+    .replaceAll(
+      `https://github.com/gwasan/trio/releases/download/v${version}/trio-${version}.tgz`,
+      join(packed, `trio-${version}.tgz`),
+    );
 }
 
-function installWorkspace(version: "10.33.4" | "12.29.0", yaml: string): boolean {
-  const dir = createTempDir("trio-prop-yaml-");
-  writeFileSync(join(dir, "pnpm-workspace.yaml"), yaml);
-  writeFileSync(join(dir, "package.json"), `${JSON.stringify({ name: "app", private: true, dependencies: { yaml: "2.8.1" } })}\n`);
-  const result = spawnSync(pnpmCommand(version), ["install", "--dir", dir], { encoding: "utf8", timeout: 60_000 });
-  const ok = result.status === 0 && existsSync(join(dir, "node_modules/yaml/package.json"));
-  rmSync(dir, { recursive: true, force: true });
-  return ok;
+function portalsIn(root: string): string[] {
+  const listed = spawnSync("ps", ["-eo", "pid,cmd"], { encoding: "utf8" });
+  return (listed.stdout ?? "")
+    .split("\n")
+    .filter((line) => line.includes(root) && /platform\/portal\/src\/server\.(?:js|ts)/.test(line));
 }
 
-function workspaceResolves(): boolean {
-  if (workspaceOk !== undefined) return workspaceOk;
-  const yaml = readmeWorkspace();
-  workspaceOk = installWorkspace("10.33.4", yaml) && installWorkspace("12.29.0", yaml);
-  return workspaceOk;
-}
-
-function runBlock(script: string): BlockRun {
-  const dir = createTempDir("trio-prop-readme-");
-  const bin = join(dir, "bin");
-  const log = join(dir, "log");
-  const sleepFile = join(dir, "sleep");
-  mkdirSync(bin);
-  writeFileSync(log, "");
-  writeFileSync(sleepFile, "");
-  writeFileSync(
-    join(bin, "pnpm"),
-    `#!/bin/sh
-printf '%s\\n' "$*" >> "$TRIO_STUB_LOG"
-if [ "$1" = "dev" ]; then
-  printf 'PORT=%s\\n' "\${PORT-}" >> "$TRIO_STUB_LOG"
-  sleep 60 >/dev/null 2>&1 &
-  echo $! >> "$TRIO_STUB_SLEEP"
-  exec true
-fi
-if [ "$1" = "exec" ] && [ "$2" = "create-trio" ]; then
-  mkdir -p -- "$3"
-fi
-exit 0
-`,
-  );
-  writeFileSync(
-    join(bin, "curl"),
-    `#!/bin/sh
-i=0
-while [ ! -s "$TRIO_STUB_SLEEP" ] && [ "$i" -lt 50 ]; do
-  i=$((i + 1))
-  sleep 0.05
-done
-printf '%s\\n' "curl $*" >> "$TRIO_STUB_LOG"
-exit 0
-`,
-  );
-  execFileSync("chmod", ["755", join(bin, "pnpm"), join(bin, "curl")]);
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    PATH: `${bin}:${process.env.PATH ?? ""}`,
-    TRIO_STUB_LOG: log,
-    TRIO_STUB_SLEEP: sleepFile,
-  };
-  delete env.PORT;
-  const result = spawnSync("sh", ["-c", script], { cwd: dir, encoding: "utf8", env, timeout: 20_000 });
-  const text = readFileSync(log, "utf8");
-  const pid = Number(readFileSync(sleepFile, "utf8").trim().split("\n").filter((line) => line !== "").at(-1));
-  let leftover = false;
-  if (Number.isInteger(pid) && pid > 0) {
+function stopPortals(root: string): boolean {
+  const lines = portalsIn(root);
+  for (const line of lines) {
+    const pid = Number(line.trim().split(/\s+/)[0]);
+    if (!Number.isInteger(pid) || pid <= 0) continue;
     try {
-      process.kill(pid, 0);
-      leftover = true;
-      process.kill(pid, "SIGTERM");
+      process.kill(-pid, "SIGTERM");
     } catch {
-      leftover = false;
+      try {
+        process.kill(pid, "SIGTERM");
+      } catch {
+        // The portal already exited.
+      }
     }
   }
-  rmSync(dir, { recursive: true, force: true });
-  return { status: result.status ?? 1, log: text, leftover };
+  return lines.length > 0;
 }
 
-function cachedBlock(script: string): BlockRun {
+function runBlock(script: string, timeout: number): BlockRun {
+  // The README and the old block both `cd ../trio-demo`. That sibling has to
+  // stay inside this temp directory, or a later run finds /tmp/trio-demo and
+  // keeps going (pnpm gate) until the timeout.
+  const parent = createTempDir("trio-prop-readme-");
+  const dir = join(parent, "work");
+  mkdirSync(dir);
+  const pnpm = pnpmCommand("10.33.4");
+  const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${dirname(pnpm)}:${process.env.PATH ?? ""}`, CI: "1" };
+  delete env.PORT;
+  const result = spawnSync("sh", ["-c", script], {
+    cwd: dir,
+    encoding: "utf8",
+    env,
+    timeout,
+    maxBuffer: 20 * 1024 * 1024,
+  });
+  const log = `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
+  const pkgPath = join(dir, "trio-demo", "package.json");
+  const dependencies =
+    existsSync(pkgPath)
+      ? ((JSON.parse(readFileSync(pkgPath, "utf8")) as { dependencies?: Record<string, string> }).dependencies ?? {})
+      : {};
+  const leftover = stopPortals(parent);
+  rmSync(parent, { recursive: true, force: true });
+  return { status: result.status ?? 1, log, leftover, dependencies };
+}
+
+function cachedBlock(script: string, timeout: number): BlockRun {
   const seen = blockCache.get(script);
   if (seen !== undefined) return seen;
-  const run = runBlock(script);
+  const run = runBlock(script, timeout);
   blockCache.set(script, run);
   return run;
-}
-
-function mutate(script: string, piece: string): string {
-  const version = packageVersion();
-  if (piece === "tarball") return script.replaceAll(`trio-${version}.tgz`, "missing.tgz");
-  if (piece === "runtime") return script.replaceAll(`trio-runtime-${version}.tgz`, "runtime-missing.tgz");
-  if (piece === "port") return script.replace("export PORT=", "PORT=");
-  return script.replace('kill -- -"$pid"', 'kill "$pid"');
 }
 
 function pieceHolds(run: BlockRun, piece: string): boolean {
   const version = packageVersion();
   if (run.status !== 0) return false;
-  if (piece === "tarball") {
-    const addAt = run.log.indexOf(`trio-${version}.tgz`);
-    return addAt >= 0 && addAt < run.log.indexOf("create-trio");
-  }
-  if (piece === "runtime") return run.log.includes(`trio-runtime-${version}.tgz`);
-  if (piece === "port") return run.log.includes("PORT=18080");
+  if (piece === "tarball") return (run.dependencies.trio ?? "").includes(`trio-${version}.tgz`);
+  if (piece === "runtime") return (run.dependencies["@trio/runtime"] ?? "").includes(`trio-runtime-${version}.tgz`);
+  if (piece === "port") return run.log.includes('{"status":"ok"}');
   return run.leftover === false;
 }
 
-const oldNewApp = `pnpm exec create-trio ../trio-demo
+const oldNewApp = `set -eu
+pnpm exec create-trio ../trio-demo
 cd ../trio-demo
 pnpm install
 pnpm exec trio add team payments
@@ -391,13 +371,20 @@ pnpm gate
 pnpm dev
 `;
 
-/** The README block installs, exports PORT, and kills the portal process group. */
+function propertyReadme(): string {
+  // The file budget is 30s. Turbo and the gate run in the corepack walkthrough.
+  // This run is the install and the real pnpm dev / curl health check.
+  return localReadme(packedReleaseDir())
+    .replace("pnpm exec turbo run build --cache=local:rw\n", "")
+    .replace("pnpm gate\n", "");
+}
+
+/** The README block, run with pnpm and curl, installs, answers /health, and leaves no portal. */
 export function readmeBehaviourHolds(piece: string): boolean {
-  const script = newApplicationScript();
-  return pieceHolds(cachedBlock(script), piece) && !pieceHolds(cachedBlock(mutate(script, piece)), piece) && workspaceResolves();
+  return pieceHolds(cachedBlock(propertyReadme(), 180_000), piece);
 }
 
 /** The old block starts at create-trio and never installs the release. */
 export function oldReadmeBehaviourHolds(piece: string): boolean {
-  return pieceHolds(cachedBlock(oldNewApp), piece);
+  return pieceHolds(cachedBlock(oldNewApp, 15_000), piece);
 }

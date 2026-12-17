@@ -144,10 +144,13 @@ pnpm add \
   https://github.com/gwasan/trio/releases/download/v0.2.1/trio-gate-0.2.1.tgz
 pnpm exec create-trio ../trio-demo
 cd ../trio-demo
-pnpm install
+# create-trio points trio at the tarball above, so this install updates that one lockfile entry.
+pnpm install --no-frozen-lockfile
 pnpm add -w https://github.com/gwasan/trio/releases/download/v0.2.1/trio-runtime-0.2.1.tgz
 pnpm exec trio add team payments
 # Next.js or NestJS: pnpm exec trio add team ledger --stack nextjs
+# Corepack's pnpm 12 file has no shebang. Turbo execs pnpm, so the app launcher has to come first.
+export PATH="$PWD/bin:$PATH"
 pnpm exec turbo run build --cache=local:rw
 pnpm gate
 export PORT="${PORT:-18080}"
@@ -338,7 +341,7 @@ The gate workflow's job is named `gate` (`.github/workflows/gate.yml`). Branch p
 
 Runtime and gate dependencies are open source: Node.js, TypeScript (Apache-2.0), pnpm (MIT), Turborepo 2.11.16 (MIT), dependency-cruiser (MIT), Playwright (Apache-2.0), the `yaml` package (ISC), fast-check 4.11.0 (MIT), `@types/node` (MIT), check-jsonschema (Apache-2.0), Spectral 6.15.0 (Apache-2.0), oasdiff 1.45.0 (Apache-2.0), `@playwright/mcp` 0.0.87 (Apache-2.0), `@modelcontextprotocol/sdk` (MIT), `@opentelemetry/api`, `@opentelemetry/sdk-trace` and `@opentelemetry/exporter-trace-otlp-http` (Apache-2.0), the OpenTelemetry collector 0.167.0 (Apache-2.0), OpenTofu 1.13.11 (MPL-2.0), tflint 0.66.0 (MPL-2.0), tflint-ruleset-aws 0.50.0 (MPL-2.0), the AWS provider 6.75.0 (MPL-2.0), the random provider 3.9.1 (MPL-2.0), Caddy 2.11.9 (Apache-2.0), Docker Compose 5.8.1 (Apache-2.0), and Helm 3.19.4 (Apache-2.0). This repository is MIT. The AWS module check downloads OpenTofu and tflint. The OpenAPI check downloads oasdiff. The Helm check downloads Helm. None of these checks call a paid service or install a cluster.
 
-The `nextjs` scaffold declares Next.js 16.5.2, React 19.3.1, and react-dom 19.3.1 (MIT), plus `@types/react` 19.3.4 and `@types/react-dom` 19.3.0 (MIT). The `nestjs` scaffold declares `@nestjs/common`, `@nestjs/core`, `@nestjs/platform-express` 12.7.2 and `@nestjs/cli` 12.0.15 (MIT), reflect-metadata 0.2.2 (Apache-2.0), and rxjs 7.8.2 (Apache-2.0). Direct dependencies of those packages are MIT, Apache-2.0, ISC, BSD, BlueOak-1.0.0, or CC-BY-4.0. None are AGPL or closed source. The framework does not install them. The gate type-checks the scaffold with small declaration shims so a team can pass before it installs those packages.
+The `nextjs` scaffold declares Next.js 16.5.2, React 19.3.1, and react-dom 19.3.1 (MIT), plus `@types/react` 19.3.4 and `@types/react-dom` 19.3.0 (MIT). The `nestjs` scaffold declares `@nestjs/common`, `@nestjs/core`, `@nestjs/platform-express` 12.7.0 and `@nestjs/cli` 12.0.15 (MIT), reflect-metadata 0.2.2 (Apache-2.0), and rxjs 7.8.2 (Apache-2.0). Direct dependencies of those packages are MIT, Apache-2.0, ISC, BSD, BlueOak-1.0.0, or CC-BY-4.0. None are AGPL or closed source. The framework does not install them. The gate type-checks the scaffold with small declaration shims so a team can pass before it installs those packages.
 
 These are not open-source libraries, and this repository does not call them:
 

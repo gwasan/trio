@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -45,7 +46,14 @@ function stageRuntime(dir: string): void {
       recursive: true,
       filter: (source) => !source.includes(`${join("platform", "agent-runtime")}/node_modules`),
     });
-    run("npm", ["ci"], scratch);
+    const liveModules = join(root, "spikes/runtime/node_modules");
+    const marker = join(liveModules, ".trio-lock-hash");
+    const lockHash = createHash("sha256").update(readFileSync(join(root, "spikes/runtime/package-lock.json"))).digest("hex");
+    if (existsSync(marker) && readFileSync(marker, "utf8") === lockHash) {
+      symlinkSync(liveModules, join(scratch, "node_modules"));
+    } else {
+      run("npm", ["ci"], scratch);
+    }
     run("npx", ["tsc", "-p", "tsconfig.json"], scratch);
     cpSync(join(root, "dist/platform/agent-runtime/src"), dir, { recursive: true });
     cpSync(join(scratch, "dist/src"), join(dir, "agent"), { recursive: true });
@@ -97,6 +105,45 @@ function stageGate(dir: string): void {
   });
 }
 
+// The property files and the walkthrough each pack. flock so one process builds
+// the tarballs and the others copy that result. The stamp is HEAD, the diff,
+// and untracked files, so a source change builds again.
+if (process.env.TRIO_PACK_LOCKED !== "1") {
+  const locked = spawnSync(
+    "flock",
+    ["-x", join(tmpdir(), "trio-pack-release.lock"), process.execPath, ...process.execArgv, ...process.argv.slice(1)],
+    {
+      cwd: root,
+      env: { ...process.env, TRIO_PACK_LOCKED: "1" },
+      stdio: "inherit",
+    },
+  );
+  process.exit(locked.status ?? 1);
+}
+
+function packStamp(): string {
+  const hash = createHash("sha256");
+  const git = { cwd: root, encoding: "utf8" as const, maxBuffer: 50 * 1024 * 1024 };
+  hash.update(spawnSync("git", ["rev-parse", "HEAD"], git).stdout ?? "");
+  hash.update(spawnSync("git", ["diff", "HEAD"], git).stdout ?? "");
+  const untracked = spawnSync("git", ["ls-files", "-z", "--others", "--exclude-standard"], git).stdout ?? "";
+  for (const name of untracked.split("\0").filter((file) => file !== "").sort()) {
+    hash.update(name);
+    hash.update(readFileSync(join(root, name)));
+  }
+  return hash.digest("hex");
+}
+
+const releaseNames = [`trio-${version}.tgz`, `trio-runtime-${version}.tgz`, `trio-gate-${version}.tgz`];
+const cache = join(tmpdir(), "trio-pack-cache", packStamp());
+if (releaseNames.every((name) => existsSync(join(cache, name)))) {
+  rmSync(destination, { recursive: true, force: true });
+  mkdirSync(destination, { recursive: true });
+  for (const name of releaseNames) cpSync(join(cache, name), join(destination, name));
+  console.log(`packed ${version} into ${destination}`);
+  process.exit(0);
+}
+
 const built = spawnSync(process.execPath, ["scripts/build-dist.js"], { cwd: root, stdio: "inherit" });
 if (built.status !== 0) process.exit(built.status ?? 1);
 
@@ -113,4 +160,6 @@ run("pnpm", ["pack", "--pack-destination", destination], root);
 run("pnpm", ["pack", "--pack-destination", destination], runtime);
 run("pnpm", ["pack", "--pack-destination", destination], gate);
 rmSync(stage, { recursive: true, force: true });
+mkdirSync(cache, { recursive: true });
+for (const name of releaseNames) cpSync(join(destination, name), join(cache, name));
 console.log(`packed ${version} into ${destination}`);

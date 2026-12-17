@@ -87,7 +87,10 @@ function turboBinary(appRoot: string, trioRoot: string): string | undefined {
 
 export function packageTaskEnv(appRoot: string, trioRoot: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
-  const prefix = [join(appRoot, "node_modules", ".bin"), join(trioRoot, "node_modules", ".bin")].join(":");
+  const bins = [join(appRoot, "node_modules", ".bin"), join(trioRoot, "node_modules", ".bin")];
+  // bin/pnpm is executable. Corepack's pnpm 12 file is not, and Turbo execs pnpm.
+  if (existsSync(join(appRoot, "bin", "pnpm"))) bins.unshift(join(appRoot, "bin"));
+  const prefix = bins.join(":");
   env.PATH = env.PATH === undefined || env.PATH === "" ? prefix : `${prefix}:${env.PATH}`;
   for (const key of REMOTE_CACHE_ENV) delete env[key];
   env.TURBO_TELEMETRY_DISABLED = "1";

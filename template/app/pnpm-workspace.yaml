@@ -1,13 +1,3 @@
-# pnpm 12 will not install a package published in the last day unless it is listed here.
-# turbo 2.11.16 and its six platform packages are inside that window.
-minimumReleaseAgeExclude:
-  - turbo@2.11.16
-  - "@turbo/darwin-64@2.11.16"
-  - "@turbo/darwin-arm64@2.11.16"
-  - "@turbo/linux-64@2.11.16"
-  - "@turbo/linux-arm64@2.11.16"
-  - "@turbo/windows-64@2.11.16"
-  - "@turbo/windows-arm64@2.11.16"
 packages:
   - "apps/*/*"
 allowBuilds:

@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
 import { applyAllowBuilds, missingPnpmMessage, pnpmVersion, supportedPnpm, unsupportedPnpmMessage } from "./git-build.ts";
@@ -62,6 +62,10 @@ export function createApp(dir: string | undefined, env: NodeJS.ProcessEnv = proc
   const version = trioVersion(trio);
   mkdirSync(dir, { recursive: true });
   cpSync(join(trio, "template/app"), dir, { recursive: true });
+  // pnpm pack stores this script as 0644. A shell skips it, and Turbo then execs
+  // corepack's shebang-less pnpm 12 file (Exec format error, os error 8).
+  const launcher = join(dir, "bin", "pnpm");
+  if (existsSync(launcher)) chmodSync(launcher, 0o755);
   replaceVersion(dir, version);
   const dotfiles: ReadonlyArray<readonly [string, string]> = [
     [".npmrc", "engine-strict=true\n"],

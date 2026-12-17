@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -24,9 +24,22 @@ function newApplicationScript(): string {
   return script;
 }
 
-function pnpmBinDir(pnpmVersion: string, dir: string): string {
-  execFileSync("npm", ["install", "--silent", "--prefix", dir, `pnpm@${pnpmVersion}`], { stdio: "pipe" });
-  return join(dir, "node_modules/.bin");
+function corepackEnv(pnpmVersion: string): { env: NodeJS.ProcessEnv; home: string } {
+  const home = tempDir();
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    COREPACK_HOME: home,
+    COREPACK_ENABLE_DOWNLOAD_PROMPT: "0",
+  };
+  delete env.PORT;
+  delete env.PNPM_HOME;
+  const prepared = spawnSync("corepack", ["prepare", `pnpm@${pnpmVersion}`, "--activate"], {
+    env,
+    encoding: "utf8",
+    timeout: 120_000,
+  });
+  assert.equal(prepared.status, 0, `${pnpmVersion}\n${prepared.stdout ?? ""}\n${prepared.stderr ?? ""}`);
+  return { env, home };
 }
 
 function portalCommands(root: string): string[] {
@@ -58,7 +71,7 @@ function localScript(packed: string): string {
 }
 
 test(
-  "the README new application block installs packed tarballs on pnpm 10.33.4 and pnpm 12",
+  "the README block on corepack pnpm 10.33.4 and pnpm 12.29.0 builds five teams",
   { timeout: 1_200_000 },
   () => {
     const packed = tempDir();
@@ -81,10 +94,9 @@ test(
     const schema = join(trio, ".venv/bin/check-jsonschema");
     try {
       for (const pnpmVersion of ["10.33.4", "12.29.0"]) {
-        const pnpmHome = tempDir();
-        const path = `${pnpmBinDir(pnpmVersion, pnpmHome)}:${process.env.PATH ?? ""}`;
-        const env: NodeJS.ProcessEnv = { ...process.env, PATH: path };
-        delete env.PORT;
+        const prepared = corepackEnv(pnpmVersion);
+        const env = prepared.env;
+        const pnpmHome = prepared.home;
         if (existsSync(schema)) env.TRIO_JSONSCHEMA_BIN = schema;
         for (const name of [`trio-${version}.tgz`, `trio-runtime-${version}.tgz`, `trio-gate-${version}.tgz`]) {
           const alone = tempDir();
@@ -110,8 +122,15 @@ test(
         }
         const parent = tempDir();
         try {
+          // pnpm 12's corepack file is the shebang-less launcher beside pnpm-native.
+          // Turbo execs whichever `pnpm` is first on PATH. The shell can run that
+          // file; Turbo reports Exec format error (os error 8).
+          if (pnpmVersion.startsWith("12.")) {
+            env.PATH = `${join(pnpmHome, "v1", "pnpm", pnpmVersion)}:${env.PATH ?? ""}`;
+          }
           assert.equal(env.PORT, undefined);
           assert.match(script, /export PORT="\$\{PORT:-18080\}"/);
+          assert.match(script, /export PATH="\$PWD\/bin:\$PATH"/);
           assert.match(script, /kill -- -"\$pid"/);
           const started = Date.now();
           const walk = spawnSync("sh", ["-c", script], {
@@ -125,8 +144,11 @@ test(
           const elapsed = Date.now() - started;
           const workspacePath = join(parent, "trio-demo", "pnpm-workspace.yaml");
           const workspace = existsSync(workspacePath) ? readFileSync(workspacePath, "utf8") : "";
-          assert.equal(walk.status, 0, `${pnpmVersion} ${elapsed}ms\n${output}\n${workspace}`);
+          const launcher = join(parent, "trio-demo", "bin", "pnpm");
+          const launcherMode = existsSync(launcher) ? (statSync(launcher).mode & 0o777).toString(8) : "missing";
+          assert.equal(walk.status, 0, `${pnpmVersion} ${elapsed}ms launcher ${launcherMode}\n${output}\n${workspace}`);
           assert.equal(workspace.includes("minimumReleaseAge: 0"), false, workspace);
+          assert.equal(workspace.includes("minimumReleaseAgeExclude"), false, workspace);
           assert.match(output, /\{"status":"ok"\}/);
           assert.equal(output.includes("Exec format error"), false, `${pnpmVersion}\n${output}`);
           assert.equal(output.includes("ERR_MODULE_NOT_FOUND"), false, pnpmVersion);
@@ -135,12 +157,61 @@ test(
           const left = portalCommands(parent);
           assert.deepEqual(left, [], `${pnpmVersion} left a portal running\n${left.join("\n")}\n${output}`);
           const app = join(parent, "trio-demo");
+          env.PATH = `${join(app, "bin")}:${env.PATH ?? ""}`;
           const dependency = (
             JSON.parse(readFileSync(join(app, "package.json"), "utf8")) as { dependencies: Record<string, string> }
           ).dependencies;
           assert.equal(dependency.trio?.includes(".tgz"), true, dependency.trio);
           assert.equal(existsSync(join(app, "node_modules/trio/dist/platform/portal/src/server.js")), true);
           assert.equal(existsSync(join(app, "node_modules/@trio/runtime/package.json")), true);
+          for (const team of ["accounts", "catalog", "orders", "support"]) {
+            const added = spawnSync("pnpm", ["exec", "trio", "add", "team", team], {
+              cwd: app,
+              encoding: "utf8",
+              env,
+              timeout: 120_000,
+              maxBuffer: 20 * 1024 * 1024,
+            });
+            assert.equal(added.status, 0, `${pnpmVersion} ${team}\n${added.stdout ?? ""}\n${added.stderr ?? ""}`);
+          }
+          for (const [team, stack] of [
+            ["billing", "nestjs"],
+            ["storefront", "nextjs"],
+          ] as const) {
+            const added = spawnSync("pnpm", ["exec", "trio", "add", "team", team, "--stack", stack], {
+              cwd: app,
+              encoding: "utf8",
+              env,
+              timeout: 180_000,
+              maxBuffer: 20 * 1024 * 1024,
+            });
+            assert.equal(added.status, 0, `${pnpmVersion} ${team}\n${added.stdout ?? ""}\n${added.stderr ?? ""}`);
+          }
+          const buildStarted = Date.now();
+          const built = spawnSync("pnpm", ["exec", "turbo", "run", "build", "--cache=local:rw", "--output-logs=full"], {
+            cwd: app,
+            encoding: "utf8",
+            env,
+            timeout: 180_000,
+            maxBuffer: 20 * 1024 * 1024,
+          });
+          const buildElapsed = Date.now() - buildStarted;
+          const buildOutput = `${built.stdout ?? ""}\n${built.stderr ?? ""}`;
+          assert.equal(built.status, 0, `${pnpmVersion} five teams ${buildElapsed}ms\n${buildOutput}`);
+          assert.equal(buildOutput.includes("Exec format error"), false, `${pnpmVersion}\n${buildOutput}`);
+          assert.match(buildOutput, /@app\/orders-api:build/);
+          assert.match(buildOutput, /@app\/payments-web:build/);
+          const afterTeams = readFileSync(workspacePath, "utf8");
+          assert.equal(afterTeams.includes("minimumReleaseAgeExclude"), false, afterTeams);
+          const gated = spawnSync("pnpm", ["gate"], {
+            cwd: app,
+            encoding: "utf8",
+            env,
+            timeout: 180_000,
+            maxBuffer: 20 * 1024 * 1024,
+          });
+          assert.equal(gated.status, 0, `${pnpmVersion} gate\n${gated.stdout ?? ""}\n${gated.stderr ?? ""}`);
+          console.log(`walkthrough ${pnpmVersion} verbatim ${elapsed}ms five-team build ${buildElapsed}ms`);
         } finally {
           for (const line of portalCommands(parent)) {
             const pid = Number(line.trim().split(/\s+/)[0]);
