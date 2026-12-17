@@ -145,11 +145,6 @@ function rawFromSdk(response: ConverseCommandOutput): unknown {
   };
 }
 
-/** gpt-oss reasons by default. Low effort leaves room for the tool call inside maxTokens. */
-function lowReasoningEffort(modelId: string): boolean {
-  return modelId.includes("gpt-oss");
-}
-
 /**
  * Real Bedrock Converse client. Constructed only when configuration says
  * `bedrock.mode: aws`. It uses the AWS profile from configuration and the
@@ -181,16 +176,8 @@ export class AwsBedrockConverseClient implements BedrockConverseClient {
       messages: toSdkMessages(request) as ConverseCommandInput["messages"],
       toolConfig: toSdkTools(request) as ConverseCommandInput["toolConfig"],
       inferenceConfig: request.maxTokens === undefined ? undefined : { maxTokens: request.maxTokens },
-      ...(lowReasoningEffort(request.modelId) ? { outputConfig: { effort: "low" } } : {}),
     };
-    let response: ConverseCommandOutput;
-    try {
-      response = await this.send(commandInput);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "";
-      if (!lowReasoningEffort(request.modelId) || !/effort|outputConfig/i.test(message)) throw error;
-      response = await this.send({ ...commandInput, outputConfig: undefined });
-    }
+    const response = await this.send(commandInput);
     return normaliseProviderResponse(rawFromSdk(response));
   }
 

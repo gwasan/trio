@@ -150,12 +150,12 @@ test("the AWS adapter normalises a recorded string tool input", async () => {
 });
 
 test("gpt-oss reasoning is kept and a tool call beside it is the turn", async () => {
-  let effort: string | undefined;
+  const sent: ConverseCommand[] = [];
   const client = new AwsBedrockConverseClient({
     region,
     createSdk: () => ({
       async send(command: ConverseCommand): Promise<ConverseCommandOutput> {
-        effort = command.input.outputConfig?.effort;
+        sent.push(command);
         return {
           $metadata: {},
           stopReason: "tool_use",
@@ -185,7 +185,8 @@ test("gpt-oss reasoning is kept and a tool call beside it is the turn", async ()
     maxTokens: 2048,
     messages: [{ role: "user", content: [{ text: "Draft the spec." }] }],
   });
-  assert.equal(effort, "low");
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]?.input.outputConfig, undefined);
   const tool = response.output.message.content.find((block) => "toolUse" in block);
   assert.equal(tool !== undefined && "toolUse" in tool && tool.toolUse.name === "write_work_item", true);
   client.destroy();

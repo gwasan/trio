@@ -6,8 +6,9 @@ export type SpecAttempt = "written" | "retry" | "escalate" | "stall";
 const plainName = /^[A-Za-z0-9-]+$/;
 
 /**
- * A model that says it wrote a spec is not done until the file is on disk.
- * A missing file retries on the next ladder rung, then escalates. It is never success.
+ * A valid spec file is success only when the model also claimed it.
+ * A missing file, claimed or not, retries the next ladder rung. The last rung
+ * escalates when the model claimed a file, and stalls when it did not.
  */
 export function specAttemptOutcome(input: {
   claimedWritten: boolean;
@@ -16,9 +17,9 @@ export function specAttemptOutcome(input: {
   ladderLength: number;
 }): SpecAttempt {
   if (input.claimedWritten && input.fileExists) return "written";
-  if (!input.claimedWritten) return "stall";
-  if (input.rung + 1 < input.ladderLength) return "retry";
-  return "escalate";
+  if (!input.fileExists && input.rung + 1 < input.ladderLength) return "retry";
+  if (!input.fileExists && input.claimedWritten) return "escalate";
+  return "stall";
 }
 
 export function claimsWrittenSpec(text: string): boolean {

@@ -54,9 +54,8 @@ test("a claimed spec is success only when the file exists", () => {
           ladderLength: sample.ladderLength,
         });
         if (sample.claimedWritten && ready) return result === "written";
-        if (sample.claimedWritten) {
-          return result === (sample.rung + 1 < sample.ladderLength ? "retry" : "escalate");
-        }
+        if (!ready && sample.rung + 1 < sample.ladderLength) return result === "retry";
+        if (!ready && sample.claimedWritten) return result === "escalate";
         return result === "stall";
       } finally {
         deleteTempDir(dir);

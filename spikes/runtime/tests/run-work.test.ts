@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -13,7 +13,7 @@ import { ChiefRuntime } from "../src/chief/runtime.js";
 import { loadConfig } from "../src/config.js";
 import { SqliteTeamMemory } from "../src/memory.js";
 import { ScriptedBedrockClient, chiefDraftResponse } from "../src/model/fake-client.js";
-import type { ConverseResponse } from "../src/model/types.js";
+import type { ConverseRequest, ConverseResponse } from "../src/model/types.js";
 import { runLocalWorkItem, runtimeConfigDir } from "../src/run-work.js";
 
 setLogger(null);
@@ -181,6 +181,107 @@ test("a ValidationException is the Fix line, with spend, and leaves no spec", as
   assert.match(result.error ?? "", /ValidationException: the model id is not allowed/);
   assert.equal((result.error ?? "").includes(request), false);
   assert.equal(typeof result.spentUsd, "number");
+  const specs = path.join(workRoot, "specs", "payments");
+  let files: string[] = [];
+  try {
+    files = readdirSync(specs);
+  } catch {
+    files = [];
+  }
+  assert.deepEqual(files, []);
+});
+
+const firstModel = "openai.gpt-oss-20b-1:0";
+const secondModel = "qwen.qwen3-coder-30b-a3b-v1:0";
+const thirdModel = "openai.gpt-oss-120b-1:0";
+
+function pythonThenNext(request: ConverseRequest): ConverseResponse {
+  const hadTool = request.messages.some((message) => message.content.some((part) => "toolResult" in part));
+  if (request.modelId === firstModel) {
+    if (!hadTool) {
+      return {
+        stopReason: "tool_use",
+        output: {
+          message: {
+            role: "assistant",
+            content: [
+              {
+                toolUse: {
+                  toolUseId: "py-1",
+                  name: "write_work_item",
+                  input: {
+                    why: "Refunds",
+                    checks: [{ number: 1, says: "returns the refund", test: "apps/payments/api/tests/refunds.py" }],
+                  },
+                },
+              },
+            ],
+          },
+        },
+        usage: { inputTokens: 10, outputTokens: 4 },
+      };
+    }
+    return {
+      stopReason: "end_turn",
+      output: { message: { role: "assistant", content: [{ text: "I cannot produce the checks." }] } },
+      usage: { inputTokens: 10, outputTokens: 4 },
+    };
+  }
+  return chiefDraftResponse(request);
+}
+
+test("a .py check steps to the next model, which writes a .test.ts spec", async () => {
+  const workRoot = mkdtempSync(path.join(tmpdir(), "trio-run-py-"));
+  const bedrock = new ScriptedBedrockClient(pythonThenNext);
+  const result = await runLocalWorkItem({
+    team: "payments",
+    request: "add GET /refunds/:id",
+    workRoot,
+    configDir,
+    dockerPresent: false,
+    bedrock,
+    spawnEngineer: () => {
+      throw new Error("the engineer must not start");
+    },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.state, "WaitingOwnerYes");
+  assert.ok(result.specPath);
+  const spec = readFileSync(result.specPath, "utf8");
+  assert.match(spec, /\.test\.ts/);
+  assert.equal(spec.includes(".py"), false);
+  const models = bedrock.calls.map((call) => call.modelId);
+  assert.equal(models[0], firstModel);
+  assert.ok(models.includes(secondModel));
+  assert.equal(models.includes(thirdModel), false);
+  const told = JSON.stringify(bedrock.calls[0]);
+  assert.match(told, /apps\/payments\/api\/tests\/<name>\.test\.ts/);
+  assert.match(told, /apps\/<team>\/api\/tests\/<name>\.test\.ts/);
+  const correction = bedrock.calls.find((call) => call.modelId === firstModel && JSON.stringify(call.messages).includes(".py"));
+  assert.ok(correction);
+  assert.match(JSON.stringify(correction.messages), /A \.test\.ts path is required \(not \.py or missing\)/);
+});
+
+test("a spend cap stops the ladder before the next model", async () => {
+  const workRoot = mkdtempSync(path.join(tmpdir(), "trio-run-cap-"));
+  const request = "add GET /refunds/:id";
+  const bedrock = new ScriptedBedrockClient(pythonThenNext);
+  const result = await runLocalWorkItem({
+    team: "payments",
+    request,
+    workRoot,
+    configDir,
+    dockerPresent: false,
+    spendCapUsd: 0,
+    bedrock,
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error ?? "", /Spend cap exceeded/);
+  assert.equal((result.error ?? "").includes(request), false);
+  assert.deepEqual(
+    bedrock.calls.map((call) => call.modelId),
+    [firstModel],
+  );
   const specs = path.join(workRoot, "specs", "payments");
   let files: string[] = [];
   try {
