@@ -375,7 +375,7 @@ test("the test runner main rejects a raised retry and does not need a manifest",
   const dir = createTempDir("trio-main-");
   try {
     mkdirSync(join(dir, "platform/gate/src"), { recursive: true });
-    for (const file of ["run-tests.ts", "is-main.ts", "repo-root.ts", "pr-diff.ts", "select-tests.ts"]) {
+    for (const file of ["run-tests.ts", "is-main.ts", "repo-root.ts", "pr-diff.ts", "scan-roots.ts", "select-tests.ts", "stack-profile.ts", "stack-adapters.ts"]) {
       copyFileSync(join(root, "platform/gate/src", file), join(dir, "platform/gate/src", file));
     }
     writeFileSync(join(dir, "pnpm-workspace.yaml"), "packages: []\n");
@@ -409,7 +409,7 @@ test("the test runner main rejects a spec it does not run", () => {
   const dir = createTempDir("trio-unrun-");
   try {
     mkdirSync(join(dir, "platform/gate/src"), { recursive: true });
-    for (const file of ["run-tests.ts", "is-main.ts", "repo-root.ts", "pr-diff.ts", "select-tests.ts"]) {
+    for (const file of ["run-tests.ts", "is-main.ts", "repo-root.ts", "pr-diff.ts", "scan-roots.ts", "select-tests.ts", "stack-profile.ts", "stack-adapters.ts"]) {
       copyFileSync(join(root, "platform/gate/src", file), join(dir, "platform/gate/src", file));
     }
     writeFileSync(join(dir, "pnpm-workspace.yaml"), "packages: []\n");

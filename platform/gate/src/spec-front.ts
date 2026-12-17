@@ -3,6 +3,7 @@ import { join, relative } from "node:path";
 
 import { parse } from "yaml";
 
+import { isDeclaredBuildOutput } from "./stack-profile.ts";
 import { TEAM_NAME } from "./teams.ts";
 
 export type AcceptanceCheck = {
@@ -108,9 +109,10 @@ function walk(dir: string, root: string, files: string[]): void {
     return;
   }
   for (const name of names) {
-    if (name === "node_modules" || name === ".git" || name === "dist") continue;
+    if (name === "node_modules" || name === ".git") continue;
     const path = join(dir, name);
     const rel = relative(root, path).replaceAll("\\", "/");
+    if (isDeclaredBuildOutput(root, rel)) continue;
     if (rel === "platform/gate/fixtures" || rel.startsWith("platform/gate/fixtures/")) continue;
     if (statSync(path).isDirectory()) {
       walk(path, root, files);

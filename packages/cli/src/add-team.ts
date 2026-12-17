@@ -3,10 +3,27 @@ import { dirname, join } from "node:path";
 
 import { parse, stringify } from "yaml";
 
-import { areaRules, expectedScripts, stackProfiles, stacksDirectory } from "../../../platform/gate/src/stack-profile.ts";
+import {
+  areaRules,
+  expectedScripts,
+  profileApplies,
+  stackProfiles,
+  stacksDirectory,
+  type PackageArea,
+} from "../../../platform/gate/src/stack-profile.ts";
 import { TEAM_NAME } from "../../../platform/gate/src/teams.ts";
 
 const reserved = new Set(["platform", "fixtures", "node_modules", "dist"]);
+
+export type AreaStacks = {
+  readonly web?: string;
+  readonly api?: string;
+};
+
+type ResolvedAreas = {
+  readonly web: string;
+  readonly api: string;
+};
 
 type YamlRecord = Record<string, unknown>;
 
@@ -28,7 +45,19 @@ function ownerLogin(root: string): string {
   return "gwasan";
 }
 
-function teamFiles(name: string, stack: string): ReadonlyArray<readonly [string, string]> {
+function teamYaml(name: string, stack: string | AreaStacks): string {
+  const tail = `extra_checks: []\ntools: []\n`;
+  if (typeof stack === "string") {
+    return stack === "plain" ? `team: ${name}\n${tail}` : `team: ${name}\nstack: ${stack}\n${tail}`;
+  }
+  const lines: string[] = [];
+  if (stack.web !== undefined && stack.web !== "plain") lines.push(`  web: ${stack.web}`);
+  if (stack.api !== undefined && stack.api !== "plain") lines.push(`  api: ${stack.api}`);
+  if (lines.length === 0) return `team: ${name}\n${tail}`;
+  return `team: ${name}\nstack:\n${lines.join("\n")}\n${tail}`;
+}
+
+function teamFiles(name: string, stack: string | AreaStacks): ReadonlyArray<readonly [string, string]> {
   const title = name;
   return [
     [
@@ -85,7 +114,7 @@ function teamFiles(name: string, stack: string): ReadonlyArray<readonly [string,
     [`specs/${name}/.gitkeep`, ""],
     [
       `config/teams/${name}/team.yaml`,
-      stack === "plain" ? `team: ${name}\nextra_checks: []\ntools: []\n` : `team: ${name}\nstack: ${stack}\nextra_checks: []\ntools: []\n`,
+      teamYaml(name, stack),
     ],
     [`config/teams/${name}/routines.yaml`, `team: ${name}\nroutines: []\n`],
   ];
@@ -161,20 +190,14 @@ function addHelm(root: string, name: string): void {
   writeFileSync(file, stringify(document));
 }
 
-export function addTeam(name: string | undefined, root: string, stack = "plain"): number {
+export function addTeam(name: string | undefined, root: string, stack: string | AreaStacks = "plain"): number {
   if (name === undefined || !TEAM_NAME.test(name) || reserved.has(name)) {
     console.error("Fix: team name must match [a-z][a-z0-9-]{0,31} and must not be platform, fixtures, node_modules, or dist.");
     return 1;
   }
-  if (!stackProfiles().has(stack)) {
-    console.error(`Fix: stack ${stack} is not a profile. Profiles: ${[...stackProfiles().keys()].sort().join(", ")}.`);
-    return 1;
-  }
-  const scaffold = join(stacksDirectory(), stack);
-  if (stack !== "plain" && !existsSync(scaffold)) {
-    console.error(`Fix: config/stacks/${stack}/ scaffold is missing. The profile is valid. Add that directory, or scaffold the team by hand.`);
-    return 1;
-  }
+  const areas = resolveAreas(stack);
+  if (areas === undefined) return 1;
+  if (!scaffoldsReady(areas)) return 1;
   if (!existsSync(join(root, "trio.config.yaml"))) {
     console.error("Fix: run trio add team inside an app created by create-trio.");
     return 1;
@@ -188,9 +211,12 @@ export function addTeam(name: string | undefined, root: string, stack = "plain")
     mkdirSync(join(path, ".."), { recursive: true });
     writeFileSync(path, contents);
   }
-  const profile = stackProfiles().get(stack);
-  if (profile !== undefined && profile.area !== "both") copyScaffold(scaffold, join(root, "apps", name, profile.area), name);
-  applyScripts(root, name, stack);
+  for (const area of ["web", "api"] as const) {
+    const id = areas[area];
+    if (id === "plain") continue;
+    copyScaffold(join(stacksDirectory(), id), join(root, "apps", name, area), name);
+  }
+  applyScripts(root, name, areas);
   if (ensureTurbo(root) !== 0) return 1;
   const login = ownerLogin(root);
   addCodeowners(root, name, login);
@@ -201,12 +227,59 @@ export function addTeam(name: string | undefined, root: string, stack = "plain")
   return 0;
 }
 
-function applyScripts(root: string, name: string, stack: string): void {
+function profileList(): string {
+  return [...stackProfiles().keys()].sort().join(", ");
+}
+
+function resolveAreas(stack: string | AreaStacks): ResolvedAreas | undefined {
+  if (typeof stack === "string") {
+    if (!stackProfiles().has(stack)) {
+      console.error(`Fix: stack ${stack} is not a profile. Profiles: ${profileList()}.`);
+      return undefined;
+    }
+    return {
+      web: profileApplies(stack, "web") ? stack : "plain",
+      api: profileApplies(stack, "api") ? stack : "plain",
+    };
+  }
+  const web = stack.web ?? "plain";
+  const api = stack.api ?? "plain";
+  for (const [area, id] of [
+    ["web", web],
+    ["api", api],
+  ] as const) {
+    if (!knownAreaStack(id, area)) return undefined;
+  }
+  return { web, api };
+}
+
+function knownAreaStack(id: string, area: PackageArea): boolean {
+  if (!stackProfiles().has(id)) {
+    console.error(`Fix: stack ${id} is not a profile. Profiles: ${profileList()}.`);
+    return false;
+  }
+  if (profileApplies(id, area)) return true;
+  const profile = stackProfiles().get(id);
+  console.error(`Fix: stack ${id} applies to ${profile?.area}. ${area} needs a profile for that area.`);
+  return false;
+}
+
+function scaffoldsReady(areas: ResolvedAreas): boolean {
+  for (const id of new Set([areas.web, areas.api])) {
+    if (id === "plain") continue;
+    if (existsSync(join(stacksDirectory(), id))) continue;
+    console.error(`Fix: config/stacks/${id}/ scaffold is missing. The profile is valid. Add that directory, or scaffold the team by hand.`);
+    return false;
+  }
+  return true;
+}
+
+function applyScripts(root: string, name: string, areas: ResolvedAreas): void {
   for (const area of ["api", "web"] as const) {
     const file = join(root, "apps", name, area, "package.json");
     if (!existsSync(file)) continue;
     const pkg = JSON.parse(readFileSync(file, "utf8")) as { scripts?: Record<string, string> };
-    pkg.scripts = { ...expectedScripts(areaRules(stack, area)) };
+    pkg.scripts = { ...expectedScripts(areaRules(areas[area], area)) };
     writeFileSync(file, `${JSON.stringify(pkg, null, 2)}\n`);
   }
 }

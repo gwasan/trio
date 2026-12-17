@@ -4,14 +4,14 @@ import { join, relative } from "node:path";
 import ts from "typescript";
 
 import { readScanRoots } from "./scan-roots.ts";
-import { readTeamStack } from "./stack-profile.ts";
+import { isDeclaredBuildOutput, readTeamStack } from "./stack-profile.ts";
 import { locateTeam, teamFileClass } from "./team-source.ts";
 
 function stackFor(root: string, fileRel: string): string {
   const located = locateTeam(fileRel);
   if (located === undefined || (located.area !== "api" && located.area !== "web")) return "plain";
   const base = located.prefix === "" ? root : join(root, located.prefix);
-  return readTeamStack(base, located.team);
+  return readTeamStack(base, located.team, located.area);
 }
 
 function commentAllowed(text: string, start: number, raw: string): boolean {
@@ -44,6 +44,7 @@ function walk(dir: string, root: string, files: string[]): void {
     if (name === ".gitkeep") continue;
     const path = join(dir, name);
     const rel = relative(root, path).replaceAll("\\", "/");
+    if (isDeclaredBuildOutput(root, rel)) continue;
     if (rel === "platform/gate/fixtures" || rel.startsWith("platform/gate/fixtures/")) continue;
     const info = statSync(path);
     if (info.isDirectory()) {

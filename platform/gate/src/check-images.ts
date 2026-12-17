@@ -3,6 +3,7 @@ import { join, relative } from "node:path";
 
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
+import { isDeclaredBuildOutput } from "./stack-profile.ts";
 
 const digest = /@sha256:[a-f0-9]{64}$/;
 const mirrors = new Set(["public.ecr.aws", "ghcr.io"]);
@@ -76,8 +77,8 @@ function hitsIn(text: string, rel: string): ImageHit[] {
   return hits;
 }
 
-function consider(rel: string): boolean {
-  if (rel.includes("node_modules") || rel.includes("/dist/") || rel.startsWith("dist/")) return false;
+function consider(root: string, rel: string): boolean {
+  if (rel.includes("node_modules") || isDeclaredBuildOutput(root, rel)) return false;
   const base = rel.split("/").pop() ?? "";
   if (base === "Dockerfile" || base.endsWith(".Dockerfile") || base.startsWith("Dockerfile")) return true;
   if (base.includes("compose") && (base.endsWith(".yml") || base.endsWith(".yaml"))) return true;
@@ -90,14 +91,15 @@ function consider(rel: string): boolean {
 function walk(dir: string, root: string, files: string[]): void {
   if (!existsSync(dir)) return;
   for (const name of readdirSync(dir)) {
-    if (name === "node_modules" || name === "dist" || name === ".git") continue;
+    if (name === "node_modules" || name === ".git") continue;
     const path = join(dir, name);
     const rel = relative(root, path).replaceAll("\\", "/");
+    if (isDeclaredBuildOutput(root, rel)) continue;
     if (statSync(path).isDirectory()) {
       walk(path, root, files);
       continue;
     }
-    if (consider(rel)) files.push(path);
+    if (consider(root, rel)) files.push(path);
   }
 }
 

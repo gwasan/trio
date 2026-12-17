@@ -30,8 +30,8 @@ export function scriptDriftProblems(root: string): string[] {
   const problems: string[] = [];
   for (const team of readdirSync(apps).sort()) {
     if (!TEAM_NAME.test(team) || !statSync(join(apps, team)).isDirectory()) continue;
-    const stack = readTeamStack(root, team);
     for (const area of ["api", "web"] as const) {
+      const stack = readTeamStack(root, team, area);
       const file = join(apps, team, area, "package.json");
       if (!existsSync(file) || !statSync(file).isFile()) continue;
       const rel = `apps/${team}/${area}/package.json`;
