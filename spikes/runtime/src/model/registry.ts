@@ -59,13 +59,22 @@ const BUILT_IN_FACTORIES: Record<BuiltInAdapter, BuiltInFactory> = {
   "openai-compatible": (id, definition) => OpenAICompatibleClient.fromConfig(id, definition),
 };
 
+function builtInFactory(adapter: BuiltInAdapter): BuiltInFactory {
+  switch (adapter) {
+    case "bedrock":
+      return BUILT_IN_FACTORIES.bedrock;
+    case "openai-compatible":
+      return BUILT_IN_FACTORIES["openai-compatible"];
+  }
+}
+
 async function buildProvider(
   id: string,
   definition: ProviderConfig,
   config: RuntimeConfig,
   options: { configDir?: string; bedrock: () => ModelProvider },
 ): Promise<ModelProvider> {
-  if (isBuiltInAdapter(definition.adapter)) return BUILT_IN_FACTORIES[definition.adapter](id, definition, options);
+  if (isBuiltInAdapter(definition.adapter)) return builtInFactory(definition.adapter)(id, definition, options);
   const file = moduleFile(definition.adapter, options.configDir ?? config.configDir);
   return loadModule(file, {
     id,
