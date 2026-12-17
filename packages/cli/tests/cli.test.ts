@@ -625,7 +625,11 @@ test("a fresh app installs the pinned ref and passes trio check", { timeout: 300
   const mirror = tempDir();
   const repo = join(mirror, "repo.git");
   try {
-    execFileSync("pnpm", ["exec", "trio", "new", app], { cwd: trio, stdio: "pipe" });
+    const created = spawnSync(process.execPath, [join(trio, "packages/cli/bin/trio.js"), "new", app], {
+      cwd: trio,
+      encoding: "utf8",
+    });
+    assert.equal(created.status, 0, `${created.stdout ?? ""}\n${created.stderr ?? ""}`);
     const pkg = JSON.parse(readFileSync(join(app, "package.json"), "utf8")) as {
       dependencies: Record<string, string>;
     };
