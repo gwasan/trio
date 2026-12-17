@@ -6,8 +6,8 @@ import ts from "typescript";
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
 
-const sourceFile = /(?:^|\/)(?:apis|screens)\/([a-z0-9-]+)\/src\//;
-const testFile = /(?:^|\/)(?:apis|screens)\/([a-z0-9-]+)\/tests\/.+\.(?:test|spec)\.ts$/;
+const sourceFile = /(?:^|\/)apps\/([a-z0-9-]+)\/(?:api|web)\/src\//;
+const testFile = /(?:^|\/)apps\/([a-z0-9-]+)\/(?:api|web)\/tests\/.+\.(?:test|spec)\.ts$/;
 const testModules = new Set(["node:test", "@playwright/test"]);
 
 function normalise(file: string): string {
@@ -209,12 +209,12 @@ export function missingTeamTestProblems(files: readonly string[], options: TeamC
       "that calls test() or it() and adds an assertion the base version does not have. A deleted file, a rename, a comment or whitespace-only edit, or a file with no new assertion does not count.";
     if (removed.length > 0) {
       problems.push(
-        `Fix: ${paths.join(", ")} changes ${team} source and this change deletes ${removed.join(", ")} without adding or changing a test for ${team}. Add or change a file under apis/${team}/tests/ or screens/${team}/tests/ ${requirement}`,
+        `Fix: ${paths.join(", ")} changes ${team} source and this change deletes ${removed.join(", ")} without adding or changing a test for ${team}. Add or change a file under apps/${team}/api/tests/ or apps/${team}/web/tests/ ${requirement}`,
       );
       continue;
     }
     problems.push(
-      `Fix: ${paths.join(", ")} changes ${team} source and this change does not add or change a test for ${team}. Add or change a file under apis/${team}/tests/ or screens/${team}/tests/ ${requirement}`,
+      `Fix: ${paths.join(", ")} changes ${team} source and this change does not add or change a test for ${team}. Add or change a file under apps/${team}/api/tests/ or apps/${team}/web/tests/ ${requirement}`,
     );
   }
   return problems;

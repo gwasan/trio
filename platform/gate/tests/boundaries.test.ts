@@ -9,7 +9,7 @@ const root = repoRoot(import.meta.url);
 const bin = join(root, "node_modules/.bin/depcruise");
 const config = join(root, "platform/lint/dependency-cruiser.cjs");
 
-function cruise(fixture: string, entry = "apis") {
+function cruise(fixture: string, entry = "apps") {
   return spawnSync(bin, ["--config", config, "--output-type", "err-long", entry], {
     cwd: join(root, "platform/lint/fixtures", fixture),
     encoding: "utf8",
@@ -25,7 +25,7 @@ test("an import of another team's internal file fails and names the fix", () => 
   assert.match(flat, /no-cross-team-internal/);
   assert.match(
     flat,
-    /Fix: import the other team only through its public entry point \(apis\/<team>\/src\/index\.ts or screens\/<team>\/src\/index\.ts\)\./,
+    /Fix: import the other team only through src\/public\.ts\. That is the only public file its stack profile lists\./,
   );
 });
 

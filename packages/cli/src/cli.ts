@@ -25,10 +25,38 @@ function withoutDir(args: readonly string[]): string[] {
   return [...args.slice(0, index), ...args.slice(index + 2)];
 }
 
+function teamRequest(command: string | undefined, rest: readonly string[]): readonly string[] | undefined {
+  if (command === "add-team") return rest;
+  if (command === "add" && rest[0] === "team") return rest.slice(1);
+  return undefined;
+}
+
+function nameAndStack(args: readonly string[]): { readonly name: string | undefined; readonly stack: string } {
+  const cleaned = withoutDir(args);
+  let stack = "plain";
+  const names: string[] = [];
+  for (let index = 0; index < cleaned.length; index += 1) {
+    const token = cleaned[index];
+    if (token === "--stack") {
+      const value = cleaned[index + 1];
+      if (value === undefined || value.startsWith("--")) throw new Error("Fix: --stack needs a profile id.");
+      stack = value;
+      index += 1;
+      continue;
+    }
+    if (token !== undefined && !token.startsWith("--")) names.push(token);
+  }
+  return { name: names[0], stack };
+}
+
 export async function main(argv: readonly string[]): Promise<number> {
   const [command, ...rest] = argv;
   if (command === "new") return createApp(rest[0]);
-  if (command === "add" && rest[0] === "team") return addTeam(withoutDir(rest.slice(1))[0], directory(rest));
+  const teamArgs = teamRequest(command, rest);
+  if (teamArgs !== undefined) {
+    const parsed = nameAndStack(teamArgs);
+    return addTeam(parsed.name, directory(teamArgs), parsed.stack);
+  }
   if (command === "check") return check(directory(rest));
   if (command === "upgrade") return upgrade(withoutDir(rest)[0], directory(rest));
   if (command === "dev") {
@@ -49,7 +77,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     printVersion();
     return 0;
   }
-  console.error("Fix: use trio new <dir>, trio add team <name>, trio check, trio upgrade [version], or trio dev.");
+  console.error("Fix: use trio new <dir>, trio add team <name> [--stack <id>], trio add-team <name> [--stack <id>], trio check, trio upgrade [version], or trio dev.");
   return 1;
 }
 

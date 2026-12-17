@@ -1,7 +1,5 @@
 # Team source roots for the imports check and the timer scan.
 # One relative path per line. A missing root is skipped.
 # A root that exists and contains no files fails the timer scan.
-apis
-screens
-template/fixtures/demo/apis
-template/fixtures/demo/screens
+apps
+template/fixtures/demo/apps

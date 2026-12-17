@@ -52,19 +52,20 @@ function ruleset(root: string): string {
 
 function apiBases(root: string): string[] {
   const bases: string[] = [];
-  if (existsSync(join(root, "apis"))) bases.push(root);
+  if (existsSync(join(root, "apps"))) bases.push(root);
   const demo = join(root, "template/fixtures/demo");
-  if (demo !== root && existsSync(join(demo, "apis"))) bases.push(demo);
+  if (demo !== root && existsSync(join(demo, "apps"))) bases.push(demo);
   return bases;
 }
 
 function teamNames(base: string): string[] {
   const names = new Set<string>(approvedTeams(base));
-  const apis = join(base, "apis");
-  if (!existsSync(apis)) return [...names].sort();
-  for (const name of readdirSync(apis)) {
+  const apps = join(base, "apps");
+  if (!existsSync(apps)) return [...names].sort();
+  for (const name of readdirSync(apps)) {
     if (name.startsWith(".") || name === "node_modules" || name === "platform") continue;
-    if (statSync(join(apis, name)).isDirectory()) names.add(name);
+    const api = join(apps, name, "api");
+    if (existsSync(api) && statSync(api).isDirectory()) names.add(name);
   }
   return [...names].sort();
 }
@@ -77,17 +78,17 @@ function display(root: string, base: string, rest: string): string {
 export function specFileProblems(root: string): string[] {
   const bases = apiBases(root);
   if (bases.length === 0) {
-    return ["Fix: apis/ is missing. The OpenAPI check fails closed."];
+    return ["Fix: apps/ is missing. The OpenAPI check fails closed."];
   }
   const problems: string[] = [];
   for (const base of bases) {
     for (const team of teamNames(base)) {
-      const yaml = display(root, base, `apis/${team}/openapi.yaml`);
-      if (!existsSync(join(base, "apis", team, "openapi.yaml"))) {
+      const yaml = display(root, base, `apps/${team}/api/openapi.yaml`);
+      if (!existsSync(join(base, "apps", team, "api", "openapi.yaml"))) {
         problems.push(`Fix: add ${yaml}. Deleting a team's OpenAPI document fails the gate.`);
       }
-      if (existsSync(join(base, "apis", team, "openapi.json"))) {
-        const json = display(root, base, `apis/${team}/openapi.json`);
+      if (existsSync(join(base, "apps", team, "api", "openapi.json"))) {
+        const json = display(root, base, `apps/${team}/api/openapi.json`);
         problems.push(`Fix: remove ${json}. The gate reads ${yaml} and rejects openapi.json.`);
       }
     }
@@ -98,10 +99,10 @@ export function specFileProblems(root: string): string[] {
 export function openApiFiles(root: string): string[] {
   const files: string[] = [];
   for (const base of apiBases(root)) {
-    const dir = join(base, "apis");
+    const dir = join(base, "apps");
     if (!existsSync(dir)) continue;
     for (const name of readdirSync(dir)) {
-      const spec = join(dir, name, "openapi.yaml");
+      const spec = join(dir, name, "api", "openapi.yaml");
       if (existsSync(spec) && statSync(spec).isFile()) files.push(spec);
     }
   }

@@ -146,7 +146,7 @@ function withDir<T>(prefix: string, body: (dir: string) => T): T {
   }
 }
 
-const ownershipAreas = ["apis", "screens", "specs", "config/teams"] as const;
+const ownershipAreas = ["apps", "specs", "config/teams"] as const;
 
 /** Files `checkOwnership` reads. The rest of the tree, including deploy, is not part of the check. */
 function copyRepo(prefix: string): string {
@@ -507,7 +507,7 @@ export const bugCases: readonly BugCase[] = [
     letter,
     () =>
       !checkScope({
-        files: ["apis/payments/src/index.ts", "apis/orders/src/index.ts"],
+        files: ["apps/payments/api/src/index.ts", "apps/orders/api/src/index.ts"],
         author,
         approvals: [author],
         identities: owners,
@@ -580,7 +580,7 @@ export const bugCases: readonly BugCase[] = [
       "export const name = createRequire;\n",
     ),
     (text) => {
-      const flagged = cachedTeamFindings(text, "apis/payments/src/leak.ts").includes("createRequire");
+      const flagged = cachedTeamFindings(text, "apps/payments/api/src/leak.ts").includes("createRequire");
       // A local function of this name is not the node:module binding.
       if (text.startsWith("const createRequire")) return !flagged;
       return flagged;
@@ -660,8 +660,8 @@ export const bugCases: readonly BugCase[] = [
     fc.constantFrom(".hidden", ".cache", "platform"),
     (name) =>
       withDir("trio-bug-dot-", (dir) => {
-        mkdirSync(join(dir, "apis", name), { recursive: true });
-        return unexpectedTeamRootProblems(dir).some((problem) => problem.includes(`apis/${name}`));
+        mkdirSync(join(dir, "apps", name), { recursive: true });
+        return unexpectedTeamRootProblems(dir).some((problem) => problem.includes(`apps/${name}`));
       }),
     () => false,
   ),
@@ -670,19 +670,19 @@ export const bugCases: readonly BugCase[] = [
     "PR 5",
     6,
     fc.constantFrom(
-      "apis/payments/../orders/src/index.ts",
-      "screens/orders/../../apis/payments/src/index.ts",
+      "apps/payments/api/../orders/src/index.ts",
+      "apps/orders/web/../../apps/payments/api/src/index.ts",
       "specs/payments/../platform/note.md",
     ),
     (file) => areaForPath(file)?.kind === "unknown",
-    (file) => !file.startsWith("apis/payments/"),
+    (file) => !file.startsWith("apps/payments/api/"),
   ),
   make(
     "bug: PR5 cast still bans process",
     "PR 5",
     6,
     fc.constantFrom('(process as any).binding("fs")', 'process!.binding("fs")', "(process as any).exit(1)"),
-    (text) => cachedTeamFindings(`${text}\n`, "apis/payments/src/leak.ts").length > 0,
+    (text) => cachedTeamFindings(`${text}\n`, "apps/payments/api/src/leak.ts").length > 0,
     (text) => /\bprocess\.binding\b/.test(text),
   ),
   make(
@@ -690,7 +690,7 @@ export const bugCases: readonly BugCase[] = [
     "PR 5",
     8,
     fc.constantFrom(".cjs", ".mjs", ".js", ".jsx"),
-    (ext) => cachedTeamFindings("export const n = 1;\n", `apis/payments/src/leak${ext}`).length > 0,
+    (ext) => cachedTeamFindings("export const n = 1;\n", `apps/payments/api/src/leak${ext}`).length > 0,
     () => false,
   ),
   make(
@@ -698,7 +698,7 @@ export const bugCases: readonly BugCase[] = [
     "PR 5",
     6,
     fc.constantFrom('import("node:" + "fs");\n', 'import("node:" + "vm");\n', "import(moduleName);\n"),
-    (text) => cachedTeamFindings(text, "apis/payments/src/leak.ts").includes("a computed import()"),
+    (text) => cachedTeamFindings(text, "apps/payments/api/src/leak.ts").includes("a computed import()"),
     (text) => /import\(\s*"[^"]+"\s*\)/.test(text),
   ),
   make(
@@ -719,7 +719,7 @@ export const bugCases: readonly BugCase[] = [
     "PR 7",
     8,
     slug,
-    (name) => missingTeamTestProblems([`apis/payments/src/${name}.ts`]).length > 0,
+    (name) => missingTeamTestProblems([`apps/payments/api/src/${name}.ts`]).length > 0,
     () => false,
   ),
   make(
@@ -812,10 +812,10 @@ export const bugCases: readonly BugCase[] = [
     8,
     slug,
     (name) => {
-      const testPath = `apis/payments/tests/${name}.test.ts`;
-      return missingTeamTestProblems([`apis/payments/src/index.ts`, testPath], { deleted: [testPath] }).length > 0;
+      const testPath = `apps/payments/api/tests/${name}.test.ts`;
+      return missingTeamTestProblems([`apps/payments/api/src/index.ts`, testPath], { deleted: [testPath] }).length > 0;
     },
-    (name) => missingTeamTestProblems([`apis/payments/src/index.ts`, `apis/payments/tests/${name}.test.ts`]).length > 0,
+    (name) => missingTeamTestProblems([`apps/payments/api/src/index.ts`, `apps/payments/api/tests/${name}.test.ts`]).length > 0,
   ),
   make(
     "bug: PR13 comment-only test file",
@@ -824,10 +824,10 @@ export const bugCases: readonly BugCase[] = [
     letter,
     (note) => {
       const text = `// note ${note}\nconst sample = "test(\\"x\\", () => {})";\n`;
-      const testPath = "apis/payments/tests/pay.test.ts";
+      const testPath = "apps/payments/api/tests/pay.test.ts";
       return (
         !hasRealTestCall(text) &&
-        missingTeamTestProblems(["apis/payments/src/index.ts", testPath], { read: () => text }).length > 0
+        missingTeamTestProblems(["apps/payments/api/src/index.ts", testPath], { read: () => text }).length > 0
       );
     },
     () => false,
@@ -838,11 +838,11 @@ export const bugCases: readonly BugCase[] = [
     8,
     slug,
     (name) => {
-      const dest = `apis/payments/tests/${name}.test.ts`;
-      const parsed = parseNameStatus(`R100\tapis/payments/tests/old.test.ts\t${dest}`);
-      return missingTeamTestProblems([`apis/payments/src/index.ts`, dest], { renameOnly: parsed.renameOnly }).length > 0;
+      const dest = `apps/payments/api/tests/${name}.test.ts`;
+      const parsed = parseNameStatus(`R100\tapps/payments/api/tests/old.test.ts\t${dest}`);
+      return missingTeamTestProblems([`apps/payments/api/src/index.ts`, dest], { renameOnly: parsed.renameOnly }).length > 0;
     },
-    (name) => missingTeamTestProblems([`apis/payments/src/index.ts`, `apis/payments/tests/${name}.test.ts`]).length > 0,
+    (name) => missingTeamTestProblems([`apps/payments/api/src/index.ts`, `apps/payments/api/tests/${name}.test.ts`]).length > 0,
   ),
   make(
     "bug: PR13 MD and specs root duplicates",
@@ -939,10 +939,10 @@ export const bugCases: readonly BugCase[] = [
     (sample) => {
       const original = 'import { test } from "node:test";\ntest("pay", () => {});\n';
       const body = sample.kind === "comment" ? `// ${sample.name}\n${original}` : `${original}\n`;
-      const dest = `apis/payments/tests/${sample.name}.test.ts`;
-      const parsed = parseNameStatus(`R099\tapis/payments/tests/old.test.ts\t${dest}`);
+      const dest = `apps/payments/api/tests/${sample.name}.test.ts`;
+      const parsed = parseNameStatus(`R099\tapps/payments/api/tests/old.test.ts\t${dest}`);
       return (
-        missingTeamTestProblems([`apis/payments/src/${sample.name}.ts`, dest], {
+        missingTeamTestProblems([`apps/payments/api/src/${sample.name}.ts`, dest], {
           renameOnly: parsed.renameOnly,
           read: () => body,
           readBase: () => original,
@@ -953,12 +953,12 @@ export const bugCases: readonly BugCase[] = [
     (sample) => {
       const original = 'import { test } from "node:test";\ntest("pay", () => {});\n';
       const body = sample.kind === "comment" ? `// ${sample.name}\n${original}` : `${original}\n`;
-      const dest = `apis/payments/tests/${sample.name}.test.ts`;
-      const parsed = parseNameStatus(`R099\tapis/payments/tests/old.test.ts\t${dest}`);
+      const dest = `apps/payments/api/tests/${sample.name}.test.ts`;
+      const parsed = parseNameStatus(`R099\tapps/payments/api/tests/old.test.ts\t${dest}`);
       // Before the assertion check, an R099 file with a test() call counted as the new test.
       return (
         parsed.renameOnly.includes(dest) ||
-        missingTeamTestProblems([`apis/payments/src/${sample.name}.ts`, dest], {
+        missingTeamTestProblems([`apps/payments/api/src/${sample.name}.ts`, dest], {
           renameOnly: parsed.renameOnly,
           read: () => body,
         }).length > 0
@@ -991,7 +991,7 @@ export const bugCases: readonly BugCase[] = [
     ),
     (source) =>
       spikeTeamHits(source).includes("constructor") &&
-      cachedTeamFindings(source, "apis/orders/src/index.ts").includes("constructor"),
+      cachedTeamFindings(source, "apps/orders/api/src/index.ts").includes("constructor"),
     (source) => source.includes(".constructor") || source.includes('["constructor"]') || source.includes("['constructor']"),
   ),
   make(
@@ -1006,13 +1006,13 @@ export const bugCases: readonly BugCase[] = [
       const original =
         'import { test } from "node:test";\nimport assert from "node:assert/strict";\ntest("pay", () => { assert.equal(1, 1); });\n';
       const body = sample.kind === "comment" ? `// ${sample.name}\n${original}` : `${original}\n`;
-      const dest = `apis/payments/tests/${sample.name}.test.ts`;
-      const old = "apis/payments/tests/old.test.ts";
+      const dest = `apps/payments/api/tests/${sample.name}.test.ts`;
+      const old = "apps/payments/api/tests/old.test.ts";
       const parsed = parseNameStatus(`C099\t${old}\t${dest}`);
       const base = changeBase(parsed, dest);
       return (
         base === old &&
-        missingTeamTestProblems([`apis/payments/src/${sample.name}.ts`, dest], {
+        missingTeamTestProblems([`apps/payments/api/src/${sample.name}.ts`, dest], {
           renameOnly: parsed.renameOnly,
           read: () => body,
           readBase: (path) => (changeBase(parsed, path) === old ? original : ""),
@@ -1024,12 +1024,12 @@ export const bugCases: readonly BugCase[] = [
       const original =
         'import { test } from "node:test";\nimport assert from "node:assert/strict";\ntest("pay", () => { assert.equal(1, 1); });\n';
       const body = sample.kind === "comment" ? `// ${sample.name}\n${original}` : `${original}\n`;
-      const dest = `apis/payments/tests/${sample.name}.test.ts`;
-      const parsed = parseNameStatus(`C099\tapis/payments/tests/old.test.ts\t${dest}`);
+      const dest = `apps/payments/api/tests/${sample.name}.test.ts`;
+      const parsed = parseNameStatus(`C099\tapps/payments/api/tests/old.test.ts\t${dest}`);
       const ignored = parsed.renamedFrom[dest] ?? dest;
       return (
         ignored !== dest ||
-        missingTeamTestProblems([`apis/payments/src/${sample.name}.ts`, dest], {
+        missingTeamTestProblems([`apps/payments/api/src/${sample.name}.ts`, dest], {
           renameOnly: parsed.renameOnly,
           read: () => body,
           readBase: () => "",

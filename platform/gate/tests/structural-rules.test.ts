@@ -57,7 +57,7 @@ test("a folded constructor key is rejected and an ordinary index is not", () => 
     );
     lines.push(`export const built${split} = obj[${name}];`);
   }
-  const names = teamSourceFindings(`${lines.join("\n")}\n`, "apis/payments/src/folded.ts", []);
+  const names = teamSourceFindings(`${lines.join("\n")}\n`, "apps/payments/api/src/folded.ts", []);
   assert.ok(names.includes("constructor"));
   assert.equal(names.includes("a computed element access"), false);
 });
@@ -78,7 +78,7 @@ test("disabling the timer rule drops only the timer-only fixture", () => {
   const without = new Set(failingTeamFiles(mutations, undefined, ["timers"]));
   assert.deepEqual(
     all.filter((file) => !without.has(file)),
-    ["apis/payments/src/timer-alias.ts"],
+    ["apps/payments/api/src/timer-alias.ts"],
   );
 });
 
@@ -94,7 +94,7 @@ test("ablation reads fixtures and does not edit them", () => {
 test("every former dynamic-bypass fixture is still rejected", () => {
   const legacy = join(root, "platform/gate/fixtures/dynamic-bypass");
   const problems = dynamicBypassProblems(legacy).join("\n");
-  const allowed = new Set(["apis/payments/src/class-constructor.ts", "apis/payments/src/index-access.ts"]);
+  const allowed = new Set(["apps/payments/api/src/class-constructor.ts", "apps/payments/api/src/index-access.ts"]);
   for (const file of filesUnder(legacy)) {
     const rel = file.slice(legacy.length + 1).replaceAll("\\", "/");
     if (allowed.has(rel)) {
@@ -126,7 +126,7 @@ test("every former dynamic-bypass fixture is still rejected", () => {
     /jsx-import\.tsx uses node:vm/,
     /bypass\.mts/,
     /bypass\.mjs/,
-    /payments\/fixtures\/hidden\.ts/,
+    /apps\/payments\/api\/fixtures\/hidden\.ts/,
     /config\/teams\/payments\/leak\.ts/,
     /createRequire/,
     /escape-eval\.ts/,

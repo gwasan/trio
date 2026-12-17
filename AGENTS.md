@@ -12,7 +12,7 @@ Use the principles. Do not restate them as a substitute for the check.
 ## Rules of this repository
 
 - `pnpm gate` must pass. Do not weaken, skip, or delete a test to make a change pass.
-- A team changes only its own folders: `apis/<team>/`, `screens/<team>/`, `specs/<team>/`, and `config/teams/<team>/`. `platform/`, `deploy/`, `config/base.yaml`, `config/schema/`, `config/transitions.yaml`, `specs/platform/`, and `.github/` are platform-owned. A pull request that touches a second team needs that team's owner to approve it.
+- A team changes only its own folders: `apps/<team>/api/`, `apps/<team>/web/`, `specs/<team>/`, and `config/teams/<team>/`. `platform/`, `deploy/`, `config/base.yaml`, `config/schema/`, `config/transitions.yaml`, `config/stacks/`, `turbo.json`, `pnpm-workspace.yaml`, `specs/platform/`, and `.github/` are platform-owned. A pull request that touches a second team needs that team's owner to approve it.
 - Land changes through a pull request. Do not push to `main`.
 - No secrets in the repository. A password or a key stays outside, named with a `secret://` reference.
 - No employer names in code, configuration, tests, or docs.

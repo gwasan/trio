@@ -1,8 +1,6 @@
 import { existsSync, path, readdirSync, statSync } from "../scheduler.js";
 import type { AcceptanceCheck } from "../state-machine.js";
 
-const roots = ["apis", "screens"] as const;
-
 function listTests(dir: string, found: string[]): void {
   let names: string[];
   try {
@@ -31,7 +29,7 @@ export interface TestPlan {
  */
 export function planTeamTests(root: string, team: string, checks: readonly Pick<AcceptanceCheck, "test">[]): TestPlan {
   const files: string[] = [];
-  for (const area of roots) listTests(path.join(root, area, team, "tests"), files);
+  for (const area of ["api", "web"]) listTests(path.join(root, "apps", team, area, "tests"), files);
   const missing: string[] = [];
   for (const check of checks) {
     const absolute = path.join(root, check.test);

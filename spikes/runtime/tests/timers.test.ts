@@ -296,10 +296,10 @@ test("the built CLI rejects a constructor planted in apis and screens", () => {
   try {
     const cli = stageCliRepo(root);
     const planted = [
-      ["apis/payments/api-escape.ts", "(function () {}).constructor;\n"],
-      ["apis/payments/api-escape.tsx", "(function () {}).constructor;\n"],
-      ["screens/payments/screen-escape.ts", "(function () {}).constructor;\n"],
-      ["screens/payments/screen-escape.tsx", "(function () {}).constructor;\n"],
+      ["apps/payments/api/api-escape.ts", "(function () {}).constructor;\n"],
+      ["apps/payments/api/api-escape.tsx", "(function () {}).constructor;\n"],
+      ["apps/payments/web/screen-escape.ts", "(function () {}).constructor;\n"],
+      ["apps/payments/web/screen-escape.tsx", "(function () {}).constructor;\n"],
     ];
     for (const [relative, source] of planted) {
       const file = path.join(root, relative);
@@ -322,11 +322,9 @@ test("the built CLI exits 1 when a scan root is missing or empty", () => {
   const missing = mkdtempSync(path.join(tmpdir(), "trio-cli-missing-"));
   try {
     const cli = stageCliRepo(missing);
-    mkdirSync(path.join(missing, "screens/payments"), { recursive: true });
-    writeFileSync(path.join(missing, "screens/payments/ok.ts"), "export const ok = 1;\n", "utf8");
     const result = spawnSync(process.execPath, [cli], { encoding: "utf8", timeout: 20_000 });
     assert.equal(result.status, 1, result.stderr);
-    assert.match(result.stderr ?? "", new RegExp(`scan root does not exist: ${path.join(missing, "apis")}`), result.stderr);
+    assert.match(result.stderr ?? "", new RegExp(`scan root does not exist: ${path.join(missing, "apps")}`), result.stderr);
   } finally {
     rmSync(missing, { recursive: true, force: true });
   }
@@ -334,12 +332,10 @@ test("the built CLI exits 1 when a scan root is missing or empty", () => {
   const empty = mkdtempSync(path.join(tmpdir(), "trio-cli-empty-"));
   try {
     const cli = stageCliRepo(empty);
-    mkdirSync(path.join(empty, "apis"), { recursive: true });
-    mkdirSync(path.join(empty, "screens/payments"), { recursive: true });
-    writeFileSync(path.join(empty, "screens/payments/ok.ts"), "export const ok = 1;\n", "utf8");
+    mkdirSync(path.join(empty, "apps"), { recursive: true });
     const result = spawnSync(process.execPath, [cli], { encoding: "utf8", timeout: 20_000 });
     assert.equal(result.status, 1, result.stderr);
-    assert.match(result.stderr ?? "", new RegExp(`scan root contains no files: ${path.join(empty, "apis")}`), result.stderr);
+    assert.match(result.stderr ?? "", new RegExp(`scan root contains no files: ${path.join(empty, "apps")}`), result.stderr);
   } finally {
     rmSync(empty, { recursive: true, force: true });
   }
@@ -378,21 +374,23 @@ test("configured scan roots are scanned and a root left out of the config is not
     mkdirSync(path.join(repo, "config"), { recursive: true });
     writeFileSync(
       path.join(repo, "config/scan-roots.txt"),
-      "custom/apis\ncustom/screens\n",
+      "custom/apps\n",
       "utf8",
     );
-    const planted = path.join(repo, "custom/apis/orders/escape.ts");
+    const planted = path.join(repo, "custom/apps/orders/api/escape.ts");
     mkdirSync(path.dirname(planted), { recursive: true });
     writeFileSync(planted, "(function () {}).constructor;\n", "utf8");
-    mkdirSync(path.join(repo, "custom/screens/orders"), { recursive: true });
-    writeFileSync(path.join(repo, "custom/screens/orders/ok.ts"), "export const ok = 1;\n", "utf8");
-    const ignored = path.join(repo, "apis/orders/escape.ts");
+    mkdirSync(path.join(repo, "custom/apps/orders/web"), { recursive: true });
+    writeFileSync(path.join(repo, "custom/apps/orders/web/ok.ts"), "export const ok = 1;\n", "utf8");
+    const ignored = path.join(repo, "apps/orders/api/escape.ts");
     mkdirSync(path.dirname(ignored), { recursive: true });
     writeFileSync(ignored, "(function () {}).constructor;\n", "utf8");
     const listed = spawnSync(process.execPath, [cli], { encoding: "utf8", timeout: 20_000 });
     assert.equal(listed.status, 1, listed.stderr);
     assert.match(listed.stderr ?? "", /escape\.ts:\d+:\d+ constructor/);
-    writeFileSync(path.join(repo, "config/scan-roots.txt"), "custom/screens\n", "utf8");
+    mkdirSync(path.join(repo, "custom/other"), { recursive: true });
+    writeFileSync(path.join(repo, "custom/other/ok.ts"), "export const ok = 1;\n", "utf8");
+    writeFileSync(path.join(repo, "config/scan-roots.txt"), "custom/other\n", "utf8");
     const dropped = spawnSync(process.execPath, [cli], { encoding: "utf8", timeout: 20_000 });
     assert.equal(dropped.status, 0, dropped.stderr);
     assert.doesNotMatch(dropped.stderr ?? "", /constructor/);

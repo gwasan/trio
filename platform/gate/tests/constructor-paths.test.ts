@@ -10,7 +10,7 @@ const fixtures = join(repoRoot(import.meta.url), "platform/gate/fixtures/constru
 
 function findings(name: string): string[] {
   const text = readFileSync(join(fixtures, name), "utf8");
-  return teamSourceFindings(text, `apis/orders/src/${name}`, []);
+  return teamSourceFindings(text, `apps/orders/api/src/${name}`, []);
 }
 
 test("a destructured constructor binding is caught", () => {

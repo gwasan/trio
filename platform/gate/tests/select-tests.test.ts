@@ -10,30 +10,30 @@ import { selectNodeTests } from "../src/select-tests.ts";
 const root = repoRoot(import.meta.url);
 
 const all = [
-  "apis/catalog/tests/entry.test.ts",
-  "apis/orders/tests/entry.test.ts",
-  "apis/payments/tests/payments.test.ts",
+  "apps/catalog/api/tests/entry.test.ts",
+  "apps/orders/api/tests/entry.test.ts",
+  "apps/orders/web/tests/entry.test.ts",
+  "apps/payments/api/tests/payments.test.ts",
+  "apps/payments/web/tests/render.test.ts",
   "platform/gate/tests/scope.test.ts",
   "platform/portal/tests/server.test.ts",
-  "screens/orders/tests/entry.test.ts",
-  "screens/payments/tests/render.test.ts",
 ];
 
 test("a team diff runs platform tests and that team's tests", () => {
-  assert.deepEqual(selectNodeTests(all, ["apis/payments/src/index.ts", "screens/payments/src/index.ts"]), [
-    "apis/payments/tests/payments.test.ts",
+  assert.deepEqual(selectNodeTests(all, ["apps/payments/api/src/index.ts", "apps/payments/web/src/index.ts"]), [
+    "apps/payments/api/tests/payments.test.ts",
+    "apps/payments/web/tests/render.test.ts",
     "platform/gate/tests/scope.test.ts",
     "platform/portal/tests/server.test.ts",
-    "screens/payments/tests/render.test.ts",
   ]);
 });
 
 test("a spec for one team runs that team's tests", () => {
   assert.deepEqual(selectNodeTests(all, ["specs/orders/orders-20261216-01.md"]), [
-    "apis/orders/tests/entry.test.ts",
+    "apps/orders/api/tests/entry.test.ts",
+    "apps/orders/web/tests/entry.test.ts",
     "platform/gate/tests/scope.test.ts",
     "platform/portal/tests/server.test.ts",
-    "screens/orders/tests/entry.test.ts",
   ]);
 });
 

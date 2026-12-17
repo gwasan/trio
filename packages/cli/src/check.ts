@@ -16,16 +16,20 @@ import {
 
 import { overlayProblems, secretProblems, validateSchema } from "../../../platform/gate/src/check-config.ts";
 import { specFrontMatterProblems } from "../../../platform/gate/src/check-spec.ts";
+import { commentProblems } from "../../../platform/gate/src/check-comments.ts";
 import { dynamicBypassProblems } from "../../../platform/gate/src/check-dynamic.ts";
+import { platformDriftProblems } from "../../../platform/gate/src/platform-drift.ts";
+import { scriptDriftProblems } from "../../../platform/gate/src/script-drift.ts";
 import { duplicateSpecProblems, evidenceProblems } from "../../../platform/gate/src/check-evidence.ts";
 import { checkOwnership } from "../../../platform/gate/src/check-ownership.ts";
 import { checkStrict } from "../../../platform/gate/src/check-strict.ts";
 import { isDirectRun } from "../../../platform/gate/src/is-main.ts";
-import { runNodeTests } from "../../../platform/gate/src/run-tests.ts";
 import { runScopeCheck } from "../../../platform/gate/src/check-scope-cli.ts";
 import { repoRoot } from "../../../platform/gate/src/repo-root.ts";
+import { teamStackProblems } from "../../../platform/gate/src/stack-profile.ts";
 import { approvedTeams } from "../../../platform/gate/src/teams.ts";
 import { portalLinkProblems } from "../../../platform/portal/src/links.ts";
+import { runPackageTasks } from "./turbo-run.ts";
 
 import { gateSteps } from "./gate-steps.ts";
 
@@ -254,6 +258,7 @@ function configGate(trioRoot: string, appRoot: string): number {
       if (!routinesResult.ok) problems.push(routinesResult.message);
       problems.push(...secretProblems(teamFile), ...overlayProblems(teamFile), ...secretProblems(routinesFile));
     }
+    problems.push(...teamStackProblems(appRoot));
     for (const relative of ["deploy/helm/values.yaml", "deploy/compose.yaml", "trio.config.yaml", "config/portal.yaml"]) {
       const file = join(appRoot, relative);
       if (existsSync(file)) problems.push(...secretProblems(file));
@@ -286,6 +291,13 @@ function workflowProblems(appRoot: string): string[] {
 
 function checkApp(appRoot: string): number {
   const trioRoot = trioRootFrom(import.meta.url);
+  const platform = platformDriftProblems(appRoot, trioRoot);
+  if (platform.length > 0) {
+    for (const problem of platform) console.error(problem);
+    return 1;
+  }
+  console.log("platform files: ok");
+
   const specProblems = specFrontMatterProblems(appRoot, trioRoot);
   if (specProblems.length > 0) {
     for (const problem of specProblems) console.error(problem);
@@ -304,8 +316,8 @@ function checkApp(appRoot: string): number {
   const projects = [
     join(appRoot, "tsconfig.json"),
     ...approvedTeams(appRoot).flatMap((team) => [
-      join(appRoot, "apis", team, "tsconfig.json"),
-      join(appRoot, "screens", team, "tsconfig.json"),
+      join(appRoot, "apps", team, "api", "tsconfig.json"),
+      join(appRoot, "apps", team, "web", "tsconfig.json"),
     ]),
   ];
   for (const project of projects) {
@@ -315,7 +327,7 @@ function checkApp(appRoot: string): number {
   }
   console.log("typecheck: every project passed");
 
-  const areas = ["apis", "screens"].filter((area) => existsSync(join(appRoot, area)));
+  const areas = ["apps"].filter((area) => existsSync(join(appRoot, area)));
   if (areas.length > 0) {
     const depcruise = packageBin("dependency-cruiser", "depcruise");
     const status = run(
@@ -327,20 +339,7 @@ function checkApp(appRoot: string): number {
     if (status !== 0) return status;
   }
 
-  const files = globSync(["apis/*/tests/*.test.ts", "screens/*/tests/*.test.ts"], { cwd: appRoot }).map((file) =>
-    join(appRoot, file),
-  );
-  if (files.length === 0) {
-    if (approvedTeams(appRoot).length > 0) {
-      console.error("Fix: the test runner found no test files.");
-      return 1;
-    }
-    console.log("tests 0");
-  } else {
-    const result = runNodeTests(files);
-    process.stdout.write(result.output);
-    if (result.status !== 0) return result.status;
-  }
+  if (runPackageTasks(appRoot, trioRoot) !== 0) return 1;
 
   if (configGate(trioRoot, appRoot) !== 0) return 1;
 
@@ -357,6 +356,20 @@ function checkApp(appRoot: string): number {
     return 1;
   }
   console.log("imports: ok");
+
+  const comments = commentProblems(appRoot);
+  if (comments.length > 0) {
+    for (const problem of comments) console.error(problem);
+    return 1;
+  }
+  console.log("comments: ok");
+
+  const drifted = scriptDriftProblems(appRoot);
+  if (drifted.length > 0) {
+    for (const problem of drifted) console.error(problem);
+    return 1;
+  }
+  console.log("scripts: ok");
 
   const duplicates = duplicateSpecProblems(appRoot);
   if (duplicates.length > 0) {
@@ -392,7 +405,7 @@ function checkApp(appRoot: string): number {
   }
   console.log("workflow: ok");
 
-  const specs = globSync(["screens/*/tests/*.spec.ts"], { cwd: appRoot });
+  const specs = globSync(["apps/*/web/tests/*.spec.ts"], { cwd: appRoot });
   if (specs.length === 0) {
     console.log("playwright: no screen specs");
   } else if (!existsSync(join(appRoot, "playwright.config.ts"))) {

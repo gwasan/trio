@@ -108,9 +108,9 @@ test("the committed OpenAPI documents pass Spectral and oasdiff", () => {
 test("deleting a team's openapi.yaml fails the gate", () => {
   const dir = createTempDir("trio-openapi-missing-");
   try {
-    mkdirSync(join(dir, "apis", "payments"), { recursive: true });
+    mkdirSync(join(dir, "apps", "payments", "api"), { recursive: true });
     const problems = openApiProblems(dir, {});
-    assert.match(problems.join("\n"), /apis\/payments\/openapi\.yaml/);
+    assert.match(problems.join("\n"), /apps\/payments\/api\/openapi\.yaml/);
   } finally {
     deleteTempDir(dir);
   }
@@ -119,13 +119,13 @@ test("deleting a team's openapi.yaml fails the gate", () => {
 test("openapi.json is rejected", () => {
   const dir = createTempDir("trio-openapi-json-");
   try {
-    const team = join(dir, "apis", "payments");
+    const team = join(dir, "apps", "payments", "api");
     mkdirSync(team, { recursive: true });
     writeFileSync(join(team, "openapi.yaml"), "openapi: 3.0.3\n");
     writeFileSync(join(team, "openapi.json"), "{}\n");
     const problems = specFileProblems(dir);
-    assert.match(problems.join("\n"), /remove apis\/payments\/openapi\.json/);
-    assert.equal(problems.some((problem) => problem.includes("add apis/payments/openapi.yaml")), false);
+    assert.match(problems.join("\n"), /remove apps\/payments\/api\/openapi\.json/);
+    assert.equal(problems.some((problem) => problem.includes("add apps/payments/api/openapi.yaml")), false);
   } finally {
     deleteTempDir(dir);
   }

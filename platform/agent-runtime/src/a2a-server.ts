@@ -186,7 +186,7 @@ function assertTeamPath(taskFile: string, team: string): void {
   if (parts.some((part) => part === "..")) {
     throw new Error("Engineer path contains a parent segment");
   }
-  const allowed = [`specs/${team}/`, `apis/${team}/`, `screens/${team}/`, `config/teams/${team}/`];
+  const allowed = [`specs/${team}/`, `apps/${team}/api/`, `apps/${team}/web/`, `config/teams/${team}/`];
   if (!allowed.some((prefix) => taskFile.startsWith(prefix))) {
     throw new Error("Engineer path is outside the team folders");
   }

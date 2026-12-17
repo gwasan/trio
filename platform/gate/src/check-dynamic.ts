@@ -5,7 +5,9 @@ import { forbiddenClaimProblems } from "./check-claims.ts";
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
 import { readScanRoots } from "./scan-roots.ts";
-import { analyzeTeamFiles, dataExtensions, type TeamFile } from "./team-source.ts";
+import { builtinHint, readTeamStack } from "./stack-profile.ts";
+import { commentProblems } from "./check-comments.ts";
+import { analyzeTeamFiles, locateTeam, rulesForTeamFile, teamFileClass, type TeamFile } from "./team-source.ts";
 
 function readAllowedImports(start: string): readonly string[] {
   let dir = start;
@@ -24,40 +26,51 @@ function readAllowedImports(start: string): readonly string[] {
   return [];
 }
 
-function walk(dir: string, root: string, files: string[]): void {
+function stackLookup(root: string): (fileRel: string) => string {
+  const cache = new Map<string, string>();
+  return (fileRel) => {
+    const located = locateTeam(fileRel);
+    if (located === undefined || (located.area !== "api" && located.area !== "web")) return "plain";
+    const key = `${located.prefix}\0${located.team}`;
+    const hit = cache.get(key);
+    if (hit !== undefined) return hit;
+    const base = located.prefix === "" ? root : join(root, located.prefix);
+    const stack = readTeamStack(base, located.team);
+    cache.set(key, stack);
+    return stack;
+  };
+}
+
+function walk(dir: string, root: string, files: string[], stackFor: (fileRel: string) => string): void {
   if (!existsSync(dir)) return;
   for (const name of readdirSync(dir)) {
-    if (name === "node_modules") continue;
+    if (name === "node_modules" || name === ".turbo") continue;
     const path = join(dir, name);
-    const rel = relative(root, path);
+    const rel = relative(root, path).replaceAll("\\", "/");
     if (rel === "platform/gate/fixtures" || rel.startsWith("platform/gate/fixtures/")) continue;
     const info = statSync(path);
     if (info.isDirectory()) {
-      walk(path, root, files);
+      walk(path, root, files, stackFor);
       continue;
     }
     if (name === ".gitkeep" && info.size === 0) continue;
-    if (dataExtensions.has(extnameOf(name))) continue;
+    const kind = teamFileClass(rel, stackFor(rel));
+    if (kind === "data" || kind === "asset") continue;
     files.push(path);
   }
 }
 
-function extnameOf(name: string): string {
-  const dot = name.lastIndexOf(".");
-  if (dot <= 0) return "";
-  return name.slice(dot);
+function fix(display: string, name: string, hint: string | undefined): string {
+  const base = `Fix: ${display} uses ${name}. That can load another team's internal file without a static import. This ban applies to team folders only (apps/<team>/api, apps/<team>/web, and config/teams/), not platform/. Change the import to src/public.ts. That is the only public file the team's stack profile lists.`;
+  return hint === undefined ? base : `${base} ${hint}`;
 }
 
-function fix(display: string, name: string): string {
-  return `Fix: ${display} uses ${name}. That can load another team's internal file without a static import. This ban applies to team folders only (apis/, screens/, and config/teams/), not platform/. Use the public entry point (apis/<team>/src/index.ts or screens/<team>/src/index.ts).`;
-}
-
-function teamFiles(root: string): TeamFile[] {
+function teamFiles(root: string, stackFor: (fileRel: string) => string): TeamFile[] {
   const paths: string[] = [];
   for (const area of ["config/teams", ...readScanRoots(root)]) {
     const dir = join(root, area);
     if (!existsSync(dir)) continue;
-    walk(dir, root, paths);
+    walk(dir, root, paths, stackFor);
   }
   return paths.map((file) => ({
     fileRel: relative(root, file).replaceAll("\\", "/"),
@@ -66,20 +79,23 @@ function teamFiles(root: string): TeamFile[] {
 }
 
 export function failingTeamFiles(root: string, allowRoot = root, disabled: readonly string[] = []): string[] {
-  const files = teamFiles(root);
+  const stackFor = stackLookup(root);
+  const files = teamFiles(root, stackFor);
   const allowed = readAllowedImports(allowRoot);
-  const findings = analyzeTeamFiles(files, allowed, disabled);
+  const findings = analyzeTeamFiles(files, allowed, disabled, stackFor);
   return [...findings.entries()].filter(([, names]) => names.length > 0).map(([file]) => file).sort();
 }
 
 export function dynamicBypassProblems(root: string, allowRoot = root, disabled: readonly string[] = []): string[] {
-  const files = teamFiles(root);
+  const stackFor = stackLookup(root);
+  const files = teamFiles(root, stackFor);
   const allowed = readAllowedImports(allowRoot);
-  const findings = analyzeTeamFiles(files, allowed, disabled);
+  const findings = analyzeTeamFiles(files, allowed, disabled, stackFor);
   const problems: string[] = [];
   for (const file of files) {
+    const context = rulesForTeamFile(file.fileRel, stackFor(file.fileRel));
     for (const name of findings.get(file.fileRel) ?? []) {
-      problems.push(fix(file.fileRel, name));
+      problems.push(fix(file.fileRel, name, builtinHint(context.rules, context.relative, name)));
     }
   }
   return problems;
@@ -87,7 +103,11 @@ export function dynamicBypassProblems(root: string, allowRoot = root, disabled: 
 
 if (isDirectRun(import.meta.url)) {
   const root = repoRoot(import.meta.url);
-  const problems = [...dynamicBypassProblems(root), ...forbiddenClaimProblems(root)];
+  const problems = [
+    ...dynamicBypassProblems(root),
+    ...commentProblems(root),
+    ...forbiddenClaimProblems(root),
+  ];
   if (problems.length === 0) {
     console.log("dynamic: ok");
   } else {

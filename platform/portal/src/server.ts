@@ -128,7 +128,7 @@ function send(
 }
 
 async function screenHtml(root: string, team: string): Promise<string> {
-  const screen = join(root, "screens", team, "src/index.ts");
+  const screen = join(root, "apps", team, "web", "src/index.ts");
   if (!existsSync(screen)) return `<h1>${team}</h1><p>No screen in this step.</p>`;
   const loaded = (await import(pathToFileURL(screen).href)) as ScreenModule;
   if (typeof loaded.renderScreen !== "function") return `<h1>${team}</h1><p>No screen in this step.</p>`;
@@ -136,8 +136,8 @@ async function screenHtml(root: string, team: string): Promise<string> {
 }
 
 async function paymentList(root: string, team: string): Promise<string | undefined> {
-  const api = join(root, "apis", team, "src/index.ts");
-  const seedFile = join(root, "apis", team, "seed/payments.json");
+  const api = join(root, "apps", team, "api", "src/index.ts");
+  const seedFile = join(root, "apps", team, "api", "seed/payments.json");
   if (!existsSync(api) || !existsSync(seedFile)) return undefined;
   const loaded = (await import(pathToFileURL(api).href)) as ApiModule;
   if (typeof loaded.listPayments !== "function") return undefined;
@@ -179,7 +179,7 @@ function demoRoot(): string {
     join(frameworkRoot, "template/fixtures/demo"),
     join(frameworkRoot, "..", "template/fixtures/demo"),
   ];
-  return candidates.find((candidate) => existsSync(join(candidate, "apis/payments/src/index.ts"))) ?? frameworkRoot;
+  return candidates.find((candidate) => existsSync(join(candidate, "apps/payments/api/src/index.ts"))) ?? frameworkRoot;
 }
 
 function denyBasic(team: string, req: IncomingMessage, res: ServerResponse, passwords: TeamPasswords): boolean {

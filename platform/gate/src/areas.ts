@@ -18,13 +18,16 @@ export function areaForPath(
   ) {
     return { kind: "platform" };
   }
+  const names = [...approved].sort((left, right) => right.length - left.length);
+  const listed = names.join("|");
   const teamPattern =
-    approved.length === 0
+    listed === ""
       ? undefined
-      : new RegExp(`^(?:apis|screens|specs|config/teams)/(${approved.join("|")})(?:/|$)`);
+      : new RegExp(`^(?:apps/(${listed})(?:/|$)|specs/(${listed})(?:/|$)|config/teams/(${listed})(?:/|$))`);
   const team = teamPattern?.exec(normalised);
-  if (team?.[1] !== undefined) return { kind: "team", team: team[1] };
-  if (normalised.startsWith("config/teams/") || /^(?:apis|screens|specs)\//.test(normalised)) {
+  const name = team?.[1] ?? team?.[2] ?? team?.[3];
+  if (name !== undefined) return { kind: "team", team: name };
+  if (normalised.startsWith("config/teams/") || /^(?:apps|apis|screens|specs)\//.test(normalised)) {
     return { kind: "unknown", file: normalised };
   }
   return { kind: "platform" };

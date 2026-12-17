@@ -35,7 +35,7 @@ test("the engineer accepts its own team folders and refuses every other scope", 
   assert.match(good.pullRequest, /^https:\/\/github\.com\/gwasan\/trio\/pull\/\d+$/);
   assert.match(good.commit, /^[0-9a-f]{12}$/);
 
-  assert.equal(engineer({ taskFile: "apis/payments/src/refund.ts" }).branch, "work/payments/payments-20261216-01");
+  assert.equal(engineer({ taskFile: "apps/payments/api/src/refund.ts" }).branch, "work/payments/payments-20261216-01");
   assert.equal(engineer({ taskFile: "config/teams/payments/team.yaml" }).branch, "work/payments/payments-20261216-01");
 
   assert.equal(
@@ -52,7 +52,7 @@ test("the engineer accepts its own team folders and refuses every other scope", 
   assert.equal(message(() => engineer({ taskFile: "../platform" })), "Engineer path contains a parent segment");
   assert.equal(message(() => engineer({ taskFile: "../../main" })), "Engineer path contains a parent segment");
   assert.equal(
-    message(() => engineer({ taskFile: "apis/payments/../../platform/gate.ts" })),
+    message(() => engineer({ taskFile: "apps/payments/api/../../platform/gate.ts" })),
     "Engineer path contains a parent segment",
   );
   assert.equal(message(() => engineer({ repository: "other/repo" })), "Engineer repository must be gwasan/trio");
@@ -77,8 +77,8 @@ test("the engineer accepts its own team folders and refuses every other scope", 
   );
 });
 
-test("the engineer allow-list is a slash-terminated prefix and includes screens", () => {
-  assert.equal(engineer({ taskFile: "screens/payments/refund.tsx" }).branch, "work/payments/payments-20261216-01");
+test("the engineer allow-list is a slash-terminated prefix and includes the web package", () => {
+  assert.equal(engineer({ taskFile: "apps/payments/web/refund.tsx" }).branch, "work/payments/payments-20261216-01");
   assert.equal(
     message(() => engineer({ taskFile: "notes/specs/payments/secret.md" })),
     "Engineer path is outside the team folders",
@@ -90,7 +90,7 @@ test("the engineer allow-list is a slash-terminated prefix and includes screens"
 });
 
 test("the tester refuses an empty commit, a foreign repository, and missing checks", () => {
-  const checks = [{ number: 1, says: "Refused", test: "apis/payments/tests/check-1.test.ts" }];
+  const checks = [{ number: 1, says: "Refused", test: "apps/payments/api/tests/check-1.test.ts" }];
   const good = testerResult(
     { commit: "abc123def456", repository: "gwasan/trio", checks },
     "pass",

@@ -10,16 +10,16 @@ import { repoRoot } from "./repo-root.ts";
 import { selectNodeTests } from "./select-tests.ts";
 
 const nodeTestGlobs = [
-  "apis/**/tests/**/*.test.ts",
-  "screens/**/tests/**/*.test.ts",
+  "apps/**/api/tests/**/*.test.ts",
+  "apps/**/web/tests/**/*.test.ts",
   "platform/**/tests/**/*.test.ts",
   "packages/**/tests/**/*.test.ts",
-  "template/fixtures/demo/apis/**/tests/**/*.test.ts",
-  "template/fixtures/demo/screens/**/tests/**/*.test.ts",
+  "template/fixtures/demo/apps/**/api/tests/**/*.test.ts",
+  "template/fixtures/demo/apps/**/web/tests/**/*.test.ts",
 ];
 const testLike = /\.(?:test|spec)\.(?:ts|tsx|mts|cts|js|mjs|cjs)$/;
 const allowedTestFolder =
-  /^(?:apis|screens)\/[a-z0-9-]+\/tests\/|^platform\/(?:.+\/)?tests\/|^packages\/(?:.+\/)?tests\/|^template\/fixtures\/demo\/(?:apis|screens)\/[a-z0-9-]+\/tests\//;
+  /^apps\/[a-z0-9-]+\/(?:api|web)\/tests\/|^platform\/(?:.+\/)?tests\/|^packages\/(?:.+\/)?tests\/|^template\/fixtures\/demo\/apps\/[a-z0-9-]+\/(?:api|web)\/tests\//;
 
 function testEnv(): NodeJS.ProcessEnv {
   const env = { ...process.env };
@@ -60,6 +60,8 @@ function walk(dir: string, root: string, visit: (rel: string, name: string) => v
     const path = join(dir, name);
     const rel = relative(root, path).replaceAll("\\", "/");
     if (rel === "platform/gate/fixtures" || rel.startsWith("platform/gate/fixtures/")) continue;
+    // Stack scaffolds are copied into a team. They are not tests of this repository.
+    if (rel === "config/stacks" || rel.startsWith("config/stacks/")) continue;
     if (statSync(path).isDirectory()) {
       walk(path, root, visit);
       continue;
@@ -88,7 +90,7 @@ function playwrightRunFiles(root: string): string[] {
 
 function teamTestFiles(root: string): string[] {
   const found: string[] = [];
-  for (const area of ["apis", "screens"]) {
+  for (const area of ["apps"]) {
     walk(join(root, area), root, (rel, name) => {
       if (testLike.test(name)) found.push(rel);
     });
@@ -190,7 +192,7 @@ export function unrunTestProblems(root: string): string[] {
     }
     if (!allowedTestFolder.test(path)) {
       problems.push(
-        `Fix: ${path} is outside the allowed test folders. Put it under apis/<team>/tests/, screens/<team>/tests/, platform/**/tests/, packages/**/tests/, or template/fixtures/demo/<apis|screens>/<team>/tests/.`,
+        `Fix: ${path} is outside the allowed test folders. Put it under apps/<team>/api/tests/, apps/<team>/web/tests/, platform/**/tests/, packages/**/tests/, or template/fixtures/demo/apps/<team>/api/tests/ or template/fixtures/demo/apps/<team>/web/tests/.`,
       );
       return;
     }
@@ -227,9 +229,16 @@ export function runNodeTests(
   args.push(...files);
   const result = spawnSync(process.execPath, args, { encoding: "utf8", env: testEnv() });
   const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
+  const problems = nodeTestOutputProblems(output);
+  const childStatus = result.status ?? 1;
+  if (problems.length === 0) return { status: childStatus, output };
+  return { status: childStatus === 0 ? 1 : childStatus, output: `${output}${problems.join("\n")}\n` };
+}
+
+export function nodeTestOutputProblems(output: string): string[] {
   const problems: string[] = [];
-  const skipped = Number(/^# skipped (\d+)$/m.exec(output)?.[1] ?? "0");
-  if (skipped > 0 || /^ok .+ # SKIP$/m.test(output)) {
+  const skipped = [...output.matchAll(/^# skipped (\d+)$/gm)].some((match) => Number(match[1]) > 0);
+  if (skipped || /^ok .+ # SKIP$/m.test(output)) {
     problems.push(
       "Fix: a test was skipped. Remove test.skip, it.skip, and describe.skip. The gate does not allow a skipped test.",
     );
@@ -237,13 +246,11 @@ export function runNodeTests(
   if (output.includes("'only' and 'runOnly' require the --test-only command-line option.")) {
     problems.push("Fix: remove test.only, it.only, and describe.only. The gate does not allow a focused test.");
   }
-  const todo = Number(/^# todo (\d+)$/m.exec(output)?.[1] ?? "0");
-  if (todo > 0 || /^ok .+ # TODO$/m.test(output)) {
+  const todo = [...output.matchAll(/^# todo (\d+)$/gm)].some((match) => Number(match[1]) > 0);
+  if (todo || /^ok .+ # TODO$/m.test(output)) {
     problems.push("Fix: a test is still a todo. Remove test.todo. The gate does not allow a todo test.");
   }
-  const childStatus = result.status ?? 1;
-  if (problems.length === 0) return { status: childStatus, output };
-  return { status: childStatus === 0 ? 1 : childStatus, output: `${output}${problems.join("\n")}\n` };
+  return problems;
 }
 
 if (isDirectRun(import.meta.url)) {

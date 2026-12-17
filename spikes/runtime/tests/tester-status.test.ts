@@ -68,7 +68,7 @@ test("the tester posts a tester status through the GitHub statuses API", async (
       repository: "gwasan/trio",
       commit,
       verdict: "fail",
-      evidenceUrl: "screens/payments/refund.png",
+      evidenceUrl: "apps/payments/web/refund.png",
       token: "test-token",
     });
     assert.equal(stub.requests.length, 2);
@@ -81,7 +81,7 @@ test("the tester posts a tester status through the GitHub statuses API", async (
     const fail = JSON.parse(stub.requests[1]?.body ?? "{}") as { state: string; context: string; target_url: string };
     assert.equal(fail.state, "failure");
     assert.equal(fail.context, "tester");
-    assert.equal(fail.target_url, `https://github.com/gwasan/trio/blob/${commit}/screens/payments/refund.png`);
+    assert.equal(fail.target_url, `https://github.com/gwasan/trio/blob/${commit}/apps/payments/web/refund.png`);
     const text = JSON.stringify(stub.requests);
     assert.equal(text.includes("test-token") && (stub.requests[0]?.body ?? "").includes("test-token"), false);
   } finally {

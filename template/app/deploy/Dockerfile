@@ -5,12 +5,11 @@ WORKDIR /app
 RUN corepack enable && corepack prepare pnpm@10.33.4 --activate
 
 COPY package.json pnpm-workspace.yaml .npmrc trio.config.yaml ./
-COPY apis ./apis
-COPY screens ./screens
+COPY apps ./apps
 COPY config ./config
 COPY deploy ./deploy
 
-RUN pnpm install --ignore-scripts
+RUN pnpm install
 
 ENV PORT=8080
 ENV TRIO_APP_ROOT=/app

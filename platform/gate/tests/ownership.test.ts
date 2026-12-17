@@ -84,11 +84,11 @@ test("a repeated CODEOWNERS pattern is rejected", () => {
       join(dir, "config/teams/payments/team.yaml"),
       "team: payments\nextra_checks: []\ntools: []\n",
     );
-    writeFileSync(file, `${readFileSync(file, "utf8")}\n/apis/payments/ @gwasan\n/apis/payments/ @other\n`, "utf8");
+    writeFileSync(file, `${readFileSync(file, "utf8")}\n/apps/payments/ @gwasan\n/apps/payments/ @other\n`, "utf8");
     const problems = checkOwnership(dir).join("\n");
     assert.match(problems, /Fix:/);
     assert.match(problems, /\/platform\//);
-    assert.match(problems, /\/apis\/payments\//);
+    assert.match(problems, /\/apps\/payments\//);
     assert.match(problems, /more than once/);
   } finally {
     deleteTempDir(dir);
@@ -109,7 +109,7 @@ test("a new team folder with no CODEOWNERS line is rejected", () => {
 test("a new api folder with no CODEOWNERS line is rejected", () => {
   const dir = copyRepo();
   try {
-    mkdirSync(join(dir, "apis/billing"), { recursive: true });
+    mkdirSync(join(dir, "apps/billing/api"), { recursive: true });
     const problems = checkOwnership(dir).join("\n");
     assert.match(problems, /billing is not an approved team/);
   } finally {
@@ -135,11 +135,11 @@ test("an alternate CODEOWNERS file is rejected", () => {
 test("a platform or dot folder under a team root is rejected", () => {
   const dir = copyRepo();
   try {
-    mkdirSync(join(dir, "screens/platform"), { recursive: true });
-    mkdirSync(join(dir, "apis/.hidden"), { recursive: true });
+    mkdirSync(join(dir, "apps/platform"), { recursive: true });
+    mkdirSync(join(dir, "apps/.hidden"), { recursive: true });
     const problems = checkOwnership(dir).join("\n");
-    assert.match(problems, /screens\/platform/);
-    assert.match(problems, /apis\/\.hidden/);
+    assert.match(problems, /apps\/platform/);
+    assert.match(problems, /apps\/\.hidden/);
     assert.match(problems, /Fix:/);
   } finally {
     deleteTempDir(dir);
