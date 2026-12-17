@@ -1,0 +1,20 @@
+[
+  {
+    "number": 18,
+    "title": "Record the fare",
+    "html_url": "https://example.com/trio/pull/18",
+    "merged_at": "2026-12-14T12:00:00Z"
+  },
+  {
+    "number": 17,
+    "title": "Show the harbour list",
+    "html_url": "https://example.com/trio/pull/17",
+    "merged_at": "2026-12-12T12:00:00Z"
+  },
+  {
+    "number": 16,
+    "title": "Draft a fare note",
+    "html_url": "https://example.com/trio/pull/16",
+    "merged_at": null
+  }
+]

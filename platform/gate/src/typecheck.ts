@@ -25,6 +25,7 @@ export function typecheckProjects(root: string): number {
     join(root, "platform/agent-runtime/tsconfig.json"),
     join(root, "platform/gate/tsconfig.json"),
     join(root, "platform/portal/tsconfig.json"),
+    join(root, "platform/graphical-answers/tsconfig.json"),
     join(root, "packages/cli/tsconfig.json"),
     ...approvedTeams(root).flatMap((team) => [
       join(root, "apps", team, "api", "tsconfig.json"),

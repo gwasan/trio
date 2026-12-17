@@ -2,4 +2,5 @@ packages:
   - "platform/agent-runtime"
   - "platform/gate"
   - "platform/portal"
+  - "platform/graphical-answers"
   - "packages/*"

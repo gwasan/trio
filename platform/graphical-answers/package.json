@@ -1,0 +1,26 @@
+{
+  "name": "@trio/graphical-answers",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0"
+  },
+  "dependencies": {
+    "@a2ui/react": "0.17.1",
+    "@a2ui/web_core": "0.18.0",
+    "ajv": "8.20.0",
+    "chart.js": "4.6.3",
+    "esbuild": "0.28.2",
+    "mermaid": "12.4.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "yaml": "^2.8.1",
+    "zod": "3.25.76"
+  }
+}

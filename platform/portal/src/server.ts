@@ -6,6 +6,7 @@ import { pathToFileURL, fileURLToPath } from "node:url";
 
 import { acceptTeamChat } from "@trio/runtime";
 
+import { answerTurn, clientSource, liveModel, readGraphicalConfig, type GraphicalConfig } from "../../graphical-answers/src/index.ts";
 import { portalLinks, type PortalLink } from "./links.ts";
 import { loadPasswordFile, passwordMatches, presentedPassword, type TeamPasswords } from "./passwords.ts";
 import { renderIndex, renderPage, renderPassword } from "./page.ts";
@@ -13,6 +14,10 @@ import { renderIndex, renderPage, renderPassword } from "./page.ts";
 export type PortalOptions = {
   readonly root?: string;
   readonly secretsFile?: string;
+  readonly configFile?: string;
+  readonly graphicalFixtures?: boolean;
+  readonly graphicalModel?: "catalog";
+  readonly now?: string;
 };
 
 type ScreenModule = {
@@ -98,13 +103,13 @@ function bearer(header: string | undefined): string | undefined {
   return value === "" ? undefined : value;
 }
 
-function readBody(req: IncomingMessage): Promise<string> {
+function readBody(req: IncomingMessage, limit = 2048): Promise<string> {
   return new Promise((resolveBody, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
     req.on("data", (chunk: Buffer) => {
       size += chunk.length;
-      if (size > 2048) {
+      if (size > limit) {
         reject(new Error("body too large"));
         req.destroy();
         return;
@@ -170,9 +175,27 @@ function allowed(
 }
 
 function asPortalOptions(value: PortalOptions | TeamPasswords): PortalOptions | undefined {
-  if ("root" in value || "secretsFile" in value || Object.keys(value).length === 0) return value;
+  if (
+    "root" in value ||
+    "secretsFile" in value ||
+    "configFile" in value ||
+    "graphicalFixtures" in value ||
+    "graphicalModel" in value ||
+    "now" in value ||
+    Object.keys(value).length === 0
+  ) {
+    return value;
+  }
   return undefined;
 }
+
+type GraphicalSession = {
+  readonly settings: GraphicalConfig;
+  readonly fixtures: boolean;
+  readonly catalogModel: boolean;
+  readonly now: Date;
+  readonly transitionsFile: string;
+};
 
 function demoRoot(): string {
   const candidates = [
@@ -236,16 +259,26 @@ async function handlePasswords(req: IncomingMessage, res: ServerResponse, passwo
   send(res, 200, "text/html; charset=utf-8", renderPage(team, main, teams));
 }
 
+function isTeamPasswords(value: PortalOptions | TeamPasswords): value is TeamPasswords {
+  return asPortalOptions(value) === undefined;
+}
+
 export function start(port = 8080, options: PortalOptions | TeamPasswords | null = {}): Server {
   const given = options ?? {};
-  const portal = asPortalOptions(given);
-  if (portal === undefined) return startWithTeamPasswords(port, given);
+  if (isTeamPasswords(given)) return startWithTeamPasswords(port, given);
+  const portal = given;
   const root = resolveRoot(portal.root);
   const secretsFile = portal.secretsFile ?? (process.env.TRIO_SECRETS_FILE === "" ? undefined : process.env.TRIO_SECRETS_FILE);
   if (secretsFile !== undefined) ensureDevSecrets(root, secretsFile);
   const secrets = loadSecrets(root, secretsFile);
+  const session = graphicalSession(root, portal);
+  if (session.settings.enabled) {
+    void clientSource().catch(() => {
+      console.error("Fix: the graphical chat script could not be built.");
+    });
+  }
   const server = createServer((req, res) => {
-    void handle(req, res, root, secrets).catch((error: unknown) => {
+    void handle(req, res, root, secrets, session).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : "portal failed";
       if (!res.headersSent) send(res, 500, "text/plain; charset=utf-8", message);
     });
@@ -254,11 +287,29 @@ export function start(port = 8080, options: PortalOptions | TeamPasswords | null
   return server;
 }
 
+function graphicalSession(root: string, portal: PortalOptions): GraphicalSession {
+  const configFile =
+    portal.configFile ??
+    (existsSync(join(root, "config/base.yaml")) ? join(root, "config/base.yaml") : join(frameworkRoot, "config/base.yaml"));
+  const transitionsFile = existsSync(join(root, "config/transitions.yaml"))
+    ? join(root, "config/transitions.yaml")
+    : join(frameworkRoot, "config/transitions.yaml");
+  const now = portal.now === undefined ? new Date() : new Date(portal.now);
+  return {
+    settings: readGraphicalConfig(configFile),
+    fixtures: portal.graphicalFixtures === true,
+    catalogModel: portal.graphicalModel === "catalog",
+    now: Number.isNaN(now.getTime()) ? new Date() : now,
+    transitionsFile,
+  };
+}
+
 async function handle(
   req: IncomingMessage,
   res: ServerResponse,
   root: string,
   secrets: ReadonlyMap<string, string>,
+  session: GraphicalSession,
 ): Promise<void> {
   if (req.method !== "GET" && req.method !== "HEAD" && req.method !== "POST") {
     send(res, 405, "text/plain; charset=utf-8", "Method not allowed");
@@ -274,8 +325,16 @@ async function handle(
     send(res, 200, "text/html; charset=utf-8", renderIndex(teams));
     return;
   }
+  if (path === "/graphical/chat.js") {
+    await serveScript(req, res, session);
+    return;
+  }
   const chatTeam = /^\/team\/([a-z][a-z0-9-]{0,31})\/chat$/.exec(path)?.[1];
   if (chatTeam !== undefined) {
+    if (session.settings.enabled) {
+      await serveChat(req, res, root, secrets, session, chatTeam);
+      return;
+    }
     if (req.method !== "POST") {
       send(res, 405, "text/plain; charset=utf-8", "Method not allowed");
       return;
@@ -331,13 +390,93 @@ async function handle(
     send(res, 200, "application/json; charset=utf-8", json);
     return;
   }
-  const html = renderPage(team, await screenHtml(root, team), teams);
+  const html = renderPage(team, await screenHtml(root, team), teams, "", true, session.settings.enabled);
   const extra: Record<string, string> = {};
   if (req.method === "POST") {
     const expected = passwordFor(link, secrets) ?? "";
     extra["set-cookie"] = `trio_${team}=${sessionValue(team, expected)}; HttpOnly; SameSite=Lax; Path=/`;
   }
   send(res, 200, "text/html; charset=utf-8", html, extra);
+}
+
+async function serveScript(req: IncomingMessage, res: ServerResponse, session: GraphicalSession): Promise<void> {
+  if (!session.settings.enabled) {
+    send(res, 404, "text/plain; charset=utf-8", "Not found");
+    return;
+  }
+  if (req.method !== "GET" && req.method !== "HEAD") {
+    send(res, 405, "text/plain; charset=utf-8", "Method not allowed");
+    return;
+  }
+  try {
+    const source = await clientSource();
+    send(res, 200, "text/javascript; charset=utf-8", req.method === "HEAD" ? "" : source);
+  } catch {
+    send(res, 500, "text/plain; charset=utf-8", "The chat script could not be built.");
+  }
+}
+
+async function serveChat(
+  req: IncomingMessage,
+  res: ServerResponse,
+  root: string,
+  secrets: ReadonlyMap<string, string>,
+  session: GraphicalSession,
+  team: string,
+): Promise<void> {
+  if (!session.settings.enabled) {
+    send(res, 404, "text/plain; charset=utf-8", "Not found");
+    return;
+  }
+  if (req.method !== "POST") {
+    send(res, 405, "text/plain; charset=utf-8", "Method not allowed");
+    return;
+  }
+  const link = linkFor(root, team);
+  if (link === undefined) {
+    send(res, 404, "text/plain; charset=utf-8", "Not found");
+    return;
+  }
+  const presented = bearer(req.headers.authorization);
+  const cookie = cookieValue(req.headers.cookie, `trio_${team}`);
+  if (!allowed(team, link, secrets, presented, cookie)) {
+    send(res, 401, "application/json; charset=utf-8", JSON.stringify({ error: "Unauthorized" }));
+    return;
+  }
+  let raw = "";
+  try {
+    raw = await readBody(req, 32768);
+  } catch {
+    send(res, 400, "application/json; charset=utf-8", JSON.stringify({ error: "The message was too large." }));
+    return;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    send(res, 400, "application/json; charset=utf-8", JSON.stringify({ error: "The message was not JSON." }));
+    return;
+  }
+  const tokenName = session.settings.tokenEnv;
+  const token = process.env[tokenName] ?? "";
+  const model = session.catalogModel ? undefined : liveModel();
+  const request = {
+    team,
+    body: parsed,
+    appRoot: root,
+    transitionsFile: session.transitionsFile,
+    fixtures: session.fixtures,
+    now: session.now,
+    token,
+    tokenEnv: tokenName,
+    repository: session.settings.repository,
+  };
+  try {
+    const reply = await answerTurn(model === undefined ? request : { ...request, model });
+    send(res, reply.status, "application/json; charset=utf-8", JSON.stringify(reply.body));
+  } catch {
+    send(res, 500, "application/json; charset=utf-8", JSON.stringify({ error: "The answer could not be built." }));
+  }
 }
 
 function isDirectRun(): boolean {

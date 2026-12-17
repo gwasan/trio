@@ -6,7 +6,7 @@ import {
 } from "@aws-sdk/client-bedrock-runtime";
 import { fromIni } from "@aws-sdk/credential-providers";
 
-import type { BedrockConverseClient, ConverseBlock, ConverseRequest, ConverseResponse, ConverseTool } from "./types.js";
+import type { BedrockConverseClient, ConverseBlock, ConverseRequest, ConverseResponse } from "./types.js";
 
 export interface AwsSdkLike {
   send(command: ConverseCommand): Promise<ConverseCommandOutput>;
@@ -26,9 +26,10 @@ export function defaultCreateAwsSdk(options: { region: string; profile?: string 
   });
 }
 
-function toSdkTools(tools: ConverseTool[] | undefined): ConverseCommandInput["toolConfig"] {
+function toSdkTools(request: ConverseRequest): ConverseCommandInput["toolConfig"] {
+  const tools = request.tools;
   if (!tools || tools.length === 0) return undefined;
-  return {
+  const toolConfig = {
     tools: tools.map((tool) => ({
       toolSpec: {
         name: tool.name,
@@ -36,7 +37,10 @@ function toSdkTools(tools: ConverseTool[] | undefined): ConverseCommandInput["to
         inputSchema: { json: tool.inputSchema },
       },
     })),
-  } as ConverseCommandInput["toolConfig"];
+  } as NonNullable<ConverseCommandInput["toolConfig"]>;
+  if (request.toolChoice?.mode === "any") toolConfig.toolChoice = { any: {} };
+  if (request.toolChoice?.mode === "tool") toolConfig.toolChoice = { tool: { name: request.toolChoice.name } };
+  return toolConfig;
 }
 
 function toSdkMessages(request: ConverseRequest): ConverseCommandInput["messages"] {
@@ -111,7 +115,7 @@ export class AwsBedrockConverseClient implements BedrockConverseClient {
       modelId: request.modelId,
       system: request.system ? [{ text: request.system }] : undefined,
       messages: toSdkMessages(request) as ConverseCommandInput["messages"],
-      toolConfig: toSdkTools(request.tools) as ConverseCommandInput["toolConfig"],
+      toolConfig: toSdkTools(request) as ConverseCommandInput["toolConfig"],
       inferenceConfig: request.maxTokens === undefined ? undefined : { maxTokens: request.maxTokens },
     });
     const response = await this.sdk.send(command);

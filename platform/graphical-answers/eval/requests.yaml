@@ -1,0 +1,94 @@
+# Evaluation set for graphical answers. holdout requests are paraphrases that
+# were not used to choose catalog cues. repeats is how many times each request
+# is sent. Correct means the rendered component set equals expect and the
+# shown data values equal the fixture answer for that request.
+repeats: 1
+requests:
+  - id: pr-merged
+    text: show me a list of pull requests merged
+    expect: [Table]
+    holdout: false
+  - id: pr-table
+    text: list the merged pull requests in a table
+    expect: [Table]
+    holdout: false
+  - id: features-grouped
+    text: show me a list of big and small features
+    expect: [GroupedList]
+    holdout: false
+  - id: features-group
+    text: group features into big and small
+    expect: [GroupedList]
+    holdout: false
+  - id: sizes-chart
+    text: show me a chart of feature sizes
+    expect: [Chart]
+    holdout: false
+  - id: sizes-bar
+    text: bar chart of feature sizes
+    expect: [Chart]
+    holdout: false
+  - id: sizes-line
+    text: line chart of feature sizes
+    expect: [Chart]
+    holdout: false
+  - id: week-machine
+    text: give me a state machine of last week's work
+    expect: [MermaidDiagram]
+    holdout: false
+  - id: week-diagram
+    text: diagram the state machine for last week's work
+    expect: [MermaidDiagram]
+    holdout: false
+  - id: spec-count
+    text: how many specs are there
+    expect: [Stat]
+    holdout: false
+  - id: feature-total
+    text: total count of features
+    expect: [Stat]
+    holdout: false
+  - id: mixed-sizes
+    text: show a chart of feature sizes and a table of the specs
+    expect: [Column, Chart, Table]
+    holdout: false
+  - id: filter-form
+    text: ask me for a word to filter features
+    expect: [Button, Column, Text, TextField]
+    holdout: false
+  - id: weather-joke
+    text: tell me a joke about the weather
+    expect: [Text]
+    holdout: false
+  - id: unknown-meaning
+    text: what is the meaning of this
+    expect: [Text]
+    holdout: false
+  - id: transitions-table
+    text: show the allowed transitions as a table
+    expect: [Table]
+    holdout: false
+  - id: spec-list
+    text: list the specs
+    expect: [Table]
+    holdout: false
+  - id: holdout-merged
+    text: Which pull requests have already merged?
+    expect: [Table]
+    holdout: true
+  - id: holdout-groups
+    text: Group the features by whether they are big or small
+    expect: [GroupedList]
+    holdout: true
+  - id: holdout-bar
+    text: A bar chart of the feature sizes, please
+    expect: [Chart]
+    holdout: true
+  - id: holdout-machine
+    text: I want the state machine for work from the last week
+    expect: [MermaidDiagram]
+    holdout: true
+  - id: holdout-count
+    text: How many specs do we have in total?
+    expect: [Stat]
+    holdout: true

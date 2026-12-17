@@ -1,0 +1,13 @@
+{
+  "stopReason": "end_turn",
+  "output": {
+    "message": {
+      "role": "assistant",
+      "content": [
+        {
+          "text": "<reasoning>The user wants a count of specs. I will answer with a JSON object before the catalog tool.</reasoning>\n{\"rows\":[{\"name\":\"alpha\"},{\"name\":\"beta\"}]}"
+        }
+      ]
+    }
+  }
+}

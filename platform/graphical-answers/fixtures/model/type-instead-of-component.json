@@ -1,0 +1,21 @@
+{
+  "stopReason": "tool_use",
+  "usage": { "inputTokens": 10, "outputTokens": 5 },
+  "output": {
+    "message": {
+      "role": "assistant",
+      "content": [
+        {
+          "toolUse": {
+            "toolUseId": "call-1",
+            "name": "render",
+            "input": {
+              "title": "specs",
+              "components": [{ "id": "root", "type": "Stat", "label": "specs", "value": "4" }]
+            }
+          }
+        }
+      ]
+    }
+  }
+}
