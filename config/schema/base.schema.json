@@ -10,6 +10,7 @@
     "demo",
     "identities",
     "agents",
+    "model_retry",
     "memory",
     "state_machine",
     "approvals",
@@ -52,6 +53,21 @@
         "engineer": { "$ref": "#/$defs/agent" },
         "tester": { "$ref": "#/$defs/agent" }
       }
+    },
+    "model_retry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["attempts", "backoff_ms", "on_outage"],
+      "properties": {
+        "attempts": { "type": "integer", "minimum": 1, "maximum": 10 },
+        "backoff_ms": { "type": "integer", "minimum": 0, "maximum": 10000 },
+        "on_outage": { "enum": ["stay", "next_rung"] }
+      }
+    },
+    "providers": {
+      "type": "object",
+      "propertyNames": { "pattern": "^[a-z][a-z0-9-]{0,63}$" },
+      "additionalProperties": { "$ref": "#/$defs/providerEntry" }
     },
     "memory": {
       "type": "object",
@@ -172,20 +188,49 @@
         }
       ]
     },
+    "adapterId": {
+      "description": "Built-in adapters. This enum is the adapter registry list.",
+      "enum": ["bedrock", "openai-compatible"]
+    },
+    "providerName": {
+      "description": "A built-in adapter, a providers name, or a module path.",
+      "anyOf": [
+        { "$ref": "#/$defs/adapterId" },
+        { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" },
+        { "type": "string", "pattern": "^(\\./|/)\\S+$" }
+      ]
+    },
+    "providerEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["adapter"],
+      "properties": {
+        "adapter": {
+          "anyOf": [
+            { "$ref": "#/$defs/adapterId" },
+            { "type": "string", "pattern": "^(\\./|/)\\S+$" }
+          ]
+        },
+        "base_url": { "type": "string", "pattern": "^https?://\\S+$" },
+        "api_key": { "type": "string", "pattern": "^env:[A-Z][A-Z0-9_]{0,63}$" },
+        "path": { "type": "string", "pattern": "^/\\S*$" },
+        "headers": {
+          "type": "object",
+          "propertyNames": { "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}$" },
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^(env:[A-Z][A-Z0-9_]{0,63}|[A-Za-z0-9._-]{1,64})$"
+          }
+        }
+      }
+    },
     "model": {
       "type": "object",
       "additionalProperties": false,
       "required": ["provider", "name"],
       "properties": {
-        "provider": { "const": "bedrock" },
-        "name": {
-          "enum": [
-            "openai.gpt-oss-20b-1:0",
-            "qwen.qwen3-coder-30b-a3b-v1:0",
-            "openai.gpt-oss-120b-1:0",
-            "qwen.qwen3-coder-480b-a35b-v1:0"
-          ]
-        }
+        "provider": { "$ref": "#/$defs/providerName" },
+        "name": { "type": "string", "pattern": "^\\S{1,256}$" }
       }
     },
     "agent": {
@@ -198,6 +243,11 @@
         "model_ladder": {
           "type": "array",
           "minItems": 1,
+          "maxItems": 5,
+          "items": { "$ref": "#/$defs/model" }
+        },
+        "fallback": {
+          "type": "array",
           "maxItems": 5,
           "items": { "$ref": "#/$defs/model" }
         }

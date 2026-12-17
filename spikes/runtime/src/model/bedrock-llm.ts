@@ -157,7 +157,7 @@ export class BedrockLlm extends BaseLlm {
 
   async *generateContentAsync(llmRequest: LlmRequest, _stream = false): AsyncGenerator<LlmResponse, void> {
     const system = textFrom(llmRequest.config?.systemInstruction);
-    const response = await this.adapter.converseReliably(
+    const response = await this.adapter.answer(
       {
         system: system || undefined,
         messages: messagesFrom(llmRequest.contents),

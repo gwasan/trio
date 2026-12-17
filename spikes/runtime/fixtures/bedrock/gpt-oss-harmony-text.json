@@ -1,0 +1,14 @@
+{
+  "stopReason": "end_turn",
+  "output": {
+    "message": {
+      "role": "assistant",
+      "content": [
+        {
+          "text": "<reasoning>draft the spec</reasoning>\n<|channel|>commentary to=functions.write_work_item <|constrain|>json<|message|>{\"why\":\"Refuse a refund over the paid amount\",\"checks\":[{\"number\":1,\"says\":\"A refund over the paid amount is refused\",\"test\":\"apps/payments/api/tests/check-1.test.ts\"}]}"
+        }
+      ]
+    }
+  },
+  "usage": { "inputTokens": 1000000, "outputTokens": 40 }
+}

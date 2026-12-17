@@ -42,7 +42,7 @@ services:
       dockerfile: deploy/aws/memory.Dockerfile
     environment:
       PORT: "8000"
-      MEMORY_FILE: /data/memory.json
+      MEMORY_FILE: /data/memory.sqlite
     volumes:
       - memory:/data
     restart: unless-stopped

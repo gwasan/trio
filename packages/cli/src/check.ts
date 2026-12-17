@@ -14,7 +14,7 @@ import {
   unknownKeyErrors,
 } from "../../../platform/agent-runtime/src/config-error.ts";
 
-import { overlayProblems, secretProblems, validateSchema } from "../../../platform/gate/src/check-config.ts";
+import { overlayProblems, secretProblems, unregisteredProviderProblems, validateSchema } from "../../../platform/gate/src/check-config.ts";
 import { specFrontMatterProblems } from "../../../platform/gate/src/check-spec.ts";
 import { commentProblems } from "../../../platform/gate/src/check-comments.ts";
 import { dynamicBypassProblems } from "../../../platform/gate/src/check-dynamic.ts";
@@ -49,6 +49,7 @@ const allowedKeys = new Set([
   "teams",
   "models",
   "aws",
+  "ui",
 ]);
 
 const awsRegion = /^[a-z]{2}(-[a-z0-9]+)+$/;
@@ -210,10 +211,52 @@ function mergedConfig(trioRoot: string, appRoot: string): { readonly problems: s
       ? (extraSecrets.team_passwords as Record<string, string>)
       : {};
   merged.secrets = { team_passwords: { ...basePasswords, ...extraPasswords } };
+  merged.ui = mergedUi(defaults.ui, overlay);
+  try {
+    const bin = schemaBinary(appRoot, trioRoot);
+    const checked = validateSchema(bin, join(trioRoot, "config/schema/app.schema.json"), overlayFile);
+    if (!checked.ok && checked.message !== "") problems.push(checked.message);
+  } catch (error) {
+    problems.push(error instanceof Error ? error.message : "Fix: the app schema could not be checked.");
+  }
   return { problems, document: merged };
 }
 
-function configGate(trioRoot: string, appRoot: string): number {
+function isMapping(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function repositoryFromGitUrl(url: unknown): string | undefined {
+  if (typeof url !== "string" || !url.startsWith("https://") || url.includes("@")) return undefined;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return undefined;
+  }
+  const parts = parsed.pathname.replace(/\.git$/, "").split("/").filter((part) => part !== "");
+  if (parts.length < 2) return undefined;
+  const name = `${parts[0]}/${parts[1]}`;
+  return /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(name) ? name : undefined;
+}
+
+function mergedUi(defaults: unknown, overlay: YamlRecord): Record<string, unknown> {
+  const ui = isMapping(defaults) ? { ...defaults } : {};
+  const extra = isMapping(overlay.ui) ? overlay.ui : {};
+  if (typeof extra.graphical_answers === "boolean") ui.graphical_answers = extra.graphical_answers;
+  if (typeof extra.github_token === "string" && /^env:[A-Z][A-Z0-9_]{0,63}$/.test(extra.github_token)) {
+    ui.github_token = extra.github_token;
+  }
+  if (typeof extra.github_repository === "string" && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(extra.github_repository)) {
+    ui.github_repository = extra.github_repository;
+  } else {
+    const git = isMapping(overlay.git) ? repositoryFromGitUrl(overlay.git.url) : undefined;
+    if (git !== undefined) ui.github_repository = git;
+  }
+  return ui;
+}
+
+export function configGate(trioRoot: string, appRoot: string): number {
   const problems: string[] = [];
   if (existsSync(join(appRoot, "config/base.yaml"))) {
     problems.push("Fix: remove config/base.yaml. trio.config.yaml extends trio defaults and cannot replace them.");
@@ -249,6 +292,8 @@ function configGate(trioRoot: string, appRoot: string): number {
     const base = validateSchema(bin, join(trioRoot, "config/schema/base.schema.json"), mergedFile);
     if (!base.ok) problems.push(base.message);
     problems.push(...secretProblems(mergedFile));
+    const providers = unregisteredProviderProblems(merged.document);
+    problems.push(...providers.problems);
     for (const team of teams) {
       const teamFile = join(appRoot, "config/teams", team, "team.yaml");
       const routinesFile = join(appRoot, "config/teams", team, "routines.yaml");
@@ -257,6 +302,11 @@ function configGate(trioRoot: string, appRoot: string): number {
       const routinesResult = validateSchema(bin, join(trioRoot, "config/schema/routines.schema.json"), routinesFile);
       if (!routinesResult.ok) problems.push(routinesResult.message);
       problems.push(...secretProblems(teamFile), ...overlayProblems(teamFile), ...secretProblems(routinesFile));
+      try {
+        problems.push(...unregisteredProviderProblems(readYaml(teamFile), providers.names).problems);
+      } catch (error) {
+        problems.push(renderConfigFailure(error));
+      }
     }
     problems.push(...teamStackProblems(appRoot));
     for (const relative of ["deploy/helm/values.yaml", "deploy/compose.yaml", "trio.config.yaml", "config/portal.yaml"]) {

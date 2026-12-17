@@ -30,6 +30,7 @@ test("loads the spike configuration: Sydney, fake Bedrock, retry limit 2, per-ag
     false,
   );
   assert.equal(payments.agents.engineer.stepUpAfterFailures, 1);
+  assert.deepEqual(payments.modelRetry, { attempts: 3, backoffMs: 100, onOutage: "next_rung" });
   assert.deepEqual(payments.routines, [{ name: "morning-check", schedule: "0 3 * * *", says: "Morning check is due." }]);
 
   const orders = loadConfig(configDir, "orders");

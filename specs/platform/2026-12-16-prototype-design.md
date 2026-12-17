@@ -320,7 +320,7 @@ Rules:
 | Team passwords (stored as hashes) | Free box: a local file outside the repository. Demo server: AWS Secrets Manager | One secret per team. Never in the repository. Shared with demo viewers by Gaurav outside the repository |
 | Model access | Amazon Bedrock through existing Amazon Web Services credentials | No separate model key. Credentials never in the repository |
 | GitHub credentials for agents | Per agent, outside the repository, limited as in section 6 | No deploy, merge or admin right |
-| Memory | One Docker volume, filtered by team | Never in the repository. No backup in the prototype, loss is accepted |
+| Memory | One Docker volume, filtered by team. The service opens a SQLite file with node:sqlite | Never in the repository. No backup in the prototype, loss is accepted |
 | Test data | In the repository, fake only | No real people or real payments |
 | Evidence | GitHub Actions artifacts and verdict on the commit | Contains test data only |
 
@@ -392,7 +392,7 @@ Why: ...
 
 1. **Free box first.** Build and test with Docker Compose on the existing box. The box has 8 cores, 15 gigabytes of memory and 65 gigabytes free (checked 16 December 2026). Docker was not installed when I checked. Whether the box allows containers is unverified.
 2. **Demo server on demand.** The server (t4g.medium, Sydney) runs only for demos. `deploy/demo-up` starts it and prints the link. `deploy/demo-down` stops it. A stopped server still pays for its disk and any reserved address. Cost is unverified, so it is priced before creation. The t4g family uses Arm processors, so every container image must be built for Arm and for the free box's x86. The server has 4 gigabytes of memory by the instance's published size (unverified), which is tight for five chief-of-staff containers plus memory, portal and sandboxes. Test it in step e and size down the number of running services if needed.
-3. **Cheapest model that passes.** Models come from Amazon Bedrock, with no separate model key. Credentials are the existing Amazon Web Services profile. Every agent uses one approved ladder, cheapest first: `openai.gpt-oss-20b-1:0`, then `qwen.qwen3-coder-30b-a3b-v1:0`, then `openai.gpt-oss-120b-1:0`. The next rung is used for a task only after a failed gate or tester check (`step_up_after_failures`). `qwen.qwen3-coder-480b-a35b-v1:0` is allowed only as an overlay.
+3. **Cheapest model that passes.** Models come from a provider registered in the adapter registry. The default ladder is Amazon Bedrock, with no separate model key. Credentials are the existing Amazon Web Services profile. Every agent uses one approved ladder, cheapest first: `openai.gpt-oss-20b-1:0`, then `qwen.qwen3-coder-30b-a3b-v1:0`, then `openai.gpt-oss-120b-1:0`. The next rung is used for a task only after a failed gate or tester check (`step_up_after_failures`). A provider outage follows `model_retry` and does not move that saved rung. `qwen.qwen3-coder-480b-a35b-v1:0` is allowed only as an overlay.
    - Verified 16 December 2026 with a read-only call: Bedrock in ap-southeast-2 lists openai.gpt-oss-20b-1:0, openai.gpt-oss-120b-1:0, qwen.qwen3-coder-30b-a3b-v1:0 and qwen.qwen3-coder-480b-a35b-v1:0.
    - Unverified: that model access is enabled for this account, that each model supports tool calling well enough for the agents, and each model's price.
 4. **Events only.** Agents never poll. Containers sit idle between events and make no model calls.
