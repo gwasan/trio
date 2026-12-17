@@ -17,7 +17,7 @@ function runPropertyFile(budgetMs: number, body: string): { status: number; outp
   writeFileSync(
     file,
     [
-      `import { spawnSync } from "node:child_process";`,
+      `import { spawn, spawnSync } from "node:child_process";`,
       `import { test } from "node:test";`,
       `import { watchPropertyFile } from ${JSON.stringify(locksHref)};`,
       `watchPropertyFile(${budgetMs});`,
@@ -51,15 +51,41 @@ test("a caller cannot raise the property file budget", () => {
   assert.throws(() => watchPropertyFile(PROPERTY_FILE_BUDGET_MS + 1), /30,?000/);
 });
 
+function budgetNumbers(output: string): { wall: number; cpu: number; charged: number } {
+  const match = output.match(/property-budget file=\S+ hook=property-locks\.ts wall=(\d+) cpu=(\d+) charged=(\d+)/);
+  assert.ok(match, output);
+  return { wall: Number(match[1]), cpu: Number(match[2]), charged: Number(match[3]) };
+}
+
 test("a fast property file passes under simulated runner delay", () => {
   const result = runPropertyFile(80, `await new Promise((resolve) => setTimeout(resolve, 250));`);
   assert.equal(result.status, 0, result.output);
+  const numbers = budgetNumbers(result.output);
+  assert.ok(numbers.wall >= 250, result.output);
+  assert.ok(numbers.cpu < 80, result.output);
+  assert.equal(numbers.charged, Math.min(numbers.wall, numbers.cpu));
+});
+
+test("parallel child CPU over the budget passes when the file itself is under it", () => {
+  const result = runPropertyFile(
+    320,
+    [
+      `const burn = "const start = process.cpuUsage(); while (true) { const used = process.cpuUsage(start); if (used.user + used.system >= 180000) break; }";`,
+      `const kids = [0, 1].map(() => spawn(process.execPath, ["-e", burn], { stdio: "ignore" }));`,
+      `await Promise.all(kids.map((kid) => new Promise((resolve) => kid.on("exit", resolve))));`,
+    ].join("\n"),
+  );
+  assert.equal(result.status, 0, result.output);
+  const numbers = budgetNumbers(result.output);
+  assert.ok(numbers.cpu > 320, result.output);
+  assert.ok(numbers.wall < 320, result.output);
+  assert.equal(numbers.charged, numbers.wall);
 });
 
 test("a genuinely slow property file fails the process CPU budget", () => {
   const result = runPropertyFile(
     40,
-    `spawnSync(process.execPath, ["-e", "const start = process.cpuUsage(); while (process.cpuUsage(start).user < 150000) {}"]);`,
+    `spawnSync(process.execPath, ["-e", "const start = process.cpuUsage(); while (true) { const used = process.cpuUsage(start); if (used.user + used.system >= 150000) break; }"]);`,
   );
   assert.notEqual(result.status, 0);
   assert.match(result.output, /process CPU/);

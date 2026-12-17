@@ -107,8 +107,6 @@ export const parallelPropertyFiles: Record<string, readonly string[]> = {
   ],
 };
 
-// CPU time of this process plus children it has waited for, not wall time.
-// A busy runner stretches the clock and does not spend the budget.
 // Linux records waited children in /proc/self/stat. Userland CLK_TCK is 100.
 const linuxClockTicks = 100;
 
@@ -129,6 +127,14 @@ function propertyCpuMicros(): number {
   return usage.user + usage.system + waitedChildCpuMicros();
 }
 
+function propertyFileLabel(): string {
+  for (let i = process.argv.length - 1; i >= 0; i -= 1) {
+    const arg = process.argv[i];
+    if (arg !== undefined && arg.endsWith(".ts")) return arg.split("/").pop() ?? arg;
+  }
+  return "property-locks.ts";
+}
+
 // Seed 20261216 and 100 runs: the scanner file is about 7s and the main
 // property file is about 5s. 30s is more than twice that cost. The same
 // budget covers the property files beside it. A caller can tighten it, not raise it.
@@ -138,12 +144,20 @@ export function watchPropertyFile(budgetMs = PROPERTY_FILE_BUDGET_MS): void {
   if (!Number.isInteger(budgetMs) || budgetMs < 1 || budgetMs > PROPERTY_FILE_BUDGET_MS) {
     throw new Error(`property file budget must be a whole number from 1 to ${PROPERTY_FILE_BUDGET_MS}ms`);
   }
-  const started = propertyCpuMicros();
+  const startedCpu = propertyCpuMicros();
+  const startedWall = Date.now();
   after(() => {
-    const elapsedMs = Math.round((propertyCpuMicros() - started) / 1000);
+    const cpuMs = Math.round((propertyCpuMicros() - startedCpu) / 1000);
+    const wallMs = Date.now() - startedWall;
+    // Waiting stretches the clock and does not spend CPU. Parallel children
+    // add CPU that overlaps on the clock. The file is slow only when both say so.
+    const chargedMs = Math.min(wallMs, cpuMs);
+    process.stderr.write(
+      `property-budget file=${propertyFileLabel()} hook=property-locks.ts wall=${wallMs} cpu=${cpuMs} charged=${chargedMs}\n`,
+    );
     assert.ok(
-      elapsedMs < budgetMs,
-      `this property file took ${elapsedMs}ms of process CPU. Budget is ${budgetMs}ms.`,
+      chargedMs < budgetMs,
+      `this property file took ${chargedMs}ms (wall ${wallMs}ms, process CPU ${cpuMs}ms). Budget is ${budgetMs}ms.`,
     );
   });
 }

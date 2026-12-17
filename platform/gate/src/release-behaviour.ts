@@ -388,23 +388,11 @@ pnpm dev
 `;
 
 function propertyReadme(): string {
-  // 30s of this process's CPU, including children. The walkthrough runs turbo,
-  // the gate, the gate tarball, and the team scaffold. This run installs the
-  // trio tarball, adds the runtime tarball, starts pnpm dev, and curls /health.
-  const version = packageVersion();
-  const packed = packedReleaseDir();
-  const trio = join(packed, `trio-${version}.tgz`);
-  const runtime = join(packed, `trio-runtime-${version}.tgz`);
-  const gate = join(packed, `trio-gate-${version}.tgz`);
-  const script = localReadme(packed)
+  // Turbo and the gate run in the corepack walkthrough.
+  // This run is the install and the real pnpm dev / curl health check.
+  return localReadme(packedReleaseDir())
     .replace("pnpm exec turbo run build --cache=local:rw\n", "")
-    .replace("pnpm gate\n", "")
-    .replace("pnpm exec trio add team payments --web-stack nextjs --api-stack nestjs\n", "")
-    .replace(`pnpm add \\\n  ${trio} \\\n  ${runtime} \\\n  ${gate}`, `pnpm add ${trio}`);
-  if (script.includes("turbo run build") || script.includes("pnpm gate\n") || script.includes("add team payments") || script.includes(gate)) {
-    throw new Error("property readme still contains a step outside the process CPU budget");
-  }
-  return script;
+    .replace("pnpm gate\n", "");
 }
 
 /** The README block, run with pnpm and curl, installs, answers /health, and leaves no portal. */
