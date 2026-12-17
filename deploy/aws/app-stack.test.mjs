@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -12,6 +12,7 @@ import fc from "fast-check";
 
 import { credentialProblem } from "./aws-credentials.mjs";
 import { destroyDecision } from "./destroy-confirm.mjs";
+import { gitPreflightHolds, reservedGitUrl } from "./git-preflight.mjs";
 import { loadConfig } from "./read-config.mjs";
 import { startAgent } from "../../template/app/deploy/agent.mjs";
 import {
@@ -626,4 +627,158 @@ test("property: destroy calls tofu only after --yes or a typed yes on a terminal
     ),
     { seed: SEED, numRuns: RUNS },
   );
+});
+
+function deployConfig(url) {
+  const text = readFileSync(join(root, "trio.config.yaml"), "utf8").replace(/^  url:.*$/m, `  url: ${JSON.stringify(url)}`);
+  const dir = mkdtempSync(join(tmpdir(), "trio-git-url-"));
+  const file = join(dir, "trio.config.yaml");
+  writeFileSync(file, text);
+  return { dir, file };
+}
+
+function commandStub(dir, name, body) {
+  const bin = join(dir, "bin");
+  mkdirSync(bin, { recursive: true });
+  const file = join(bin, name);
+  writeFileSync(file, body);
+  chmodSync(file, 0o755);
+  return file;
+}
+
+function preflightEnv(dir, gitExit) {
+  const gitLog = join(dir, "git.log");
+  const tofuLog = join(dir, "tofu.log");
+  const tofu = commandStub(
+    dir,
+    "tofu",
+    `#!/bin/sh
+printf '%s\\n' "$*" >> "$TOFU_LOG"
+case "$1" in
+  apply|output)
+    printf '%s\\n' "Outputs:"
+    printf '%s\\n' 'hostname = "app"'
+    ;;
+esac
+exit 0
+`,
+  );
+  commandStub(
+    dir,
+    "git",
+    `#!/bin/sh
+printf '%s\\n' "$*" >> "$GIT_LOG"
+exit ${gitExit}
+`,
+  );
+  return {
+    gitLog,
+    tofuLog,
+    env: {
+      AWS_PROFILE: "",
+      AWS_ACCESS_KEY_ID: "TESTACCESSKEY00000001",
+      AWS_SECRET_ACCESS_KEY: "credential-planted-value",
+      AWS_SESSION_TOKEN: "",
+      AWS_WEB_IDENTITY_TOKEN_FILE: "",
+      AWS_CONTAINER_CREDENTIALS_RELATIVE_URI: "",
+      AWS_CONTAINER_CREDENTIALS_FULL_URI: "",
+      GIT_LOG: gitLog,
+      TOFU_LOG: tofuLog,
+      TRIO_TOFU: tofu,
+      TRIO_STATE_FILE: join(dir, "terraform.tfstate"),
+      PATH: `${join(dir, "bin")}:${process.env.PATH ?? ""}`,
+    },
+  };
+}
+
+test("property: a placeholder or unreachable git.url is refused before tofu", async () => {
+  assert.equal(SEED, 20261216);
+  assert.ok(RUNS >= 100);
+  const slug = fc.string({ minLength: 1, maxLength: 8, unit: fc.constantFrom(..."abcdefghijklmnopqrstuvwxyz") });
+  const reservedHost = fc.oneof(
+    fc.constant("example.invalid"),
+    fc.constant("example.com"),
+    fc.constant("example.org"),
+    fc.constant("example.net"),
+    slug.map((name) => `${name}.invalid`),
+    slug.map((name) => `${name}.example`),
+    slug.map((name) => `${name}.test`),
+    slug.chain((name) => fc.constantFrom("example.com", "example.org", "example.net").map((parent) => `${name}.${parent}`)),
+  );
+  const reservedUrl = reservedHost.chain((host) => slug.map((name) => `https://${host}/${name}.git`));
+  const openUrl = slug
+    .filter((name) => !reservedGitUrl(`https://${name}.com/a.git`))
+    .chain((name) => slug.map((repo) => `https://${name}.com/${repo}.git`));
+  await fc.assert(
+    fc.asyncProperty(
+      fc.oneof(
+        fc.record({ url: reservedUrl, reachable: fc.boolean() }),
+        fc.record({ url: openUrl, reachable: fc.constant(false) }),
+        fc.record({ url: openUrl, reachable: fc.constant(true) }),
+      ),
+      async (sample) => {
+        assert.equal(gitPreflightHolds(sample.url, sample.reachable), true);
+        return true;
+      },
+    ),
+    { seed: SEED, numRuns: RUNS },
+  );
+});
+
+test("deploy refuses a placeholder or unreachable git.url before tofu", async () => {
+  const script = readFileSync(join(here, "trio-deploy.sh"), "utf8");
+  const preflightLine = script.indexOf('node "$HERE/git-preflight.mjs"');
+  const installLine = script.indexOf("install_aws_tools");
+  const initLine = script.indexOf("init -input=false");
+  assert.ok(preflightLine > 0 && preflightLine < installLine && preflightLine < initLine);
+  const cases = [
+    ["https://example.invalid/trio-demo.git", "0"],
+    ["https://app.example-host.com/app.git", "1"],
+  ];
+  for (const [url, gitExit] of cases) {
+    const { dir, file } = deployConfig(url);
+    try {
+      const rig = preflightEnv(dir, gitExit);
+      const result = await runScript([join(here, "trio-deploy.sh"), "deploy", "--config", file], rig.env);
+      assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`);
+      const lines = result.stderr
+        .trim()
+        .split("\n")
+        .filter((line) => line !== "");
+      assert.equal(lines.length, 1);
+      assert.match(lines[0], /^Fix: set git\.url in trio\.config\.yaml /);
+      assert.equal(lines[0].includes("\n"), false);
+      assert.equal(lines[0].includes("credential-planted-value"), false);
+      const output = `${result.stdout}${result.stderr}`;
+      assert.equal(output.includes("Applying"), false);
+      assert.equal(output.includes("Outputs:"), false);
+      assert.equal(existsSync(rig.tofuLog), false);
+      if (gitExit === "0") assert.equal(existsSync(rig.gitLog), false);
+      else assert.match(readFileSync(rig.gitLog, "utf8"), /ls-remote/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test("deploy prints OpenTofu outputs once and the smoke command", async () => {
+  const { dir, file } = deployConfig("https://app.example-host.com/app.git");
+  try {
+    const rig = preflightEnv(dir, "0");
+    const result = await runScript([join(here, "trio-deploy.sh"), "deploy", "--config", file], rig.env);
+    const output = `${result.stdout}${result.stderr}`;
+    assert.equal(result.status, 0, output);
+    assert.equal(output.includes("credential-planted-value"), false);
+    const blocks = result.stdout.split("\n").filter((line) => line.trim() === "Outputs:");
+    assert.equal(blocks.length, 1);
+    assert.match(result.stdout, /^Then run: pnpm exec trio deploy smoke$/m);
+    assert.equal(result.stdout.includes("trio-deploy.sh"), false);
+    const calls = readFileSync(rig.tofuLog, "utf8")
+      .split("\n")
+      .filter((line) => line !== "");
+    assert.ok(calls.some((line) => line.startsWith("apply ")), calls.join("\n"));
+    assert.equal(calls.some((line) => line.startsWith("output")), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

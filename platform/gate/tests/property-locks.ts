@@ -81,6 +81,8 @@ export const counterexamples: Record<string, string> = {
   "bug: issue 112 add team installs declared dependencies":
     '[{"pnpm":"10.33.4","team":"a","stack":"nextjs"}]',
   "bug: issue 114 next dev does not write AGENTS.md": '[{"team":"ta","rooted":false}]',
+  "bug: issue 119 a placeholder git url is refused before tofu":
+    '[{"url":"https://example.invalid/a.git","reachable":false}]',
 };
 
 export const parallelPropertyFiles: Record<string, readonly string[]> = {
