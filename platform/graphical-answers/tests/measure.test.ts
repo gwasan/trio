@@ -7,6 +7,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { answerTurn } from "../src/answer.ts";
 import { loadEval, replyCountedCorrect, replyLogPath, runMeasurement, writeReplyLog, type Measurement } from "../src/measure.ts";
 import { surface } from "../src/messages.ts";
 import type { ModelClient } from "../src/model.ts";
@@ -110,6 +111,62 @@ test("the reply log redacts a secret and keeps the validation error", () => {
   const text = readFileSync(file, "utf8");
   assert.match(text, /missing 'label'/);
   assert.equal(text.includes("AKIAIOSFODNN7EXAMPLE"), false);
+  const more = join(mkdtempSync(join(tmpdir(), "trio-replies-")), "replies.jsonl");
+  writeReplyLog(more, [
+    {
+      prompt: "how many specs are there",
+      attempt: 1,
+      raw: {
+        github: "ghp_1234567890abcdefghijklmnopqrstuv",
+        secret: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        session: "IQoJb3JpZ2luX2VjEAbEXAMPLESESSIONTOKEN",
+        aws_secret_access_key: "plain-secret",
+      },
+      errors: ["components[0]: missing 'label'"],
+    },
+  ]);
+  const redacted = readFileSync(more, "utf8");
+  assert.match(redacted, /missing 'label'/);
+  assert.equal(redacted.includes("ghp_1234567890abcdefghijklmnopqrstuv"), false);
+  assert.equal(redacted.includes("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"), false);
+  assert.equal(redacted.includes("IQoJb3JpZ2luX2VjEAbEXAMPLESESSIONTOKEN"), false);
+  assert.equal(redacted.includes("plain-secret"), false);
+});
+
+test("invented rows are incorrect even when the component names match", async () => {
+  const request = evaluation.requests.find((item) => item.id === "pr-merged");
+  assert.ok(request !== undefined);
+  const table = surface(
+    [
+      {
+        id: "root",
+        component: "Table",
+        title: "Merged pull requests",
+        columns: ["title"],
+        rows: [{ id: "r1", cells: ["Enterprise Architecture"] }],
+      },
+    ],
+    "Merged",
+  );
+  assert.equal(validateCatalog(table), true);
+  const invented: ModelClient = { async compose() { return table; } };
+  const missed = await runMeasurement({ requests: [request], repeats: 1, model: invented, live: true, reason: "recorded", now });
+  assert.equal(missed.byRequest["pr-merged"]?.correct, 0);
+  const root = repoRoot(import.meta.url);
+  const fixture = await answerTurn({
+    team: "payments",
+    body: { text: request.text },
+    appRoot: root,
+    transitionsFile: join(root, "config/transitions.yaml"),
+    fixtures: true,
+    now,
+    token: "",
+    tokenEnv: "GITHUB_TOKEN",
+    repository: "gwasan/trio",
+  });
+  const copied: ModelClient = { async compose() { return fixture.body.messages; } };
+  const matched = await runMeasurement({ requests: [request], repeats: 1, model: copied, live: true, reason: "recorded", now });
+  assert.equal(matched.byRequest["pr-merged"]?.correct, 1);
 });
 
 test("measurement reports token counts from the model", async () => {

@@ -1,6 +1,7 @@
 import type { ComponentCatalog } from "./catalog.ts";
+import { attachKnownIds, ungroundedValues } from "./content.ts";
 import { CATALOG_ID, MESSAGE_VERSION, SURFACE_ID } from "./protocol.ts";
-import { openRegistryTransport, providerSelection } from "./provider.ts";
+import { normaliseRenderInput, openRegistryTransport, providerSelection } from "./provider.ts";
 import { acceptRenderInput, explainRenderInput, renderToolSchema } from "./schema.ts";
 
 export type ReplyAttempt = {
@@ -153,6 +154,7 @@ export function toolInputObject(input: unknown): Record<string, unknown> | undef
 export async function composeWithTransport(transport: ModelTransport, prompt: ModelPrompt): Promise<unknown> {
   const tools = toolList(prompt.catalog);
   const messages: TransportMessage[] = [{ role: "user", content: [{ text: prompt.text }] }];
+  const seenResults: unknown[] = [];
   let invalidRetries = 0;
   let force = initialToolChoice(transport);
   let attempt = 0;
@@ -166,7 +168,7 @@ export async function composeWithTransport(transport: ModelTransport, prompt: Mo
         provider: transport.provider,
         region: transport.region,
         system: instructions(prompt.catalog),
-        messages,
+        messages: messages.map((message) => ({ role: message.role, content: [...message.content] })),
         tools,
         maxTokens: 4096,
         ...(choice === undefined ? {} : { toolChoice: choice }),
@@ -192,6 +194,8 @@ export async function composeWithTransport(transport: ModelTransport, prompt: Mo
     }
     const problems: string[] = [];
     const ready: { id: string; name: string; input: Record<string, unknown> }[] = [];
+    const renders = calls.filter((block) => block.toolUse.name === "render");
+    if (renders.length > 1) problems.push("send exactly one render call");
     let rendered: unknown[] | undefined;
     for (const block of calls) {
       const input = toolInputObject(block.toolUse.input);
@@ -200,13 +204,22 @@ export async function composeWithTransport(transport: ModelTransport, prompt: Mo
         continue;
       }
       if (block.toolUse.name === "render") {
-        const accepted = acceptRenderInput(input);
-        if (accepted === undefined) problems.push(...explainRenderInput(input));
-        else rendered = accepted;
+        if (renders.length !== 1) {
+          const prepared = attachKnownIds(normaliseRenderInput(input), seenResults);
+          problems.push(...ungroundedValues(componentsFrom(prepared), prompt.text, seenResults));
+          if (acceptRenderInput(prepared) === undefined) problems.push(...explainRenderInput(prepared));
+          continue;
+        }
+        const prepared = attachKnownIds(normaliseRenderInput(input), seenResults);
+        const invented = ungroundedValues(componentsFrom(prepared), prompt.text, seenResults);
+        if (invented.length > 0) problems.push(...invented);
+        const accepted = acceptRenderInput(prepared);
+        if (accepted === undefined) problems.push(...explainRenderInput(prepared));
+        else if (invented.length === 0) rendered = accepted;
         continue;
       }
       if (!prompt.catalog.tools.some((tool) => tool.name === block.toolUse.name)) {
-        problems.push("That tool is not registered.");
+        problems.push(unknownTool(block.toolUse.name, prompt.catalog));
         continue;
       }
       ready.push({ id: block.toolUse.toolUseId, name: block.toolUse.name, input });
@@ -223,6 +236,7 @@ export async function composeWithTransport(transport: ModelTransport, prompt: Mo
     const results: TransportBlock[] = [];
     for (const item of ready) {
       const value = await prompt.callTool(item.name);
+      seenResults.push(value);
       results.push({ toolResult: { toolUseId: item.id, content: [{ text: jsonText(value) }] } });
     }
     messages.push({
@@ -264,6 +278,7 @@ function instructions(catalog: ComponentCatalog): string {
     shapeRules(),
     example === "" ? "" : `Example call: ${example}`,
     "The example shows the shape only. Do not copy its component when another Use when line matches.",
+    formExample(catalog),
     `Actions: ${actions}. Do not invent an action.`,
     `When nothing matches, use ${catalog.layout}, ${text?.id ?? catalog.fallbackComponent}, and ${catalog.fallbackComponent}.`,
     "Props are JSON values. Do not write a separate answer, and do not send HTML or JavaScript.",
@@ -289,7 +304,36 @@ function renderDescription(catalog: ComponentCatalog, example: string): string {
 }
 
 function shapeRules(): string {
-  return "One component has id root. Each component has id and component. Put every prop on the component. Do not use a field named type. Do not nest props. Do not send components as a string.";
+  return "One component has id root. Each component has id and component. Put every prop on the component. Do not use a field named type. Do not nest props. Do not send components as a string. Send exactly one render call. children is an array of ids, not a string. action is an object with event.name, not a string.";
+}
+
+function formExample(catalog: ComponentCatalog): string {
+  const field = catalog.components.find((component) => component.together.length >= 2 && component.prompt !== "" && component.action !== "");
+  const textId = field?.together[0];
+  const buttonId = field?.together[1];
+  if (field === undefined || textId === undefined || buttonId === undefined) return "";
+  const input = {
+    title: field.prompt,
+    components: [
+      { id: "root", component: catalog.layout, children: ["prompt", "field", "submit"] },
+      { id: "prompt", component: textId, text: field.prompt },
+      { id: "field", component: field.id, label: field.prompt },
+      { id: "button-label", component: textId, text: field.button === "" ? "Send" : field.button },
+      { id: "submit", component: buttonId, child: "button-label", action: { event: { name: field.action } } },
+    ],
+  };
+  if (acceptRenderInput(input) === undefined) return "";
+  return `Form example: ${JSON.stringify(input)} children is an array of ids. action is an object with event.name, not a string.`;
+}
+
+function componentsFrom(input: Record<string, unknown>): unknown[] {
+  return Array.isArray(input.components) ? input.components : [];
+}
+
+function unknownTool(name: string, catalog: ComponentCatalog): string {
+  const available = catalog.tools.map((tool) => tool.name).join(", ");
+  const shown = /^[A-Za-z0-9_.:-]{1,128}$/.test(name) ? `'${name}'` : "that name";
+  return `unknown tool ${shown}; available: ${available}`;
 }
 
 function exampleCall(catalog: ComponentCatalog): string {

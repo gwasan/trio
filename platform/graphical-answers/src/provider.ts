@@ -288,7 +288,7 @@ function liftToolWrapper(input: Record<string, unknown>): Record<string, unknown
 
 function normaliseComponent(value: unknown): unknown {
   if (!isRecord(value)) return value;
-  return normaliseGroups(coerceNumbers(canonicalComponent(renameType(liftProps(value)))));
+  return alignRows(normaliseGroups(coerceNumbers(canonicalComponent(renameType(liftProps(value))))));
 }
 
 function liftProps(record: Record<string, unknown>): Record<string, unknown> {
@@ -329,6 +329,9 @@ function coerceNumbers(record: Record<string, unknown>): Record<string, unknown>
 
 function coerceValue(value: unknown, schema: unknown): unknown {
   if (!isRecord(schema)) return value;
+  if ((schema.$ref === "#/$defs/text" || schema.$ref === "#/$defs/longText" || schema.type === "string") && typeof value === "number" && Number.isFinite(value)) {
+    return String(value);
+  }
   if ((schema.type === "number" || schema.type === "integer") && typeof value === "string" && /^-?\d+(\.\d+)?$/.test(value)) {
     const number = Number(value);
     return Number.isFinite(number) ? number : value;
@@ -364,21 +367,24 @@ function normaliseGroup(value: unknown): unknown {
     next.items = next.rows;
     delete next.rows;
   }
-  if (Array.isArray(next.items)) next.items = next.items.map((item) => normaliseGroupItem(item));
   return next;
 }
 
-function normaliseGroupItem(value: unknown): unknown {
-  if (typeof value === "string") {
-    const id = value.replace(/[^A-Za-z0-9._-]/g, "").slice(0, 64);
-    return { id: id === "" ? "item" : id, label: value.slice(0, 400) };
-  }
-  if (isRecord(value) && typeof value.label === "string" && typeof value.id !== "string") {
-    const label = value.label;
-    const id = label.replace(/[^A-Za-z0-9._-]/g, "").slice(0, 64);
-    return { ...value, id: id === "" ? "item" : id };
-  }
-  return value;
+function alignRows(record: Record<string, unknown>): Record<string, unknown> {
+  if (!Array.isArray(record.rows)) return record;
+  const columns = Array.isArray(record.columns) ? record.columns.filter((item): item is string => typeof item === "string") : [];
+  return { ...record, rows: record.rows.map((row) => alignRow(row, columns)) };
+}
+
+function alignRow(row: unknown, columns: readonly string[]): unknown {
+  if (!isRecord(row) || Array.isArray(row.cells) || !isRecord(row.values)) return row;
+  const source = row.values;
+  const cells = (columns.length > 0 ? columns.map((column) => source[column]) : Object.values(source)).map((value) =>
+    typeof value === "string" ? value : typeof value === "number" && Number.isFinite(value) ? String(value) : "",
+  );
+  const next: Record<string, unknown> = { ...row, cells };
+  delete next.values;
+  return next;
 }
 
 function renameType(record: Record<string, unknown>): Record<string, unknown> {

@@ -25,7 +25,18 @@ import { acceptRenderInput, explainRenderInput, validateCatalog } from "../src/s
 import { GRAPHICAL_FAILURE, recordGraphicalFailure } from "../src/telemetry.ts";
 
 const catalog = loadCatalog(join(moduleRoot(), "catalog/components.yaml"));
-const prompt = { catalog, text: "how many specs are there", callTool: async () => ({ rows: [] }) };
+function fourRows(): { title: string; rows: { id: string; values: { summary: string } }[] } {
+  return { title: "Features", rows: ["s1", "s2", "s3", "s4"].map((id) => ({ id, values: { summary: id } })) };
+}
+
+function dataCall(): TransportResponse {
+  return {
+    stopReason: "tool_use",
+    output: { message: { role: "assistant", content: [{ toolUse: { toolUseId: "data-1", name: "list_specs", input: {} } }] } },
+  };
+}
+
+const prompt = { catalog, text: "how many specs are there", callTool: async () => fourRows() };
 const rendered = surface([{ id: "root", component: "Stat", label: "specs", value: "4" }], "specs");
 
 function recorded(name: string): TransportResponse {
@@ -92,7 +103,11 @@ test("reasoning text followed by a valid render tool returns only the catalog me
       },
     },
   };
-  const { client, seen } = transport((_request, call) => (call === 1 ? recorded("reasoning-prefix.json") : valid));
+  const { client, seen } = transport((_request, call) => {
+    if (call === 1) return recorded("reasoning-prefix.json");
+    if (call === 2) return dataCall();
+    return valid;
+  });
   const result = await composeWithTransport(client, prompt);
   assert.equal(validateCatalog(result), true);
   assert.deepEqual(result, rendered);
@@ -119,7 +134,7 @@ test("a valid data tool is returned to the model and render then succeeds", asyn
     ...prompt,
     callTool: async (name: string) => {
       called = name;
-      return { rows: [] };
+      return fourRows();
     },
   };
   const { client, seen } = transport((_request, call) => {
@@ -163,6 +178,7 @@ test("a valid data tool is returned to the model and render then succeeds", asyn
 test("a provider error is a failed attempt and the next request does not repeat tool arguments", async () => {
   const { client, seen } = transport((_request, call) => {
     if (call === 1) throw new Error("ValidationException malformed tool use input {");
+    if (call === 2) return dataCall();
     return {
       stopReason: "tool_use",
       output: {
@@ -183,7 +199,7 @@ test("a provider error is a failed attempt and the next request does not repeat 
   });
   const result = await composeWithTransport(client, prompt);
   assert.equal(validateCatalog(result), true);
-  assert.equal(seen.length, 2);
+  assert.equal(seen.length, 3);
   const follow = (seen[1]?.messages ?? [])
     .flatMap((message) => message.content.map((block) => ("text" in block ? block.text : "toolUse")))
     .join("\n");
@@ -234,11 +250,11 @@ test("a recorded type field is renamed at the provider boundary before validatio
   assert.ok(adapted !== undefined);
   assert.equal(adapted.usage?.inputTokens, 10);
   assert.equal(adapted.usage?.outputTokens, 5);
-  const { client, seen } = transport(() => adapted);
+  const { client, seen } = transport((_request, call) => (call === 1 ? dataCall() : adapted));
   const result = await composeWithTransport(client, prompt);
   assert.equal(validateCatalog(result), true);
   assert.deepEqual(result, rendered);
-  assert.equal(seen.length, 1);
+  assert.equal(seen.length, 2);
 });
 
 test("a recorded nested props object is lifted at the provider boundary", async () => {
@@ -246,11 +262,11 @@ test("a recorded nested props object is lifted at the provider boundary", async 
   assert.equal(acceptRenderInput(toolInput(raw) ?? {}), undefined);
   const adapted = adaptRegistryResponse(raw);
   assert.ok(adapted !== undefined);
-  const { client, seen } = transport(() => adapted);
+  const { client, seen } = transport((_request, call) => (call === 1 ? dataCall() : adapted));
   const result = await composeWithTransport(client, prompt);
   assert.equal(validateCatalog(result), true);
   assert.deepEqual(result, rendered);
-  assert.equal(seen.length, 1);
+  assert.equal(seen.length, 2);
 });
 
 test("a recorded components string is parsed at the provider boundary", async () => {
@@ -260,11 +276,11 @@ test("a recorded components string is parsed at the provider boundary", async ()
   assert.equal(acceptRenderInput(input ?? {}), undefined);
   const adapted = adaptRegistryResponse(raw);
   assert.ok(adapted !== undefined);
-  const { client, seen } = transport(() => adapted);
+  const { client, seen } = transport((_request, call) => (call === 1 ? dataCall() : adapted));
   const result = await composeWithTransport(client, prompt);
   assert.equal(validateCatalog(result), true);
   assert.deepEqual(result, rendered);
-  assert.equal(seen.length, 1);
+  assert.equal(seen.length, 2);
 });
 
 test("a recorded tool name suffix is stripped at the provider boundary", async () => {
@@ -277,11 +293,11 @@ test("a recorded tool name suffix is stripped at the provider boundary", async (
   const block = adapted.output.message.content[0];
   assert.ok(block !== undefined && "toolUse" in block);
   assert.equal(block.toolUse.name, "render");
-  const { client, seen } = transport(() => adapted);
+  const { client, seen } = transport((_request, call) => (call === 1 ? dataCall() : adapted));
   const result = await composeWithTransport(client, prompt);
   assert.equal(validateCatalog(result), true);
   assert.deepEqual(result, rendered);
-  assert.equal(seen.length, 1);
+  assert.equal(seen.length, 2);
 });
 
 test("retry feedback names the path and an unknown action", async () => {
@@ -320,14 +336,16 @@ test("retry feedback names the path and an unknown action", async () => {
       },
     },
   };
-  const { client, seen } = transport((_request, call) =>
-    call === 1
-      ? { stopReason: "tool_use", output: { message: { role: "assistant", content: [{ toolUse: { toolUseId: "bad", name: "render", input } }] } } }
-      : valid,
-  );
+  const { client, seen } = transport((_request, call) => {
+    if (call === 1) {
+      return { stopReason: "tool_use", output: { message: { role: "assistant", content: [{ toolUse: { toolUseId: "bad", name: "render", input } }] } } };
+    }
+    if (call === 2) return dataCall();
+    return valid;
+  });
   const result = await composeWithTransport(client, prompt);
   assert.equal(validateCatalog(result), true);
-  assert.equal(seen.length, 2);
+  assert.equal(seen.length, 3);
   const follow = JSON.stringify(seen[1]?.messages);
   assert.match(follow, /components\[0\]\.action: unknown action 'open_pr'/);
   assert.equal(follow.includes("did not match the catalog schema"), false);
@@ -356,7 +374,7 @@ test("the prompt shows one catalog example and bedrock asks for a tool", async (
       },
     },
   };
-  const { client, seen } = transport(() => valid);
+  const { client, seen } = transport((_request, call) => (call === 1 ? dataCall() : valid));
   assert.equal(validateCatalog(await composeWithTransport(client, prompt)), true);
   const request = seen[0];
   assert.ok(request !== undefined);
@@ -377,6 +395,8 @@ test("the prompt shows one catalog example and bedrock asks for a tool", async (
   assert.equal(example.components.length, 1);
   assert.equal(example.components[0]?.component === catalog.layout, false);
   assert.ok(request.system.includes(renderTool.description.slice(start, end + 1)));
+  assert.match(request.system, /Form example/);
+  assert.match(request.system, /event\.name/);
   const named = transport(() => valid, { modelId: "anthropic.claude-3-haiku-20240307-v1:0" });
   await composeWithTransport(named.client, prompt);
   assert.deepEqual(named.seen[0]?.toolChoice, { mode: "tool", name: "render" });
@@ -405,12 +425,13 @@ test("an unsupported tool choice is dropped without using a validation retry", a
   };
   const { client, seen } = transport((_request, call) => {
     if (call === 1) throw new Error("ValidationException: toolChoice is not supported for this model");
+    if (call === 2) return dataCall();
     return valid;
   });
   assert.equal(validateCatalog(await composeWithTransport(client, prompt)), true);
   assert.equal(seen[0]?.toolChoice?.mode, "any");
   assert.equal(seen[1]?.toolChoice, undefined);
-  assert.equal(seen.length, 2);
+  assert.equal(seen.length, 3);
 });
 
 test("a grouped reply with a map of labels is normalised before validation", () => {
@@ -423,7 +444,10 @@ test("a grouped reply with a map of labels is normalised before validation", () 
         id: "list",
         component: grouping.id.toLowerCase(),
         title: "Features",
-        groups: { big: ["Alpha"], small: ["Beta"] },
+        groups: {
+          big: [{ id: "a", label: "Alpha" }],
+          small: [{ id: "b", label: "Beta" }],
+        },
       },
     ],
   };
@@ -433,9 +457,14 @@ test("a grouped reply with a map of labels is normalised before validation", () 
   const titled = normaliseRenderInput({
     component: grouping.id,
     title: "Features",
-    groups: [{ title: "big", rows: ["Alpha"] }],
+    groups: [{ title: "big", rows: [{ id: "a", label: "Alpha" }] }],
   });
   assert.equal(validateCatalog(acceptRenderInput(titled)), true);
+  const invented = normaliseRenderInput({
+    title: "Features",
+    components: [{ id: "root", component: grouping.id, title: "Features", groups: [{ name: "big", items: ["Alpha"] }] }],
+  });
+  assert.equal(acceptRenderInput(invented), undefined);
   const explained = explainRenderInput({
     title: "Features",
     components: [{ id: "root", component: grouping.id, title: "Features", groups: { big: ["Alpha"] } }],
@@ -478,6 +507,125 @@ test("the reply log records the raw call and the validation error", async () => 
   assert.match(text, /spec-count/);
   assert.match(text, /unknown field 'extra'/);
   assert.match(text, /"extra":"x"/);
+});
+
+test("a number count is a string after the boundary and the catalog still wants text", () => {
+  const count = catalog.components.find((component) => {
+    const value = component.bind.value;
+    return typeof value === "object" && value !== null && !Array.isArray(value) && (value as { count?: unknown }).count === true;
+  });
+  assert.ok(count !== undefined);
+  const raw = { title: "specs", components: [{ id: "root", component: count.id, label: "specs", value: 4 }] };
+  assert.equal(acceptRenderInput(raw), undefined);
+  assert.equal(validateCatalog(acceptRenderInput(normaliseRenderInput(raw))), true);
+});
+
+test("a data tool row with values becomes cells in column order", () => {
+  const table = catalog.components.find((component) => component.required.includes("columns") && component.required.includes("rows"));
+  assert.ok(table !== undefined);
+  const normalised = normaliseRenderInput({
+    title: "Merged",
+    components: [
+      {
+        id: "root",
+        component: table.id,
+        title: "Merged",
+        columns: ["title", "number"],
+        rows: [{ id: "18", values: { number: "18", title: "Record the fare" } }],
+      },
+    ],
+  });
+  const accepted = acceptRenderInput(normalised);
+  assert.equal(validateCatalog(accepted), true);
+  assert.match(JSON.stringify(accepted), /Record the fare/);
+  assert.equal(JSON.stringify(accepted).includes('"values"'), false);
+});
+
+test("render before a data tool is ungrounded and one render call is required", async () => {
+  const early: TransportResponse = {
+    stopReason: "tool_use",
+    output: {
+      message: {
+        role: "assistant",
+        content: [
+          { toolUse: { toolUseId: "a", name: "render", input: { title: "specs", components: [{ id: "root", component: "Stat", label: "specs", value: "99" }] } } },
+          { toolUse: { toolUseId: "b", name: "render", input: { title: "specs", components: [{ id: "root", component: "Stat", label: "specs", value: "4" }] } } },
+        ],
+      },
+    },
+  };
+  const valid: TransportResponse = {
+    stopReason: "tool_use",
+    output: {
+      message: {
+        role: "assistant",
+        content: [{ toolUse: { toolUseId: "ok", name: "render", input: { title: "specs", components: [{ id: "root", component: "Stat", label: "specs", value: "4" }] } } }],
+      },
+    },
+  };
+  const { client, seen } = transport((_request, call) => {
+    if (call === 1) return early;
+    if (call === 2) return dataCall();
+    return valid;
+  });
+  assert.equal(validateCatalog(await composeWithTransport(client, prompt)), true);
+  const follow = JSON.stringify(seen[1]?.messages);
+  assert.match(follow, /send exactly one render call/);
+  assert.match(follow, /not grounded/);
+});
+
+test("a joined tool name lists the tools that exist", async () => {
+  const { client, seen } = transport((_request, call) => {
+    if (call === 1) {
+      return {
+        stopReason: "tool_use",
+        output: { message: { role: "assistant", content: [{ toolUse: { toolUseId: "bad", name: "read_transitionslist_specs", input: {} } }] } },
+      };
+    }
+    if (call === 2) return dataCall();
+    return {
+      stopReason: "tool_use",
+      output: {
+        message: {
+          role: "assistant",
+          content: [{ toolUse: { toolUseId: "ok", name: "render", input: { title: "specs", components: [{ id: "root", component: "Stat", label: "specs", value: "4" }] } } }],
+        },
+      },
+    };
+  });
+  assert.equal(validateCatalog(await composeWithTransport(client, prompt)), true);
+  const follow = JSON.stringify(seen[1]?.messages);
+  assert.match(follow, /unknown tool 'read_transitionslist_specs'/);
+  assert.match(follow, /available: .*list_specs/);
+});
+
+test("a string item uses the tool row id and an unknown label stays unresolved", async () => {
+  const grouping = catalog.components.find((component) => component.cues.includes("big and small"));
+  assert.ok(grouping !== undefined);
+  const local = {
+    ...prompt,
+    callTool: async () => ({ title: "Features", rows: [{ id: "pay-1", values: { summary: "Record the fare", size: "big" } }] }),
+  };
+  const invented = {
+    title: "Features",
+    components: [{ id: "root", component: grouping.id, title: "Features", groups: [{ name: "big", items: ["Dark Mode UI"] }] }],
+  };
+  const known = {
+    title: "Features",
+    components: [{ id: "root", component: grouping.id, title: "Features", groups: [{ name: "big", items: ["pay-1"] }] }],
+  };
+  const { client, seen } = transport((_request, call) => {
+    if (call === 1) return dataCall();
+    if (call === 2) {
+      return { stopReason: "tool_use", output: { message: { role: "assistant", content: [{ toolUse: { toolUseId: "bad", name: "render", input: invented } }] } } };
+    }
+    return { stopReason: "tool_use", output: { message: { role: "assistant", content: [{ toolUse: { toolUseId: "ok", name: "render", input: known } }] } } };
+  });
+  const result = await composeWithTransport(client, local);
+  assert.equal(validateCatalog(result), true);
+  assert.match(JSON.stringify(result), /pay-1/);
+  assert.match(JSON.stringify(result), /Record the fare/);
+  assert.match(JSON.stringify(seen[2]?.messages), /invented value 'Dark Mode UI'/);
 });
 
 test("the graphical client does not keep its own completions endpoint", () => {

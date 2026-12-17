@@ -1,6 +1,7 @@
 # Evaluation set for graphical answers. holdout requests are paraphrases that
 # were not used to choose catalog cues. repeats is how many times each request
-# is sent. Correct means the rendered component set equals expect.
+# is sent. Correct means the rendered component set equals expect and the
+# shown data values equal the fixture answer for that request.
 repeats: 1
 requests:
   - id: pr-merged

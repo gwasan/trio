@@ -147,7 +147,7 @@ components:
   - id: Table
     kind: trio
     description: Rows with a clickable first cell. Use for records the user may open.
-    use_when: a list of records the user may open. Not grouped records, a count, a chart, or a state machine.
+    use_when: a list of records the user may open. Not grouped records, a count, a chart, or a state machine. rows are an id plus cells. A data tool row is an id plus values; cells are those values in column order.
     cues: ["list", "table", "rows"]
     required: [title, columns, rows]
     properties:

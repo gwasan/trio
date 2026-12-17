@@ -41,6 +41,7 @@ test("a trio component is a catalog entry plus a renderer, not an agent edit", (
     "src/bind.ts",
     "src/schema.ts",
     "src/model.ts",
+    "src/content.ts",
     "src/provider.ts",
     "src/telemetry.ts",
     "src/tools.ts",

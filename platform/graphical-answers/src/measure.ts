@@ -6,6 +6,7 @@ import { parse } from "yaml";
 
 import { repoRoot } from "../../gate/src/repo-root.ts";
 import { answerTurn } from "./answer.ts";
+import { contentAgrees } from "./content.ts";
 import { componentNames } from "./messages.ts";
 import { liveModel, type ModelClient, type ReplyAttempt } from "./model.ts";
 import { evalFile } from "./paths.ts";
@@ -137,7 +138,23 @@ async function scoreOne(
     repository: "gwasan/trio",
     ...(model === undefined ? {} : { model }),
   });
-  return { names: componentNames(reply.body.messages), correct: replyCountedCorrect(expect, reply.body) };
+  if (!replyCountedCorrect(expect, reply.body)) return { names: componentNames(reply.body.messages), correct: false };
+  if (model === undefined) return { names: componentNames(reply.body.messages), correct: true };
+  const fixture = await answerTurn({
+    team: "payments",
+    body: { text },
+    appRoot: root,
+    transitionsFile: join(root, "config/transitions.yaml"),
+    fixtures: true,
+    now,
+    token: "",
+    tokenEnv: "GITHUB_TOKEN",
+    repository: "gwasan/trio",
+  });
+  return {
+    names: componentNames(reply.body.messages),
+    correct: contentAgrees(reply.body.messages, fixture.body.messages),
+  };
 }
 
 function sameSet(left: readonly string[], right: readonly string[]): boolean {
@@ -157,11 +174,13 @@ export function replyLogPath(): string {
   return "test-results/graphical-answers/replies.jsonl";
 }
 
-const secretText = /AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9]{8,}|Bearer\s+[A-Za-z0-9._-]+|github_pat_[A-Za-z0-9_]+/g;
-const secretKey = /^(authorization|api[-_]?key|token|secret|password)$/i;
+const secretText =
+  /AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]+|sk-[A-Za-z0-9]{8,}|Bearer\s+[A-Za-z0-9._-]+|IQoJ[A-Za-z0-9/+=]{16,}|FwoG[A-Za-z0-9/+=]{16,}/g;
+const secretKey = /^(authorization|api[-_]?key|token|secret|password|aws[-_]?secret[-_]?access[-_]?key|aws[-_]?session[-_]?token)$/i;
+const awsSecret = /[A-Za-z0-9/+]{40}/g;
 
 export function redactReply(value: unknown): unknown {
-  if (typeof value === "string") return value.replace(secretText, "[redacted]");
+  if (typeof value === "string") return redactSecrets(value);
   if (Array.isArray(value)) return value.map((item) => redactReply(item));
   if (typeof value === "object" && value !== null) {
     const copy: Record<string, unknown> = {};
@@ -178,6 +197,17 @@ export function writeReplyLog(file: string, replies: readonly ReplyAttempt[], re
     return JSON.stringify(redactReply({ id, prompt: reply.prompt, attempt: reply.attempt, raw: reply.raw, errors: reply.errors }));
   });
   writeFileSync(file, lines.length === 0 ? "" : `${lines.join("\n")}\n`);
+}
+
+function redactSecrets(text: string): string {
+  const named = text.replace(secretText, "[redacted]");
+  return named.replace(awsSecret, (token, offset) => {
+    const before = named[offset - 1] ?? "";
+    const after = named[offset + token.length] ?? "";
+    if (/[A-Za-z0-9/+]/.test(before) || /[A-Za-z0-9/+]/.test(after)) return token;
+    if (!/[A-Z]/.test(token) || !/[a-z]/.test(token) || !/\d/.test(token) || !/[+/]/.test(token)) return token;
+    return "[redacted]";
+  });
 }
 
 function fixtureReason(): string {
