@@ -322,16 +322,17 @@ if (isDirectRun(import.meta.url)) {
   const root = repoRoot(import.meta.url);
   const files = selectNodeTests(nodeTestFiles(root), changedPaths(root, process.env)).map((file) => join(root, file));
   const problems = [...retryProblems(root), ...unrunTestProblems(root)];
-  // The README property installs a real app. Beside the walkthrough that file's
-  // wall clock exceeds 30s, so it runs alone after the store is warm.
-  const readme = files.filter((file) => file.endsWith("bug-properties-readme.test.ts"));
-  const rest = files.filter((file) => !file.endsWith("bug-properties-readme.test.ts"));
+  // The README property installs a real app, and the release property packs a
+  // tarball. Beside the other tests each file's wall clock exceeds 30s, so
+  // they run alone after the store is warm.
+  const alone = files.filter((file) => /bug-properties-(?:readme|release)\.test\.ts$/.test(file));
+  const rest = files.filter((file) => !alone.includes(file));
   if (files.some((file) => /bug-properties-(?:readme|git|release)\.test\.ts$/.test(file))) {
     const warmed = warmReadmeStore(root);
     if (warmed !== 0) process.exit(warmed);
   }
   const parts = [
-    ...(readme.length > 0 ? [runNodeTests(readme, 1)] : []),
+    ...(alone.length > 0 ? [runNodeTests(alone, 1)] : []),
     ...(rest.length > 0 ? [runNodeTests(rest, availableParallelism())] : []),
   ];
   if (parts.length === 0) parts.push(runNodeTests([], availableParallelism()));
