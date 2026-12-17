@@ -1,0 +1,14 @@
+{
+  "stopReason": "end_turn",
+  "output": {
+    "message": {
+      "role": "assistant",
+      "content": [
+        {
+          "text": "{\"status\":\"written\",\"memoryId\":\"009b27de-0000-4000-8000-000000000001\",\"checks\":5}"
+        }
+      ]
+    }
+  },
+  "usage": { "inputTokens": 1000000, "outputTokens": 18 }
+}

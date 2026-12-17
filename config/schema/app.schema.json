@@ -1,0 +1,150 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["trio", "extends", "app", "region", "git", "teams", "models", "aws", "identities", "secrets"],
+  "properties": {
+    "trio": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "extends": { "const": "trio/defaults" },
+    "app": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" },
+    "region": { "type": "string", "pattern": "^[a-z]{2}(-[a-z0-9]+)+$" },
+    "git": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url", "ref"],
+      "properties": {
+        "url": { "type": "string", "pattern": "^https://[^@\\s]+$" },
+        "ref": { "type": "string", "pattern": "^[A-Za-z0-9._/-]+$" }
+      }
+    },
+    "teams": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$" }
+    },
+    "models": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._:-]{0,127}$" }
+    },
+    "aws": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "instance_type",
+        "architecture",
+        "root_volume_gb",
+        "subnet_id",
+        "hostname_service",
+        "hostname",
+        "budget_enabled",
+        "budget_usd",
+        "auto_stop",
+        "acme_email"
+      ],
+      "properties": {
+        "instance_type": { "type": "string", "pattern": "^[a-z][a-z0-9]*\\.[a-z0-9]+$" },
+        "architecture": { "enum": ["arm64", "x86_64"] },
+        "root_volume_gb": { "type": "integer", "minimum": 30, "maximum": 100 },
+        "subnet_id": {
+          "oneOf": [
+            { "const": "" },
+            { "type": "string", "pattern": "^subnet-[a-z0-9]+$" }
+          ]
+        },
+        "hostname_service": { "enum": ["sslip.io", "nip.io", "dns"] },
+        "hostname": {
+          "oneOf": [
+            { "const": "" },
+            { "type": "string", "pattern": "^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?)+$" }
+          ]
+        },
+        "budget_enabled": { "type": "boolean" },
+        "budget_usd": { "type": "integer", "minimum": 1, "maximum": 1000 },
+        "auto_stop": {
+          "oneOf": [
+            { "const": "" },
+            { "type": "string", "pattern": "^(cron|rate)\\([^)]+\\)$" }
+          ]
+        },
+        "budget_email": {
+          "oneOf": [
+            { "const": "" },
+            { "type": "string", "pattern": "^[^\\s@]+@[^\\s@]+$" }
+          ]
+        },
+        "acme_email": {
+          "oneOf": [
+            { "const": "" },
+            { "type": "string", "pattern": "^[^\\s@]+@[^\\s@]+$" }
+          ]
+        }
+      }
+    },
+    "identities": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/identity" }
+    },
+    "secrets": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["team_passwords"],
+      "properties": {
+        "team_passwords": {
+          "type": "object",
+          "minProperties": 0,
+          "propertyNames": { "pattern": "^[a-z][a-z0-9-]{0,31}$" },
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^secret://team-[a-z0-9-]+-password$"
+          }
+        }
+      }
+    },
+    "ui": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "graphical_answers": { "type": "boolean" },
+        "github_token": { "type": "string", "pattern": "^env:[A-Z][A-Z0-9_]{0,63}$" },
+        "github_repository": { "type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$" }
+      }
+    }
+  },
+  "$defs": {
+    "identity": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "login", "owns"],
+          "properties": {
+            "kind": { "const": "user" },
+            "login": { "type": "string", "pattern": "^[A-Za-z0-9-]{1,39}$" },
+            "owns": { "$ref": "#/$defs/owns" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "slug", "owns"],
+          "properties": {
+            "kind": { "const": "github_app" },
+            "slug": { "type": "string", "pattern": "^[a-z0-9-]{1,64}$" },
+            "owns": { "$ref": "#/$defs/owns" }
+          }
+        }
+      ]
+    },
+    "owns": {
+      "oneOf": [
+        { "const": "all" },
+        {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$" }
+        }
+      ]
+    }
+  }
+}

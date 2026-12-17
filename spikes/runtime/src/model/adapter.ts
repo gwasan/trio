@@ -1,8 +1,11 @@
 import type { AgentSettings, ModelRef } from "../config.js";
 import { readAt } from "../scheduler.js";
 import { traceProviderCall } from "../telemetry.js";
+import { feedbackRequest, replyProblems } from "./reply.js";
 import { isSpendCapError } from "./spend.js";
 import type { BedrockConverseClient, ConverseRequest, ConverseResponse } from "./types.js";
+
+const invalidRetries = 2;
 
 export class ModelCallError extends Error {
   readonly attempts: number;
@@ -82,8 +85,13 @@ export class ModelAdapter {
     // A pass does not move the ladder down or up.
   }
 
-  async converse(input: Omit<ConverseRequest, "modelId" | "region">): Promise<ConverseResponse> {
-    const current = this.currentRung();
+  private modelAt(offset: number): ModelRef {
+    const index = Math.min(Math.max(this.rung + offset, 0), this.settings.modelLadder.length - 1);
+    return readAt<ModelRef>(this.settings.modelLadder, index) ?? this.settings.modelLadder[0]!;
+  }
+
+  async converse(input: Omit<ConverseRequest, "modelId" | "region">, rungOffset = 0): Promise<ConverseResponse> {
+    const current = this.modelAt(rungOffset);
     const model = current.name;
     const provider = current.provider;
     return traceProviderCall(provider, model, () =>
@@ -104,12 +112,13 @@ export class ModelAdapter {
   async converseReliably(
     input: Omit<ConverseRequest, "modelId" | "region">,
     sleep: (ms: number) => Promise<void>,
+    rungOffset = 0,
   ): Promise<ConverseResponse> {
     let delay = 100;
     let lastError: unknown;
     for (let attempt = 1; attempt <= 3; attempt += 1) {
       try {
-        return await this.converse(input);
+        return await this.converse(input, rungOffset);
       } catch (error) {
         if (isSpendCapError(error)) throw error;
         lastError = error;
@@ -119,5 +128,32 @@ export class ModelAdapter {
       }
     }
     throw new ModelCallError(3, lastError);
+  }
+
+  /**
+   * A final answer has to be a sentence. `{}` and raw tool JSON are refused.
+   * The same rung is tried at most twice more, with the failing path and no
+   * copy of the payload, then the next ladder rung. Each provider response
+   * goes through the wrapped client, so the spend meter records it.
+   * The ladder position for later turns stays where noteCheckFailed left it.
+   */
+  async answer(
+    input: Omit<ConverseRequest, "modelId" | "region">,
+    sleep: (ms: number) => Promise<void> = async () => undefined,
+  ): Promise<ConverseResponse> {
+    const start = this.rung;
+    let attempts = 0;
+    for (let index = start; index < this.settings.modelLadder.length; index += 1) {
+      let request = input;
+      for (let retry = 0; retry <= invalidRetries; retry += 1) {
+        const response = await this.converseReliably(request, sleep, index - start);
+        attempts += 1;
+        const problems = replyProblems(response);
+        if (problems.length === 0) return response;
+        if (retry === invalidRetries) break;
+        request = feedbackRequest(input, response, problems);
+      }
+    }
+    throw new ModelCallError(attempts, new Error("invalid reply"));
   }
 }

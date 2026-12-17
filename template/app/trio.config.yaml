@@ -22,6 +22,8 @@ aws:
   budget_usd: 50
   auto_stop: ""
   acme_email: ""
+ui:
+  graphical_answers: false
 identities:
   - kind: user
     login: gwasan
