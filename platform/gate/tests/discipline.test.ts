@@ -141,6 +141,21 @@ test("playwright fails a skipped test", () => {
   assert.match(output, /skipped/i);
 });
 
+test("a failed test is named in the runner summary", () => {
+  const result = runNodeTests([join(nodeFixtures, "fails/fails.test.ts")]);
+  assert.notEqual(result.status, 0, result.output);
+  assert.match(result.output, /gate-test fail the assertion fails/);
+  assert.match(result.output, /gate-test runner status=1 signal=none/);
+  assert.match(result.output, /not ok .+ the assertion fails/);
+});
+
+test("a test that exits is still named", () => {
+  const result = runNodeTests([join(nodeFixtures, "exits/exits.test.ts")]);
+  assert.notEqual(result.status, 0, result.output);
+  assert.match(result.output, /gate-test fail .+exits\.test\.ts/);
+  assert.match(result.output, /gate-test runner status=\S+ signal=\S+/);
+});
+
 test("a todo test fails the gate", () => {
   const result = runNodeTests([join(nodeFixtures, "todo/todo.test.ts")]);
   assert.notEqual(result.status, 0, result.output);
@@ -375,7 +390,7 @@ test("the test runner main rejects a raised retry and does not need a manifest",
   const dir = createTempDir("trio-main-");
   try {
     mkdirSync(join(dir, "platform/gate/src"), { recursive: true });
-    for (const file of ["run-tests.ts", "is-main.ts", "repo-root.ts", "pr-diff.ts", "scan-roots.ts", "select-tests.ts", "stack-profile.ts", "stack-adapters.ts"]) {
+    for (const file of ["run-tests.ts", "gate-test-reporter.ts", "temp-dir.ts", "is-main.ts", "repo-root.ts", "pr-diff.ts", "scan-roots.ts", "select-tests.ts", "stack-profile.ts", "stack-adapters.ts"]) {
       copyFileSync(join(root, "platform/gate/src", file), join(dir, "platform/gate/src", file));
     }
     writeFileSync(join(dir, "pnpm-workspace.yaml"), "packages: []\n");
@@ -409,7 +424,7 @@ test("the test runner main rejects a spec it does not run", () => {
   const dir = createTempDir("trio-unrun-");
   try {
     mkdirSync(join(dir, "platform/gate/src"), { recursive: true });
-    for (const file of ["run-tests.ts", "is-main.ts", "repo-root.ts", "pr-diff.ts", "scan-roots.ts", "select-tests.ts", "stack-profile.ts", "stack-adapters.ts"]) {
+    for (const file of ["run-tests.ts", "gate-test-reporter.ts", "temp-dir.ts", "is-main.ts", "repo-root.ts", "pr-diff.ts", "scan-roots.ts", "select-tests.ts", "stack-profile.ts", "stack-adapters.ts"]) {
       copyFileSync(join(root, "platform/gate/src", file), join(dir, "platform/gate/src", file));
     }
     writeFileSync(join(dir, "pnpm-workspace.yaml"), "packages: []\n");

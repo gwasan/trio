@@ -1,6 +1,6 @@
 import { spawn, spawnSync, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { allowBuildsYaml, supportedPnpm } from "../../../packages/cli/src/git-build.ts";
@@ -317,55 +317,38 @@ function stopPortals(root: string): boolean {
   return lines.length > 0;
 }
 
-function defaultStoreContents(): string | undefined {
-  const homes = [process.env.PNPM_HOME, join(homedir(), ".local/share/pnpm")].filter(
-    (value): value is string => value !== undefined && value !== "",
-  );
-  for (const home of homes) {
-    const contents = join(home, "store", "v10");
-    if (existsSync(contents)) return contents;
-  }
-  return undefined;
+function pnpmEnv(): NodeJS.ProcessEnv {
+  const pnpm = pnpmCommand("10.33.4");
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    PATH: `${dirname(pnpm)}:${process.env.PATH ?? ""}`,
+    CI: "1",
+  };
+  delete env.PORT;
+  // A private store does not separate pnpm 12: that version uses store/v11 and
+  // ignores npm_config_store_dir. Copying v10 also blows the 30s file budget.
+  delete env.npm_config_store_dir;
+  return env;
 }
 
-function privateStore(parent: string, clone: boolean): string {
-  const storeDir = join(parent, "pnpm-store");
-  mkdirSync(storeDir, { recursive: true });
-  if (!clone) return storeDir;
-  const source = defaultStoreContents();
-  if (source === undefined) return storeDir;
-  // Hardlink the existing store. pnpm 12, running in parallel, can migrate the
-  // shared store or hold its lock for longer than this file's budget.
-  const copied = spawnSync("cp", ["-al", source, join(storeDir, "v10")], { encoding: "utf8" });
-  if (copied.status !== 0) rmSync(join(storeDir, "v10"), { recursive: true, force: true });
-  return storeDir;
-}
-
-function runBlock(script: string, timeout: number, cloneStore: boolean): BlockRun {
+function runBlock(script: string, timeout: number, report: boolean): BlockRun {
   // The README and the old block both `cd ../trio-demo`. That sibling has to
   // stay inside this temp directory, or a later run finds /tmp/trio-demo and
   // keeps going (pnpm gate) until the timeout.
   const parent = createTempDir("trio-prop-readme-");
   const dir = join(parent, "work");
   mkdirSync(dir);
-  const pnpm = pnpmCommand("10.33.4");
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    PATH: `${dirname(pnpm)}:${process.env.PATH ?? ""}`,
-    CI: "1",
-    npm_config_store_dir: privateStore(parent, cloneStore),
-  };
-  delete env.PORT;
   const result = spawnSync("sh", ["-c", script], {
     cwd: dir,
     encoding: "utf8",
-    env,
+    env: pnpmEnv(),
     timeout,
     maxBuffer: 20 * 1024 * 1024,
   });
   const log = `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
-  if (cloneStore && (result.status ?? 1) !== 0) {
+  if (report && (result.status ?? 1) !== 0) {
     const lines = log.trim().split("\n");
+    console.error(`readme script status=${result.status ?? "none"} signal=${result.signal ?? "none"}`);
     console.error(lines.slice(-40).join("\n"));
   }
   const pkgPath = join(dir, "trio-demo", "package.json");
@@ -378,10 +361,10 @@ function runBlock(script: string, timeout: number, cloneStore: boolean): BlockRu
   return { status: result.status ?? 1, log, leftover, dependencies };
 }
 
-function cachedBlock(script: string, timeout: number, cloneStore: boolean): BlockRun {
+function cachedBlock(script: string, timeout: number, report: boolean): BlockRun {
   const seen = blockCache.get(script);
   if (seen !== undefined) return seen;
-  const run = runBlock(script, timeout, cloneStore);
+  const run = runBlock(script, timeout, report);
   blockCache.set(script, run);
   return run;
 }
@@ -415,6 +398,27 @@ function propertyReadme(): string {
 /** The README block, run with pnpm and curl, installs, answers /health, and leaves no portal. */
 export function readmeBehaviourHolds(piece: string): boolean {
   return pieceHolds(cachedBlock(propertyReadme(), 180_000, true), piece);
+}
+
+/** Fills the pnpm 10 store with the README tarballs before the timed property file. */
+export function warmReadmeStore(): void {
+  const script = localReadme(packedReleaseDir());
+  const cut = script.indexOf("pnpm exec create-trio");
+  const head = cut === -1 ? script : script.slice(0, cut);
+  const parent = createTempDir("trio-prop-warm-");
+  const dir = join(parent, "work");
+  mkdirSync(dir);
+  const result = spawnSync("sh", ["-c", head], {
+    cwd: dir,
+    encoding: "utf8",
+    env: pnpmEnv(),
+    timeout: 180_000,
+    maxBuffer: 20 * 1024 * 1024,
+  });
+  rmSync(parent, { recursive: true, force: true });
+  if (result.status === 0) return;
+  const log = `${result.stdout ?? ""}\n${result.stderr ?? ""}`.trim();
+  throw new Error(`readme store warm-up failed status=${result.status ?? "none"} signal=${result.signal ?? "none"}\n${log}`);
 }
 
 /** The old block starts at create-trio and never installs the release. */
