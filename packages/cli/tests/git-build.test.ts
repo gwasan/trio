@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { platformDriftProblems } from "../../../platform/gate/src/platform-drift.ts";
+import { releaseWorkspaceYaml } from "../../../platform/gate/src/runtime-pack.ts";
 import {
   allowBuildsYaml,
   applyAllowBuilds,
@@ -120,6 +121,35 @@ test("the README tag install stops with the supported pnpm versions", () => {
     assert.equal(result.output.includes("ERR_PNPM_GIT_DEP_PREPARE_NOT_ALLOWED"), false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+    rmSync(bin, { recursive: true, force: true });
+  }
+});
+
+test("the README release install workspace matches pnpm 10 and pnpm 12", () => {
+  const readme = readFileSync(join(trio, "README.md"), "utf8");
+  const script = [...readme.matchAll(/```sh\n([\s\S]*?)```/g)]
+    .map((match) => match[1] ?? "")
+    .find((text) => text.includes("create-trio") && text.includes("trio-runtime-"));
+  if (script === undefined) throw new Error("README new application steps were not found");
+  const blocks = [...script.matchAll(/<< 'EOF'\n([\s\S]*?)EOF/g)].map((match) => match[1] ?? "");
+  const version = (JSON.parse(readFileSync(join(trio, "package.json"), "utf8")) as { version: string }).version;
+  assert.deepEqual(blocks, [releaseWorkspaceYaml(version)]);
+});
+
+test("create-trio pins the release tarball installed in the current folder", () => {
+  const runner = tempDir();
+  const parent = tempDir();
+  const app = join(parent, "demo");
+  const bin = tempDir();
+  const spec = "/tmp/trio-0.2.1.tgz";
+  writeFileSync(join(runner, "package.json"), `${JSON.stringify({ dependencies: { trio: spec } })}\n`);
+  try {
+    assert.equal(createApp(app, fakePnpm(bin, "10.33.4"), runner), 0);
+    const pkg = JSON.parse(readFileSync(join(app, "package.json"), "utf8")) as { dependencies: Record<string, string> };
+    assert.equal(pkg.dependencies.trio, spec);
+  } finally {
+    rmSync(runner, { recursive: true, force: true });
+    rmSync(parent, { recursive: true, force: true });
     rmSync(bin, { recursive: true, force: true });
   }
 });

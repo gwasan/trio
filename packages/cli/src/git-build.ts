@@ -1,5 +1,7 @@
 import { spawnSync } from "node:child_process";
 
+import { runtimeBuildAllows } from "../../../platform/gate/src/runtime-pack.ts";
+
 /** pnpm 10.33.4 approves a git dependency's prepare script by package name. */
 export const PNPM_10_VERSION = "10.33.4";
 
@@ -94,30 +96,32 @@ export function gitPrepareAllowed(
   return false;
 }
 
-function stripAllowBuilds(text: string): string {
-  const out: string[] = [];
-  let skipping = false;
-  for (const line of text.split("\n")) {
-    if (!skipping && line === "allowBuilds:") {
-      skipping = true;
-      continue;
-    }
-    if (skipping) {
-      if (line === "" || line.startsWith(" ") || line.startsWith("\t")) continue;
-      skipping = false;
-    }
-    out.push(line);
+function allowBlockEnd(lines: readonly string[], start: number): number {
+  let insert = start + 1;
+  while (insert < lines.length) {
+    const line = lines[insert] ?? "";
+    if (line === "" || (!line.startsWith(" ") && !line.startsWith("\t"))) break;
+    insert += 1;
   }
-  return out.join("\n").replace(/\s*$/, "");
+  return insert;
 }
 
-/** Replace the root allowBuilds block with the one this pnpm version can run. */
+/** Swap the trio allowBuilds line for this pnpm, and keep the runtime build approvals. */
 export function applyAllowBuilds(text: string, version: string): string {
-  const block = allowBuildsYaml(version);
-  if (block === undefined) throw new Error(unsupportedPnpmMessage(version));
-  const stripped = stripAllowBuilds(text);
-  if (stripped === "") return block;
-  return `${stripped}\n${block}`;
+  const kind = supportedPnpm(version);
+  if (kind === undefined) throw new Error(unsupportedPnpmMessage(version));
+  const trioLine = kind === "12" ? `  "${TRIO_GIT_BUILD_KEY}": true` : "  trio: true";
+  const swapped = text.includes("allowBuilds:")
+    ? text.replaceAll(`  "${TRIO_GIT_BUILD_KEY}": true`, "  trio: true").replaceAll("  trio: true", trioLine)
+    : `${text.replace(/\s*$/, "")}\nallowBuilds:\n${trioLine}\n`;
+  const lines = swapped.split("\n");
+  const start = lines.findIndex((line) => line === "allowBuilds:");
+  const present = new Set(lines);
+  const missing = runtimeBuildAllows.filter((entry) => !present.has(`  ${entry}`)).map((entry) => `  ${entry}`);
+  if (start < 0 || missing.length === 0) return swapped.endsWith("\n") || swapped === "" ? swapped : `${swapped}\n`;
+  lines.splice(allowBlockEnd(lines, start), 0, ...missing);
+  const next = lines.join("\n");
+  return next.endsWith("\n") || next === "" ? next : `${next}\n`;
 }
 
 export function pinPackageManager(text: string, version: string): string {

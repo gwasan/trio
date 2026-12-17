@@ -61,8 +61,11 @@ Each row is a bug that was fixed on `main`. The property test generates many inp
 | Rebuilding dist deletes the constructor scanner mid-import | PR 19 CI | `bug: the constructor scanner is not deleted with dist` | Token `a`. The scanner path still sits under `dist/spikes`. |
 | A pinned image digest is rejected as an email address | PR 19 CI | `bug: an image digest is not an email` | A `name:tag@sha256:` reference. The old check treated every `@` as an email. |
 | A git tag install is blocked on pnpm 12 when allowBuilds names trio | issue #69 | `bug: issue 69 a git tag prepare is approved` | pnpm `12.29.0`, commit `0000000000000000000000000000000000000000`, form `clone`. The name-only allowBuilds does not approve that git prepare. The repository URL key does, on pnpm 12, for a clone and for a codeload tarball. pnpm 10.33.4 still approves the package name. |
+| `pnpm dev` crashes because the portal imports `@trio/runtime` at load | issue #71 | `bug: issue 71 the portal starts without the runtime package` | Team `a`, path kind `health`. A top-level import of `@trio/runtime` stops the portal before `/health`. |
+| The runtime release tarball depends on itself through a file path | issue #72 | `bug: issue 72 the runtime tarball does not depend on itself` | Dependency `yaml` at `^2.8.1`, self spec `file:../../platform/agent-runtime`. Copying the spike dependencies keeps that self link. |
+| The README new-application block skips the install | issue #76 | `bug: issue 76 a new app starts from an empty folder` | Dropping the `trio-<version>.tgz` install. The old block starts at `create-trio` and never installs the runtime or mentions `--stack`. |
 
-57 properties above hold on this tree. Seed `20261216`. Each property runs 100 times. The slow property files run as separate test files so the runner executes them concurrently. The CODEOWNERS and work-item properties copy only the files those checks read.
+60 properties above hold on this tree. Seed `20261216`. Each property runs 100 times. The slow property files run as separate test files so the runner executes them concurrently. The CODEOWNERS and work-item properties copy only the files those checks read.
 
 ## Known counterexamples
 

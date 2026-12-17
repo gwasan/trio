@@ -121,13 +121,43 @@ Apps install the `trio` package for the CLI, the starter, and `deploy/aws`. The 
 
 ## New application
 
+Install the release tarballs into an empty folder, then generate the app. The portal chat loads `@trio/runtime`, so the block installs that tarball with `trio`. `pnpm dev` answers `/health` once the portal is up. `--stack nextjs` copies the Next.js profile onto the team's web package. `--stack nestjs` copies the NestJS profile onto the team's api package. The default stack is `plain`.
+
 ```sh
+set -eu
+mkdir -p runner
+cd runner
+cat > pnpm-workspace.yaml << 'EOF'
+overrides:
+  "@trio/runtime": "https://github.com/gwasan/trio/releases/download/v0.2.1/trio-runtime-0.2.1.tgz"
+allowBuilds:
+  trio: true
+  esbuild: true
+  "@google/genai": true
+  cpu-features: true
+  protobufjs: true
+  ssh2: true
+EOF
+pnpm add \
+  https://github.com/gwasan/trio/releases/download/v0.2.1/trio-0.2.1.tgz \
+  https://github.com/gwasan/trio/releases/download/v0.2.1/trio-runtime-0.2.1.tgz \
+  https://github.com/gwasan/trio/releases/download/v0.2.1/trio-gate-0.2.1.tgz
 pnpm exec create-trio ../trio-demo
 cd ../trio-demo
 pnpm install
+pnpm add -w https://github.com/gwasan/trio/releases/download/v0.2.1/trio-runtime-0.2.1.tgz
 pnpm exec trio add team payments
+# Next.js or NestJS: pnpm exec trio add team ledger --stack nextjs
+pnpm exec turbo run build --cache=local:rw
 pnpm gate
-pnpm dev
+PORT="${PORT:-18080}"
+pnpm dev &
+pid=$!
+code=0
+curl --retry 30 --retry-delay 1 --retry-connrefused --retry-all-errors -fsS "http://127.0.0.1:${PORT}/health" || code=$?
+kill "$pid" 2>/dev/null || true
+wait "$pid" 2>/dev/null || true
+exit "$code"
 ```
 
 `trio new <dir>` is the same generator. The template writes `trio.config.yaml` with `extends` set to the platform defaults, empty `specs/` and `config/teams/`, `CODEOWNERS`, Docker Compose, Helm values, and `.github/workflows/gate.yml`. Team packages are added under `apps/<team>/`. That workflow calls `gwasan/trio/.github/workflows/gate-reusable.yml` pinned to the trio version. An application cannot replace the gate steps.

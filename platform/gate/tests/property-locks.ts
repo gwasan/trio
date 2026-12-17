@@ -64,6 +64,10 @@ export const counterexamples: Record<string, string> = {
   "bug: the constructor scanner is not deleted with dist": '["a"]',
   "bug: issue 69 a git tag prepare is approved":
     '[{"version":"12.29.0","commit":"0000000000000000000000000000000000000000","form":"clone"}]',
+  "bug: issue 71 the portal starts without the runtime package": '[{"team":"a","kind":"health"}]',
+  "bug: issue 72 the runtime tarball does not depend on itself":
+    '[{"name":"yaml","spec":"^2.8.1","self":"file:../../platform/agent-runtime"}]',
+  "bug: issue 76 a new app starts from an empty folder": '["tarball"]',
 };
 
 export const parallelPropertyFiles: Record<string, readonly string[]> = {

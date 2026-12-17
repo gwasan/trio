@@ -28,7 +28,23 @@ function replaceVersion(dir: string, version: string): void {
   }
 }
 
-export function createApp(dir: string | undefined, env: NodeJS.ProcessEnv = process.env): number {
+function releaseTrioSpec(cwd: string): string | undefined {
+  const file = join(cwd, "package.json");
+  if (!existsSync(file)) return undefined;
+  try {
+    const installed = JSON.parse(readFileSync(file, "utf8")) as { dependencies?: Record<string, string> };
+    const spec = installed.dependencies?.trio;
+    if (spec === undefined) return undefined;
+    if (spec.includes(".tgz") || spec.startsWith("file:") || spec.startsWith("https://") || spec.startsWith("http://")) {
+      return spec;
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function createApp(dir: string | undefined, env: NodeJS.ProcessEnv = process.env, cwd: string = process.cwd()): number {
   if (dir === undefined || dir === "") {
     console.error("Fix: create-trio needs a directory.");
     return 1;
@@ -58,9 +74,15 @@ export function createApp(dir: string | undefined, env: NodeJS.ProcessEnv = proc
   const workspace = join(dir, "pnpm-workspace.yaml");
   writeFileSync(workspace, applyAllowBuilds(readFileSync(workspace, "utf8"), pnpm));
   const pkgPath = join(dir, "package.json");
-  const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { name?: string; packageManager?: string };
+  const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as {
+    name?: string;
+    packageManager?: string;
+    dependencies?: Record<string, string>;
+  };
   pkg.name = packageName(dir);
   pkg.packageManager = `pnpm@${pnpm}`;
+  const spec = releaseTrioSpec(cwd);
+  if (spec !== undefined && pkg.dependencies !== undefined) pkg.dependencies.trio = spec;
   writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
   console.log(`created ${dir} on trio ${version}`);
   return 0;

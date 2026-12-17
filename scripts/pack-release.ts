@@ -3,10 +3,12 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writ
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+import { publishedRuntimeDependencies, runtimeReleaseUrl } from "../platform/gate/src/runtime-pack.ts";
+
 const destination = resolve(process.argv[2] ?? "release");
 const root = process.cwd();
 const version = (JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version: string }).version;
-const runtimeUrl = `https://github.com/gwasan/trio/releases/download/v${version}/trio-runtime-${version}.tgz`;
+const runtimeUrl = runtimeReleaseUrl(version);
 
 function run(command: string, args: readonly string[], cwd: string): void {
   const result = spawnSync(command, args, { cwd, stdio: "inherit" });
@@ -66,7 +68,7 @@ function stageRuntime(dir: string): void {
       ".": "./index.js",
       "./agent": "./agent/index.js",
     },
-    dependencies: spike.dependencies ?? {},
+    dependencies: publishedRuntimeDependencies(spike.dependencies ?? {}),
   });
 }
 
