@@ -5,8 +5,8 @@ import { fileURLToPath } from "node:url";
 import type { Plugin } from "esbuild";
 
 import { loadCatalog } from "./catalog.ts";
-import { catalogFile, clientBundleFile } from "./paths.ts";
-import { catalogSchema } from "./schema.ts";
+import { clientBundleFile } from "./paths.ts";
+import { buildSchema } from "./schema.ts";
 
 let pending: Promise<string> | undefined;
 
@@ -17,8 +17,8 @@ export function clientSource(): Promise<string> {
   return pending;
 }
 
-export async function writeClientBundle(file: string): Promise<void> {
-  const source = await build();
+export async function writeClientBundle(file: string, sourceRoot?: string): Promise<void> {
+  const source = await build(sourceRoot);
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, source);
 }
@@ -30,10 +30,11 @@ function readBuiltClient(): string | undefined {
   return text === "" ? undefined : text;
 }
 
-async function build(): Promise<string> {
+async function build(sourceRoot?: string): Promise<string> {
+  const src = sourceRoot ?? dirname(fileURLToPath(import.meta.url));
   const esbuild = await import("esbuild");
-  const src = dirname(fileURLToPath(import.meta.url));
-  const parts = loadCatalog(catalogFile()).components.map((component) => ({ id: component.id, kind: component.kind }));
+  const catalog = loadCatalog(join(src, "..", "catalog/components.yaml"));
+  const parts = catalog.components.map((component) => ({ id: component.id, kind: component.kind }));
   const result = await esbuild.build({
     absWorkingDir: src,
     entryPoints: [join(src, "client.ts")],
@@ -45,7 +46,7 @@ async function build(): Promise<string> {
     minify: true,
     legalComments: "none",
     define: {
-      __TRIO_CATALOG_SCHEMA__: JSON.stringify(catalogSchema()),
+      __TRIO_CATALOG_SCHEMA__: JSON.stringify(buildSchema(catalog)),
       __TRIO_CATALOG_PARTS__: JSON.stringify(parts),
     },
     plugins: [rendererPlugin(src), stateDiagramPlugin()],

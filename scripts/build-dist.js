@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import ts from "typescript";
 
@@ -207,19 +207,30 @@ export function buildDist(outDir = join(repo, "dist")) {
       cpSync(join(repo, tree), join(staging, tree), { recursive: true });
     }
     // The packed portal serves this file. The installed package does not resolve esbuild.
-    const chatScript = join(staging, "platform/graphical-answers/chat.js");
-    const built = spawnSync(process.execPath, [
-      "--experimental-strip-types",
-      "--input-type=module",
-      "-e",
-      "import { writeClientBundle } from './platform/graphical-answers/src/bundle.ts'; await writeClientBundle(process.env.TRIO_CHAT_BUNDLE);",
-    ], {
-      cwd: repo,
-      env: { ...process.env, TRIO_CHAT_BUNDLE: chatScript },
-      encoding: "utf8",
-    });
-    if (built.status !== 0) {
-      throw new Error(built.stderr || built.stdout || "the chat script could not be built");
+    // prepare runs from a checkout under node_modules, where Node will not strip TypeScript.
+    const chatRoot = mkdtempSync(join(repo, "node_modules/.trio-chat-"));
+    try {
+      cpSync(join(staging, "platform/graphical-answers/src"), join(chatRoot, "src"), { recursive: true });
+      const chatScript = join(staging, "platform/graphical-answers/chat.js");
+      const compiledBundle = pathToFileURL(join(chatRoot, "src/bundle.js")).href;
+      const built = spawnSync(process.execPath, [
+        "--input-type=module",
+        "-e",
+        `import { writeClientBundle } from ${JSON.stringify(compiledBundle)}; await writeClientBundle(process.env.TRIO_CHAT_BUNDLE, process.env.TRIO_GRAPHICAL_SRC);`,
+      ], {
+        cwd: repo,
+        env: {
+          ...process.env,
+          TRIO_CHAT_BUNDLE: chatScript,
+          TRIO_GRAPHICAL_SRC: join(repo, "platform/graphical-answers/src"),
+        },
+        encoding: "utf8",
+      });
+      if (built.status !== 0) {
+        throw new Error(built.stderr || built.stdout || "the chat script could not be built");
+      }
+    } finally {
+      rmSync(chatRoot, { recursive: true, force: true });
     }
     publish(staging, outDir);
   } catch (error) {
