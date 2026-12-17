@@ -31,7 +31,7 @@ function pinnedRefEnv(mirror: string): NodeJS.ProcessEnv {
   const repo = join(mirror, "repo.git");
   execFileSync("git", ["clone", "--bare", "--shared", trio, repo], { stdio: "pipe" });
   const sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: trio, encoding: "utf8" }).trim();
-  execFileSync("git", ["--git-dir", repo, "tag", `v${version}`, sha], { stdio: "pipe" });
+  execFileSync("git", ["--git-dir", repo, "tag", "--force", `v${version}`, sha], { stdio: "pipe" });
   return {
     ...process.env,
     GIT_CONFIG_COUNT: "1",

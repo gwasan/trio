@@ -637,8 +637,8 @@ test("a fresh app installs the pinned ref and passes trio check", { timeout: 300
     assert.equal(version, "0.2.0");
     execFileSync("git", ["clone", "--bare", "--shared", trio, repo], { stdio: "pipe" });
     const sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: trio, encoding: "utf8" }).trim();
-    execFileSync("git", ["--git-dir", repo, "tag", `v${version}`, sha], { stdio: "pipe" });
-    // The tag is not on GitHub yet. Git resolves the pin to this commit; pnpm then downloads that commit.
+    execFileSync("git", ["--git-dir", repo, "tag", "--force", `v${version}`, sha], { stdio: "pipe" });
+    // The published tag may name another commit. This mirror tag names HEAD; pnpm then downloads that commit.
     const env = {
       ...process.env,
       GIT_CONFIG_COUNT: "1",
