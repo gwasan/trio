@@ -76,11 +76,22 @@ function walk(dir: string, root: string, visit: (rel: string, name: string) => v
     if (rel === "platform/gate/fixtures" || rel.startsWith("platform/gate/fixtures/")) continue;
     // Stack scaffolds are copied into a team. They are not tests of this repository.
     if (rel === "config/stacks" || rel.startsWith("config/stacks/")) continue;
-    if (statSync(path).isDirectory()) {
+    const stat = statIfPresent(path);
+    if (stat === undefined) continue;
+    if (stat.isDirectory()) {
       walk(path, root, visit);
       continue;
     }
     visit(rel, name);
+  }
+}
+
+function statIfPresent(path: string): ReturnType<typeof statSync> | undefined {
+  try {
+    return statSync(path);
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
+    throw error;
   }
 }
 
