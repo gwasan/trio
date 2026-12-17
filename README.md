@@ -15,7 +15,7 @@ An organisation that adopts trio accepts the conditions below. Each one is marke
 - **Docker for the engineer. Hard limit.** The engineer runs OpenHands headless (`docker run ... --headless`). `trio run` checks `docker info` before it calls a model. When Docker is missing, the command stops and names Docker and the install step. Install Docker and start the daemon.
 - **Workflow and approvals are fixed. Hard limit.** `config/transitions.yaml` is the only list of states and moves: eleven states and twenty-four moves, with a retry limit of 2. An app cannot ship its own copy or change approvals, the state machine, the checks or the model ladder. Approving a spec, a deploy, a cross-team change and spending is always done by an owner.
 - **Teams. Default you can change.** Team names are not fixed. They come from `config/teams/*/team.yaml` or the `teams` list in `trio.config.yaml`. A name is lowercase letters, digits and hyphens, up to 32 characters. There is no fixed number of teams.
-- **Owners. Hard limit.** Ownership follows the path. A pull request that changes `apps/<team>/`, `specs/<team>/`, or `config/teams/<team>/` needs an approval from an owner of that team. The author's own review does not count. The login is an identity in configuration. `@gwasan` is a placeholder. Root turbo.json, pnpm-workspace.yaml, and config/stacks are platform-owned.
+- **Owners. Hard limit.** Ownership follows the path. A pull request that changes `apps/<team>/`, `specs/<team>/`, or `config/teams/<team>/` needs an approval from an owner of that team. The author's own review does not count. The login is an identity in configuration. This repository's CODEOWNERS names `@gwasan`. A new app names `@app-owner` until you pass `--owner`. Root turbo.json, pnpm-workspace.yaml, and config/stacks are platform-owned.
 - **Specs are files. Hard limit.** Each work item's spec is a Markdown file in `specs/<team>/` with front matter (the settings block at the top) that must match `config/schema/spec.schema.json`. Every acceptance check must name a test that the gate runs. A build pull request cannot change the acceptance checks of an existing spec.
 - **Evidence at merge. Hard limit.** A change to a team's source must add or change a test for that team. Evidence named in a spec must exist as a file for the head commit. A screen-facing acceptance check needs a passing result plus a screenshot, a trace and a snapshot for that commit.
 - **APIs are OpenAPI files. Hard limit.** Each team must have `apps/<team>/api/openapi.yaml`. The gate lints it with Spectral and fails on a breaking change found by oasdiff. Any backend that serves that contract fits. The `plain` stack keeps `apps/<team>/api/src/index.ts` as the implementation entry. The `nestjs` stack also requires `apps/<team>/api/src/main.ts` (`config/stacks/nestjs/src/main.ts` is the shipped file). That file starts the server and stays internal. Other teams import `apps/<team>/api/src/public.ts`.
@@ -77,7 +77,7 @@ There are eleven states and twenty-four moves. The retry limit is 2. A failed ga
 From a GitHub release tarball (no npm publish):
 
 ```sh
-pnpm add https://github.com/gwasan/trio/releases/download/v0.2.2/trio-0.2.2.tgz
+pnpm add https://github.com/gwasan/trio/releases/download/v0.2.3/trio-0.2.3.tgz
 ```
 
 Or from the tag, after that tag exists. pnpm runs a git dependency's prepare script only when `pnpm-workspace.yaml` allows that artifact. pnpm 10.33.4 allows the package name `trio`. pnpm 12 allows the repository URL `trio@git+https://github.com/gwasan/trio.git`, which also covers a `github:` tarball from codeload. pnpm 10.33.4 rejects that URL key (`ERR_PNPM_INVALID_VERSION_UNION`), so one file cannot list both. pnpm 12 also requires `esbuild: true` because esbuild ships an install script. The command writes the block for the pnpm that is running, then installs the tag. Any other pnpm version stops before the install and names the supported versions.
@@ -115,16 +115,20 @@ EOF
     exit 1
     ;;
 esac
-pnpm add github:gwasan/trio#v0.2.2
+pnpm add github:gwasan/trio#v0.2.3
 ```
 
-Pushing the tag `v0.2.2` runs `.github/workflows/release.yml`. That job runs `pnpm gate` before it builds `dist/` and publishes three GitHub Release assets. It does not publish to npm. `dist/` is not committed. Tag `v0.2.0` was pushed, but that release was not published: the gate failed because the install tests tried to create a tag the checkout already had.
+Pushing the tag `v0.2.3` runs `.github/workflows/release.yml`. That job runs `pnpm gate` before it builds `dist/` and publishes three GitHub Release assets. It does not publish to npm. `dist/` is not committed. Tag `v0.2.0` was pushed, but that release was not published: the gate failed because the install tests tried to create a tag the checkout already had.
 
-Apps install the `trio` package for the CLI, the starter, and `deploy/aws`. The `trio` package does not include the agent runtime. The agent runtime is `@trio/runtime`, attached to the same release as `trio-runtime-0.2.2.tgz`, and it also contains the state machine. Install that tarball only when the app runs agents. `@trio/gate` is `trio-gate-0.2.2.tgz` on the same release.
+Apps install the `trio` package for the CLI, the starter, and `deploy/aws`. The `trio` package does not include the agent runtime. The agent runtime is `@trio/runtime`, attached to the same release as `trio-runtime-0.2.3.tgz`, and it also contains the state machine. Install that tarball only when the app runs agents. `@trio/gate` is `trio-gate-0.2.3.tgz` on the same release.
 
 ## New application
 
 Install the release tarballs into an empty folder, then generate the app. The portal chat loads `@trio/runtime`, so the block installs that tarball with `trio`. `pnpm dev` answers `/health` once the portal is up. The block adds payments with `--web-stack nextjs --api-stack nestjs`, one profile per area. `--stack nextjs` copies the Next.js profile onto the team's web package and leaves api plain. `--stack nestjs` copies the NestJS profile onto the team's api package. The default stack is `plain`.
+
+`create-trio <dir> --repo <url> --owner <login>` writes that url and login into `trio.config.yaml`. `TRIO_GIT_URL` and `TRIO_OWNER` do the same when the flags are omitted. The directory name is the app name. With neither a flag nor the variable, the url is `https://example.invalid/<app>.git` and the login is `app-owner`.
+
+The tarballs are already built, so this block does not approve a `trio` prepare script. Approving the name `trio` matches a git install only, and pnpm then warns that the permission matched no dependency. `ssh2` builds an optional native crypto binding and falls back to JavaScript when that binding is absent. `cpu-features` is that binding's optional module. The block sets `ssh2: false` and `cpu-features: false`, so pnpm does not run node-gyp. `@trio/gate` lists `@trio/runtime` as a peer, and this block installs that tarball directly.
 
 ```sh
 set -eu
@@ -132,24 +136,23 @@ mkdir -p runner
 cd runner
 cat > pnpm-workspace.yaml << 'EOF'
 overrides:
-  "@trio/runtime": "https://github.com/gwasan/trio/releases/download/v0.2.2/trio-runtime-0.2.2.tgz"
+  "@trio/runtime": "https://github.com/gwasan/trio/releases/download/v0.2.3/trio-runtime-0.2.3.tgz"
 allowBuilds:
-  trio: true
   esbuild: true
   "@google/genai": true
-  cpu-features: true
+  cpu-features: false
   protobufjs: true
-  ssh2: true
+  ssh2: false
 EOF
 pnpm add \
-  https://github.com/gwasan/trio/releases/download/v0.2.2/trio-0.2.2.tgz \
-  https://github.com/gwasan/trio/releases/download/v0.2.2/trio-runtime-0.2.2.tgz \
-  https://github.com/gwasan/trio/releases/download/v0.2.2/trio-gate-0.2.2.tgz
+  https://github.com/gwasan/trio/releases/download/v0.2.3/trio-0.2.3.tgz \
+  https://github.com/gwasan/trio/releases/download/v0.2.3/trio-runtime-0.2.3.tgz \
+  https://github.com/gwasan/trio/releases/download/v0.2.3/trio-gate-0.2.3.tgz
 pnpm exec create-trio ../trio-demo
 cd ../trio-demo
 # create-trio points trio at the tarball above, so this install updates that one lockfile entry.
 pnpm install --no-frozen-lockfile
-pnpm add -w https://github.com/gwasan/trio/releases/download/v0.2.2/trio-runtime-0.2.2.tgz
+pnpm add -w https://github.com/gwasan/trio/releases/download/v0.2.3/trio-runtime-0.2.3.tgz
 pnpm exec trio add team payments --web-stack nextjs --api-stack nestjs
 # One area only: pnpm exec trio add team ledger --stack nextjs
 # Corepack's pnpm 12 file has no shebang. Turbo execs pnpm, so the app launcher has to come first.
@@ -172,12 +175,29 @@ exit "$code"
 
 The portal chat panel posts to that team's chief of staff. The reply comes from the chief of staff agent. The portal uses the fake provider and does not call a paid model.
 
-`pnpm dev` starts the portal and every team package with a `dev` script. Ports are in `config/dev-ports.yaml`. `trio add team` fills `teams.<name>.web` and `teams.<name>.api`. Next.js and the NestJS API read `PORT`. Set `TRIO_DEV_SECRETS=1` and `TRIO_SECRETS_FILE` before opening a team page. The 401 page names whichever of those two is missing and does not print the password.
+In `trio-demo`, the app that block created, these three commands use the release just installed: [trio-0.2.3.tgz](https://github.com/gwasan/trio/releases/download/v0.2.3/trio-0.2.3.tgz), [trio-runtime-0.2.3.tgz](https://github.com/gwasan/trio/releases/download/v0.2.3/trio-runtime-0.2.3.tgz), and [trio-gate-0.2.3.tgz](https://github.com/gwasan/trio/releases/download/v0.2.3/trio-gate-0.2.3.tgz). `pnpm exec trio` is that CLI.
 
-`trio run <team> "<request>"` runs one work item on the model ladder through the adapter registry. `run.spend_cap_usd` in `trio.config.yaml` is the spend cap. When that key is omitted, the cap is the runtime default of 5. `TRIO_BEDROCK_MODE=aws` uses the real Bedrock client and the AWS profile (`AWS_PROFILE`, or `bedrock.profile` when that variable is unset). `fake` is the only mode that uses the scripted client. The engineer is OpenHands headless and needs Docker. A missing Docker daemon prints one Fix line and exits 1 before a model call. A model that says it wrote a spec, when `specs/<team>/<id>.md` is not there, is retried on the next rung and then escalated. It is not success. `trio run` stops at WaitingOwnerYes. It does not move the item to Building, GateChecks, or Testing. There is no local approve command. The owner approves by merging the spec pull request on GitHub.
+Start the portal, the payments web app, and the payments API, and leave them running. Ports are in `config/dev-ports.yaml`. `trio add team` fills `teams.payments.web` and `teams.payments.api`. Next.js and the NestJS API read `PORT`.
 
 ```sh
-TRIO_PROVIDER=bedrock TRIO_BEDROCK_MODE=aws trio run payments "add GET /refunds/:id"
+export PATH="$PWD/bin:$PATH"
+export TRIO_DEV_SECRETS=1
+export TRIO_SECRETS_FILE="${PWD}/test-results/portal.secret"
+pnpm dev
+```
+
+The payments page password is the `team-payments-password` value in that secrets file. The 401 names a missing variable and does not print the value. This prints the key name and not the value:
+
+```sh
+printf '%s\n' 'team-payments-password'
+```
+
+Run one work item on the real Bedrock model. Docker must be running. `TRIO_BEDROCK_MODE=aws` uses the real Bedrock client and `AWS_PROFILE` (or `bedrock.profile` when that variable is unset). `fake` is the only mode that uses the scripted client. The command stops at WaitingOwnerYes. Merge the spec pull request to approve it. There is no local approve command. A missing Docker daemon prints one Fix line and exits 1. `run.spend_cap_usd` in `trio.config.yaml` is the spend cap. When that key is omitted, the cap is the runtime default of 5. A model that says it wrote a spec, when `specs/<team>/<id>.md` is not there, is retried on the next rung and then escalated.
+
+```sh
+export PATH="$PWD/bin:$PATH"
+export AWS_PROFILE=your-profile
+TRIO_PROVIDER=bedrock TRIO_BEDROCK_MODE=aws pnpm exec trio run payments "add GET /refunds/:id"
 ```
 
 `trio add team <name>` creates the four team folders, the CODEOWNERS lines, the portal link, and `secret://team-<name>-password`. The password is stored in AWS Secrets Manager at deploy time. Helm values store the secret id only. Nothing in git is the password.
@@ -329,10 +349,10 @@ bash deploy/aws/trio-deploy.sh destroy
 Inside an application:
 
 ```sh
-trio add team billing
-trio add team ledger --stack nextjs
-trio add-team billing --stack nestjs
-trio add team payments --web-stack nextjs --api-stack nestjs
+pnpm exec trio add team billing
+pnpm exec trio add team ledger --stack nextjs
+pnpm exec trio add-team billing --stack nestjs
+pnpm exec trio add team payments --web-stack nextjs --api-stack nestjs
 ```
 
 `trio add team <name>` and `trio add-team <name>` write `apps/<team>/api/`, `apps/<team>/web/`, `specs/<team>/`, and `config/teams/<team>/`, CODEOWNERS lines for that team folder, the spec, and the team config, a portal link, and the secret reference. `--stack` defaults to `plain`. `nextjs` copies `config/stacks/nextjs` onto `apps/<team>/web`. `nestjs` copies `config/stacks/nestjs` onto `apps/<team>/api`. The other package stays the plain scaffold. `--web-stack` and `--api-stack` set one profile per area, so one team can use both. Passing `--stack` more than once is an error. When the new package.json files declare dependencies, `trio add team` records them in `pnpm-lock.yaml`. `pnpm install` after that installs those packages, including under CI where the lockfile is frozen.

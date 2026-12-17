@@ -4,7 +4,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 
-import { publishedRuntimeDependencies, runtimeReleaseUrl } from "../platform/gate/src/runtime-pack.ts";
+import { peerExoticTrioDependencies, publishedRuntimeDependencies, runtimeReleaseUrl } from "../platform/gate/src/runtime-pack.ts";
 
 const destination = resolve(process.argv[2] ?? "release");
 const root = process.cwd();
@@ -68,6 +68,7 @@ function stageRuntime(dir: string): void {
   const spike = JSON.parse(readFileSync(join(root, "spikes/runtime/package.json"), "utf8")) as {
     dependencies?: Record<string, string>;
   };
+  const runtimeDeps = peerExoticTrioDependencies(publishedRuntimeDependencies(spike.dependencies ?? {}));
   writeJson(join(dir, "package.json"), {
     name: "@trio/runtime",
     version,
@@ -77,7 +78,8 @@ function stageRuntime(dir: string): void {
       ".": "./index.js",
       "./agent": "./agent/index.js",
     },
-    dependencies: publishedRuntimeDependencies(spike.dependencies ?? {}),
+    dependencies: runtimeDeps.dependencies,
+    ...(Object.keys(runtimeDeps.peerDependencies).length > 0 ? { peerDependencies: runtimeDeps.peerDependencies } : {}),
   });
 }
 
@@ -93,16 +95,18 @@ function stageGate(dir: string): void {
     const next = text.replaceAll(/(\.\.\/)+agent-runtime\/src\/[A-Za-z0-9_-]+\.js/g, "@trio/runtime");
     if (next !== text) writeFileSync(file, next);
   }
+  const gateDeps = peerExoticTrioDependencies({
+    "@trio/runtime": runtimeUrl,
+    yaml: "^2.8.1",
+  });
   writeJson(join(dir, "package.json"), {
     name: "@trio/gate",
     version,
     license: "MIT",
     type: "module",
     exports: { ".": "./src/index.js" },
-    dependencies: {
-      "@trio/runtime": runtimeUrl,
-      yaml: "^2.8.1",
-    },
+    dependencies: gateDeps.dependencies,
+    peerDependencies: gateDeps.peerDependencies,
   });
 }
 

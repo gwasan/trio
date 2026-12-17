@@ -16,25 +16,63 @@ export function publishedRuntimeDependencies(
   return published;
 }
 
+/** A url, tarball, or git spec. pnpm 11+ rejects these on a subdependency. */
+function exoticSpec(spec: string): boolean {
+  return (
+    spec.startsWith("https:") ||
+    spec.startsWith("http:") ||
+    spec.startsWith("git+") ||
+    spec.startsWith("git:") ||
+    spec.startsWith("github:") ||
+    spec.startsWith("file:") ||
+    spec.startsWith("link:") ||
+    spec.endsWith(".tgz")
+  );
+}
+
+/**
+ * Another @trio package addressed by a tarball URL is a peer.
+ * The app lists that tarball as its own dependency, which pnpm still allows.
+ */
+export function peerExoticTrioDependencies(dependencies: Readonly<Record<string, string>>): {
+  readonly dependencies: Record<string, string>;
+  readonly peerDependencies: Record<string, string>;
+} {
+  const kept: Record<string, string> = {};
+  const peers: Record<string, string> = {};
+  for (const [name, spec] of Object.entries(dependencies)) {
+    if (name.startsWith("@trio/") && exoticSpec(spec)) peers[name] = spec;
+    else kept[name] = spec;
+  }
+  return { dependencies: kept, peerDependencies: peers };
+}
+
 /**
  * Install scripts in the runtime dependency tree. pnpm 12 refuses them unless
  * the consumer names each package. pnpm 10.33.4 accepts the same keys.
+ * ssh2's optional native crypto binding falls back to JavaScript, so its
+ * build and the cpu-features module it would compile stay off.
  */
 export const runtimeBuildAllows = [
   "esbuild: true",
   '"@google/genai": true',
-  "cpu-features: true",
+  "cpu-features: false",
   "protobufjs: true",
-  "ssh2: true",
+  "ssh2: false",
 ] as const;
 
-/** pnpm 10 and pnpm 12 both read overrides from pnpm-workspace.yaml. */
+/**
+ * Workspace for a release-tarball install.
+ * The packed `trio` package has no prepare script, so a `trio` build
+ * permission matches nothing and pnpm warns. ssh2 and cpu-features are
+ * optional native builds; leaving both false skips node-gyp.
+ * The packed gate lists @trio/runtime as a peer. The runner installs that tarball directly.
+ */
 export function releaseWorkspaceYaml(version: string): string {
   return [
     "overrides:",
     `  "${RUNTIME_PACKAGE}": "${runtimeReleaseUrl(version)}"`,
     "allowBuilds:",
-    "  trio: true",
     ...runtimeBuildAllows.map((line) => `  ${line}`),
     "",
   ].join("\n");

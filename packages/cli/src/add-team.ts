@@ -40,14 +40,14 @@ function readYaml(file: string): YamlRecord {
   return document as YamlRecord;
 }
 
-function ownerLogin(root: string): string {
+function ownerLogin(root: string): string | undefined {
   const document = readYaml(join(root, "trio.config.yaml"));
   const identities = document.identities;
   const first = Array.isArray(identities) ? identities[0] : undefined;
   if (typeof first === "object" && first !== null && "login" in first && typeof first.login === "string" && first.login !== "") {
     return first.login;
   }
-  return "gwasan";
+  return undefined;
 }
 
 function teamYaml(name: string, stack: string | AreaStacks): string {
@@ -233,6 +233,10 @@ export function addTeam(name: string | undefined, root: string, stack: string | 
   if (ensureTurbo(root) !== 0) return 1;
   if (recordLockfile(root, name) !== 0) return 1;
   const login = ownerLogin(root);
+  if (login === undefined) {
+    console.error("Fix: set identities[0].login in trio.config.yaml. create-trio --owner <login> writes it.");
+    return 1;
+  }
   addCodeowners(root, name, login);
   addPassword(root, name);
   addLink(root, name);

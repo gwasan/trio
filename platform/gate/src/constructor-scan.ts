@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -17,13 +17,46 @@ function repoFromGateSrc(here: string): string {
   return join(here, "../../..");
 }
 
-/** Copy the compiled scanner out of dist. A test rebuild deletes dist while a scan is starting. */
+function scannerDistDir(sourceDir: string): string | undefined {
+  const normalized = sourceDir.replaceAll("\\", "/");
+  if (!normalized.endsWith("/dist/spikes/runtime/src")) return undefined;
+  return join(sourceDir, "../../..");
+}
+
+/** Same lock scripts/build-dist.js holds while it replaces dist one file at a time. */
+function withDistLock(distDir: string, body: () => void): void {
+  const lock = `${distDir}.lock`;
+  for (let attempt = 0; attempt < 400; attempt += 1) {
+    try {
+      const fd = openSync(lock, "wx");
+      try {
+        body();
+        return;
+      } finally {
+        closeSync(fd);
+        rmSync(lock, { force: true });
+      }
+    } catch (error) {
+      const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
+      if (code !== "EEXIST") throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
+  throw new Error("Fix: the dist lock stayed held.");
+}
+
+/** Copy the compiled scanner out of dist. A test rebuild replaces dist while a scan is starting. */
 function snapshotScanner(sourceDir: string): string {
   const parent = join(repoFromGateSrc(dirname(fileURLToPath(import.meta.url))), ".scanner");
+  const distDir = scannerDistDir(sourceDir);
   for (let attempt = 0; attempt < 8; attempt += 1) {
     const stable = createTempDirIn(parent, "snap-");
     try {
-      for (const name of scannerFiles) copyFileSync(join(sourceDir, name), join(stable, name));
+      const copy = (): void => {
+        for (const name of scannerFiles) copyFileSync(join(sourceDir, name), join(stable, name));
+      };
+      if (distDir === undefined) copy();
+      else withDistLock(distDir, copy);
       const banned = readFileSync(join(stable, "banned-identifiers.js"), "utf8");
       const timers = readFileSync(join(stable, "check-timers.js"), "utf8");
       if (
@@ -32,8 +65,8 @@ function snapshotScanner(sourceDir: string): string {
       ) {
         return join(stable, "check-timers.js");
       }
-    } catch {
-      // dist was replaced between the exists check and the copy.
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith("Fix:")) throw error;
     }
     deleteTempDir(stable);
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
