@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -10,6 +9,7 @@ import { appOverlayProblems } from "../../../packages/cli/src/check.ts";
 import { graphicalSettings, readGraphicalConfig } from "../../graphical-answers/src/config.ts";
 import { unknownSchemaKeys } from "../src/check-config.ts";
 import { repoRoot } from "../src/repo-root.ts";
+import { createTempDir, deleteTempDir } from "../src/temp-dir.ts";
 
 const root = repoRoot(import.meta.url);
 const schema = join(root, "config/schema/app.schema.json");
@@ -17,10 +17,10 @@ const seed = 20261216;
 const runs = 100;
 const defaults = { enabled: false, tokenEnv: "GITHUB_TOKEN", repository: "gwasan/trio" };
 
-function appYaml(ui: string): string {
-  return readFileSync(join(root, "template/app/trio.config.yaml"), "utf8")
-    .replace("__TRIO_VERSION__", "0.2.1")
-    .replace("graphical_answers: false", ui);
+function appYaml(uiLine?: string): string {
+  const base = readFileSync(join(root, "template/app/trio.config.yaml"), "utf8").replace("__TRIO_VERSION__", "0.2.1");
+  if (uiLine === undefined) return base;
+  return base.replace("identities:", `ui:\n  ${uiLine}\nidentities:`);
 }
 
 test("property: the app flag drives graphical answers and a raw token is not adopted", () => {
@@ -78,7 +78,7 @@ test("property: an unknown or misplaced config key is rejected without echoing i
 });
 
 test("a partial ui.graphical_answers true turns the flag on and the gate accepts it", () => {
-  const dir = mkdtempSync(join(tmpdir(), "trio-app-config-"));
+  const dir = createTempDir("trio-app-config-");
   const base = join(dir, "base.yaml");
   const app = join(dir, "trio.config.yaml");
   try {
@@ -90,27 +90,27 @@ test("a partial ui.graphical_answers true turns the flag on and the gate accepts
     assert.equal(settings.repository, "gwasan/trio-demo");
     writeFileSync(join(dir, "trio.config.yaml"), appYaml("graphical_answers: true"));
     assert.deepEqual(appOverlayProblems(root, dir), []);
-    const omitted = mkdtempSync(join(tmpdir(), "trio-app-off-"));
+    const omitted = createTempDir("trio-app-off-");
     try {
-      writeFileSync(join(omitted, "trio.config.yaml"), appYaml("graphical_answers: false").replace(/ui:\n  graphical_answers: false\n/, ""));
+      writeFileSync(join(omitted, "trio.config.yaml"), appYaml());
       const off = readGraphicalConfig(base, join(omitted, "trio.config.yaml"));
       assert.equal(off.enabled, false);
     } finally {
-      rmSync(omitted, { recursive: true, force: true });
+      deleteTempDir(omitted);
     }
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    deleteTempDir(dir);
   }
 });
 
 test("a non-boolean graphical_answers value fails the schema and the value is not echoed", () => {
-  const dir = mkdtempSync(join(tmpdir(), "trio-app-type-"));
+  const dir = createTempDir("trio-app-type-");
   try {
     writeFileSync(join(dir, "trio.config.yaml"), appYaml('graphical_answers: "qqyesqq"'));
     const problems = appOverlayProblems(root, dir).join("\n");
     assert.equal(problems.includes("qqyesqq"), false);
     assert.match(problems, /ui\.graphical_answers|must match the schema type|unknown key/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    deleteTempDir(dir);
   }
 });
