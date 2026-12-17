@@ -3,6 +3,7 @@ import { providerDefinition, unknownProviderMessage, type ProviderConfig, type R
 import { importConfiguredModule, path } from "../scheduler.js";
 import { OpenAICompatibleClient } from "./openai-compatible.js";
 import { guardProvider } from "./redact.js";
+import { normaliseProviderResponse } from "./reply.js";
 import type { BedrockConverseClient, ConverseRequest, ConverseResponse } from "./types.js";
 
 export interface ModelProvider {
@@ -121,6 +122,6 @@ export class RegistryClient implements BedrockConverseClient {
     if (!client) {
       throw new Error(unknownProviderMessage());
     }
-    return client.converse(request);
+    return normaliseProviderResponse(await client.converse(request));
   }
 }

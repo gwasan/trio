@@ -1,0 +1,10 @@
+{
+  "stopReason": "end_turn",
+  "output": {
+    "message": {
+      "role": "assistant",
+      "content": [{ "text": "{}" }]
+    }
+  },
+  "usage": { "inputTokens": 1000000, "outputTokens": 1 }
+}
