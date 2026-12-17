@@ -100,6 +100,10 @@ export const parallelPropertyFiles: Record<string, readonly string[]> = {
   ],
   "bug-properties-readme.test.ts": ["bug: issue 76 a new app starts from an empty folder"],
   "bug-properties-gate-pack.test.ts": ["bug: issue 92 the gate installs the commit tarball"],
+  "bug-properties-provider.test.ts": [
+    "bug: issue 49 memory is sqlite",
+    "bug: issue 57 provider comes from the registry",
+  ],
 };
 
 // Measured 12.2s for bug-properties.test.ts with seed 20261216 and 100 runs.
