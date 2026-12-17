@@ -66,13 +66,16 @@ function unmatchedPackages(output: string): string[] {
   return match[1].split(",").map((part) => part.trim().replace(/\.+$/, ""));
 }
 
+function builtCpuFeatures(output: string): boolean {
+  return output.includes("cpu-features install:") || /side-effects cache:.*cpu-features@/.test(output);
+}
+
 /** pnpm printed a failure-shaped line for the tarball install this issue reported. */
 export function tarballInstallNoise(output: string): boolean {
   return (
     unmatchedPackages(output).includes("trio") ||
+    builtCpuFeatures(output) ||
     output.includes("gyp ERR") ||
-    output.includes("cpu-features install:") ||
-    output.includes("cpu-features@") ||
     output.includes("ERR_PNPM_IGNORED_BUILDS")
   );
 }
