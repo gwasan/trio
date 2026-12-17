@@ -6,6 +6,7 @@ type RunnerTest = {
   readonly parent?: RunnerTest | null;
   readonly subtests?: readonly RunnerTest[];
   readonly entryFile?: string;
+  readonly finished?: boolean;
 };
 
 function asTest(value: unknown): RunnerTest | undefined {
@@ -30,11 +31,13 @@ function rootTest(start: RunnerTest): RunnerTest {
   return current;
 }
 
-function registeredNames(root: RunnerTest): string[] {
+function unfinishedNames(root: RunnerTest): string[] {
   const names: string[] = [];
   const walk = (node: RunnerTest): void => {
     for (const sub of node.subtests ?? []) {
-      if (typeof sub.name === "string" && sub.name !== "" && sub.name !== "<root>") names.push(sub.name);
+      if (typeof sub.name === "string" && sub.name !== "" && sub.name !== "<root>" && sub.finished !== true) {
+        names.push(sub.name);
+      }
       walk(sub);
     }
   };
@@ -44,7 +47,9 @@ function registeredNames(root: RunnerTest): string[] {
 
 /**
  * process.exit drops the child's reporter messages. The names below are the
- * tests the runner had already registered, written before the real exit.
+ * tests that had not finished, written before the real exit. Tests that
+ * already finished stay out of this list: the runner calls process.exit
+ * after a normal file too.
  */
 function noteRegisteredTests(): void {
   const path = process.env.TRIO_GATE_TEST_FLIGHT;
@@ -54,7 +59,7 @@ function noteRegisteredTests(): void {
   const root = rootTest(current);
   const file = root.entryFile ?? current.entryFile ?? "";
   if (file === "") return;
-  const lines = registeredNames(root)
+  const lines = unfinishedNames(root)
     .filter((name) => name !== file)
     .map((name) => `registered\t${clean(name)}\t${clean(file)}\n`)
     .join("");

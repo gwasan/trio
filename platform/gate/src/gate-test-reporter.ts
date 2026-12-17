@@ -14,12 +14,30 @@ function clean(value: string): string {
 }
 
 let flightFd: number | undefined;
+const pause = new Int32Array(new SharedArrayBuffer(4));
 
 function record(text: string): void {
   const path = process.env.TRIO_GATE_TEST_FLIGHT;
   if (path === undefined || path === "") return;
   if (flightFd === undefined) flightFd = openSync(path, "a");
   writeSync(flightFd, text);
+}
+
+/** Retries when stdout is a full non-blocking pipe. A throw here kills the reporter. */
+function writeStdout(text: string): void {
+  const bytes = Buffer.from(text);
+  let offset = 0;
+  while (offset < bytes.length) {
+    try {
+      const wrote = writeSync(1, bytes, offset, bytes.length - offset);
+      if (wrote <= 0) return;
+      offset += wrote;
+    } catch (error) {
+      const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
+      if (code !== "EAGAIN" && code !== "EWOULDBLOCK") throw error;
+      Atomics.wait(pause, 0, 0, 2);
+    }
+  }
 }
 
 /** Tests that started and had not passed or failed when the record was written. */
@@ -52,7 +70,7 @@ export default async function* gateTestReporter(source: AsyncIterable<TestEvent>
     if (event.type === "test:start") {
       const text = `start\t${clean(name)}\t${clean(file)}\n`;
       record(text);
-      writeSync(1, `gate-test start ${clean(name)}\n`);
+      writeStdout(`gate-test start ${clean(name)}\n`);
       yield text;
       continue;
     }
@@ -61,7 +79,7 @@ export default async function* gateTestReporter(source: AsyncIterable<TestEvent>
     const kind = event.type === "test:fail" ? "fail" : "end";
     const text = `${kind}\t${clean(name)}\t${clean(file)}\t${clean(message)}\n`;
     record(text);
-    if (event.type === "test:fail") writeSync(1, `gate-test fail ${clean(name)}\n${message}\n`);
+    if (event.type === "test:fail") writeStdout(`gate-test fail ${clean(name)}\n${message}\n`);
     yield text;
   }
 }

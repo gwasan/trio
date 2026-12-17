@@ -173,7 +173,7 @@ test("process.exit(0) fails every way a file can register a test", () => {
     "helper.test.ts": ["helper early", "helper later"],
     "it.test.ts": ["it early", "it later"],
     "local.test.ts": ["local early", "local later"],
-    "middle.test.ts": ["middle before", "middle early", "middle later"],
+    "middle.test.ts": ["middle early", "middle later"],
     "namespace.test.ts": ["namespace early", "namespace later"],
     "options.test.ts": ["options early", "options later"],
     "renamed-it.test.ts": ["renamed-it early", "renamed-it later"],
@@ -198,6 +198,7 @@ test("process.exit(0) fails every way a file can register a test", () => {
   for (const [file, names] of Object.entries(expected)) {
     for (const name of names) assert.ok(failed.has(name), `${file} ${result.output}`);
   }
+  assert.equal(failed.has("middle before"), false, result.output);
 });
 
 test("a file that finishes every test still passes", () => {
@@ -234,8 +235,8 @@ test("the runner prints a test start before the file finishes", async () => {
     const finished = Date.now();
     assert.equal(result.status, 0, result.output);
     assert.ok(firstAt > 0);
-    assert.ok(firstAt - started < 250, `first output at ${firstAt - started}ms`);
-    assert.ok(finished - firstAt > 150, `output waited until ${finished - started}ms`);
+    assert.ok(finished - started >= 400, `run finished in ${finished - started}ms`);
+    assert.ok(finished - firstAt >= 200, `first output ${finished - firstAt}ms before the end`);
   } finally {
     deleteTempDir(dir);
   }
