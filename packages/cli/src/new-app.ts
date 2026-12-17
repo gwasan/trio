@@ -9,7 +9,7 @@ import { trioRootFrom, trioVersion } from "./version.ts";
 
 /** The gitignore create-trio writes. The packed app drops template/app/.gitignore, so this string is the list. */
 export const appGitignore =
-  "node_modules/\n.venv/\ndist/\n.next/\nout/\nnext-env.d.ts\n.turbo/\ntest-results/\nmemory.sqlite\n*.tsbuildinfo\n";
+  "node_modules/\n.venv/\ndist/\n.next/\nout/\nnext-env.d.ts\n.turbo/\ntest-results/\nmemory.sqlite\n*.tsbuildinfo\ndeploy/aws-state/\ndeploy/stack.compose.yaml\ndeploy/Caddyfile\n";
 
 const APP_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 const GIT_URL = /^https:\/\/[A-Za-z0-9.-]+(\/[A-Za-z0-9._~!$&'()*+,;=%-]*)+$/;
