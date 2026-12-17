@@ -28,11 +28,11 @@ test("create-trio writes a pinned app and refuses a second copy", () => {
   try {
     assert.equal(createApp(dir), 0);
     const config = readFileSync(join(dir, "trio.config.yaml"), "utf8");
-    assert.match(config, /trio: "0\.2\.1"/);
+    assert.match(config, /trio: "0\.2\.2"/);
     assert.match(config, /extends: trio\/defaults/);
     assert.doesNotMatch(config, /__TRIO_VERSION__/);
     const workflow = readFileSync(join(dir, ".github/workflows/gate.yml"), "utf8");
-    assert.match(workflow, /uses: gwasan\/trio\/\.github\/workflows\/gate-reusable\.yml@v0\.2\.1/);
+    assert.match(workflow, /uses: gwasan\/trio\/\.github\/workflows\/gate-reusable\.yml@v0\.2\.2/);
     assert.match(readFileSync(join(dir, "CODEOWNERS"), "utf8"), /Placeholder owner: @gwasan/);
     assert.equal(existsSync(join(dir, "apis")), false);
     assert.equal(existsSync(join(dir, "screens")), false);
@@ -144,7 +144,7 @@ function gitHubFilterMatches(pattern: string, value: string): boolean {
   return new RegExp(`${source}$`).test(value);
 }
 
-test("tag v0.2.1 publishes the trio, runtime, and gate tarballs", () => {
+test("tag v0.2.2 publishes the trio, runtime, and gate tarballs", () => {
   const release = readFileSync(join(trio, ".github/workflows/release.yml"), "utf8");
   const patterns = [...release.matchAll(/- "([^"]+)"/g)].map((match) => match[1] ?? "");
   assert.equal(gitHubFilterMatches("v[12].[0-9]+.[0-9]+", "v1.10.1"), true);
@@ -158,7 +158,7 @@ test("tag v0.2.1 publishes the trio, runtime, and gate tarballs", () => {
     true,
   );
   assert.equal(
-    patterns.some((pattern) => gitHubFilterMatches(pattern, "v0.2.1")),
+    patterns.some((pattern) => gitHubFilterMatches(pattern, "v0.2.2")),
     true,
   );
   assert.match(release, /contents: write/);
@@ -174,10 +174,10 @@ test("tag v0.2.1 publishes the trio, runtime, and gate tarballs", () => {
   assert.equal(scripts.scripts.gate, "node --experimental-strip-types packages/cli/src/check.ts");
   assert.match(readFileSync(join(trio, "template/app/package.json"), "utf8"), /github:gwasan\/trio#v__TRIO_VERSION__/);
   const version = (JSON.parse(readFileSync(join(trio, "package.json"), "utf8")) as { version: string }).version;
-  assert.equal(version, "0.2.1");
+  assert.equal(version, "0.2.2");
   execFileSync(process.execPath, ["--experimental-strip-types", "scripts/verify-release-tag.ts"], {
     cwd: trio,
-    env: { ...process.env, GITHUB_REF_NAME: "v0.2.1" },
+    env: { ...process.env, GITHUB_REF_NAME: "v0.2.2" },
     stdio: "pipe",
   });
   assert.throws(
@@ -187,7 +187,7 @@ test("tag v0.2.1 publishes the trio, runtime, and gate tarballs", () => {
         env: { ...process.env, GITHUB_REF_NAME: "v9.9.9" },
         stdio: "pipe",
       }),
-    /must be v0\.2\.1/,
+    /must be v0\.2\.2/,
   );
 });
 
@@ -204,7 +204,7 @@ test("the release tarballs exclude deploy tool binaries and stay under 2 MiB", (
       cwd: trio,
       stdio: "pipe",
     });
-    for (const name of ["trio-0.2.1.tgz", "trio-runtime-0.2.1.tgz", "trio-gate-0.2.1.tgz"]) {
+    for (const name of ["trio-0.2.2.tgz", "trio-runtime-0.2.2.tgz", "trio-gate-0.2.2.tgz"]) {
       const tarball = join(destination, name);
       const listing = execFileSync("tar", ["-tzf", tarball], { encoding: "utf8" });
       assert.doesNotMatch(listing, /\.tools/, name);
@@ -230,7 +230,7 @@ test("packed create-trio and five teams load, and bad configs fail", () => {
   const app = tempDir();
   try {
     execFileSync("pnpm", ["pack", "--pack-destination", packed], { cwd: trio, stdio: "pipe" });
-    const tarball = join(packed, "trio-0.2.1.tgz");
+    const tarball = join(packed, "trio-0.2.2.tgz");
     writeFileSync(join(runner, "package.json"), `${JSON.stringify({ name: "trio-runner", private: true })}\n`);
     execFileSync("pnpm", ["add", tarball], { cwd: runner, stdio: "pipe" });
     execFileSync("pnpm", ["exec", "create-trio", app], { cwd: runner, stdio: "pipe" });
@@ -384,7 +384,7 @@ test("apps install the agent runtime from the runtime package", () => {
   const readme = readFileSync(join(trio, "README.md"), "utf8");
   assert.match(readme, /The `trio` package does not include the agent runtime/);
   assert.match(readme, /@trio\/runtime/);
-  assert.match(readme, /trio-runtime-0\.2\.1\.tgz/);
+  assert.match(readme, /trio-runtime-0\.2\.2\.tgz/);
   const pkg = JSON.parse(readFileSync(join(trio, "package.json"), "utf8")) as { files: string[] };
   assert.equal(
     pkg.files.some((entry) => entry === "spikes" || entry.startsWith("spikes/")),
@@ -434,9 +434,9 @@ test("upgrade moves apis and screens into apps and bumps the pin", async () => {
   try {
     assert.equal(createApp(dir), 0);
     const config = join(dir, "trio.config.yaml");
-    writeFileSync(config, readFileSync(config, "utf8").replaceAll("0.2.1", "0.0.0"));
+    writeFileSync(config, readFileSync(config, "utf8").replaceAll("0.2.2", "0.0.0"));
     const workflow = join(dir, ".github/workflows/gate.yml");
-    writeFileSync(workflow, readFileSync(workflow, "utf8").replaceAll("@v0.2.1", "@v0.0.0"));
+    writeFileSync(workflow, readFileSync(workflow, "utf8").replaceAll("@v0.2.2", "@v0.0.0"));
     writeFileSync(join(dir, "KEEP.txt"), "keep\n");
     const kept = new Map([["KEEP.txt", "keep\n"]]);
     assert.deepEqual([...migrate(kept)], [...kept]);
@@ -555,9 +555,9 @@ test("upgrade recomputes a cross-team import, moves a binary, and the gate passe
     const icon = readFileSync(join(dir, "screens/ledger/public/favicon.ico"));
     assert.ok(icon.includes(0));
     const config = join(dir, "trio.config.yaml");
-    writeFileSync(config, readFileSync(config, "utf8").replaceAll("0.2.1", "0.0.0"));
+    writeFileSync(config, readFileSync(config, "utf8").replaceAll("0.2.2", "0.0.0"));
     const workflow = join(dir, ".github/workflows/gate.yml");
-    writeFileSync(workflow, readFileSync(workflow, "utf8").replaceAll("@v0.2.1", "@v0.0.0"));
+    writeFileSync(workflow, readFileSync(workflow, "utf8").replaceAll("@v0.2.2", "@v0.0.0"));
     assert.equal(await upgrade("0.1.0", dir), 0);
     const upgraded = readFileSync(join(dir, "apps/ledger/web/src/index.ts"), "utf8");
     assert.match(upgraded, /import "\.\.\/\.\.\/\.\.\/billing\/api\/src\/public\.ts"/);
@@ -596,7 +596,7 @@ test("packed trio check passes on a generated app with a team", () => {
   const app = tempDir();
   try {
     execFileSync("pnpm", ["pack", "--pack-destination", packed], { cwd: trio, stdio: "pipe" });
-    const tarball = join(packed, "trio-0.2.1.tgz");
+    const tarball = join(packed, "trio-0.2.2.tgz");
     writeFileSync(join(runner, "package.json"), `${JSON.stringify({ name: "trio-runner", private: true })}\n`);
     execFileSync("pnpm", ["add", tarball], { cwd: runner, stdio: "pipe" });
     execFileSync("pnpm", ["exec", "create-trio", app], { cwd: runner, stdio: "pipe" });
@@ -776,10 +776,14 @@ test("trio check rejects an unregistered provider in defaults and in a team conf
   function app(passwords: string): string {
     const dir = tempDir();
     apps.push(dir);
-    writeFileSync(
-      join(dir, "trio.config.yaml"),
-      `trio: "0.2.1"\nextends: trio/defaults\nsecrets:\n  team_passwords:\n${passwords}`,
-    );
+    const parsed = parse(
+      readFileSync(join(trio, "template/app/trio.config.yaml"), "utf8").replace("__TRIO_VERSION__", "0.2.1"),
+    ) as { secrets: { team_passwords: Record<string, string> } };
+    if (passwords.trim() !== "") {
+      const extra = parse(`team_passwords:\n${passwords}`) as { team_passwords: Record<string, string> };
+      parsed.secrets.team_passwords = extra.team_passwords;
+    }
+    writeFileSync(join(dir, "trio.config.yaml"), stringify(parsed));
     return dir;
   }
   function team(dir: string, provider: string): void {

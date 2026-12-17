@@ -5,7 +5,7 @@ import { test } from "node:test";
 
 import { repoRoot } from "../src/repo-root.ts";
 import { gateTestFiles } from "../src/run-tests.ts";
-import { selectNodeTests } from "../src/select-tests.ts";
+import { explainNodeTests, formatTestSelection, selectNodeTests } from "../src/select-tests.ts";
 
 const root = repoRoot(import.meta.url);
 
@@ -76,9 +76,73 @@ test("a change outside a team and outside the gate runs platform tests only", ()
   ]);
 });
 
+test("a packages test file is always selected", () => {
+  const tests = [...all, "packages/cli/tests/graphical-pack.test.ts"].sort();
+  assert.deepEqual(selectNodeTests(tests, ["packages/cli/tests/graphical-pack.test.ts"]), tests);
+  assert.deepEqual(selectNodeTests(tests, ["./packages/cli/tests/graphical-pack.test.ts"]), tests);
+  assert.deepEqual(selectNodeTests(tests, ["packages\\cli\\tests\\graphical-pack.test.ts"]), tests);
+});
+
+test("a packages or scripts change runs every test", () => {
+  const tests = [...all, "packages/cli/tests/graphical-pack.test.ts"].sort();
+  assert.deepEqual(selectNodeTests(tests, ["packages/cli/src/cli.ts"]), tests);
+  assert.deepEqual(selectNodeTests(tests, ["scripts/build-dist.js"]), tests);
+  assert.deepEqual(selectNodeTests(tests, ["scripts/pack-release.ts"]), tests);
+});
+
+test("a build input change runs every test", () => {
+  for (const file of [
+    "migrations/001.ts",
+    "spikes/runtime/src/scheduler.ts",
+    "template/app/package.json",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    "tsconfig.json",
+  ]) {
+    assert.deepEqual(selectNodeTests(all, [file]), all, file);
+  }
+});
+
+test("an added team test file is selected with that team", () => {
+  const fresh = "apps/catalog/api/tests/fresh.test.ts";
+  const tests = [...all, fresh].sort();
+  const selected = selectNodeTests(tests, [fresh]);
+  assert.equal(selected.includes(fresh), true);
+  assert.equal(selected.includes("platform/gate/tests/scope.test.ts"), true);
+  assert.equal(selected.includes("apps/orders/api/tests/entry.test.ts"), false);
+});
+
+test("a missing test path is not added to the run", () => {
+  const selected = selectNodeTests(all, ["apps/payments/api/tests/removed.test.ts"]);
+  assert.equal(selected.includes("apps/payments/api/tests/removed.test.ts"), false);
+  assert.equal(selected.includes("apps/payments/api/tests/payments.test.ts"), true);
+});
+
+test("a readme change does not run a packages test", () => {
+  const tests = [...all, "packages/cli/tests/graphical-pack.test.ts"].sort();
+  const selected = selectNodeTests(tests, ["README.md"]);
+  assert.equal(selected.includes("packages/cli/tests/graphical-pack.test.ts"), false);
+  assert.equal(selected.includes("platform/gate/tests/scope.test.ts"), true);
+});
+
+test("the selection names how many test files run and why", () => {
+  const tests = [...all, "packages/cli/tests/graphical-pack.test.ts"].sort();
+  const packages = explainNodeTests(tests, ["packages/cli/tests/graphical-pack.test.ts"]);
+  assert.deepEqual(packages.files, tests);
+  assert.match(formatTestSelection(packages), new RegExp(`^selected ${tests.length} test files: a change under packages/`));
+  const scripts = explainNodeTests(all, ["scripts/build-dist.js"]);
+  assert.match(formatTestSelection(scripts), /^selected \d+ test files: a change under scripts\//);
+  const team = explainNodeTests(all, ["apps/payments/api/src/index.ts"]);
+  assert.equal(team.files.length, 4);
+  assert.match(formatTestSelection(team), /^selected 4 test files: /);
+  assert.match(team.reason, /payments/);
+  const runner = readFileSync(join(root, "platform/gate/src/run-tests.ts"), "utf8");
+  assert.match(runner, /formatTestSelection\(/);
+});
+
 test("the test runner selects from the diff", () => {
   const source = readFileSync(join(root, "platform/gate/src/run-tests.ts"), "utf8");
-  assert.match(source, /selectNodeTests\(/);
+  assert.match(source, /explainNodeTests\(/);
   const workflow = readFileSync(join(root, ".github/workflows/gate.yml"), "utf8");
   const gate = /name: Gate\n(?:[ \t].+\n)*? {8}run: pnpm gate\n/.exec(workflow)?.[0] ?? "";
   assert.match(gate, /BASE_SHA:/);
