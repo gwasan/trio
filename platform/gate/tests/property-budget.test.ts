@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 
 import { createTempDir, deleteTempDir } from "../src/temp-dir.ts";
 import { repoRoot } from "../src/repo-root.ts";
-import { PROPERTY_FILE_BUDGET_MS, watchPropertyFile } from "./property-locks.ts";
+import { PROPERTY_FILE_BUDGET_MS, propertyFileChargeMs, watchPropertyFile } from "./property-locks.ts";
 
 const locksHref = pathToFileURL(join(repoRoot(import.meta.url), "platform/gate/tests/property-locks.ts")).href;
 
@@ -66,9 +66,14 @@ test("a fast property file passes under simulated runner delay", () => {
   assert.equal(numbers.charged, Math.min(numbers.wall, numbers.cpu));
 });
 
-test("parallel child CPU over the budget passes when the file itself is under it", () => {
+test("parallel child CPU is charged on the clock, not as a sum", () => {
+  // The readme file on CI: 23944ms wall, 30883ms CPU. A CPU sum fails that file. The charge does not.
+  assert.equal(propertyFileChargeMs(23_944, 30_883), 23_944);
+  assert.ok(propertyFileChargeMs(23_944, 30_883) < PROPERTY_FILE_BUDGET_MS);
+  assert.ok(propertyFileChargeMs(35_000, 35_000) >= PROPERTY_FILE_BUDGET_MS);
+  assert.ok(propertyFileChargeMs(35_000, 20) < PROPERTY_FILE_BUDGET_MS);
   const result = runPropertyFile(
-    320,
+    8_000,
     [
       `const burn = "const start = process.cpuUsage(); while (true) { const used = process.cpuUsage(start); if (used.user + used.system >= 180000) break; }";`,
       `const kids = [0, 1].map(() => spawn(process.execPath, ["-e", burn], { stdio: "ignore" }));`,
@@ -77,9 +82,9 @@ test("parallel child CPU over the budget passes when the file itself is under it
   );
   assert.equal(result.status, 0, result.output);
   const numbers = budgetNumbers(result.output);
-  assert.ok(numbers.cpu > 320, result.output);
-  assert.ok(numbers.wall < 320, result.output);
-  assert.equal(numbers.charged, numbers.wall);
+  assert.equal(numbers.charged, propertyFileChargeMs(numbers.wall, numbers.cpu));
+  assert.ok(numbers.cpu > 200, result.output);
+  if (numbers.cpu > numbers.wall) assert.equal(numbers.charged, numbers.wall);
 });
 
 test("a genuinely slow property file fails the process CPU budget", () => {

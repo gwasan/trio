@@ -127,6 +127,11 @@ function propertyCpuMicros(): number {
   return usage.user + usage.system + waitedChildCpuMicros();
 }
 
+/** Waiting inflates the clock. Parallel children inflate the CPU sum. The file's own cost is the lesser. */
+export function propertyFileChargeMs(wallMs: number, cpuMs: number): number {
+  return Math.min(wallMs, cpuMs);
+}
+
 function propertyFileLabel(): string {
   for (let i = process.argv.length - 1; i >= 0; i -= 1) {
     const arg = process.argv[i];
@@ -149,9 +154,7 @@ export function watchPropertyFile(budgetMs = PROPERTY_FILE_BUDGET_MS): void {
   after(() => {
     const cpuMs = Math.round((propertyCpuMicros() - startedCpu) / 1000);
     const wallMs = Date.now() - startedWall;
-    // Waiting stretches the clock and does not spend CPU. Parallel children
-    // add CPU that overlaps on the clock. The file is slow only when both say so.
-    const chargedMs = Math.min(wallMs, cpuMs);
+    const chargedMs = propertyFileChargeMs(wallMs, cpuMs);
     process.stderr.write(
       `property-budget file=${propertyFileLabel()} hook=property-locks.ts wall=${wallMs} cpu=${cpuMs} charged=${chargedMs}\n`,
     );
