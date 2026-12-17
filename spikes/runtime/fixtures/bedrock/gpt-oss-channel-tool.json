@@ -1,0 +1,18 @@
+{
+  "stopReason": "tool_use",
+  "output": {
+    "message": {
+      "role": "assistant",
+      "content": [
+        {
+          "toolUse": {
+            "toolUseId": "call-1",
+            "name": "write_work_item<|channel|>json",
+            "input": "{\"why\":\"Refuse a refund over the paid amount\",\"checks\":[{\"number\":1,\"says\":\"A refund over the paid amount is refused\",\"test\":\"apps/payments/api/tests/check-1.test.ts\"}]}"
+          }
+        }
+      ]
+    }
+  },
+  "usage": { "inputTokens": 1000000, "outputTokens": 40 }
+}
