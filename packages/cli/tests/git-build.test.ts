@@ -148,6 +148,9 @@ test("create-trio pins the release tarball installed in the current folder", () 
     assert.equal(createApp(app, fakePnpm(bin, "10.33.4"), runner), 0);
     const pkg = JSON.parse(readFileSync(join(app, "package.json"), "utf8")) as { dependencies: Record<string, string> };
     assert.equal(pkg.dependencies.trio, spec);
+    const workspace = readFileSync(join(app, "pnpm-workspace.yaml"), "utf8");
+    assert.equal(workspace.includes("trio:"), false);
+    assert.equal(workspace.includes("cpu-features: false"), true);
   } finally {
     rmSync(runner, { recursive: true, force: true });
     rmSync(parent, { recursive: true, force: true });
