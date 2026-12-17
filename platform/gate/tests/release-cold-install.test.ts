@@ -4,10 +4,8 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
-  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -17,6 +15,7 @@ import { test } from "node:test";
 
 import { repoRoot } from "../src/repo-root.ts";
 import { readmeReleaseWorkspace, tarballInstallNoise } from "../src/tarball-build.ts";
+import { createTempDir, deleteTempDir } from "../src/temp-dir.ts";
 
 const root = repoRoot(import.meta.url);
 const nodeBin = dirname(process.execPath);
@@ -70,7 +69,7 @@ function evidence(output: string): string {
 }
 
 function coldInstall(version: string): void {
-  const base = mkdtempSync(join(tmpdir(), "trio-cold-"));
+  const base = createTempDir("trio-cold-");
   const store = join(base, "store");
   const cache = join(base, "cache");
   const bin = join(base, "bin");
@@ -112,7 +111,7 @@ function coldInstall(version: string): void {
     assert.equal(loaded.status, 0, `${version}\n${loaded.stdout ?? ""}\n${loaded.stderr ?? ""}`);
     assert.match(loaded.stdout ?? "", /ssh2-loaded/);
   } finally {
-    rmSync(base, { recursive: true, force: true });
+    deleteTempDir(base);
   }
 }
 
