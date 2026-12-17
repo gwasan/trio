@@ -18,8 +18,9 @@ aws:
   subnet_id: ""
   hostname_service: sslip.io
   hostname: ""
-  budget_enabled: true
+  budget_enabled: false
   budget_usd: 50
+  ssh_cidr: ""
   auto_stop: ""
   acme_email: ""
 identities:

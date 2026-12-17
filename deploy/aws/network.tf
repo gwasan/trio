@@ -29,7 +29,7 @@ locals {
     length(local.chosen_vpcs) > 0 ? local.chosen_vpcs[0] :
     length(local.discovered_vpcs) > 0 ? local.discovered_vpcs[0] : ""
   )
-  # Only these ports are opened. 22 is not one of them.
+  # Ports opened to the world. SSH is a separate rule and is absent when ssh_cidr is empty.
   ingress_ports = {
     http  = 80
     https = 443
@@ -61,6 +61,16 @@ resource "aws_vpc_security_group_ingress_rule" "app" {
   from_port         = each.value
   to_port           = each.value
   cidr_ipv4         = "0.0.0.0/0"
+}
+
+resource "aws_vpc_security_group_ingress_rule" "ssh" {
+  count             = var.ssh_cidr == "" ? 0 : 1
+  security_group_id = aws_security_group.app.id
+  description       = "ssh"
+  ip_protocol       = "tcp"
+  from_port         = 22
+  to_port           = 22
+  cidr_ipv4         = var.ssh_cidr
 }
 
 resource "aws_vpc_security_group_egress_rule" "app" {

@@ -20,11 +20,19 @@ unset AWS_PROFILE AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN \
   AWS_WEB_IDENTITY_TOKEN_FILE AWS_CONTAINER_CREDENTIALS_RELATIVE_URI AWS_ROLE_ARN || true
 
 echo "node"
-node --test ./read-config.test.mjs ./memory.test.mjs ./runtime.test.mjs ./compose.test.mjs
+node --test ./read-config.test.mjs ./memory.test.mjs ./runtime.test.mjs ./compose.test.mjs ./app-stack.test.mjs
 
 echo "static"
-if grep -nE 'key_name|from_port[[:space:]]*=[[:space:]]*22|to_port[[:space:]]*=[[:space:]]*22' ./*.tf; then
-  echo "Fix: do not set an SSH key or open port 22." >&2
+if grep -nE 'key_name' ./*.tf; then
+  echo "Fix: do not set an SSH key." >&2
+  exit 1
+fi
+if ! grep -q 'var.ssh_cidr' ./network.tf; then
+  echo "Fix: SSH must use var.ssh_cidr, which is empty when SSH is closed." >&2
+  exit 1
+fi
+if awk '/resource "aws_vpc_security_group_ingress_rule" "ssh"/,/^}/' ./network.tf | grep -q '0.0.0.0/0'; then
+  echo "Fix: SSH must not be open to 0.0.0.0/0." >&2
   exit 1
 fi
 if grep -nE 'random_password|secret_string' ./outputs.tf; then

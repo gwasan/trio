@@ -20,4 +20,15 @@ pnpm dev
 
 `region` defaults to `ap-southeast-2` (Sydney). The `aws` block is deploy settings. `deploy/aws` ships inside the `trio` package and the runtime release, so this app can deploy without copying the module. Passwords stay `secret://` references.
 
+After `pnpm install`, pushing this repository to `git.url`, and adding teams with `--web-stack nextjs --api-stack nestjs`:
+
+```sh
+export AWS_PROFILE=your-profile
+pnpm exec trio deploy aws
+pnpm exec trio deploy smoke
+pnpm exec trio destroy aws --yes
+```
+
+`smoke` checks `GET /<team>/health`, `GET /<team>/api/health`, and one `POST /agent/round-trip`. The instance is a t4g.medium with a 30 GB disk. `aws.budget_enabled` stays false so the existing account budget is left in place. `aws.ssh_cidr` empty keeps port 22 closed.
+
 Team portal passwords are `secret://team-<name>-password`. Put the value in AWS Secrets Manager at deploy time. Do not commit it. Helm values record the secret id only.

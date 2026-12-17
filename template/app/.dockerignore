@@ -1,0 +1,9 @@
+node_modules
+.git
+.turbo
+deploy/aws-state
+deploy/stack.compose.yaml
+**/.next
+**/dist
+**/out
+next-env.d.ts

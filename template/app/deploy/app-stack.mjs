@@ -1,0 +1,321 @@
+import { caddyImage } from "./images.mjs";
+import { redact } from "./bedrock.mjs";
+
+const teamName = /^[a-z][a-z0-9-]{0,31}$/;
+const reserved = new Set(["agent", "caddy"]);
+const dnsName =
+  /^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?)+$/;
+const regionName = /^[a-z]{2}-[a-z]+-[0-9]$/;
+const modelPattern = /^[a-z0-9][a-z0-9._:-]{0,127}$/;
+const appNamePattern = /^[a-z][a-z0-9-]{0,31}$/;
+
+function fail(message) {
+  throw new Error(message.startsWith("Fix:") ? message : `Fix: ${message}`);
+}
+
+function unquote(raw) {
+  const value = raw.trim();
+  if (
+    (value.startsWith('"') && value.endsWith('"') && value.length >= 2) ||
+    (value.startsWith("'") && value.endsWith("'") && value.length >= 2)
+  ) {
+    return value.slice(1, -1);
+  }
+  return value;
+}
+
+export function sshCidrProblem(value) {
+  if (value === "") return undefined;
+  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/.exec(value);
+  if (!match) return "Fix: ssh_cidr must be empty or an IPv4 CIDR other than 0.0.0.0/0.";
+  const rawOctets = match.slice(1, 5);
+  const prefixText = match[5] ?? "";
+  if (rawOctets.some((part) => part.length > 1 && part.startsWith("0")) || (prefixText.length > 1 && prefixText.startsWith("0"))) {
+    return "Fix: ssh_cidr must be a valid IPv4 CIDR.";
+  }
+  const octets = rawOctets.map((part) => Number(part));
+  const prefix = Number(prefixText);
+  if (octets.some((part) => part > 255) || prefix > 32) return "Fix: ssh_cidr must be a valid IPv4 CIDR.";
+  if (value === "0.0.0.0/0") return "Fix: ssh_cidr must not be 0.0.0.0/0. Leave it empty to keep SSH closed.";
+  const ip = octets.reduce((acc, part) => ((acc << 8) + part) >>> 0, 0);
+  const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
+  if ((ip & (~mask >>> 0)) !== 0) return "Fix: ssh_cidr must be a network address.";
+  return undefined;
+}
+
+export function shapeProblems(config) {
+  const problems = [];
+  if (config.instance_type !== "t4g.medium") {
+    problems.push(
+      "Fix: instance_type must be t4g.medium so the deploy stays inside the existing trio-monthly-50usd budget.",
+    );
+  }
+  if (config.architecture !== "arm64") {
+    problems.push("Fix: architecture must be arm64 for the t4g.medium instance.");
+  }
+  if (config.root_volume_gb !== 30) {
+    problems.push("Fix: root_volume_gb must stay 30. The deploy adds no disk beyond that volume.");
+  }
+  if (config.budget_enabled === true) {
+    problems.push(
+      "Fix: set aws.budget_enabled to false. The account already has trio-monthly-50usd, and this deploy must not create another budget.",
+    );
+  }
+  return problems;
+}
+
+export function readStackInputs(text) {
+  let section = "";
+  let appName = "";
+  let region = "";
+  const aws = {};
+  const teams = [];
+  const models = [];
+  for (const line of text.split(/\r?\n/)) {
+    if (line.trim() === "" || line.trim().startsWith("#")) continue;
+    if (!line.startsWith(" ") && !line.startsWith("\t")) {
+      const top = /^([A-Za-z0-9_]+):\s*(.*)$/.exec(line);
+      section = top?.[1] ?? "";
+      const value = top?.[2] ?? "";
+      if (section === "app") appName = unquote(value);
+      if (section === "region") region = unquote(value);
+      continue;
+    }
+    if (section === "aws") {
+      const field = /^\s+([a-z_]+):\s*(.*)$/.exec(line);
+      if (field?.[1] !== undefined) aws[field[1]] = unquote(field[2] ?? "");
+    }
+    const item = /^\s+-\s+(.+?)\s*$/.exec(line);
+    if (item?.[1] === undefined) continue;
+    if (section === "teams") teams.push(unquote(item[1]));
+    if (section === "models") models.push(unquote(item[1]));
+  }
+  return {
+    appName,
+    region,
+    acme: aws.acme_email ?? "",
+    teams,
+    models,
+    instanceType: aws.instance_type ?? "",
+    architecture: aws.architecture ?? "",
+    rootVolumeGb: Number(aws.root_volume_gb),
+    budgetEnabled: aws.budget_enabled === "true",
+    sshCidr: aws.ssh_cidr ?? "",
+  };
+}
+
+export function bootComposeFile(paths) {
+  const present = new Set(paths);
+  if (present.has("deploy/render-stack.mjs")) return "deploy/stack.compose.yaml";
+  if (present.has("deploy/aws/compose.yaml")) return "deploy/aws/compose.yaml";
+  return "deploy/compose.yaml";
+}
+
+function assertTeam(name) {
+  if (!teamName.test(name) || reserved.has(name)) {
+    fail(`team ${name} must be a lowercase name and must not be agent or caddy.`);
+  }
+}
+
+export function nextConfigSource(team, basePath) {
+  assertTeam(team);
+  if (basePath !== "" && basePath !== `/${team}`) {
+    fail("BASE_PATH must be empty or /<team>.");
+  }
+  const fields = ["reactStrictMode: true"];
+  if (basePath !== "") fields.push(`basePath: ${JSON.stringify(basePath)}`);
+  return `const nextConfig = { ${fields.join(", ")} };\nexport default nextConfig;\n`;
+}
+
+function healthcheck(url) {
+  return `    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('${url}').then((response) => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 20s`;
+}
+
+export function renderStack({ appName, teams, host, region, modelId: model, acme = "" }) {
+  if (!appNamePattern.test(appName)) fail("app must be a lowercase name.");
+  if (!Array.isArray(teams) || teams.length === 0) fail("teams must list at least one team. Add a team before deploying.");
+  const seen = new Set();
+  for (const team of teams) {
+    assertTeam(team);
+    if (seen.has(team)) fail(`teams lists ${team} more than once.`);
+    seen.add(team);
+  }
+  if (!dnsName.test(host)) fail("hostname must be a DNS name.");
+  if (!regionName.test(region)) fail("region must look like ap-southeast-2.");
+  if (!modelPattern.test(model)) fail("the model id must be a Bedrock model id.");
+  if (acme !== "" && !/^[^\s@{}]+@[^\s@{}]+$/.test(acme)) fail("acme email must be a single address.");
+
+  const blocks = [`name: ${appName}`, "", "services:"];
+  for (const team of teams) {
+    blocks.push(
+      `  ${team}-web:`,
+      "    build:",
+      "      context: ..",
+      "      dockerfile: deploy/web.Dockerfile",
+      "      args:",
+      `        TEAM: ${team}`,
+      `        BASE_PATH: /${team}`,
+      "    environment:",
+      '      PORT: "3000"',
+      "      HOSTNAME: 0.0.0.0",
+      `      TEAM: ${team}`,
+      "    restart: unless-stopped",
+      healthcheck(`http://127.0.0.1:3000/${team}/health`),
+      `  ${team}-api:`,
+      "    build:",
+      "      context: ..",
+      "      dockerfile: deploy/api.Dockerfile",
+      "      args:",
+      `        TEAM: ${team}`,
+      "    environment:",
+      '      PORT: "3000"',
+      `      TEAM: ${team}`,
+      "    restart: unless-stopped",
+      healthcheck("http://127.0.0.1:3000/health"),
+    );
+  }
+  blocks.push(
+    "  agent:",
+    "    build:",
+    "      context: .",
+    "      dockerfile: agent.Dockerfile",
+    "    environment:",
+    '      PORT: "8090"',
+    `      AWS_REGION: ${region}`,
+    `      AWS_DEFAULT_REGION: ${region}`,
+    `      TRIO_MODEL: ${model}`,
+    "    restart: unless-stopped",
+    healthcheck("http://127.0.0.1:8090/health"),
+    "  caddy:",
+    `    image: ${caddyImage}`,
+    "    ports:",
+    '      - "80:80"',
+    '      - "443:443"',
+    "    volumes:",
+    "      - ./Caddyfile:/etc/caddy/Caddyfile:ro",
+    "      - caddy-data:/data",
+    "      - caddy-config:/config",
+    "    depends_on:",
+  );
+  for (const team of teams) {
+    blocks.push(`      ${team}-web:`, "        condition: service_healthy", `      ${team}-api:`, "        condition: service_healthy");
+  }
+  blocks.push("      agent:", "        condition: service_healthy", "    restart: unless-stopped", "", "volumes:", "  caddy-data:", "  caddy-config:", "");
+
+  const caddy = [];
+  if (acme !== "") caddy.push("{", `\temail ${acme}`, "}", "");
+  caddy.push(`${host} {`, "\thandle /agent/* {", "\t\treverse_proxy agent:8090", "\t}");
+  for (const team of teams) {
+    caddy.push(
+      `\thandle_path /${team}/api/* {`,
+      `\t\treverse_proxy ${team}-api:3000`,
+      "\t}",
+      `\thandle /${team}/* {`,
+      `\t\treverse_proxy ${team}-web:3000`,
+      "\t}",
+    );
+  }
+  caddy.push("}", "");
+  return { compose: `${blocks.join("\n")}\n`, caddyfile: `${caddy.join("\n")}\n` };
+}
+
+export function smokeChecklist(teams) {
+  const lines = ["Smoke checks:"];
+  for (const team of teams) {
+    lines.push(`GET /${team}/health for the ${team} web`);
+    lines.push(`GET /${team}/api/health for the ${team} api`);
+  }
+  lines.push("POST /agent/round-trip for one Bedrock round trip through the instance role");
+  return lines;
+}
+
+async function readJsonMessage(response) {
+  const raw = await response.text();
+  try {
+    const parsed = JSON.parse(raw);
+    if (typeof parsed?.message !== "string" || !parsed.message.startsWith("Fix:")) return "";
+    const cleaned = redact(parsed.message);
+    if (cleaned !== parsed.message) return "";
+    return cleaned.slice(0, 200);
+  } catch {
+    return "";
+  }
+}
+
+async function probeOne(url, label, fetchImpl) {
+  try {
+    const response = await fetchImpl(url, { redirect: "manual" });
+    if (response.status >= 300 && response.status < 400) return { label, ok: false, detail: `HTTP ${response.status}` };
+    if (!response.ok) {
+      const message = await readJsonMessage(response);
+      return { label, ok: false, detail: message === "" ? `HTTP ${response.status}` : `HTTP ${response.status}: ${message}` };
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(await response.text());
+    } catch {
+      return { label, ok: false, detail: "health was not JSON" };
+    }
+    if (parsed?.status !== "ok") return { label, ok: false, detail: "health status was not ok" };
+    return { label, ok: true, detail: "ok" };
+  } catch {
+    return { label, ok: false, detail: "request failed" };
+  }
+}
+
+async function probeRoundTrip(url, fetchImpl, message) {
+  const label = "agent round trip";
+  try {
+    const response = await fetchImpl(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message }),
+      redirect: "manual",
+    });
+    if (!response.ok) {
+      const note = await readJsonMessage(response);
+      return { label, ok: false, detail: note === "" ? `HTTP ${response.status}` : `HTTP ${response.status}: ${note}` };
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(await response.text());
+    } catch {
+      return { label, ok: false, detail: "round trip was not JSON" };
+    }
+    if (parsed?.status !== "ok" || typeof parsed.reply !== "string" || parsed.reply.trim() === "") {
+      return { label, ok: false, detail: "round trip returned no reply" };
+    }
+    if (redact(parsed.reply) !== parsed.reply) {
+      return { label, ok: false, detail: "round trip echoed a credential" };
+    }
+    return { label, ok: true, detail: "ok" };
+  } catch {
+    return { label, ok: false, detail: "request failed" };
+  }
+}
+
+export async function probeDeployment({ baseUrl, teams, fetchImpl, message = "Reply with the word ready." }) {
+  const base = baseUrl.replace(/\/$/, "");
+  const checks = [];
+  for (const team of teams) {
+    checks.push(await probeOne(`${base}/${team}/health`, `${team} web`, fetchImpl));
+    checks.push(await probeOne(`${base}/${team}/api/health`, `${team} api`, fetchImpl));
+  }
+  checks.push(await probeRoundTrip(`${base}/agent/round-trip`, fetchImpl, message));
+  return checks;
+}
+
+export function smokeProblems(checks) {
+  return checks.filter((check) => !check.ok).map((check) => `Fix: ${check.label} failed. ${check.detail}`);
+}

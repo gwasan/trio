@@ -155,6 +155,17 @@ variable "budget_email" {
   }
 }
 
+variable "ssh_cidr" {
+  type        = string
+  description = "CIDR allowed to reach port 22. Empty opens no SSH. 0.0.0.0/0 is rejected."
+  default     = ""
+
+  validation {
+    condition     = var.ssh_cidr == "" || (var.ssh_cidr != "0.0.0.0/0" && can(cidrhost(var.ssh_cidr, 0)))
+    error_message = "ssh_cidr must be empty or an IPv4 CIDR other than 0.0.0.0/0."
+  }
+}
+
 variable "acme_email" {
   type        = string
   description = "Optional email for the certificate issuer. Empty omits it. Do not commit a personal address unless you mean to."

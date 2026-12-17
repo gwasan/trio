@@ -21,3 +21,6 @@ deploy/aws/terraform.tfstate.backup
 deploy/aws/crash.log
 deploy/aws/backend.s3.tf
 deploy/aws/runtime.env
+deploy/aws-state/
+deploy/stack.compose.yaml
+deploy/Caddyfile

@@ -7,3 +7,6 @@ next-env.d.ts
 .turbo/
 test-results/
 *.tsbuildinfo
+deploy/aws-state/
+deploy/stack.compose.yaml
+deploy/Caddyfile
