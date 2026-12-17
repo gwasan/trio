@@ -152,8 +152,32 @@ test("a failed test is named in the runner summary", () => {
 test("a test that exits is still named", () => {
   const result = runNodeTests([join(nodeFixtures, "exits/exits.test.ts")]);
   assert.notEqual(result.status, 0, result.output);
+  assert.match(result.output, /gate-test fail the process exits/);
   assert.match(result.output, /gate-test fail .+exits\.test\.ts/);
   assert.match(result.output, /gate-test runner status=\S+ signal=\S+/);
+});
+
+test("process.exit(0) fails the tests that never reported", () => {
+  const result = runNodeTests([join(nodeFixtures, "exit0/exit0.test.ts")]);
+  assert.notEqual(result.status, 0, result.output);
+  assert.match(result.output, /gate-test fail qa exits zero early/);
+  assert.match(result.output, /gate-test fail qa later test that must fail/);
+});
+
+test("a file that finishes every test still passes", () => {
+  const dir = createTempDir("trio-pass-");
+  try {
+    const file = join(dir, "passes.test.ts");
+    writeFileSync(
+      file,
+      'import { describe, test } from "node:test";\ntest("one", () => {});\ndescribe("group", () => { test("two", () => {}); });\n',
+    );
+    const result = runNodeTests([file]);
+    assert.equal(result.status, 0, result.output);
+    assert.equal(result.output.includes("gate-test fail"), false);
+  } finally {
+    deleteTempDir(dir);
+  }
 });
 
 test("a todo test fails the gate", () => {
