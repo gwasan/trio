@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { after, test } from "node:test";
 
 import { bugCases } from "../src/bug-properties.ts";
@@ -106,17 +107,44 @@ export const parallelPropertyFiles: Record<string, readonly string[]> = {
   ],
 };
 
-// Measured 12.2s for bug-properties.test.ts with seed 20261216 and 100 runs.
-// The TypeScript binder and the constructor scanner each start a compiler, so
-// those properties run in their own files. 30s is more than twice the main
-// file and stays under 60s. The same budget covers the property files beside it.
+// CPU time of this process plus children it has waited for, not wall time.
+// A busy runner stretches the clock and does not spend the budget.
+// Linux records waited children in /proc/self/stat. Userland CLK_TCK is 100.
+const linuxClockTicks = 100;
+
+function waitedChildCpuMicros(): number {
+  if (process.platform !== "linux") return 0;
+  const text = readFileSync("/proc/self/stat", "utf8");
+  const fields = text.slice(text.lastIndexOf(")") + 2).split(" ");
+  const cutime = Number(fields[13]);
+  const cstime = Number(fields[14]);
+  if (!Number.isFinite(cutime) || !Number.isFinite(cstime)) {
+    throw new Error("could not read waited child CPU time from /proc/self/stat");
+  }
+  return ((cutime + cstime) * 1_000_000) / linuxClockTicks;
+}
+
+function propertyCpuMicros(): number {
+  const usage = process.cpuUsage();
+  return usage.user + usage.system + waitedChildCpuMicros();
+}
+
+// Seed 20261216 and 100 runs: the scanner file is about 7s and the main
+// property file is about 5s. 30s is more than twice that cost. The same
+// budget covers the property files beside it. A caller can tighten it, not raise it.
 export const PROPERTY_FILE_BUDGET_MS = 30_000;
 
-export function watchPropertyFile(): void {
-  const started = Date.now();
+export function watchPropertyFile(budgetMs = PROPERTY_FILE_BUDGET_MS): void {
+  if (!Number.isInteger(budgetMs) || budgetMs < 1 || budgetMs > PROPERTY_FILE_BUDGET_MS) {
+    throw new Error(`property file budget must be a whole number from 1 to ${PROPERTY_FILE_BUDGET_MS}ms`);
+  }
+  const started = propertyCpuMicros();
   after(() => {
-    const elapsed = Date.now() - started;
-    assert.ok(elapsed < PROPERTY_FILE_BUDGET_MS, `this property file took ${elapsed}ms. Budget is ${PROPERTY_FILE_BUDGET_MS}ms.`);
+    const elapsedMs = Math.round((propertyCpuMicros() - started) / 1000);
+    assert.ok(
+      elapsedMs < budgetMs,
+      `this property file took ${elapsedMs}ms of process CPU. Budget is ${budgetMs}ms.`,
+    );
   });
 }
 
