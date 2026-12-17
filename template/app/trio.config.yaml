@@ -1,10 +1,10 @@
 trio: "__TRIO_VERSION__"
 extends: trio/defaults
-app: trio-app
+app: __TRIO_APP__
 # Default is Sydney. Any AWS region name is accepted.
 region: ap-southeast-2
 git:
-  url: https://github.com/gwasan/trio-demo.git
+  url: "__TRIO_GIT_URL__"
   ref: main
 teams: []
 models:
@@ -24,7 +24,7 @@ aws:
   acme_email: ""
 identities:
   - kind: user
-    login: gwasan
+    login: __TRIO_OWNER__
     owns: all
 secrets:
   team_passwords: {}

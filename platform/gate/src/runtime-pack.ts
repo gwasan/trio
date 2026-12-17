@@ -23,18 +23,22 @@ export function publishedRuntimeDependencies(
 export const runtimeBuildAllows = [
   "esbuild: true",
   '"@google/genai": true',
-  "cpu-features: true",
+  "cpu-features: false",
   "protobufjs: true",
   "ssh2: true",
 ] as const;
 
-/** pnpm 10 and pnpm 12 both read overrides from pnpm-workspace.yaml. */
+/**
+ * Workspace for a release-tarball install.
+ * The packed `trio` package has no prepare script, so a `trio` build
+ * permission matches nothing and pnpm warns. cpu-features is optional;
+ * leaving it false skips node-gyp instead of printing a build error.
+ */
 export function releaseWorkspaceYaml(version: string): string {
   return [
     "overrides:",
     `  "${RUNTIME_PACKAGE}": "${runtimeReleaseUrl(version)}"`,
     "allowBuilds:",
-    "  trio: true",
     ...runtimeBuildAllows.map((line) => `  ${line}`),
     "",
   ].join("\n");

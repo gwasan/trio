@@ -124,6 +124,11 @@ export function applyAllowBuilds(text: string, version: string): string {
   return next.endsWith("\n") || next === "" ? next : `${next}\n`;
 }
 
+/** A packed tarball has no prepare script for pnpm to approve. Drop the git-prepare line. */
+export function omitTrioPrepareAllow(text: string): string {
+  return text.replaceAll(`  "${TRIO_GIT_BUILD_KEY}": true\n`, "").replaceAll("  trio: true\n", "");
+}
+
 export function pinPackageManager(text: string, version: string): string {
   const pin = `"packageManager": "pnpm@${version}"`;
   if (text.includes('"packageManager":')) return text.replace(/"packageManager": "pnpm@[^"]+"/, pin);

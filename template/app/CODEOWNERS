@@ -2,6 +2,6 @@
 # A GitHub App is a kind: github_app identity in trio.config.yaml.
 # Do not write the app into this file.
 
-/.github/ @gwasan
-/CODEOWNERS @gwasan
-/deploy/ @gwasan
+/.github/ @__TRIO_OWNER__
+/CODEOWNERS @__TRIO_OWNER__
+/deploy/ @__TRIO_OWNER__

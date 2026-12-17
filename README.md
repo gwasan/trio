@@ -123,6 +123,10 @@ Apps install the `trio` package for the CLI, the starter, and `deploy/aws`. The 
 
 Install the release tarballs into an empty folder, then generate the app. The portal chat loads `@trio/runtime`, so the block installs that tarball with `trio`. `pnpm dev` answers `/health` once the portal is up. The block adds payments with `--web-stack nextjs --api-stack nestjs`, one profile per area. `--stack nextjs` copies the Next.js profile onto the team's web package and leaves api plain. `--stack nestjs` copies the NestJS profile onto the team's api package. The default stack is `plain`.
 
+`create-trio <dir> --repo <url> --owner <login>` writes that url and login into `trio.config.yaml`. `TRIO_GIT_URL` and `TRIO_OWNER` do the same when the flags are omitted. The directory name is the app name. With neither a flag nor the variable, the url is `https://example.invalid/<app>.git` and the login is `app-owner`.
+
+The tarballs are already built, so this block does not approve a `trio` prepare script. Approving the name `trio` matches a git install only, and pnpm then warns that the permission matched no dependency. `cpu-features` is an optional native module of `ssh2`. The block sets `cpu-features: false`, so pnpm does not run node-gyp and does not print a gyp build error on a machine without `make`.
+
 ```sh
 set -eu
 mkdir -p runner
@@ -131,10 +135,9 @@ cat > pnpm-workspace.yaml << 'EOF'
 overrides:
   "@trio/runtime": "https://github.com/gwasan/trio/releases/download/v0.2.1/trio-runtime-0.2.1.tgz"
 allowBuilds:
-  trio: true
   esbuild: true
   "@google/genai": true
-  cpu-features: true
+  cpu-features: false
   protobufjs: true
   ssh2: true
 EOF
@@ -316,10 +319,10 @@ bash deploy/aws/trio-deploy.sh destroy
 Inside an application:
 
 ```sh
-trio add team billing
-trio add team ledger --stack nextjs
-trio add-team billing --stack nestjs
-trio add team payments --web-stack nextjs --api-stack nestjs
+pnpm exec trio add team billing
+pnpm exec trio add team ledger --stack nextjs
+pnpm exec trio add-team billing --stack nestjs
+pnpm exec trio add team payments --web-stack nextjs --api-stack nestjs
 ```
 
 `trio add team <name>` and `trio add-team <name>` write `apps/<team>/api/`, `apps/<team>/web/`, `specs/<team>/`, and `config/teams/<team>/`, CODEOWNERS lines for that team folder, the spec, and the team config, a portal link, and the secret reference. `--stack` defaults to `plain`. `nextjs` copies `config/stacks/nextjs` onto `apps/<team>/web`. `nestjs` copies `config/stacks/nestjs` onto `apps/<team>/api`. The other package stays the plain scaffold. `--web-stack` and `--api-stack` set one profile per area, so one team can use both. Passing `--stack` more than once is an error. When the new package.json files declare dependencies, `trio add team` records them in `pnpm-lock.yaml`. `pnpm install` after that installs those packages, including under CI where the lockfile is frozen.

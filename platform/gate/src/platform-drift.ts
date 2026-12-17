@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-import { TRIO_GIT_BUILD_KEY } from "../../../packages/cli/src/git-build.ts";
+import { omitTrioPrepareAllow, TRIO_GIT_BUILD_KEY } from "../../../packages/cli/src/git-build.ts";
 
 function listFiles(root: string, dir: string, out: string[]): void {
   if (!existsSync(dir)) return;
@@ -20,8 +20,20 @@ function sameBytes(left: string, right: string): boolean {
   return readFileSync(left).equals(readFileSync(right));
 }
 
-/** pnpm 10.33.4 names trio. pnpm 12 names the git repository. The rest of the file stays the template. */
-function workspaceExpected(actual: string, template: string): string {
+function prebuiltTrio(appRoot: string): boolean {
+  const file = join(appRoot, "package.json");
+  if (!existsSync(file)) return false;
+  try {
+    const spec = (JSON.parse(readFileSync(file, "utf8")) as { dependencies?: { trio?: string } }).dependencies?.trio;
+    return typeof spec === "string" && (spec.includes(".tgz") || spec.startsWith("https://") || spec.startsWith("http://"));
+  } catch {
+    return false;
+  }
+}
+
+/** pnpm 10.33.4 names trio. pnpm 12 names the git repository. A packed tarball drops that line. */
+function workspaceExpected(actual: string, template: string, prebuilt: boolean): string {
+  if (prebuilt) return omitTrioPrepareAllow(template);
   if (actual.includes(TRIO_GIT_BUILD_KEY)) return template.replace("  trio: true\n", `  "${TRIO_GIT_BUILD_KEY}": true\n`);
   return template;
 }
@@ -71,8 +83,8 @@ function releaseAgeMessage(packages: readonly string[]): string {
   return `Fix: ${list} ${verb} younger than pnpm's release-age window, so pnpm added ${pronoun} to minimumReleaseAgeExclude in pnpm-workspace.yaml. Pin ${noun} to a version published more than a day ago.`;
 }
 
-function workspaceProblem(actual: string, template: string): string | undefined {
-  const expected = workspaceExpected(actual, template);
+function workspaceProblem(actual: string, template: string, prebuilt: boolean): string | undefined {
+  const expected = workspaceExpected(actual, template, prebuilt);
   if (actual === expected) return undefined;
   const extras = excludeEntries(actual).filter((entry) => !excludeEntries(expected).includes(entry));
   if (extras.length > 0 && withoutReleaseAgeExclude(actual) === withoutReleaseAgeExclude(expected)) {
@@ -117,7 +129,7 @@ export function platformDriftProblems(appRoot: string, trioRoot: string): string
   const workspaceTemplate = join(template, "pnpm-workspace.yaml");
   const workspaceText = existsSync(workspace) ? readFileSync(workspace, "utf8") : "";
   const workspaceMessage = existsSync(workspace)
-    ? workspaceProblem(workspaceText, readFileSync(workspaceTemplate, "utf8"))
+    ? workspaceProblem(workspaceText, readFileSync(workspaceTemplate, "utf8"), prebuiltTrio(appRoot))
     : "Fix: pnpm-workspace.yaml does not match the platform template. Restore template/app/pnpm-workspace.yaml.";
   if (workspaceMessage !== undefined) problems.push(workspaceMessage);
   const stacks = stacksDrift(appRoot, trioRoot);

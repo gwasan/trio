@@ -64,8 +64,11 @@ Each row is a bug that was fixed on `main`. The property test generates many inp
 | `pnpm dev` crashes because the portal imports `@trio/runtime` at load | issue #71 | `bug: issue 71 the portal starts without the runtime package` | Team `a`, path kind `health`. A top-level import of `@trio/runtime` stops the portal before `/health`. |
 | The runtime release tarball depends on itself through a file path | issue #72 | `bug: issue 72 the runtime tarball does not depend on itself` | Dependency `yaml` at `^2.8.1`, self spec `file:../../platform/agent-runtime`. The spike manifest keeps that self link. The release packing script's tarball does not. |
 | The README new-application block skips the install | issue #76 | `bug: issue 76 a new app starts from an empty folder` | Dropping the `trio-<version>.tgz` install. The old block starts at `create-trio`, does not export `PORT`, and leaves the dev process running. The fixed block is run with pnpm and curl. |
+| A new app copies the framework author's git url and login | issue #87 | `bug: issue 87 a new app keeps the caller's git url and owner` | Directory `a`, no `--repo` and no `--owner`. The old writer stored app `trio-app`, `https://github.com/gwasan/trio-demo.git`, and login `gwasan`. |
+| The generated README's add-team line is a bare `trio` command | issue #88 | `bug: issue 88 the generated README add command creates the team` | Team `a`. The old line is not on `PATH`, so the team directory is never created. |
+| The release install approves an optional native build and a name that matches nothing | issue #89 | `bug: issue 89 a release tarball install does not build cpu-features` | Token `a`. The old allowBuilds sets `trio: true` and `cpu-features: true`. pnpm warns that `trio` matched no dependency and runs node-gyp for `cpu-features`. |
 
-60 properties above hold on this tree. Seed `20261216`. Each property runs 100 times. The slow property files run as separate test files so the runner executes them concurrently. The CODEOWNERS and work-item properties copy only the files those checks read.
+63 properties above hold on this tree. Seed `20261216`. Each property runs 100 times. The slow property files run as separate test files so the runner executes them concurrently. The CODEOWNERS and work-item properties copy only the files those checks read.
 
 ## Known counterexamples
 
