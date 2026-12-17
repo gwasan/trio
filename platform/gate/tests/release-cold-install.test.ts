@@ -74,10 +74,15 @@ function installScript(packed: string): string {
   const addAt = head.lastIndexOf("pnpm add");
   if (addAt < 0) throw new Error("README pnpm add step was not found");
   // The published release tarball still depends on the runtime URL. This commit's
-  // pack lists that package as a peer. The workspace heredoc stays the README text.
+  // pack lists that package as a peer.
   const release = `https://github.com/gwasan/trio/releases/download/v${version}/`;
-  const added = head.slice(addAt).replaceAll(release, `${packed}/`);
-  return `${head.slice(0, addAt)}${added}`;
+  // The workspace override also names this version's release URL, which does not exist until
+  // the tag is released. Install from this commit's packed tarballs, then write the README
+  // workspace text back, so the runner file still equals the README block afterwards.
+  const local = head.replaceAll(release, `${packed}/`);
+  return `${local}cat > pnpm-workspace.yaml << 'EOF'
+${readmeReleaseWorkspace()}EOF
+`;
 }
 
 function evidence(output: string): string {

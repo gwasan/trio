@@ -29,7 +29,7 @@ test("create-trio writes a pinned app and refuses a second copy", () => {
   try {
     assert.equal(createApp(dir), 0);
     const config = readFileSync(join(dir, "trio.config.yaml"), "utf8");
-    assert.match(config, /trio: "0\.2\.2"/);
+    assert.match(config, /trio: "0\.2\.3"/);
     assert.match(config, /extends: trio\/defaults/);
     assert.doesNotMatch(config, /__TRIO_VERSION__/);
     assert.doesNotMatch(config, /trio-demo/);
@@ -38,7 +38,7 @@ test("create-trio writes a pinned app and refuses a second copy", () => {
     assert.match(config, new RegExp(`login: ${NEUTRAL_OWNER}`));
     assert.match(config, new RegExp(`url: "https://example\\.invalid/${basename(dir).toLowerCase()}\\.git"`));
     const workflow = readFileSync(join(dir, ".github/workflows/gate.yml"), "utf8");
-    assert.match(workflow, /uses: gwasan\/trio\/\.github\/workflows\/gate-reusable\.yml@v0\.2\.2/);
+    assert.match(workflow, /uses: gwasan\/trio\/\.github\/workflows\/gate-reusable\.yml@v0\.2\.3/);
     assert.match(readFileSync(join(dir, "CODEOWNERS"), "utf8"), /Placeholder owner: @app-owner/);
     assert.match(readFileSync(join(dir, "CODEOWNERS"), "utf8"), new RegExp(`/\\.github/ @${NEUTRAL_OWNER}`));
     assert.equal(existsSync(join(dir, "apis")), false);
@@ -194,7 +194,7 @@ test("tag v0.2.3 publishes the trio, runtime, and gate tarballs", () => {
         env: { ...process.env, GITHUB_REF_NAME: "v9.9.9" },
         stdio: "pipe",
       }),
-    /must be v0\.2\.2/,
+    /must be v0\.2\.3/,
   );
 });
 
@@ -399,7 +399,7 @@ test("apps install the agent runtime from the runtime package", () => {
   const readme = readFileSync(join(trio, "README.md"), "utf8");
   assert.match(readme, /The `trio` package does not include the agent runtime/);
   assert.match(readme, /@trio\/runtime/);
-  assert.match(readme, /trio-runtime-0\.2\.2\.tgz/);
+  assert.match(readme, /trio-runtime-0\.2\.3\.tgz/);
   const pkg = JSON.parse(readFileSync(join(trio, "package.json"), "utf8")) as { files: string[] };
   assert.equal(
     pkg.files.some((entry) => entry === "spikes" || entry.startsWith("spikes/")),
