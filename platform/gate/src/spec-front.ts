@@ -114,11 +114,22 @@ function walk(dir: string, root: string, files: string[]): void {
     const rel = relative(root, path).replaceAll("\\", "/");
     if (isDeclaredBuildOutput(root, rel)) continue;
     if (rel === "platform/gate/fixtures" || rel.startsWith("platform/gate/fixtures/")) continue;
-    if (statSync(path).isDirectory()) {
+    const stat = statIfPresent(path);
+    if (stat === undefined) continue;
+    if (stat.isDirectory()) {
       walk(path, root, files);
       continue;
     }
     if (isTeamSpecPath(rel)) files.push(rel);
+  }
+}
+
+function statIfPresent(path: string): ReturnType<typeof statSync> | undefined {
+  try {
+    return statSync(path);
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
+    throw error;
   }
 }
 

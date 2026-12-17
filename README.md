@@ -129,7 +129,7 @@ Install the release tarballs into an empty folder, then generate the app. The po
 
 `create-trio <dir> --repo <url> --owner <login>` writes that url and login into `trio.config.yaml`. `TRIO_GIT_URL` and `TRIO_OWNER` do the same when the flags are omitted. The directory name is the app name. With neither a flag nor the variable, the url is `https://example.invalid/<app>.git` and the login is `app-owner`.
 
-The tarballs are already built, so this block does not approve a `trio` prepare script. Approving the name `trio` matches a git install only, and pnpm then warns that the permission matched no dependency. `ssh2` builds an optional native crypto binding and falls back to JavaScript when that binding is absent. `cpu-features` is that binding's optional module. The block sets `ssh2: false` and `cpu-features: false`, so pnpm does not run node-gyp. `@trio/gate` lists `@trio/runtime` as a peer, and this block installs that tarball directly.
+The tarballs are already built, so this block does not approve a `trio` prepare script. Approving the name `trio` matches a git install only, and pnpm then warns that the permission matched no dependency. `ssh2` builds an optional native crypto binding and falls back to JavaScript when that binding is absent. `cpu-features` is that binding's optional module. The block sets `ssh2: false` and `cpu-features: false`, so pnpm does not run node-gyp. `@trio/gate` lists `@trio/runtime` as a peer, and this block installs that tarball directly. pnpm 10.33.4 reports that URL peer unmet when version 0.2.3 is installed. The workspace allows that exact version. A missing runtime, or any other version, still warns.
 
 ```sh
 set -eu
@@ -138,6 +138,9 @@ cd runner
 cat > pnpm-workspace.yaml << 'EOF'
 overrides:
   "@trio/runtime": "https://github.com/gwasan/trio/releases/download/v0.2.3/trio-runtime-0.2.3.tgz"
+peerDependencyRules:
+  allowedVersions:
+    "@trio/runtime": "0.2.3"
 allowBuilds:
   esbuild: true
   "@google/genai": true
@@ -161,14 +164,21 @@ export PATH="$PWD/bin:$PATH"
 pnpm exec turbo run build --cache=local:rw
 pnpm gate
 export PORT="${PORT:-18080}"
+pidfile=$(mktemp)
+export TRIO_DEV_PID_FILE="$pidfile"
 export TRIO_DEV_SECRETS=1
 export TRIO_SECRETS_FILE="${PWD}/test-results/portal.secret"
 setsid pnpm dev &
 pid=$!
 code=0
 curl --retry 30 --retry-delay 1 --retry-connrefused --retry-all-errors -fsS "http://127.0.0.1:${PORT}/health" || code=$?
-kill -- -"$pid" 2>/dev/null || true
+# pnpm prints ELIFECYCLE when this signal hits pnpm itself. Stop the portal, let pnpm exit 0, then clean up.
+if [ -s "$pidfile" ]; then
+  kill -TERM "$(cat "$pidfile")" 2>/dev/null || true
+fi
 wait "$pid" 2>/dev/null || true
+kill -- -"$pid" 2>/dev/null || true
+rm -f "$pidfile"
 exit "$code"
 ```
 
@@ -403,7 +413,7 @@ pnpm exec trio add-team billing --stack nestjs
 pnpm exec trio add team payments --web-stack nextjs --api-stack nestjs
 ```
 
-`trio add team <name>` and `trio add-team <name>` write `apps/<team>/api/`, `apps/<team>/web/`, `specs/<team>/`, and `config/teams/<team>/`, CODEOWNERS lines for that team folder, the spec, and the team config, a portal link, and the secret reference. `--stack` defaults to `plain`. `nextjs` copies `config/stacks/nextjs` onto `apps/<team>/web`. `nestjs` copies `config/stacks/nestjs` onto `apps/<team>/api`. The other package stays the plain scaffold. `--web-stack` and `--api-stack` set one profile per area, so one team can use both. Passing `--stack` more than once is an error. When the new package.json files declare dependencies, `trio add team` records them in `pnpm-lock.yaml`. `pnpm install` after that installs those packages, including under CI where the lockfile is frozen.
+`trio add team <name>` and `trio add-team <name>` write `apps/<team>/api/`, `apps/<team>/web/`, `specs/<team>/`, and `config/teams/<team>/`, CODEOWNERS lines for that team folder, the spec, and the team config, a portal link, and the secret reference. `--stack` defaults to `plain`. `nextjs` copies `config/stacks/nextjs` onto `apps/<team>/web`. `nestjs` copies `config/stacks/nestjs` onto `apps/<team>/api`. The other package stays the plain scaffold. `--web-stack` and `--api-stack` set one profile per area, so one team can use both. Passing `--stack` more than once is an error. When the new package.json files declare dependencies, `trio add team` installs them and records them in `pnpm-lock.yaml`. A later CI install can stay frozen.
 
 ## Add a stack
 

@@ -48,12 +48,16 @@ function moveBinaries(root: string, binary: ReadonlyMap<string, Buffer>): void {
   }
 }
 
+const leftover = new Set(["node_modules", ".turbo", "dist", "test-results"]);
+
 function removeEmpty(root: string, relative: string): void {
   let dir = dirname(relative);
   while (dir !== "." && dir !== "") {
     const path = join(root, dir);
-    if (!existsSync(path) || readdirSync(path).length > 0) break;
-    rmSync(path, { recursive: true });
+    if (!existsSync(path)) break;
+    const names = readdirSync(path);
+    if (names.length > 0 && !names.every((name) => leftover.has(name))) break;
+    rmSync(path, { recursive: true, force: true });
     dir = dirname(dir);
   }
 }

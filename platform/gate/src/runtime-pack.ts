@@ -66,12 +66,21 @@ export const runtimeBuildAllows = [
  * The packed `trio` package has no prepare script, so a `trio` build
  * permission matches nothing and pnpm warns. ssh2 and cpu-features are
  * optional native builds; leaving both false skips node-gyp.
- * The packed gate lists @trio/runtime as a peer. The runner installs that tarball directly.
+ * The packed gate lists @trio/runtime as a peer whose spec is the tarball URL.
+ * pnpm 10.33.4 compares that URL with the installed version and warns that the
+ * peer is unmet. allowedVersions names that version, so the installed tarball
+ * satisfies the peer. A missing package, or any other version, still warns.
+ * The spec stays a URL. A semver peer makes pnpm 10 fetch @trio/runtime from
+ * the npm registry, and that package is not published. pnpm 12 rejects the URL
+ * as a dependency, which is why it is a peer.
  */
 export function releaseWorkspaceYaml(version: string): string {
   return [
     "overrides:",
     `  "${RUNTIME_PACKAGE}": "${runtimeReleaseUrl(version)}"`,
+    "peerDependencyRules:",
+    "  allowedVersions:",
+    `    "${RUNTIME_PACKAGE}": "${version}"`,
     "allowBuilds:",
     ...runtimeBuildAllows.map((line) => `  ${line}`),
     "",

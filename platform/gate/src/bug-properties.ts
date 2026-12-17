@@ -64,6 +64,12 @@ import {
   type AppIdentitySample,
 } from "./adoption-behaviour.ts";
 import { previousReleaseDeniesNativeBuild, releaseDeniesNativeBuild } from "./tarball-build.ts";
+import {
+  addedTeamPackagesInstalled,
+  oldAddedTeamPackagesInstalled,
+  teamInstallStackChoices,
+  type TeamInstallSample,
+} from "./team-install.ts";
 import { repoRoot } from "./repo-root.ts";
 import { classify, stackProfiles } from "./stack-profile.ts";
 import { gateStatus } from "./fail-on-skip-reporter.ts";
@@ -1293,6 +1299,22 @@ export const bugCases: readonly BugCase[] = [
       userPinsGithubTag(version, root) &&
       gateTestEnvironment()[GATE_PACK_ENV] === "1",
     (version) => unpublishedTagUsesGithub(version, root),
+  ),
+  make(
+    "bug: issue 112 add team installs declared dependencies",
+    "issue 112",
+    100,
+    fc.record({
+      pnpm: fc.constantFrom("10.33.4", "12.29.0"),
+      team: fc
+        .string({ minLength: 1, maxLength: 8, unit: fc.constantFrom(..."abcdefghijklmnopqrstuvwxyz") })
+        .filter((name) => name !== "dist" && name !== "platform" && name !== "fixtures"),
+      // The ids are read when a sample is drawn. Importing this module must not
+      // open the stack files: the property-file budget includes that import.
+      stack: fc.integer({ min: 0, max: 3 }).map((index) => teamInstallStackChoices()[index] ?? "plain"),
+    }),
+    (sample: TeamInstallSample) => addedTeamPackagesInstalled(sample),
+    (sample: TeamInstallSample) => oldAddedTeamPackagesInstalled(sample),
   ),
   make(
     "bug: issue 114 next dev does not write AGENTS.md",
