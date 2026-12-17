@@ -8,7 +8,8 @@ import { pathToFileURL } from "node:url";
 import { gateSteps } from "../../../packages/cli/src/gate-steps.ts";
 import { gateStatus } from "../src/fail-on-skip-reporter.ts";
 import { playwrightRetryProblems, runPlaywright } from "../src/run-playwright.ts";
-import { configuredRetryProblems, runNodeTests, unrunTestProblems } from "../src/run-tests.ts";
+import { gateTestFiles, configuredRetryProblems, runNodeTests, runNodeTestsLive, unrunTestProblems } from "../src/run-tests.ts";
+import { selectNodeTests } from "../src/select-tests.ts";
 import { repoRoot } from "../src/repo-root.ts";
 import { createTempDir, deleteTempDir, deleteTrackedTempDirs } from "../src/temp-dir.ts";
 
@@ -73,6 +74,10 @@ test("the test script uses the gate runner", () => {
 test("test files are discovered without a hand-edited manifest", () => {
   assert.equal(existsSync(join(root, "platform/gate/test-manifest.txt")), false);
   assert.deepEqual(unrunTestProblems(root), []);
+  const property = "platform/gate/tests/exit-early.property.test.ts";
+  const discovered = gateTestFiles(root);
+  assert.ok(discovered.includes(property));
+  assert.ok(selectNodeTests(discovered, ["platform/gate/src/run-tests.ts"]).includes(property));
 });
 
 test("the gate runs the runtime spike tests on Node 22", () => {
@@ -152,8 +157,108 @@ test("a failed test is named in the runner summary", () => {
 test("a test that exits is still named", () => {
   const result = runNodeTests([join(nodeFixtures, "exits/exits.test.ts")]);
   assert.notEqual(result.status, 0, result.output);
+  assert.match(result.output, /gate-test fail the process exits/);
   assert.match(result.output, /gate-test fail .+exits\.test\.ts/);
   assert.match(result.output, /gate-test runner status=\S+ signal=\S+/);
+});
+
+test("process.exit(0) fails the tests that never reported", () => {
+  const result = runNodeTests([join(nodeFixtures, "exit0/exit0.test.ts")]);
+  assert.notEqual(result.status, 0, result.output);
+  assert.match(result.output, /gate-test fail qa exits zero early/);
+  assert.match(result.output, /gate-test fail qa later test that must fail/);
+});
+
+test("process.exit(0) fails every way a file can register a test", () => {
+  const dir = join(nodeFixtures, "exit-styles");
+  const expected: Record<string, readonly string[]> = {
+    "alias.test.ts": ["alias early", "alias later"],
+    "default.test.ts": ["default early", "default later"],
+    "describe.test.ts": ["describe early", "describe later"],
+    "helper.test.ts": ["helper early", "helper later"],
+    "it.test.ts": ["it early", "it later"],
+    "local.test.ts": ["local early", "local later"],
+    "middle.test.ts": ["middle early", "middle later"],
+    "namespace.test.ts": ["namespace early", "namespace later"],
+    "options.test.ts": ["options early", "options later"],
+    "renamed-it.test.ts": ["renamed-it early", "renamed-it later"],
+    "renamed-test.test.ts": ["renamed-test early", "renamed-test later"],
+    "require.test.ts": ["require early", "require later"],
+    "subtest.test.ts": ["subtest early", "subtest inner", "subtest later"],
+    "suite.test.ts": ["suite early", "suite later"],
+    "template.test.ts": ["template early", "template later"],
+    "really.test.ts": ["really early", "really later"],
+  };
+  const fileLevel = [
+    "after.test.ts",
+    "afterEach.test.ts",
+    "before.test.ts",
+    "beforeEach.test.ts",
+    "toplevel.test.ts",
+  ];
+  const files = readdirSync(dir)
+    .filter((name) => name.endsWith(".test.ts"))
+    .sort();
+  assert.deepEqual(files, [...Object.keys(expected), ...fileLevel].sort());
+  const result = runNodeTests(files.map((name) => join(dir, name)));
+  assert.notEqual(result.status, 0, result.output);
+  const failed = new Set(
+    result.output
+      .split("\n")
+      .filter((line) => line.startsWith("gate-test fail "))
+      .map((line) => line.slice("gate-test fail ".length)),
+  );
+  for (const [file, names] of Object.entries(expected)) {
+    for (const name of names) assert.ok(failed.has(name), `${file} ${result.output}`);
+  }
+  for (const file of fileLevel) {
+    assert.ok(
+      [...failed].some((name) => name.endsWith(`/${file}`)),
+      `${file} ${result.output}`,
+    );
+  }
+  assert.equal(failed.has("middle before"), false, result.output);
+});
+
+test("a file that finishes every test still passes", () => {
+  const dir = createTempDir("trio-pass-");
+  try {
+    const file = join(dir, "passes.test.ts");
+    writeFileSync(
+      file,
+      'import { describe, test } from "node:test";\ntest("one", () => {});\ndescribe("group", () => { test("two", () => {}); });\n',
+    );
+    const empty = join(dir, "empty.test.ts");
+    writeFileSync(empty, "export const value = 1;\n");
+    const result = runNodeTests([file, empty]);
+    assert.equal(result.status, 0, result.output);
+    assert.equal(result.output.includes("gate-test fail"), false);
+  } finally {
+    deleteTempDir(dir);
+  }
+});
+
+test("the runner prints a test start before the file finishes", async () => {
+  const dir = createTempDir("trio-live-");
+  try {
+    const file = join(dir, "slow.test.ts");
+    writeFileSync(
+      file,
+      'import { test } from "node:test";\ntest("slow", async () => { await new Promise((resolve) => setTimeout(resolve, 400)); });\n',
+    );
+    const chunks: string[] = [];
+    const result = await runNodeTestsLive([file], 1, (chunk, fd) => {
+      if (fd === 1) chunks.push(chunk);
+    });
+    assert.equal(result.status, 0, result.output);
+    const streamed = chunks.join("");
+    const startAt = streamed.indexOf("gate-test start slow");
+    const finishedAt = streamed.search(/\bok \d+ - slow\b/);
+    assert.ok(startAt >= 0, streamed);
+    assert.ok(finishedAt > startAt, streamed);
+  } finally {
+    deleteTempDir(dir);
+  }
 });
 
 test("a todo test fails the gate", () => {
@@ -390,7 +495,7 @@ test("the test runner main rejects a raised retry and does not need a manifest",
   const dir = createTempDir("trio-main-");
   try {
     mkdirSync(join(dir, "platform/gate/src"), { recursive: true });
-    for (const file of ["run-tests.ts", "gate-test-reporter.ts", "temp-dir.ts", "is-main.ts", "repo-root.ts", "pr-diff.ts", "scan-roots.ts", "select-tests.ts", "stack-profile.ts", "stack-adapters.ts"]) {
+    for (const file of ["run-tests.ts", "gate-test-reporter.ts", "exit-hook.ts", "temp-dir.ts", "is-main.ts", "repo-root.ts", "pr-diff.ts", "scan-roots.ts", "select-tests.ts", "stack-profile.ts", "stack-adapters.ts"]) {
       copyFileSync(join(root, "platform/gate/src", file), join(dir, "platform/gate/src", file));
     }
     writeFileSync(join(dir, "pnpm-workspace.yaml"), "packages: []\n");
@@ -424,7 +529,7 @@ test("the test runner main rejects a spec it does not run", () => {
   const dir = createTempDir("trio-unrun-");
   try {
     mkdirSync(join(dir, "platform/gate/src"), { recursive: true });
-    for (const file of ["run-tests.ts", "gate-test-reporter.ts", "temp-dir.ts", "is-main.ts", "repo-root.ts", "pr-diff.ts", "scan-roots.ts", "select-tests.ts", "stack-profile.ts", "stack-adapters.ts"]) {
+    for (const file of ["run-tests.ts", "gate-test-reporter.ts", "exit-hook.ts", "temp-dir.ts", "is-main.ts", "repo-root.ts", "pr-diff.ts", "scan-roots.ts", "select-tests.ts", "stack-profile.ts", "stack-adapters.ts"]) {
       copyFileSync(join(root, "platform/gate/src", file), join(dir, "platform/gate/src", file));
     }
     writeFileSync(join(dir, "pnpm-workspace.yaml"), "packages: []\n");
