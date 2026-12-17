@@ -27,6 +27,8 @@ const extraFiles = [
 ];
 // The schema worker spawns this script beside the compiled thread.
 const copiedFiles = ["platform/gate/src/spec-schema-worker.py"];
+// The packed portal loads this beside the compiled module. Fixtures and eval are not read on that path.
+const copiedTrees = ["platform/graphical-answers/catalog"];
 
 function filesIn(dir, found) {
   for (const name of readdirSync(dir)) {
@@ -200,6 +202,9 @@ export function buildDist(outDir = join(repo, "dist")) {
       const target = join(staging, file);
       mkdirSync(dirname(target), { recursive: true });
       cpSync(join(repo, file), target);
+    }
+    for (const tree of copiedTrees) {
+      cpSync(join(repo, tree), join(staging, tree), { recursive: true });
     }
     publish(staging, outDir);
   } catch (error) {
