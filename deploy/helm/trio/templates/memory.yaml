@@ -33,7 +33,7 @@ spec:
             - name: PORT
               value: {{ .Values.ports.memory | quote }}
             - name: MEMORY_FILE
-              value: /data/memory.json
+              value: /data/memory.sqlite
             - name: TRIO_ENVIRONMENT
               value: {{ .Values.environment | quote }}
           volumeMounts:

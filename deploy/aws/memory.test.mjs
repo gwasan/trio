@@ -5,21 +5,25 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { forget, recall, remember, start } from "./memory.mjs";
+import { forget, openMemory, recall, remember, start } from "./memory.mjs";
 
 test("memory keeps one team's facts away from another", () => {
-  let rows = [];
-  rows = remember(rows, "payments", "harbour ferry");
-  rows = remember(rows, "orders", "harbour ferry");
-  assert.deepEqual(recall(rows, "orders", "harbour"), ["harbour ferry"]);
-  rows = forget(rows, "orders", "harbour ferry");
-  assert.deepEqual(recall(rows, "payments", ""), ["harbour ferry"]);
-  assert.deepEqual(recall(rows, "orders", ""), []);
+  const db = openMemory(":memory:");
+  try {
+    remember(db, "payments", "harbour ferry");
+    remember(db, "orders", "harbour ferry");
+    assert.deepEqual(recall(db, "orders", "harbour"), ["harbour ferry"]);
+    forget(db, "orders", "harbour ferry");
+    assert.deepEqual(recall(db, "payments", ""), ["harbour ferry"]);
+    assert.deepEqual(recall(db, "orders", ""), []);
+  } finally {
+    db.close();
+  }
 });
 
-test("the memory server stores facts on disk for one team", async () => {
+test("the memory server stores facts in sqlite for one team", async () => {
   const dir = mkdtempSync(join(tmpdir(), "trio-memory-"));
-  const file = join(dir, "memory.json");
+  const file = join(dir, "memory.sqlite");
   const server = start(0, file);
   await once(server, "listening");
   const address = server.address();
@@ -28,6 +32,7 @@ test("the memory server stores facts on disk for one team", async () => {
   try {
     const health = await fetch(`${base}/health`);
     assert.equal(health.status, 200);
+    assert.deepEqual(await health.json(), { status: "ok", backend: "sqlite" });
     const saved = await fetch(`${base}/remember`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -49,6 +54,12 @@ test("the memory server stores facts on disk for one team", async () => {
   } finally {
     server.close();
     await once(server, "close");
+  }
+  const again = openMemory(file);
+  try {
+    assert.deepEqual(recall(again, "payments", "fare"), ["fare 1001"]);
+  } finally {
+    again.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });

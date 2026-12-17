@@ -5,7 +5,7 @@ COPY deploy/aws/memory.mjs /srv/memory.mjs
 RUN mkdir -p /data && chown node:node /data
 
 ENV PORT=8000
-ENV MEMORY_FILE=/data/memory.json
+ENV MEMORY_FILE=/data/memory.sqlite
 EXPOSE 8000
 VOLUME /data
 USER node
