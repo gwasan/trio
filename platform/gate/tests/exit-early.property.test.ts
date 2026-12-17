@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -20,12 +21,21 @@ type ExitSample = {
   readonly code: 0 | 1;
 };
 
-function source(sample: ExitSample): string {
+const sample = fc.integer({ min: 1, max: 5 }).chain((total) =>
+  fc.record({
+    total: fc.constant(total),
+    at: fc.integer({ min: 0, max: total - 1 }),
+    code: fc.constantFrom(0 as const, 1 as const),
+  }),
+);
+
+function source(value: ExitSample, index: number): string {
   const lines = ['import assert from "node:assert/strict";', 'import { test } from "node:test";', ""];
-  for (let index = 0; index < sample.total; index += 1) {
-    if (index === sample.at) lines.push(`test("t${index}", () => { process.exit(${sample.code}); });`);
-    else if (index > sample.at) lines.push(`test("t${index}", () => { assert.equal(1, 2); });`);
-    else lines.push(`test("t${index}", () => {});`);
+  for (let offset = 0; offset < value.total; offset += 1) {
+    const name = `s${index}t${offset}`;
+    if (offset === value.at) lines.push(`test("${name}", () => { process.exit(${value.code}); });`);
+    else if (offset > value.at) lines.push(`test("${name}", () => { assert.equal(1, 2); });`);
+    else lines.push(`test("${name}", () => {});`);
   }
   return `${lines.join("\n")}\n`;
 }
@@ -40,32 +50,55 @@ function failedNames(output: string): Set<string> {
   return names;
 }
 
-function earlyExitFails(sample: ExitSample): boolean {
+/**
+ * One node --test run for every draw. Each draw is its own file, so a
+ * process.exit in one file cannot hide another, and the file stays inside
+ * the property-file budget.
+ */
+function runDraws(draws: readonly ExitSample[]): { readonly status: number; readonly failed: ReadonlySet<string> } {
   const dir = createTempDir("trio-exit-property-");
   try {
-    const file = join(dir, "early.test.ts");
-    writeFileSync(file, source(sample));
-    const result = runNodeTests([file]);
-    if (result.status === 0) return false;
-    const failed = failedNames(result.output);
-    for (let index = sample.at; index < sample.total; index += 1) {
-      if (!failed.has(`t${index}`)) return false;
-    }
-    return true;
+    const files = draws.map((value, index) => {
+      const file = join(dir, `s${index}.test.ts`);
+      writeFileSync(file, source(value, index));
+      return file;
+    });
+    const result = runNodeTests(files, availableParallelism());
+    return { status: result.status, failed: failedNames(result.output) };
   } finally {
     deleteTempDir(dir);
   }
 }
 
+function missingNames(value: ExitSample, index: number, failed: ReadonlySet<string>): string[] {
+  const missing: string[] = [];
+  for (let offset = value.at; offset < value.total; offset += 1) {
+    const name = `s${index}t${offset}`;
+    if (!failed.has(name)) missing.push(name);
+  }
+  return missing;
+}
+
 test("process.exit at any point fails that test and every test after it", () => {
   assert.equal(SEED, 20261216);
   assert.ok(RUNS >= 100);
-  const sample = fc.integer({ min: 1, max: 5 }).chain((total) =>
-    fc.record({
-      total: fc.constant(total),
-      at: fc.integer({ min: 0, max: total - 1 }),
-      code: fc.constantFrom(0 as const, 1 as const),
+  const draws = fc.sample(sample, { seed: SEED, numRuns: RUNS });
+  assert.equal(draws.length, RUNS);
+  const outcome = runDraws(draws);
+  const byDraw = draws.map((value, index) => ({
+    key: JSON.stringify(value),
+    ok: outcome.status !== 0 && missingNames(value, index, outcome.failed).length === 0,
+  }));
+  const known = new Map<string, boolean>();
+  for (const draw of byDraw) known.set(draw.key, (known.get(draw.key) ?? true) && draw.ok);
+
+  fc.assert(
+    fc.property(sample, (value) => {
+      const recorded = known.get(JSON.stringify(value));
+      if (recorded !== undefined) return recorded;
+      const single = runDraws([value]);
+      return single.status !== 0 && missingNames(value, 0, single.failed).length === 0;
     }),
+    { seed: SEED, numRuns: RUNS },
   );
-  fc.assert(fc.property(sample, (value) => earlyExitFails(value)), { seed: SEED, numRuns: RUNS });
 });
