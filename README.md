@@ -74,7 +74,7 @@ There are eleven states and twenty-four moves. The retry limit is 2. A failed ga
 From a GitHub release tarball (no npm publish):
 
 ```sh
-pnpm add https://github.com/gwasan/trio/releases/download/v0.2.2/trio-0.2.2.tgz
+pnpm add https://github.com/gwasan/trio/releases/download/v0.2.3/trio-0.2.3.tgz
 ```
 
 Or from the tag, after that tag exists. pnpm runs a git dependency's prepare script only when `pnpm-workspace.yaml` allows that artifact. pnpm 10.33.4 allows the package name `trio`. pnpm 12 allows the repository URL `trio@git+https://github.com/gwasan/trio.git`, which also covers a `github:` tarball from codeload. pnpm 10.33.4 rejects that URL key (`ERR_PNPM_INVALID_VERSION_UNION`), so one file cannot list both. pnpm 12 also requires `esbuild: true` because esbuild ships an install script. The command writes the block for the pnpm that is running, then installs the tag. Any other pnpm version stops before the install and names the supported versions.
@@ -112,12 +112,12 @@ EOF
     exit 1
     ;;
 esac
-pnpm add github:gwasan/trio#v0.2.2
+pnpm add github:gwasan/trio#v0.2.3
 ```
 
-Pushing the tag `v0.2.2` runs `.github/workflows/release.yml`. That job runs `pnpm gate` before it builds `dist/` and publishes three GitHub Release assets. It does not publish to npm. `dist/` is not committed. Tag `v0.2.0` was pushed, but that release was not published: the gate failed because the install tests tried to create a tag the checkout already had.
+Pushing the tag `v0.2.3` runs `.github/workflows/release.yml`. That job runs `pnpm gate` before it builds `dist/` and publishes three GitHub Release assets. It does not publish to npm. `dist/` is not committed. Tag `v0.2.0` was pushed, but that release was not published: the gate failed because the install tests tried to create a tag the checkout already had.
 
-Apps install the `trio` package for the CLI, the starter, and `deploy/aws`. The `trio` package does not include the agent runtime. The agent runtime is `@trio/runtime`, attached to the same release as `trio-runtime-0.2.2.tgz`, and it also contains the state machine. Install that tarball only when the app runs agents. `@trio/gate` is `trio-gate-0.2.2.tgz` on the same release.
+Apps install the `trio` package for the CLI, the starter, and `deploy/aws`. The `trio` package does not include the agent runtime. The agent runtime is `@trio/runtime`, attached to the same release as `trio-runtime-0.2.3.tgz`, and it also contains the state machine. Install that tarball only when the app runs agents. `@trio/gate` is `trio-gate-0.2.3.tgz` on the same release.
 
 ## New application
 
@@ -133,7 +133,7 @@ mkdir -p runner
 cd runner
 cat > pnpm-workspace.yaml << 'EOF'
 overrides:
-  "@trio/runtime": "https://github.com/gwasan/trio/releases/download/v0.2.2/trio-runtime-0.2.2.tgz"
+  "@trio/runtime": "https://github.com/gwasan/trio/releases/download/v0.2.3/trio-runtime-0.2.3.tgz"
 allowBuilds:
   esbuild: true
   "@google/genai": true
@@ -142,14 +142,14 @@ allowBuilds:
   ssh2: false
 EOF
 pnpm add \
-  https://github.com/gwasan/trio/releases/download/v0.2.2/trio-0.2.2.tgz \
-  https://github.com/gwasan/trio/releases/download/v0.2.2/trio-runtime-0.2.2.tgz \
-  https://github.com/gwasan/trio/releases/download/v0.2.2/trio-gate-0.2.2.tgz
+  https://github.com/gwasan/trio/releases/download/v0.2.3/trio-0.2.3.tgz \
+  https://github.com/gwasan/trio/releases/download/v0.2.3/trio-runtime-0.2.3.tgz \
+  https://github.com/gwasan/trio/releases/download/v0.2.3/trio-gate-0.2.3.tgz
 pnpm exec create-trio ../trio-demo
 cd ../trio-demo
 # create-trio points trio at the tarball above, so this install updates that one lockfile entry.
 pnpm install --no-frozen-lockfile
-pnpm add -w https://github.com/gwasan/trio/releases/download/v0.2.2/trio-runtime-0.2.2.tgz
+pnpm add -w https://github.com/gwasan/trio/releases/download/v0.2.3/trio-runtime-0.2.3.tgz
 pnpm exec trio add team payments --web-stack nextjs --api-stack nestjs
 # One area only: pnpm exec trio add team ledger --stack nextjs
 # Corepack's pnpm 12 file has no shebang. Turbo execs pnpm, so the app launcher has to come first.

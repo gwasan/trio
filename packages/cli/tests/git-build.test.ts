@@ -143,9 +143,9 @@ test("create-trio copies every installed trio tarball into the app", () => {
   const app = join(parent, "demo");
   const bin = tempDir();
   const specs = {
-    trio: "/tmp/trio-0.2.2.tgz",
-    "@trio/runtime": "https://example.test/trio-runtime-0.2.2.tgz",
-    "@trio/gate": "http://127.0.0.1/trio-gate-0.2.2.tgz",
+    trio: "/tmp/trio-0.2.3.tgz",
+    "@trio/runtime": "https://example.test/trio-runtime-0.2.3.tgz",
+    "@trio/gate": "http://127.0.0.1/trio-gate-0.2.3.tgz",
   };
   writeFileSync(
     join(runner, "package.json"),
@@ -170,7 +170,7 @@ test("create-trio pins the release tarball installed in the current folder", () 
   const parent = tempDir();
   const app = join(parent, "demo");
   const bin = tempDir();
-  const spec = "/tmp/trio-0.2.2.tgz";
+  const spec = "/tmp/trio-0.2.3.tgz";
   writeFileSync(join(runner, "package.json"), `${JSON.stringify({ dependencies: { trio: spec } })}\n`);
   try {
     assert.equal(createApp(app, fakePnpm(bin, "10.33.4"), runner), 0);
