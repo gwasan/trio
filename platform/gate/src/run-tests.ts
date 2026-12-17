@@ -11,7 +11,7 @@ import { createTempDir, deleteTempDir } from "./temp-dir.ts";
 import { changedPaths } from "./pr-diff.ts";
 import { repoRoot } from "./repo-root.ts";
 import { isDeclaredBuildOutput } from "./stack-profile.ts";
-import { selectNodeTests } from "./select-tests.ts";
+import { explainNodeTests, formatTestSelection } from "./select-tests.ts";
 
 // Longer than the README walkthrough (about 7 minutes on CI). A hung test fails by name.
 const testTimeoutMs = 900_000;
@@ -320,7 +320,9 @@ function warmReadmeStore(root: string): number {
 
 if (isDirectRun(import.meta.url)) {
   const root = repoRoot(import.meta.url);
-  const files = selectNodeTests(nodeTestFiles(root), changedPaths(root, process.env)).map((file) => join(root, file));
+  const selection = explainNodeTests(nodeTestFiles(root), changedPaths(root, process.env));
+  writeFully(2, formatTestSelection(selection));
+  const files = selection.files.map((file) => join(root, file));
   const problems = [...retryProblems(root), ...unrunTestProblems(root)];
   // The README property installs a real app. Beside the walkthrough that file's
   // wall clock exceeds 30s, so it runs alone after the store is warm.
