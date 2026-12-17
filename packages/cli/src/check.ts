@@ -14,7 +14,7 @@ import {
   unknownKeyErrors,
 } from "../../../platform/agent-runtime/src/config-error.ts";
 
-import { overlayProblems, secretProblems, validateSchema } from "../../../platform/gate/src/check-config.ts";
+import { overlayProblems, secretProblems, unregisteredProviderProblems, validateSchema } from "../../../platform/gate/src/check-config.ts";
 import { specFrontMatterProblems } from "../../../platform/gate/src/check-spec.ts";
 import { commentProblems } from "../../../platform/gate/src/check-comments.ts";
 import { dynamicBypassProblems } from "../../../platform/gate/src/check-dynamic.ts";
@@ -219,7 +219,6 @@ function mergedConfig(trioRoot: string, appRoot: string): { readonly problems: s
   } catch (error) {
     problems.push(error instanceof Error ? error.message : "Fix: the app schema could not be checked.");
   }
-  if (problems.length > 0) return { problems };
   return { problems, document: merged };
 }
 
@@ -257,7 +256,7 @@ function mergedUi(defaults: unknown, overlay: YamlRecord): Record<string, unknow
   return ui;
 }
 
-function configGate(trioRoot: string, appRoot: string): number {
+export function configGate(trioRoot: string, appRoot: string): number {
   const problems: string[] = [];
   if (existsSync(join(appRoot, "config/base.yaml"))) {
     problems.push("Fix: remove config/base.yaml. trio.config.yaml extends trio defaults and cannot replace them.");
@@ -293,6 +292,8 @@ function configGate(trioRoot: string, appRoot: string): number {
     const base = validateSchema(bin, join(trioRoot, "config/schema/base.schema.json"), mergedFile);
     if (!base.ok) problems.push(base.message);
     problems.push(...secretProblems(mergedFile));
+    const providers = unregisteredProviderProblems(merged.document);
+    problems.push(...providers.problems);
     for (const team of teams) {
       const teamFile = join(appRoot, "config/teams", team, "team.yaml");
       const routinesFile = join(appRoot, "config/teams", team, "routines.yaml");
@@ -301,6 +302,11 @@ function configGate(trioRoot: string, appRoot: string): number {
       const routinesResult = validateSchema(bin, join(trioRoot, "config/schema/routines.schema.json"), routinesFile);
       if (!routinesResult.ok) problems.push(routinesResult.message);
       problems.push(...secretProblems(teamFile), ...overlayProblems(teamFile), ...secretProblems(routinesFile));
+      try {
+        problems.push(...unregisteredProviderProblems(readYaml(teamFile), providers.names).problems);
+      } catch (error) {
+        problems.push(renderConfigFailure(error));
+      }
     }
     problems.push(...teamStackProblems(appRoot));
     for (const relative of ["deploy/helm/values.yaml", "deploy/compose.yaml", "trio.config.yaml", "config/portal.yaml"]) {

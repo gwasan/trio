@@ -20,6 +20,8 @@ test("compose starts the portal, memory, and the three runtime roles from config
   assert.match(compose, /\/config\/base\.yaml/);
   assert.match(compose, /dockerfile: deploy\/Dockerfile/);
   assert.match(compose, /dockerfile: deploy\/aws\/memory\.Dockerfile/);
+  assert.match(compose, /MEMORY_FILE: \/data\/memory\.sqlite/);
+  assert.equal(compose.includes("memory.json"), false);
   assert.match(compose, /dockerfile: deploy\/runtime\/Dockerfile/);
   for (const [name, port] of [
     ["portal", 8080],

@@ -1,45 +1,43 @@
+import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 
-export function emptyStore() {
-  return [];
+/**
+ * The same table the agent runtime opens with node:sqlite.
+ * The team comes from the caller. It is never read out of the stored text.
+ */
+export function openMemory(file) {
+  if (file !== ":memory:") mkdirSync(dirname(file), { recursive: true });
+  const db = new DatabaseSync(file);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS memories (
+      id TEXT PRIMARY KEY,
+      team TEXT NOT NULL,
+      text TEXT NOT NULL
+    )
+  `);
+  return db;
 }
 
-export function loadStore(file) {
-  try {
-    const parsed = JSON.parse(readFileSync(file, "utf8"));
-    if (!Array.isArray(parsed)) return emptyStore();
-    return parsed.filter(
-      (row) =>
-        typeof row === "object" &&
-        row !== null &&
-        typeof row.team === "string" &&
-        typeof row.text === "string",
-    );
-  } catch {
-    return emptyStore();
-  }
+export function remember(db, team, text) {
+  db.prepare("INSERT INTO memories (id, team, text) VALUES (?, ?, ?)").run(randomUUID(), team, text);
 }
 
-export function remember(rows, team, text) {
-  return [...rows, { team, text }];
+export function recall(db, team, query) {
+  const needle = typeof query === "string" ? query : "";
+  const rows = db
+    .prepare(
+      "SELECT text FROM memories WHERE team = ? AND (? = '' OR instr(text, ?) > 0) ORDER BY id",
+    )
+    .all(team, needle, needle);
+  return rows.map((row) => String(row.text));
 }
 
-export function recall(rows, team, query) {
-  return rows
-    .filter((row) => row.team === team && (query === "" || row.text.includes(query)))
-    .map((row) => row.text);
-}
-
-export function forget(rows, team, text) {
-  return rows.filter((row) => !(row.team === team && row.text === text));
-}
-
-function save(file, rows) {
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, `${JSON.stringify(rows)}\n`, "utf8");
+export function forget(db, team, text) {
+  db.prepare("DELETE FROM memories WHERE team = ? AND text = ?").run(team, text);
 }
 
 function readBody(request) {
@@ -76,7 +74,7 @@ function teamAndText(body) {
 }
 
 export function start(port, file) {
-  let rows = loadStore(file);
+  const db = openMemory(file);
   const server = createServer((request, response) => {
     const send = (status, payload) => {
       response.writeHead(status, {
@@ -86,7 +84,7 @@ export function start(port, file) {
       response.end(JSON.stringify(payload));
     };
     if (request.method === "GET" && request.url === "/health") {
-      send(200, { status: "ok" });
+      send(200, { status: "ok", backend: "sqlite" });
       return;
     }
     if (request.method !== "POST") {
@@ -105,18 +103,16 @@ export function start(port, file) {
             send(400, { error: "Fix: remember needs text." });
             return;
           }
-          rows = remember(rows, parsed.team, parsed.text);
-          save(file, rows);
+          remember(db, parsed.team, parsed.text);
           send(200, { ok: true });
           return;
         }
         if (request.url === "/recall") {
-          send(200, { facts: recall(rows, parsed.team, parsed.query || parsed.text) });
+          send(200, { facts: recall(db, parsed.team, parsed.query || parsed.text) });
           return;
         }
         if (request.url === "/forget") {
-          rows = forget(rows, parsed.team, parsed.text);
-          save(file, rows);
+          forget(db, parsed.team, parsed.text);
           send(200, { ok: true });
           return;
         }
@@ -125,6 +121,9 @@ export function start(port, file) {
       .catch(() => {
         send(400, { error: "Fix: send JSON." });
       });
+  });
+  server.on("close", () => {
+    db.close();
   });
   server.listen(port, "0.0.0.0");
   return server;
@@ -138,7 +137,7 @@ function isDirectRun() {
 
 if (isDirectRun()) {
   const port = Number(process.env.PORT ?? "8000");
-  const file = process.env.MEMORY_FILE ?? "/data/memory.json";
+  const file = process.env.MEMORY_FILE ?? "/data/memory.sqlite";
   if (!Number.isInteger(port) || port <= 0) {
     console.error("Fix: set PORT to a positive integer.");
     process.exit(1);
