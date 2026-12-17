@@ -1,20 +1,16 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createServer } from "node:http";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { repoRoot } from "../src/repo-root.ts";
+import { createTempDir, deleteTempDir } from "../src/temp-dir.ts";
 
 const root = repoRoot(import.meta.url);
 const version = (JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version: string }).version;
 const releaseUrl = `https://github.com/gwasan/trio/releases/download/v${version}/`;
-
-function tempDir(prefix: string): string {
-  return mkdtempSync(join(tmpdir(), prefix));
-}
 
 function newApplicationScript(): string {
   const readme = readFileSync(join(root, "README.md"), "utf8");
@@ -63,7 +59,7 @@ test(
   "the README new application block installs on pnpm 10.33.4 and pnpm 12.29.0",
   { timeout: 1_200_000 },
   async () => {
-    const packed = tempDir("trio-readme-pack-");
+    const packed = createTempDir("trio-readme-pack-");
     const packedResult = spawnSync(process.execPath, ["--experimental-strip-types", "scripts/pack-release.ts", packed], {
       cwd: root,
       encoding: "utf8",
@@ -87,8 +83,8 @@ test(
     try {
       // pnpm 12 is first so a returning exotic subdependency fails before the longer install.
       for (const pnpmVersion of ["12.29.0", "10.33.4"]) {
-        const home = tempDir("trio-readme-home-");
-        const parent = tempDir("trio-readme-app-");
+        const home = createTempDir("trio-readme-home-");
+        const parent = createTempDir("trio-readme-app-");
         const appPort = pnpmVersion.startsWith("12.") ? "18781" : "18780";
         try {
           const env: NodeJS.ProcessEnv = {
@@ -136,13 +132,13 @@ test(
           assert.equal(appWorkspace.includes("blockExoticSubdeps"), false, appWorkspace);
           console.log(`readme install ${pnpmVersion} ${elapsed}ms`);
         } finally {
-          rmSync(home, { recursive: true, force: true });
-          rmSync(parent, { recursive: true, force: true });
+          deleteTempDir(home);
+          deleteTempDir(parent);
         }
       }
     } finally {
       server.kill("SIGTERM");
-      rmSync(packed, { recursive: true, force: true });
+      deleteTempDir(packed);
     }
   },
 );
