@@ -1,7 +1,7 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, globSync, readFileSync, readdirSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { availableParallelism } from "node:os";
-import { basename, join, relative } from "node:path";
+import { basename, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
 
@@ -11,7 +11,7 @@ import { createTempDir, deleteTempDir } from "./temp-dir.ts";
 import { changedPaths } from "./pr-diff.ts";
 import { repoRoot } from "./repo-root.ts";
 import { isDeclaredBuildOutput } from "./stack-profile.ts";
-import { selectNodeTests } from "./select-tests.ts";
+import { explainNodeTests, formatTestSelection } from "./select-tests.ts";
 
 // Longer than the README walkthrough (about 7 minutes on CI). A hung test fails by name.
 const testTimeoutMs = 900_000;
@@ -231,30 +231,116 @@ function retryProblems(root: string): string[] {
   return problems;
 }
 
+const pause = new Int32Array(new SharedArrayBuffer(4));
+const blockingFds = new Set<number>();
+
+function isRetryableWrite(error: unknown): boolean {
+  const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
+  return code === "EAGAIN" || code === "EWOULDBLOCK";
+}
+
+function ensureBlocking(fd: number): void {
+  if (blockingFds.has(fd)) return;
+  blockingFds.add(fd);
+  const stream = fd === 1 ? process.stdout : fd === 2 ? process.stderr : undefined;
+  const handle = (stream as { _handle?: { setBlocking?: (blocking: boolean) => void } } | undefined)?._handle;
+  handle?.setBlocking?.(true);
+}
+
 /** Writes the whole buffer. process.stdout.write plus process.exit drops the tail of a large log. */
 export function writeFully(fd: number, text: string): void {
+  ensureBlocking(fd);
   const bytes = Buffer.from(text);
   let offset = 0;
   while (offset < bytes.length) {
-    const wrote = writeSync(fd, bytes, offset, bytes.length - offset);
-    if (wrote <= 0) return;
-    offset += wrote;
+    try {
+      const wrote = writeSync(fd, bytes, offset, bytes.length - offset);
+      if (wrote <= 0) return;
+      offset += wrote;
+    } catch (error) {
+      if (!isRetryableWrite(error)) throw error;
+      Atomics.wait(pause, 0, 0, 2);
+    }
   }
 }
 
-export function runNodeTests(
-  files: readonly string[],
-  concurrency?: number,
-): { readonly status: number; readonly output: string } {
-  if (files.length === 0) {
-    return { status: 1, output: "Fix: the test runner found no test files.\n" };
+function isFileResult(name: string, file: string): boolean {
+  return name === file || resolve(name) === resolve(file);
+}
+
+/**
+ * reallyExit drops the child's own results. The exit note names that file.
+ * Unfinished tests noted beside it are named too. A file that never calls
+ * reallyExit, including a file with no tests, is not in this list.
+ */
+function hiddenTestNames(flightText: string): string[] {
+  type Counts = Map<string, number>;
+  type Bucket = { reported: Counts; registered: Counts; exited: boolean };
+  const files = new Map<string, Bucket>();
+  const tally = (file: string): Bucket => {
+    const key = resolve(file);
+    const found = files.get(key);
+    if (found !== undefined) return found;
+    const created = { reported: new Map(), registered: new Map(), exited: false };
+    files.set(key, created);
+    return created;
+  };
+  const add = (counts: Counts, name: string): void => {
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  };
+  for (const line of flightText.split("\n")) {
+    const [kind, name, file] = line.split("\t");
+    if (name === undefined || name === "" || file === undefined || file === "") continue;
+    if (kind === "exited") {
+      tally(file).exited = true;
+      continue;
+    }
+    if (isFileResult(name, file)) continue;
+    const bucket = tally(file);
+    if (kind === "end" || kind === "fail") add(bucket.reported, name);
+    else if (kind === "registered") add(bucket.registered, name);
   }
+  const missing: string[] = [];
+  for (const [file, bucket] of files) {
+    if (bucket.exited) missing.push(file);
+    for (const [name, count] of bucket.registered) {
+      const gap = count - (bucket.reported.get(name) ?? 0);
+      for (let index = 0; index < gap; index += 1) missing.push(name);
+    }
+  }
+  return missing;
+}
+
+const maxBuffer = 64 * 1024 * 1024;
+
+type NodeChild = {
+  readonly status: number | null;
+  readonly signal: NodeJS.Signals | null;
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly error?: Error;
+};
+
+export type NodeTestRun = {
+  readonly status: number;
+  readonly output: string;
+  /** The lines written after the child's own output. The live runner prints only this. */
+  readonly report: string;
+};
+
+function nodeTestLaunch(
+  files: readonly string[],
+  concurrency: number | undefined,
+): { readonly args: string[]; readonly env: NodeJS.ProcessEnv; readonly flightDir: string } {
   const flightDir = createTempDir("trio-gate-flight-");
   const flight = join(flightDir, "tests");
   writeFileSync(flight, "");
   const reporter = fileURLToPath(new URL("./gate-test-reporter.ts", import.meta.url));
+  const exitHook = new URL("./exit-hook.ts", import.meta.url).href;
   const args = [
     "--experimental-strip-types",
+    "--import",
+    exitHook,
     "--test",
     `--test-timeout=${testTimeoutMs}`,
     "--test-reporter",
@@ -270,25 +356,111 @@ export function runNodeTests(
   args.push(...files);
   const env = testEnv();
   env.TRIO_GATE_TEST_FLIGHT = flight;
-  const result = spawnSync(process.execPath, args, {
-    encoding: "utf8",
-    env,
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
+  return { args, env, flightDir };
+}
+
+function finishNodeTests(child: NodeChild, flightDir: string): NodeTestRun {
+  const flight = join(flightDir, "tests");
   const flightText = existsSync(flight) ? readFileSync(flight, "utf8") : "";
   deleteTempDir(flightDir);
+  const childOutput = `${child.stdout}${child.stderr}`;
   const running = inFlightTests(flightText);
+  const missing = hiddenTestNames(flightText);
   const summary = [
-    `gate-test runner status=${result.status ?? "none"} signal=${result.signal ?? "none"}`,
+    `gate-test runner status=${child.status ?? "none"} signal=${child.signal ?? "none"}`,
     ...(running.length === 0 ? ["gate-test in-flight: none"] : running.map((name) => `gate-test in-flight: ${name}`)),
-    ...(result.error === undefined ? [] : [`gate-test error: ${result.error.message}`]),
+    ...(child.error === undefined ? [] : [`gate-test error: ${child.error.message}`]),
   ].join("\n");
-  const problems = nodeTestOutputProblems(output);
-  const childStatus = result.status ?? 1;
-  const reported = `${output}${summary}\n${problems.join("\n")}${problems.length > 0 ? "\n" : ""}`;
-  if (problems.length === 0) return { status: childStatus, output: reported };
-  return { status: childStatus === 0 ? 1 : childStatus, output: reported };
+  const problems = [
+    ...nodeTestOutputProblems(childOutput),
+    ...missing.map((name) => `Fix: ${name} did not report a result. The process exited before the test runner finished.`),
+  ];
+  const named = missing.map((name) => `gate-test fail ${name}`);
+  const report = `${named.length > 0 ? `${named.join("\n")}\n` : ""}${summary}\n${problems.join("\n")}${problems.length > 0 ? "\n" : ""}`;
+  const output = `${childOutput}${report}`;
+  const childStatus = child.status ?? 1;
+  if (problems.length === 0) return { status: childStatus, output, report };
+  return { status: childStatus === 0 ? 1 : childStatus, output, report };
+}
+
+function emptyNodeTests(): NodeTestRun {
+  const output = "Fix: the test runner found no test files.\n";
+  return { status: 1, output, report: output };
+}
+
+export function runNodeTests(files: readonly string[], concurrency?: number): NodeTestRun {
+  if (files.length === 0) return emptyNodeTests();
+  const launch = nodeTestLaunch(files, concurrency);
+  const result = spawnSync(process.execPath, launch.args, {
+    encoding: "utf8",
+    env: launch.env,
+    maxBuffer,
+  });
+  return finishNodeTests(
+    {
+      status: result.status,
+      signal: result.signal,
+      stdout: result.stdout ?? "",
+      stderr: result.stderr ?? "",
+      ...(result.error === undefined ? {} : { error: result.error }),
+    },
+    launch.flightDir,
+  );
+}
+
+function appendCapped(current: string, chunk: string): { readonly text: string; readonly overflow: boolean } {
+  if (current.length >= maxBuffer) return { text: current, overflow: true };
+  const next = current + chunk;
+  if (next.length <= maxBuffer) return { text: next, overflow: false };
+  return { text: next.slice(0, maxBuffer), overflow: true };
+}
+
+/** Same run as runNodeTests, writing each child chunk as it arrives. */
+export async function runNodeTestsLive(
+  files: readonly string[],
+  concurrency: number | undefined,
+  onData: (chunk: string, fd: 1 | 2) => void,
+): Promise<NodeTestRun> {
+  if (files.length === 0) return emptyNodeTests();
+  const launch = nodeTestLaunch(files, concurrency);
+  const child: ChildProcess = spawn(process.execPath, launch.args, { env: launch.env });
+  let stdout = "";
+  let stderr = "";
+  let overflow = false;
+  child.stdout?.setEncoding("utf8");
+  child.stderr?.setEncoding("utf8");
+  child.stdout?.on("data", (chunk: string) => {
+    onData(chunk, 1);
+    const next = appendCapped(stdout, chunk);
+    stdout = next.text;
+    overflow = overflow || next.overflow;
+  });
+  child.stderr?.on("data", (chunk: string) => {
+    onData(chunk, 2);
+    const next = appendCapped(stderr, chunk);
+    stderr = next.text;
+    overflow = overflow || next.overflow;
+  });
+  const closed = await new Promise<{ status: number | null; signal: NodeJS.Signals | null; error?: Error }>((done) => {
+    let error: Error | undefined;
+    child.once("error", (cause: Error) => {
+      error = cause;
+    });
+    child.once("close", (status, signal) => {
+      done(error === undefined ? { status, signal } : { status, signal, error });
+    });
+  });
+  const error = overflow ? new Error("stdout maxBuffer length exceeded") : closed.error;
+  return finishNodeTests(
+    {
+      status: closed.status,
+      signal: closed.signal,
+      stdout,
+      stderr,
+      ...(error === undefined ? {} : { error }),
+    },
+    launch.flightDir,
+  );
 }
 
 export function nodeTestOutputProblems(output: string): string[] {
@@ -324,9 +496,11 @@ function warmReadmeStore(root: string): number {
   return result.status ?? 1;
 }
 
-if (isDirectRun(import.meta.url)) {
+async function runGate(): Promise<void> {
   const root = repoRoot(import.meta.url);
-  const files = selectNodeTests(nodeTestFiles(root), changedPaths(root, process.env)).map((file) => join(root, file));
+  const selection = explainNodeTests(nodeTestFiles(root), changedPaths(root, process.env));
+  writeFully(2, formatTestSelection(selection));
+  const files = selection.files.map((file) => join(root, file));
   const problems = [...retryProblems(root), ...unrunTestProblems(root)];
   // The README property installs a real app. Beside the walkthrough that file's
   // wall clock exceeds 30s, so it runs alone after the store is warm.
@@ -336,14 +510,19 @@ if (isDirectRun(import.meta.url)) {
     const warmed = warmReadmeStore(root);
     if (warmed !== 0) process.exit(warmed);
   }
+  const run = (selected: readonly string[], concurrency: number) =>
+    runNodeTestsLive(selected, concurrency, (chunk, fd) => writeFully(fd, chunk));
   const parts = [
-    ...(readme.length > 0 ? [runNodeTests(readme, 1)] : []),
-    ...(rest.length > 0 ? [runNodeTests(rest, availableParallelism())] : []),
+    ...(readme.length > 0 ? [await run(readme, 1)] : []),
+    ...(rest.length > 0 ? [await run(rest, availableParallelism())] : []),
   ];
-  if (parts.length === 0) parts.push(runNodeTests([], availableParallelism()));
-  const output = parts.map((part) => part.output).join("");
-  const status = parts.reduce((code, part) => (code === 0 ? part.status : code), 0);
+  if (parts.length === 0) parts.push(await run([], availableParallelism()));
+  for (const part of parts) writeFully(1, part.report);
   if (problems.length > 0) writeFully(2, `${problems.join("\n")}\n`);
-  writeFully(1, output);
+  const status = parts.reduce((code, part) => (code === 0 ? part.status : code), 0);
   process.exit(problems.length > 0 ? 1 : status);
+}
+
+if (isDirectRun(import.meta.url)) {
+  void runGate();
 }

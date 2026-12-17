@@ -74,6 +74,8 @@ Each row is a bug that was fixed on `main`. The property test generates many inp
 
 66 gate properties, plus the outage row and the registered-adapter row, which run in the runtime spike. Seed `20261216`. Each property runs 100 times. The slow property files run as separate test files so the runner executes them concurrently. The CODEOWNERS and work-item properties copy only the files those checks read.
 
+Validation round 2 adds two more properties, outside that table. Issue 83: `platform/gate/tests/app-config.property.test.ts` checks that `ui.graphical_answers` in an application's `trio.config.yaml` turns graphical answers on, that omitting it leaves them off, and that an unknown or misplaced key fails with a message that does not repeat the key or the value. The same file checks that a generated app missing any one of `trio`, `extends`, `app`, `region`, `git`, `teams`, `models`, `aws`, `identities`, or `secrets` is rejected. Issue 84: `spikes/runtime/tests/reply.test.ts` checks that `{}` and raw tool JSON are not chief answers, that an invalid reply is retried at most twice and then stepped to the next rung, and that every attempt is metered.
+
 ## Known counterexamples
 
 No known counterexample remains on this tree. A property that fails here is locked the same way: the test is not skipped, it locks the counterexample fast-check shrinks to, and it fails the gate if that input changes. When a fix makes the property hold, that test fails and names the pull request that should require it.

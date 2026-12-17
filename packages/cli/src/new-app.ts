@@ -4,7 +4,7 @@ import { basename, join } from "node:path";
 import { parse } from "yaml";
 
 import { resolvedTrioPin } from "./gate-pack.ts";
-import { applyAllowBuilds, missingPnpmMessage, omitTrioPrepareAllow, pnpmVersion, supportedPnpm, unsupportedPnpmMessage } from "./git-build.ts";
+import { applyAllowBuilds, missingPnpmMessage, omitTrioPrepareAllow, pnpmVersion, releaseTarballSpec, supportedPnpm, unsupportedPnpmMessage } from "./git-build.ts";
 import { trioRootFrom, trioVersion } from "./version.ts";
 
 const APP_NAME = /^[a-z][a-z0-9-]{0,31}$/;
@@ -167,9 +167,7 @@ export function createApp(
   }
   const workspace = join(dir, "pnpm-workspace.yaml");
   let workspaceText = applyAllowBuilds(readFileSync(workspace, "utf8"), pnpm);
-  if (pin.includes(".tgz") || pin.startsWith("https://") || pin.startsWith("http://")) {
-    workspaceText = omitTrioPrepareAllow(workspaceText);
-  }
+  if (releaseTarballSpec(pin)) workspaceText = omitTrioPrepareAllow(workspaceText);
   writeFileSync(workspace, workspaceText);
   const pkgPath = join(dir, "package.json");
   const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as {

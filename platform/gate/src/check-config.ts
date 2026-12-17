@@ -88,6 +88,14 @@ export function validateSchema(bin: string, schema: string, file: string): Schem
   return { ok: false, message: messages.length > 0 ? messages.join("\n") : `Fix: ${file} does not match its schema.` };
 }
 
+/** Unknown keys for one document. The key and its value are not copied into the message. */
+export function unknownSchemaKeys(schemaFile: string, file: string, text: string): string[] {
+  const parsed = parseConfigText(file, text);
+  if (parsed.errors.length > 0 || parsed.node === null) return parsed.errors;
+  const schema = readSchema(schemaFile);
+  return schemaKeyProblems(file, text, parsed.node, schema, schema, "the document");
+}
+
 function readConfig(file: string): ParsedConfig & { text?: string } {
   let text: string;
   try {

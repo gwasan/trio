@@ -74,7 +74,7 @@ There are eleven states and twenty-four moves. The retry limit is 2. A failed ga
 From a GitHub release tarball (no npm publish):
 
 ```sh
-pnpm add https://github.com/gwasan/trio/releases/download/v0.2.1/trio-0.2.1.tgz
+pnpm add https://github.com/gwasan/trio/releases/download/v0.2.2/trio-0.2.2.tgz
 ```
 
 Or from the tag, after that tag exists. pnpm runs a git dependency's prepare script only when `pnpm-workspace.yaml` allows that artifact. pnpm 10.33.4 allows the package name `trio`. pnpm 12 allows the repository URL `trio@git+https://github.com/gwasan/trio.git`, which also covers a `github:` tarball from codeload. pnpm 10.33.4 rejects that URL key (`ERR_PNPM_INVALID_VERSION_UNION`), so one file cannot list both. pnpm 12 also requires `esbuild: true` because esbuild ships an install script. The command writes the block for the pnpm that is running, then installs the tag. Any other pnpm version stops before the install and names the supported versions.
@@ -112,12 +112,12 @@ EOF
     exit 1
     ;;
 esac
-pnpm add github:gwasan/trio#v0.2.1
+pnpm add github:gwasan/trio#v0.2.2
 ```
 
-Pushing the tag `v0.2.1` runs `.github/workflows/release.yml`. That job runs `pnpm gate` before it builds `dist/` and publishes three GitHub Release assets. It does not publish to npm. `dist/` is not committed. Tag `v0.2.0` was pushed, but that release was not published: the gate failed because the install tests tried to create a tag the checkout already had.
+Pushing the tag `v0.2.2` runs `.github/workflows/release.yml`. That job runs `pnpm gate` before it builds `dist/` and publishes three GitHub Release assets. It does not publish to npm. `dist/` is not committed. Tag `v0.2.0` was pushed, but that release was not published: the gate failed because the install tests tried to create a tag the checkout already had.
 
-Apps install the `trio` package for the CLI, the starter, and `deploy/aws`. The `trio` package does not include the agent runtime. The agent runtime is `@trio/runtime`, attached to the same release as `trio-runtime-0.2.1.tgz`, and it also contains the state machine. Install that tarball only when the app runs agents. `@trio/gate` is `trio-gate-0.2.1.tgz` on the same release.
+Apps install the `trio` package for the CLI, the starter, and `deploy/aws`. The `trio` package does not include the agent runtime. The agent runtime is `@trio/runtime`, attached to the same release as `trio-runtime-0.2.2.tgz`, and it also contains the state machine. Install that tarball only when the app runs agents. `@trio/gate` is `trio-gate-0.2.2.tgz` on the same release.
 
 ## New application
 
@@ -134,7 +134,7 @@ cd runner
 cat > pnpm-workspace.yaml << 'EOF'
 blockExoticSubdeps: false
 overrides:
-  "@trio/runtime": "https://github.com/gwasan/trio/releases/download/v0.2.1/trio-runtime-0.2.1.tgz"
+  "@trio/runtime": "https://github.com/gwasan/trio/releases/download/v0.2.2/trio-runtime-0.2.2.tgz"
 allowBuilds:
   esbuild: true
   "@google/genai": true
@@ -143,14 +143,14 @@ allowBuilds:
   ssh2: false
 EOF
 pnpm add \
-  https://github.com/gwasan/trio/releases/download/v0.2.1/trio-0.2.1.tgz \
-  https://github.com/gwasan/trio/releases/download/v0.2.1/trio-runtime-0.2.1.tgz \
-  https://github.com/gwasan/trio/releases/download/v0.2.1/trio-gate-0.2.1.tgz
+  https://github.com/gwasan/trio/releases/download/v0.2.2/trio-0.2.2.tgz \
+  https://github.com/gwasan/trio/releases/download/v0.2.2/trio-runtime-0.2.2.tgz \
+  https://github.com/gwasan/trio/releases/download/v0.2.2/trio-gate-0.2.2.tgz
 pnpm exec create-trio ../trio-demo
 cd ../trio-demo
 # create-trio points trio at the tarball above, so this install updates that one lockfile entry.
 pnpm install --no-frozen-lockfile
-pnpm add -w https://github.com/gwasan/trio/releases/download/v0.2.1/trio-runtime-0.2.1.tgz
+pnpm add -w https://github.com/gwasan/trio/releases/download/v0.2.2/trio-runtime-0.2.2.tgz
 pnpm exec trio add team payments --web-stack nextjs --api-stack nestjs
 # One area only: pnpm exec trio add team ledger --stack nextjs
 # Corepack's pnpm 12 file has no shebang. Turbo execs pnpm, so the app launcher has to come first.
@@ -195,11 +195,11 @@ pnpm gate
 
 The payments, orders, catalog, accounts, and support trees are fixtures under `template/fixtures/demo/` so the framework tests still have a complete team. They are not application code on `main`. `docker compose -f deploy/compose.yaml --profile otel up` starts the optional OpenTelemetry collector. Traces stay off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
 
-With Docker installed, `make start` builds and starts the portal, the memory service, and the chief of staff, engineer, and tester. It waits until every `/health` endpoint succeeds. `make stop` shuts them down and removes the memory volume. The default provider is `fake`, so this does not call a paid model. The model id is the first rung in `config/base.yaml` unless you set `TRIO_MODEL`. Set `TRIO_PROVIDER` to `bedrock`, `openai-compatible`, `litellm`, or `portkey`. A shaped provider also needs `TRIO_BASE_URL` and `TRIO_API_KEY` (or `TRIO_API_KEY_ENV`). LiteLLM and Portkey are OpenAI-compatible endpoints. This repository does not install them. Image names are `TRIO_PORTAL_IMAGE`, `TRIO_MEMORY_IMAGE`, and `TRIO_RUNTIME_IMAGE`. `TRIO_RUNTIME_IMAGE` replaces the chief, engineer, and tester images together. The portal chat posts to the chief of staff unless `ui.graphical_answers` is true. That flag answers with A2UI JSON on `POST /team/<team>/chat` through the provider registry (`TRIO_PROVIDER`, Bedrock included, spend metered). A model reply that fails the catalog schema is plain text and is not rendered. Components are declared only in `platform/graphical-answers/catalog/components.yaml`. The recipe for a new component is `platform/graphical-answers/ADDING_A_COMPONENT.md`. The portal does not use Agent2Agent for this trial. The first live graphical call from a fresh checkout installs the runtime spike dependencies with `npm ci --prefix spikes/runtime` and compiles that spike when those dependencies or the compiled output are missing, or when the spike sources are newer than the compiled output. The bar for graphical answers is one ladder model. qwen.qwen3-coder-30b-a3b-v1:0 is weak for graphical answers.
+With Docker installed, `make start` builds and starts the portal, the memory service, and the chief of staff, engineer, and tester. It waits until every `/health` endpoint succeeds. `make stop` shuts them down and removes the memory volume. The default provider is `fake`, so this does not call a paid model. The model id is the first rung in `config/base.yaml` unless you set `TRIO_MODEL`. Set `TRIO_PROVIDER` to `bedrock`, `openai-compatible`, `litellm`, or `portkey`. A shaped provider also needs `TRIO_BASE_URL` and `TRIO_API_KEY` (or `TRIO_API_KEY_ENV`). LiteLLM and Portkey are OpenAI-compatible endpoints. This repository does not install them. Image names are `TRIO_PORTAL_IMAGE`, `TRIO_MEMORY_IMAGE`, and `TRIO_RUNTIME_IMAGE`. `TRIO_RUNTIME_IMAGE` replaces the chief, engineer, and tester images together. The portal chat posts to the chief of staff unless `ui.graphical_answers` is true in the application's `trio.config.yaml`. The flag is off when that key is omitted. That flag answers with A2UI JSON on `POST /team/<team>/chat` through the provider registry (`TRIO_PROVIDER`, Bedrock included, spend metered). A model reply that fails the catalog schema is plain text and is not rendered. Components are declared only in `platform/graphical-answers/catalog/components.yaml`. The recipe for a new component is `platform/graphical-answers/ADDING_A_COMPONENT.md`. The portal does not use Agent2Agent for this trial. The first live graphical call from a fresh checkout installs the runtime spike dependencies with `npm ci --prefix spikes/runtime` and compiles that spike when those dependencies or the compiled output are missing, or when the spike sources are newer than the compiled output. The bar for graphical answers is one ladder model. qwen.qwen3-coder-30b-a3b-v1:0 is weak for graphical answers.
 
 ## Model providers
 
-The runtime does not depend on, bundle, or require a gateway. A failed call retries on the same rung for `model_retry.attempts`, then, when `on_outage` is `next_rung`, tries the later ladder rungs and the agent's `fallback` rungs. The error names every provider that was tried. Every attempt is one ledger entry for its work item: provider, model, outcome, tokens when the reply included them, and cost, which is zero when the reply had no usage. A reply with no usage is a failed attempt and follows the same retry and fallback. A model with no configured price stops the call. A ladder rung's `provider` selects an adapter. Built-ins are `bedrock` and `openai-compatible`. A module path in `providers.<name>.adapter` that exports `createProvider` is a third adapter, with no core change. `openai-compatible` is plain Chat Completions: `base_url`, an optional `path`, an `api_key` that is an `env:NAME` reference, and a `headers` map whose values can be env references. The model id is sent unchanged. `bedrock.mode: fake` stays on the scripted client. `aws` or `TRIO_BEDROCK_MODE=aws` uses the registry. Usage from every adapter is priced per million tokens and stopped at `bedrock.spend_cap_usd`.
+The runtime does not depend on, bundle, or require a gateway. A failed call retries on the same rung for `model_retry.attempts`, then, when `on_outage` is `next_rung`, tries the later ladder rungs and the agent's `fallback` rungs. The error names every provider that was tried. Every attempt is one ledger entry for its work item: provider, model, outcome, tokens when the reply included them, and cost, which is zero when the reply had no usage. A reply with no usage is a failed attempt and follows the same retry and fallback. A model with no configured price stops the call. A final reply that is empty, `{}`, or raw tool JSON is not used. The adapter retries that reply at most twice with the failing path, then steps to the next ladder rung. Each attempt is metered. A ladder rung's `provider` selects an adapter. Built-ins are `bedrock` and `openai-compatible`. A module path in `providers.<name>.adapter` that exports `createProvider` is a third adapter, with no core change. `openai-compatible` is plain Chat Completions: `base_url`, an optional `path`, an `api_key` that is an `env:NAME` reference, and a `headers` map whose values can be env references. The model id is sent unchanged. `bedrock.mode: fake` stays on the scripted client. `aws` or `TRIO_BEDROCK_MODE=aws` uses the registry. Usage from every adapter is priced per million tokens and stopped at `bedrock.spend_cap_usd`.
 
 | Provider | Adapter | What you set |
 | --- | --- | --- |

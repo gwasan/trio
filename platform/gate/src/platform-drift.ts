@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-import { omitTrioPrepareAllow, TRIO_GIT_BUILD_KEY } from "../../../packages/cli/src/git-build.ts";
+import { omitTrioPrepareAllow, releaseTarballSpec, TRIO_GIT_BUILD_KEY } from "../../../packages/cli/src/git-build.ts";
 
 function listFiles(root: string, dir: string, out: string[]): void {
   if (!existsSync(dir)) return;
@@ -25,7 +25,7 @@ function prebuiltTrio(appRoot: string): boolean {
   if (!existsSync(file)) return false;
   try {
     const spec = (JSON.parse(readFileSync(file, "utf8")) as { dependencies?: { trio?: string } }).dependencies?.trio;
-    return typeof spec === "string" && (spec.includes(".tgz") || spec.startsWith("https://") || spec.startsWith("http://"));
+    return typeof spec === "string" && releaseTarballSpec(spec);
   } catch {
     return false;
   }

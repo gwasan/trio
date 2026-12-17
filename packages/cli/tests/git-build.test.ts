@@ -142,7 +142,7 @@ test("create-trio pins the release tarball installed in the current folder", () 
   const parent = tempDir();
   const app = join(parent, "demo");
   const bin = tempDir();
-  const spec = "/tmp/trio-0.2.1.tgz";
+  const spec = "/tmp/trio-0.2.2.tgz";
   writeFileSync(join(runner, "package.json"), `${JSON.stringify({ dependencies: { trio: spec } })}\n`);
   try {
     assert.equal(createApp(app, fakePnpm(bin, "10.33.4"), runner), 0);
