@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, globSync, readFileSync, readdirSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { basename, join, relative, resolve } from "node:path";
@@ -236,182 +236,79 @@ export function writeFully(fd: number, text: string): void {
   }
 }
 
-function cleanName(value: string): string {
-  return value.replaceAll("\t", " ").replaceAll("\n", " ").trim();
-}
-
-type BindingKind = "test" | "describe";
-
-function runnerBindings(source: ts.SourceFile): Map<string, BindingKind> {
-  const kind = new Map<string, BindingKind>();
-  let grew = true;
-  const consider = (node: ts.Node): void => {
-    if (
-      ts.isImportDeclaration(node) &&
-      node.importClause !== undefined &&
-      !node.importClause.isTypeOnly &&
-      ts.isStringLiteral(node.moduleSpecifier) &&
-      node.moduleSpecifier.text === "node:test"
-    ) {
-      const clause = node.importClause;
-      if (clause.name !== undefined && !kind.has(clause.name.text)) {
-        kind.set(clause.name.text, "test");
-        grew = true;
-      }
-      const bindings = clause.namedBindings;
-      if (bindings !== undefined && ts.isNamedImports(bindings)) {
-        for (const element of bindings.elements) {
-          if (element.isTypeOnly) continue;
-          const imported = (element.propertyName ?? element.name).text;
-          const next = imported === "test" || imported === "it" ? "test" : imported === "describe" ? "describe" : undefined;
-          if (next !== undefined && !kind.has(element.name.text)) {
-            kind.set(element.name.text, next);
-            grew = true;
-          }
-        }
-      }
-    }
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer !== undefined) {
-      const initializer = unwrap(node.initializer);
-      const bound = ts.isIdentifier(initializer) ? kind.get(initializer.text) : undefined;
-      if (bound !== undefined && !kind.has(node.name.text)) {
-        kind.set(node.name.text, bound);
-        grew = true;
-      }
-    }
-    ts.forEachChild(node, consider);
-  };
-  while (grew) {
-    grew = false;
-    consider(source);
-  }
-  return kind;
-}
-
-function isBoundCallee(expression: ts.Expression, names: ReadonlySet<string>, properties: readonly string[]): boolean {
-  const node = unwrap(expression);
-  if (ts.isIdentifier(node)) return names.has(node.text);
-  if (!ts.isPropertyAccessExpression(node)) return false;
-  if (!properties.includes(node.name.text)) return false;
-  const object = unwrap(node.expression);
-  return ts.isIdentifier(object) && names.has(object.text);
-}
-
-function literalTestName(expression: ts.Expression): string | undefined {
-  const node = unwrap(expression);
-  if (!ts.isStringLiteral(node) && !ts.isNoSubstitutionTemplateLiteral(node)) return undefined;
-  const name = cleanName(node.text);
-  return name === "" ? undefined : name;
-}
-
-function callbackBody(node: ts.CallExpression): ts.Node | undefined {
-  for (const argument of node.arguments) {
-    const value = unwrap(argument);
-    if (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) return value.body;
-  }
-  return undefined;
-}
-
-/** Test names registered when the file loads: top-level calls and calls inside describe. */
-function declaredTests(text: string, file: string): { readonly names: string[]; readonly dynamic: boolean } {
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKind(file));
-  const kind = runnerBindings(source);
-  const tests = new Set<string>();
-  const describes = new Set<string>();
-  for (const [name, bound] of kind) {
-    if (bound === "test") tests.add(name);
-    else describes.add(name);
-  }
-  const names: string[] = [];
-  let dynamic = false;
-  const visit = (node: ts.Node): void => {
-    if (ts.isFunctionLike(node)) return;
-    if (ts.isCallExpression(node) && isBoundCallee(node.expression, tests, ["only", "skip", "todo"])) {
-      const first = node.arguments[0];
-      if (first !== undefined) {
-        const name = literalTestName(first);
-        if (name === undefined) dynamic = true;
-        else names.push(name);
-      }
-      return;
-    }
-    if (ts.isCallExpression(node) && isBoundCallee(node.expression, describes, ["only", "skip"])) {
-      const body = callbackBody(node);
-      if (body !== undefined && ts.isBlock(body)) {
-        for (const statement of body.statements) visit(statement);
-      } else if (body !== undefined) visit(body);
-      return;
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(source);
-  return { names, dynamic };
-}
-
 function isFileResult(name: string, file: string): boolean {
   return name === file || resolve(name) === resolve(file);
 }
 
-function flightRows(flightText: string, file: string): { kind: string; name: string; fileResult: boolean }[] {
-  const key = resolve(file);
-  const rows: { kind: string; name: string; fileResult: boolean }[] = [];
-  for (const line of flightText.split("\n")) {
-    const [kind, name, reportedFile] = line.split("\t");
-    if ((kind !== "end" && kind !== "fail") || name === undefined || name === "" || reportedFile === undefined) continue;
-    if (reportedFile !== file && resolve(reportedFile) !== key) continue;
-    rows.push({ kind, name, fileResult: isFileResult(name, reportedFile) });
-  }
-  return rows;
-}
-
-function namesNotReported(declared: readonly string[], reported: readonly string[]): string[] {
-  const counts = new Map<string, number>();
-  for (const name of reported) counts.set(name, (counts.get(name) ?? 0) + 1);
-  const missing: string[] = [];
-  for (const name of declared) {
-    const count = counts.get(name) ?? 0;
-    if (count === 0) missing.push(name);
-    else counts.set(name, count - 1);
-  }
-  return missing;
-}
-
 /**
- * node --test reports a child that calls process.exit(0) as one passing test
- * named the file. Tests that never got a pass or fail result are named here.
+ * A child that calls process.exit is reported as one result named the file.
+ * Names the runner registered, or that it enqueued, and that never passed or
+ * failed, are the tests that exit hid.
  */
-function unreportedTestNames(files: readonly string[], flightText: string): string[] {
+function hiddenTestNames(flightText: string): string[] {
+  type Counts = Map<string, number>;
+  const files = new Map<string, { reported: Counts; queued: Counts; registered: Counts }>();
+  const tally = (file: string): { reported: Counts; queued: Counts; registered: Counts } => {
+    const key = resolve(file);
+    const found = files.get(key);
+    if (found !== undefined) return found;
+    const created = { reported: new Map(), queued: new Map(), registered: new Map() };
+    files.set(key, created);
+    return created;
+  };
+  const add = (counts: Counts, name: string): void => {
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  };
+  for (const line of flightText.split("\n")) {
+    const [kind, name, file] = line.split("\t");
+    if (name === undefined || name === "" || file === undefined || file === "") continue;
+    if (isFileResult(name, file)) continue;
+    const bucket = tally(file);
+    if (kind === "end" || kind === "fail") add(bucket.reported, name);
+    else if (kind === "queue") add(bucket.queued, name);
+    else if (kind === "registered") add(bucket.registered, name);
+  }
   const missing: string[] = [];
-  for (const file of files) {
-    let text: string;
-    try {
-      text = readFileSync(file, "utf8");
-    } catch {
-      continue;
+  for (const bucket of files.values()) {
+    const expected = bucket.registered.size > 0 ? bucket.registered : bucket.queued;
+    for (const [name, count] of expected) {
+      const gap = count - (bucket.reported.get(name) ?? 0);
+      for (let index = 0; index < gap; index += 1) missing.push(name);
     }
-    const declared = declaredTests(text, file);
-    const rows = flightRows(flightText, file);
-    const reported = rows.filter((row) => !row.fileResult).map((row) => row.name);
-    missing.push(...namesNotReported(declared.names, reported));
-    const passedAsFile = rows.some((row) => row.fileResult && row.kind === "end");
-    if (declared.names.length === 0 && declared.dynamic && reported.length === 0 && passedAsFile) missing.push(file);
   }
   return missing;
 }
 
-export function runNodeTests(
+const maxBuffer = 64 * 1024 * 1024;
+
+type NodeChild = {
+  readonly status: number | null;
+  readonly signal: NodeJS.Signals | null;
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly error?: Error;
+};
+
+export type NodeTestRun = {
+  readonly status: number;
+  readonly output: string;
+  /** The lines written after the child's own output. The live runner prints only this. */
+  readonly report: string;
+};
+
+function nodeTestLaunch(
   files: readonly string[],
-  concurrency?: number,
-): { readonly status: number; readonly output: string } {
-  if (files.length === 0) {
-    return { status: 1, output: "Fix: the test runner found no test files.\n" };
-  }
+  concurrency: number | undefined,
+): { readonly args: string[]; readonly env: NodeJS.ProcessEnv; readonly flightDir: string } {
   const flightDir = createTempDir("trio-gate-flight-");
   const flight = join(flightDir, "tests");
   writeFileSync(flight, "");
   const reporter = fileURLToPath(new URL("./gate-test-reporter.ts", import.meta.url));
+  const exitHook = new URL("./exit-hook.ts", import.meta.url).href;
   const args = [
     "--experimental-strip-types",
+    "--import",
+    exitHook,
     "--test",
     `--test-timeout=${testTimeoutMs}`,
     "--test-reporter",
@@ -427,30 +324,111 @@ export function runNodeTests(
   args.push(...files);
   const env = testEnv();
   env.TRIO_GATE_TEST_FLIGHT = flight;
-  const result = spawnSync(process.execPath, args, {
-    encoding: "utf8",
-    env,
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
+  return { args, env, flightDir };
+}
+
+function finishNodeTests(child: NodeChild, flightDir: string): NodeTestRun {
+  const flight = join(flightDir, "tests");
   const flightText = existsSync(flight) ? readFileSync(flight, "utf8") : "";
   deleteTempDir(flightDir);
+  const childOutput = `${child.stdout}${child.stderr}`;
   const running = inFlightTests(flightText);
-  const missing = unreportedTestNames(files, flightText);
+  const missing = hiddenTestNames(flightText);
   const summary = [
-    `gate-test runner status=${result.status ?? "none"} signal=${result.signal ?? "none"}`,
+    `gate-test runner status=${child.status ?? "none"} signal=${child.signal ?? "none"}`,
     ...(running.length === 0 ? ["gate-test in-flight: none"] : running.map((name) => `gate-test in-flight: ${name}`)),
-    ...(result.error === undefined ? [] : [`gate-test error: ${result.error.message}`]),
+    ...(child.error === undefined ? [] : [`gate-test error: ${child.error.message}`]),
   ].join("\n");
   const problems = [
-    ...nodeTestOutputProblems(output),
+    ...nodeTestOutputProblems(childOutput),
     ...missing.map((name) => `Fix: ${name} did not report a result. The process exited before the test runner finished.`),
   ];
   const named = missing.map((name) => `gate-test fail ${name}`);
-  const childStatus = result.status ?? 1;
-  const reported = `${output}${named.length > 0 ? `${named.join("\n")}\n` : ""}${summary}\n${problems.join("\n")}${problems.length > 0 ? "\n" : ""}`;
-  if (problems.length === 0) return { status: childStatus, output: reported };
-  return { status: childStatus === 0 ? 1 : childStatus, output: reported };
+  const report = `${named.length > 0 ? `${named.join("\n")}\n` : ""}${summary}\n${problems.join("\n")}${problems.length > 0 ? "\n" : ""}`;
+  const output = `${childOutput}${report}`;
+  const childStatus = child.status ?? 1;
+  if (problems.length === 0) return { status: childStatus, output, report };
+  return { status: childStatus === 0 ? 1 : childStatus, output, report };
+}
+
+function emptyNodeTests(): NodeTestRun {
+  const output = "Fix: the test runner found no test files.\n";
+  return { status: 1, output, report: output };
+}
+
+export function runNodeTests(files: readonly string[], concurrency?: number): NodeTestRun {
+  if (files.length === 0) return emptyNodeTests();
+  const launch = nodeTestLaunch(files, concurrency);
+  const result = spawnSync(process.execPath, launch.args, {
+    encoding: "utf8",
+    env: launch.env,
+    maxBuffer,
+  });
+  return finishNodeTests(
+    {
+      status: result.status,
+      signal: result.signal,
+      stdout: result.stdout ?? "",
+      stderr: result.stderr ?? "",
+      ...(result.error === undefined ? {} : { error: result.error }),
+    },
+    launch.flightDir,
+  );
+}
+
+function appendCapped(current: string, chunk: string): { readonly text: string; readonly overflow: boolean } {
+  if (current.length >= maxBuffer) return { text: current, overflow: true };
+  const next = current + chunk;
+  if (next.length <= maxBuffer) return { text: next, overflow: false };
+  return { text: next.slice(0, maxBuffer), overflow: true };
+}
+
+/** Same run as runNodeTests, writing each child chunk as it arrives. */
+export async function runNodeTestsLive(
+  files: readonly string[],
+  concurrency: number | undefined,
+  onData: (chunk: string, fd: 1 | 2) => void,
+): Promise<NodeTestRun> {
+  if (files.length === 0) return emptyNodeTests();
+  const launch = nodeTestLaunch(files, concurrency);
+  const child: ChildProcess = spawn(process.execPath, launch.args, { env: launch.env });
+  let stdout = "";
+  let stderr = "";
+  let overflow = false;
+  child.stdout?.setEncoding("utf8");
+  child.stderr?.setEncoding("utf8");
+  child.stdout?.on("data", (chunk: string) => {
+    onData(chunk, 1);
+    const next = appendCapped(stdout, chunk);
+    stdout = next.text;
+    overflow = overflow || next.overflow;
+  });
+  child.stderr?.on("data", (chunk: string) => {
+    onData(chunk, 2);
+    const next = appendCapped(stderr, chunk);
+    stderr = next.text;
+    overflow = overflow || next.overflow;
+  });
+  const closed = await new Promise<{ status: number | null; signal: NodeJS.Signals | null; error?: Error }>((done) => {
+    let error: Error | undefined;
+    child.once("error", (cause: Error) => {
+      error = cause;
+    });
+    child.once("close", (status, signal) => {
+      done(error === undefined ? { status, signal } : { status, signal, error });
+    });
+  });
+  const error = overflow ? new Error("stdout maxBuffer length exceeded") : closed.error;
+  return finishNodeTests(
+    {
+      status: closed.status,
+      signal: closed.signal,
+      stdout,
+      stderr,
+      ...(error === undefined ? {} : { error }),
+    },
+    launch.flightDir,
+  );
 }
 
 export function nodeTestOutputProblems(output: string): string[] {
@@ -486,7 +464,7 @@ function warmReadmeStore(root: string): number {
   return result.status ?? 1;
 }
 
-if (isDirectRun(import.meta.url)) {
+async function runGate(): Promise<void> {
   const root = repoRoot(import.meta.url);
   const files = selectNodeTests(nodeTestFiles(root), changedPaths(root, process.env)).map((file) => join(root, file));
   const problems = [...retryProblems(root), ...unrunTestProblems(root)];
@@ -498,14 +476,19 @@ if (isDirectRun(import.meta.url)) {
     const warmed = warmReadmeStore(root);
     if (warmed !== 0) process.exit(warmed);
   }
+  const run = (selected: readonly string[], concurrency: number) =>
+    runNodeTestsLive(selected, concurrency, (chunk, fd) => writeFully(fd, chunk));
   const parts = [
-    ...(readme.length > 0 ? [runNodeTests(readme, 1)] : []),
-    ...(rest.length > 0 ? [runNodeTests(rest, availableParallelism())] : []),
+    ...(readme.length > 0 ? [await run(readme, 1)] : []),
+    ...(rest.length > 0 ? [await run(rest, availableParallelism())] : []),
   ];
-  if (parts.length === 0) parts.push(runNodeTests([], availableParallelism()));
-  const output = parts.map((part) => part.output).join("");
-  const status = parts.reduce((code, part) => (code === 0 ? part.status : code), 0);
+  if (parts.length === 0) parts.push(await run([], availableParallelism()));
+  for (const part of parts) writeFully(1, part.report);
   if (problems.length > 0) writeFully(2, `${problems.join("\n")}\n`);
-  writeFully(1, output);
+  const status = parts.reduce((code, part) => (code === 0 ? part.status : code), 0);
   process.exit(problems.length > 0 ? 1 : status);
+}
+
+if (isDirectRun(import.meta.url)) {
+  void runGate();
 }

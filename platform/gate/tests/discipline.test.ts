@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import { gateSteps } from "../../../packages/cli/src/gate-steps.ts";
 import { gateStatus } from "../src/fail-on-skip-reporter.ts";
 import { playwrightRetryProblems, runPlaywright } from "../src/run-playwright.ts";
-import { configuredRetryProblems, runNodeTests, unrunTestProblems } from "../src/run-tests.ts";
+import { configuredRetryProblems, runNodeTests, runNodeTestsLive, unrunTestProblems } from "../src/run-tests.ts";
 import { repoRoot } from "../src/repo-root.ts";
 import { createTempDir, deleteTempDir, deleteTrackedTempDirs } from "../src/temp-dir.ts";
 
@@ -164,6 +164,42 @@ test("process.exit(0) fails the tests that never reported", () => {
   assert.match(result.output, /gate-test fail qa later test that must fail/);
 });
 
+test("process.exit(0) fails every way a file can register a test", () => {
+  const dir = join(nodeFixtures, "exit-styles");
+  const expected: Record<string, readonly string[]> = {
+    "alias.test.ts": ["alias early", "alias later"],
+    "default.test.ts": ["default early", "default later"],
+    "describe.test.ts": ["describe early", "describe later"],
+    "helper.test.ts": ["helper early", "helper later"],
+    "it.test.ts": ["it early", "it later"],
+    "local.test.ts": ["local early", "local later"],
+    "middle.test.ts": ["middle before", "middle early", "middle later"],
+    "namespace.test.ts": ["namespace early", "namespace later"],
+    "options.test.ts": ["options early", "options later"],
+    "renamed-it.test.ts": ["renamed-it early", "renamed-it later"],
+    "renamed-test.test.ts": ["renamed-test early", "renamed-test later"],
+    "require.test.ts": ["require early", "require later"],
+    "subtest.test.ts": ["subtest early", "subtest inner", "subtest later"],
+    "suite.test.ts": ["suite early", "suite later"],
+    "template.test.ts": ["template early", "template later"],
+  };
+  const files = readdirSync(dir)
+    .filter((name) => name.endsWith(".test.ts"))
+    .sort();
+  assert.deepEqual(files, Object.keys(expected).sort());
+  const result = runNodeTests(files.map((name) => join(dir, name)));
+  assert.notEqual(result.status, 0, result.output);
+  const failed = new Set(
+    result.output
+      .split("\n")
+      .filter((line) => line.startsWith("gate-test fail "))
+      .map((line) => line.slice("gate-test fail ".length)),
+  );
+  for (const [file, names] of Object.entries(expected)) {
+    for (const name of names) assert.ok(failed.has(name), `${file} ${result.output}`);
+  }
+});
+
 test("a file that finishes every test still passes", () => {
   const dir = createTempDir("trio-pass-");
   try {
@@ -172,9 +208,34 @@ test("a file that finishes every test still passes", () => {
       file,
       'import { describe, test } from "node:test";\ntest("one", () => {});\ndescribe("group", () => { test("two", () => {}); });\n',
     );
-    const result = runNodeTests([file]);
+    const empty = join(dir, "empty.test.ts");
+    writeFileSync(empty, "export const value = 1;\n");
+    const result = runNodeTests([file, empty]);
     assert.equal(result.status, 0, result.output);
     assert.equal(result.output.includes("gate-test fail"), false);
+  } finally {
+    deleteTempDir(dir);
+  }
+});
+
+test("the runner prints a test start before the file finishes", async () => {
+  const dir = createTempDir("trio-live-");
+  try {
+    const file = join(dir, "slow.test.ts");
+    writeFileSync(
+      file,
+      'import { test } from "node:test";\ntest("slow", async () => { await new Promise((resolve) => setTimeout(resolve, 400)); });\n',
+    );
+    const started = Date.now();
+    let firstAt = 0;
+    const result = await runNodeTestsLive([file], 1, () => {
+      if (firstAt === 0) firstAt = Date.now();
+    });
+    const finished = Date.now();
+    assert.equal(result.status, 0, result.output);
+    assert.ok(firstAt > 0);
+    assert.ok(firstAt - started < 250, `first output at ${firstAt - started}ms`);
+    assert.ok(finished - firstAt > 150, `output waited until ${finished - started}ms`);
   } finally {
     deleteTempDir(dir);
   }
@@ -414,7 +475,7 @@ test("the test runner main rejects a raised retry and does not need a manifest",
   const dir = createTempDir("trio-main-");
   try {
     mkdirSync(join(dir, "platform/gate/src"), { recursive: true });
-    for (const file of ["run-tests.ts", "gate-test-reporter.ts", "temp-dir.ts", "is-main.ts", "repo-root.ts", "pr-diff.ts", "scan-roots.ts", "select-tests.ts", "stack-profile.ts", "stack-adapters.ts"]) {
+    for (const file of ["run-tests.ts", "gate-test-reporter.ts", "exit-hook.ts", "temp-dir.ts", "is-main.ts", "repo-root.ts", "pr-diff.ts", "scan-roots.ts", "select-tests.ts", "stack-profile.ts", "stack-adapters.ts"]) {
       copyFileSync(join(root, "platform/gate/src", file), join(dir, "platform/gate/src", file));
     }
     writeFileSync(join(dir, "pnpm-workspace.yaml"), "packages: []\n");
@@ -448,7 +509,7 @@ test("the test runner main rejects a spec it does not run", () => {
   const dir = createTempDir("trio-unrun-");
   try {
     mkdirSync(join(dir, "platform/gate/src"), { recursive: true });
-    for (const file of ["run-tests.ts", "gate-test-reporter.ts", "temp-dir.ts", "is-main.ts", "repo-root.ts", "pr-diff.ts", "scan-roots.ts", "select-tests.ts", "stack-profile.ts", "stack-adapters.ts"]) {
+    for (const file of ["run-tests.ts", "gate-test-reporter.ts", "exit-hook.ts", "temp-dir.ts", "is-main.ts", "repo-root.ts", "pr-diff.ts", "scan-roots.ts", "select-tests.ts", "stack-profile.ts", "stack-adapters.ts"]) {
       copyFileSync(join(root, "platform/gate/src", file), join(dir, "platform/gate/src", file));
     }
     writeFileSync(join(dir, "pnpm-workspace.yaml"), "packages: []\n");

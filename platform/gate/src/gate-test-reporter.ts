@@ -43,6 +43,12 @@ export default async function* gateTestReporter(source: AsyncIterable<TestEvent>
     const name = event.data?.name ?? "";
     const file = event.data?.file ?? "";
     if (name === "") continue;
+    if (event.type === "test:enqueue") {
+      const text = `queue\t${clean(name)}\t${clean(file)}\n`;
+      record(text);
+      yield text;
+      continue;
+    }
     if (event.type === "test:start") {
       const text = `start\t${clean(name)}\t${clean(file)}\n`;
       record(text);
