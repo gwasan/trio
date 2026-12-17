@@ -1,6 +1,8 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
+import { TRIO_GIT_BUILD_KEY } from "../../../packages/cli/src/git-build.ts";
+
 function listFiles(root: string, dir: string, out: string[]): void {
   if (!existsSync(dir)) return;
   for (const name of readdirSync(dir)) {
@@ -16,6 +18,70 @@ function listFiles(root: string, dir: string, out: string[]): void {
 
 function sameBytes(left: string, right: string): boolean {
   return readFileSync(left).equals(readFileSync(right));
+}
+
+/** pnpm 10.33.4 names trio. pnpm 12 names the git repository. The rest of the file stays the template. */
+function workspaceExpected(actual: string, template: string): string {
+  if (actual.includes(TRIO_GIT_BUILD_KEY)) return template.replace("  trio: true\n", `  "${TRIO_GIT_BUILD_KEY}": true\n`);
+  return template;
+}
+
+function excludeEntries(text: string): string[] {
+  const entries: string[] = [];
+  let skipping = false;
+  for (const line of text.split("\n")) {
+    if (!skipping && line.startsWith("minimumReleaseAgeExclude:")) {
+      skipping = true;
+      continue;
+    }
+    if (!skipping) continue;
+    const item = /^ {2}- (.*)$/.exec(line);
+    if (item === null) {
+      skipping = false;
+      continue;
+    }
+    const value = item[1] ?? "";
+    entries.push(value.replaceAll(/^"|"$/g, ""));
+  }
+  return entries;
+}
+
+function withoutReleaseAgeExclude(text: string): string {
+  const kept: string[] = [];
+  let skipping = false;
+  for (const line of text.split("\n")) {
+    if (!skipping && line.startsWith("minimumReleaseAgeExclude:")) {
+      skipping = true;
+      continue;
+    }
+    if (skipping) {
+      if (line.startsWith("  - ") || line.trim() === "") continue;
+      skipping = false;
+    }
+    kept.push(line);
+  }
+  return `${kept.join("\n").replaceAll(/\n{3,}/g, "\n\n").trim()}\n`;
+}
+
+function releaseAgeMessage(packages: readonly string[]): string {
+  const list = packages.join(", ");
+  const verb = packages.length === 1 ? "is" : "are";
+  const pronoun = packages.length === 1 ? "it" : "them";
+  const noun = packages.length === 1 ? "that package" : "those packages";
+  return `Fix: ${list} ${verb} younger than pnpm's release-age window, so pnpm added ${pronoun} to minimumReleaseAgeExclude in pnpm-workspace.yaml. Pin ${noun} to a version published more than a day ago.`;
+}
+
+function workspaceProblem(actual: string, template: string): string | undefined {
+  const expected = workspaceExpected(actual, template);
+  if (actual === expected) return undefined;
+  const extras = excludeEntries(actual).filter((entry) => !excludeEntries(expected).includes(entry));
+  if (extras.length > 0 && withoutReleaseAgeExclude(actual) === withoutReleaseAgeExclude(expected)) {
+    return releaseAgeMessage(extras);
+  }
+  if (extras.length > 0) {
+    return `${releaseAgeMessage(extras)} Restore template/app/pnpm-workspace.yaml.`;
+  }
+  return "Fix: pnpm-workspace.yaml does not match the platform template. Restore template/app/pnpm-workspace.yaml.";
 }
 
 function filesUnder(root: string): string[] {
@@ -49,9 +115,11 @@ export function platformDriftProblems(appRoot: string, trioRoot: string): string
   }
   const workspace = join(appRoot, "pnpm-workspace.yaml");
   const workspaceTemplate = join(template, "pnpm-workspace.yaml");
-  if (!existsSync(workspace) || !sameBytes(workspace, workspaceTemplate)) {
-    problems.push("Fix: pnpm-workspace.yaml does not match the platform template. Restore template/app/pnpm-workspace.yaml.");
-  }
+  const workspaceText = existsSync(workspace) ? readFileSync(workspace, "utf8") : "";
+  const workspaceMessage = existsSync(workspace)
+    ? workspaceProblem(workspaceText, readFileSync(workspaceTemplate, "utf8"))
+    : "Fix: pnpm-workspace.yaml does not match the platform template. Restore template/app/pnpm-workspace.yaml.";
+  if (workspaceMessage !== undefined) problems.push(workspaceMessage);
   const stacks = stacksDrift(appRoot, trioRoot);
   if (stacks !== undefined) problems.push(stacks);
   return problems;

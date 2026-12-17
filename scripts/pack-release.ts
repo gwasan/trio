@@ -1,12 +1,15 @@
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
+
+import { publishedRuntimeDependencies, runtimeReleaseUrl } from "../platform/gate/src/runtime-pack.ts";
 
 const destination = resolve(process.argv[2] ?? "release");
 const root = process.cwd();
 const version = (JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version: string }).version;
-const runtimeUrl = `https://github.com/gwasan/trio/releases/download/v${version}/trio-runtime-${version}.tgz`;
+const runtimeUrl = runtimeReleaseUrl(version);
 
 function run(command: string, args: readonly string[], cwd: string): void {
   const result = spawnSync(command, args, { cwd, stdio: "inherit" });
@@ -43,7 +46,14 @@ function stageRuntime(dir: string): void {
       recursive: true,
       filter: (source) => !source.includes(`${join("platform", "agent-runtime")}/node_modules`),
     });
-    run("npm", ["ci"], scratch);
+    const liveModules = join(root, "spikes/runtime/node_modules");
+    const marker = join(liveModules, ".trio-lock-hash");
+    const lockHash = createHash("sha256").update(readFileSync(join(root, "spikes/runtime/package-lock.json"))).digest("hex");
+    if (existsSync(marker) && readFileSync(marker, "utf8") === lockHash) {
+      symlinkSync(liveModules, join(scratch, "node_modules"));
+    } else {
+      run("npm", ["ci"], scratch);
+    }
     run("npx", ["tsc", "-p", "tsconfig.json"], scratch);
     cpSync(join(root, "dist/platform/agent-runtime/src"), dir, { recursive: true });
     cpSync(join(scratch, "dist/src"), join(dir, "agent"), { recursive: true });
@@ -66,7 +76,7 @@ function stageRuntime(dir: string): void {
       ".": "./index.js",
       "./agent": "./agent/index.js",
     },
-    dependencies: spike.dependencies ?? {},
+    dependencies: publishedRuntimeDependencies(spike.dependencies ?? {}),
   });
 }
 
@@ -95,6 +105,68 @@ function stageGate(dir: string): void {
   });
 }
 
+// The property files and the walkthrough each pack. flock so one process builds
+// the tarballs and the others copy that result. The stamp is file content, so a
+// copy outside git still rebuilds when the sources differ.
+if (process.env.TRIO_PACK_LOCKED !== "1") {
+  const locked = spawnSync(
+    "flock",
+    ["-x", join(tmpdir(), "trio-pack-release.lock"), process.execPath, ...process.execArgv, ...process.argv.slice(1)],
+    {
+      cwd: root,
+      env: { ...process.env, TRIO_PACK_LOCKED: "1" },
+      stdio: "inherit",
+    },
+  );
+  process.exit(locked.status ?? 1);
+}
+
+const stampSkip = new Set([
+  "node_modules",
+  ".git",
+  "dist",
+  "test-results",
+  ".turbo",
+  "coverage",
+  ".venv",
+  ".tools",
+  ".terraform",
+  ".generated",
+  ".tflint.d",
+]);
+
+function packStamp(): string {
+  const hash = createHash("sha256");
+  const walk = (dir: string): void => {
+    for (const name of readdirSync(dir).sort()) {
+      if (stampSkip.has(name)) continue;
+      const file = join(dir, name);
+      const stat = statSync(file);
+      const rel = relative(root, file);
+      if (stat.isDirectory()) {
+        walk(file);
+        continue;
+      }
+      if (!stat.isFile()) continue;
+      hash.update(rel);
+      hash.update(String(stat.mode & 0o777));
+      hash.update(readFileSync(file));
+    }
+  };
+  walk(root);
+  return hash.digest("hex");
+}
+
+const releaseNames = [`trio-${version}.tgz`, `trio-runtime-${version}.tgz`, `trio-gate-${version}.tgz`];
+const cache = join(tmpdir(), "trio-pack-cache", packStamp());
+if (releaseNames.every((name) => existsSync(join(cache, name)))) {
+  rmSync(destination, { recursive: true, force: true });
+  mkdirSync(destination, { recursive: true });
+  for (const name of releaseNames) cpSync(join(cache, name), join(destination, name));
+  console.log(`packed ${version} into ${destination}`);
+  process.exit(0);
+}
+
 const built = spawnSync(process.execPath, ["scripts/build-dist.js"], { cwd: root, stdio: "inherit" });
 if (built.status !== 0) process.exit(built.status ?? 1);
 
@@ -111,4 +183,6 @@ run("pnpm", ["pack", "--pack-destination", destination], root);
 run("pnpm", ["pack", "--pack-destination", destination], runtime);
 run("pnpm", ["pack", "--pack-destination", destination], gate);
 rmSync(stage, { recursive: true, force: true });
+mkdirSync(cache, { recursive: true });
+for (const name of releaseNames) cpSync(join(destination, name), join(cache, name));
 console.log(`packed ${version} into ${destination}`);
