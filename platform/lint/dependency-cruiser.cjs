@@ -78,8 +78,25 @@ function publicPattern() {
   return parts.length === 0 ? "(?!)" : parts.join("|");
 }
 
+function buildOutputExclude() {
+  const parts = ["(^|/)fixtures(/|$)"];
+  for (const team of teams) {
+    for (const area of ["api", "web"]) {
+      if (!existsSync(join(scanRoot, "apps", team, area))) continue;
+      const outputs = rulesFor(teamStack(team, area), area).build_output;
+      if (!Array.isArray(outputs)) continue;
+      for (const output of outputs) {
+        if (typeof output !== "string" || output === "") continue;
+        parts.push(`^${escapeRegExp(`apps/${team}/${area}/${output}`)}(?:/|$)`);
+      }
+    }
+  }
+  return parts.join("|");
+}
+
 const teams = teamNames();
 const publicEntry = publicPattern();
+const buildOutput = buildOutputExclude();
 const fix = "Fix: import the other team only through src/public.ts. That is the only public file its stack profile lists.";
 
 const forbidden = teams.map((team) => ({
@@ -130,7 +147,7 @@ module.exports = {
   forbidden,
   options: {
     doNotFollow: { path: "node_modules" },
-    exclude: { path: "(^|/)(fixtures|\\.next|dist|out)(/|$)|(^|/)next-env\\.d\\.ts$" },
+    exclude: { path: buildOutput },
     tsPreCompilationDeps: true,
   },
 };

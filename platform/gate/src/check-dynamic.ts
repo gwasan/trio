@@ -4,8 +4,8 @@ import { dirname, join, relative } from "node:path";
 import { forbiddenClaimProblems } from "./check-claims.ts";
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
-import { isBuildOutput, readScanRoots } from "./scan-roots.ts";
-import { builtinHint, readTeamStack } from "./stack-profile.ts";
+import { readScanRoots } from "./scan-roots.ts";
+import { builtinHint, isDeclaredBuildOutput, readTeamStack } from "./stack-profile.ts";
 import { commentProblems } from "./check-comments.ts";
 import { analyzeTeamFiles, locateTeam, rulesForTeamFile, teamFileClass, type TeamFile } from "./team-source.ts";
 
@@ -44,9 +44,10 @@ function stackLookup(root: string): (fileRel: string) => string {
 function walk(dir: string, root: string, files: string[], stackFor: (fileRel: string) => string): void {
   if (!existsSync(dir)) return;
   for (const name of readdirSync(dir)) {
-    if (name === "node_modules" || name === ".turbo" || isBuildOutput(name)) continue;
+    if (name === "node_modules" || name === ".turbo") continue;
     const path = join(dir, name);
     const rel = relative(root, path).replaceAll("\\", "/");
+    if (isDeclaredBuildOutput(root, rel)) continue;
     if (rel === "platform/gate/fixtures" || rel.startsWith("platform/gate/fixtures/")) continue;
     const info = statSync(path);
     if (info.isDirectory()) {

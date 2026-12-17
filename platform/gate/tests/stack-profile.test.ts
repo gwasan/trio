@@ -40,6 +40,9 @@ test("profiles load from config/stacks and the file name is the id", () => {
   }
   const next = profiles.get("nextjs");
   assert.equal(next?.area, "web");
+  assert.deepEqual(next?.rules.buildOutput, [".next", "next-env.d.ts", "out"]);
+  assert.deepEqual(profiles.get("nestjs")?.rules.buildOutput, ["dist"]);
+  assert.deepEqual(profiles.get("plain")?.rules.buildOutput, []);
   assert.deepEqual(next?.rules.assetExtensions, [".css", ".module.css", ".svg", ".png", ".ico", ".woff2"]);
   assert.deepEqual(next?.rules.rootExtensions, [".js", ".mjs"]);
   assert.deepEqual(next?.rules.entries.oneOf, ["app", "pages"]);
@@ -62,6 +65,15 @@ test("a profile cannot widen the public file", () => {
   assert.throws(
     () => parseStackProfile("plain.yaml", widened),
     /Fix: plain\.yaml public_entries must list exactly src\/public\.ts/,
+  );
+});
+
+test("build output paths stay relative to the package root", () => {
+  const plain = readFileSync(join(stacksDirectory(), "plain.yaml"), "utf8");
+  const escaped = plain.replace("build_output: []", 'build_output: ["../dist"]');
+  assert.throws(
+    () => parseStackProfile("plain.yaml", escaped),
+    /Fix: plain\.yaml build_output entries are paths relative to the package root/,
   );
 });
 

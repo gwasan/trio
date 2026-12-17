@@ -4,8 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
-import { isBuildOutput } from "./scan-roots.ts";
-import { areaRules, readTeamStack } from "./stack-profile.ts";
+import { areaRules, isDeclaredBuildOutput, readTeamStack } from "./stack-profile.ts";
 
 const allowedChildOptions = new Set(["rootDir", "outDir", "types", "lib", "noEmit"]);
 
@@ -39,14 +38,16 @@ function extendsBase(root: string, file: string, extendsPath: string): boolean {
   return candidates.some((candidate) => sameFile(candidate, resolved));
 }
 
-function walk(dir: string, found: string[]): void {
+function walk(dir: string, root: string, found: string[]): void {
   if (!existsSync(dir)) return;
   for (const name of readdirSync(dir)) {
-    if (name === "node_modules" || name === "fixtures" || isBuildOutput(name)) continue;
+    if (name === "node_modules" || name === "fixtures") continue;
     const path = join(dir, name);
+    const rel = relative(root, path).replaceAll("\\", "/");
+    if (isDeclaredBuildOutput(root, rel)) continue;
     const stat = statSync(path);
     if (stat.isDirectory()) {
-      walk(path, found);
+      walk(path, root, found);
       continue;
     }
     if (name === "tsconfig.json") found.push(path);
@@ -123,9 +124,9 @@ export function checkStrict(root: string): readonly StrictProblem[] {
   const problems: StrictProblem[] = [];
   const configs: string[] = [];
   for (const dir of ["apps", "platform", "packages", "migrations"]) {
-    walk(join(root, dir), configs);
+    walk(join(root, dir), root, configs);
   }
-  walk(join(root, "template/fixtures/demo/apps"), configs);
+  walk(join(root, "template/fixtures/demo/apps"), root, configs);
   configs.push(join(root, "tsconfig.json"));
   const base = join(root, "platform/tsconfig/base.json");
 
@@ -155,8 +156,10 @@ export function suppressionProblems(dir: string): readonly StrictProblem[] {
 function scanSuppressions(dir: string, root: string, problems: StrictProblem[]): void {
   if (!existsSync(dir)) return;
   for (const name of readdirSync(dir)) {
-    if (name === "node_modules" || name === "fixtures" || isBuildOutput(name)) continue;
+    if (name === "node_modules" || name === "fixtures") continue;
     const path = join(dir, name);
+    const rel = relative(root, path).replaceAll("\\", "/");
+    if (isDeclaredBuildOutput(root, rel)) continue;
     const stat = statSync(path);
     if (stat.isDirectory()) {
       scanSuppressions(path, root, problems);

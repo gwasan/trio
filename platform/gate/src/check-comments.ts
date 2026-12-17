@@ -3,8 +3,8 @@ import { join, relative } from "node:path";
 
 import ts from "typescript";
 
-import { isBuildOutput, readScanRoots } from "./scan-roots.ts";
-import { readTeamStack } from "./stack-profile.ts";
+import { readScanRoots } from "./scan-roots.ts";
+import { isDeclaredBuildOutput, readTeamStack } from "./stack-profile.ts";
 import { locateTeam, teamFileClass } from "./team-source.ts";
 
 function stackFor(root: string, fileRel: string): string {
@@ -40,10 +40,11 @@ export function hasBannedComment(text: string): boolean {
 function walk(dir: string, root: string, files: string[]): void {
   if (!existsSync(dir)) return;
   for (const name of readdirSync(dir)) {
-    if (name === "node_modules" || name === ".turbo" || isBuildOutput(name)) continue;
+    if (name === "node_modules" || name === ".turbo") continue;
     if (name === ".gitkeep") continue;
     const path = join(dir, name);
     const rel = relative(root, path).replaceAll("\\", "/");
+    if (isDeclaredBuildOutput(root, rel)) continue;
     if (rel === "platform/gate/fixtures" || rel.startsWith("platform/gate/fixtures/")) continue;
     const info = statSync(path);
     if (info.isDirectory()) {

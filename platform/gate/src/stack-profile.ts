@@ -32,6 +32,7 @@ export type AreaRules = {
   readonly dataExtensions: readonly string[];
   readonly assetExtensions: readonly string[];
   readonly rootExtensions: readonly string[];
+  readonly buildOutput: readonly string[];
   readonly entries: {
     readonly required: readonly string[];
     readonly oneOf: readonly string[];
@@ -135,6 +136,7 @@ export function parseStackProfile(
     dataExtensions: stringList(record, "data_extensions", file),
     assetExtensions: stringList(record, "asset_extensions", file),
     rootExtensions: stringList(record, "root_extensions", file),
+    buildOutput: buildOutputList(record.build_output, file),
     entries: {
       required: stringList(entries, "required", file),
       oneOf: stringList(entries, "one_of_directories", file),
@@ -161,6 +163,25 @@ export function parseStackProfile(
     throw new Error(`Fix: ${file} public_entries must list exactly src/public.ts and no directories. Every package exposes that one file.`);
   }
   return { id, area, adapter, rules };
+}
+
+const APP_PATH = /^(?:template\/fixtures\/demo\/)?apps\/([^/]+)\/(api|web)\/(.+)$/;
+
+/** True when relativePath is a build_output path of that package, or a file inside one. */
+export function isDeclaredBuildOutput(root: string, relativePath: string): boolean {
+  const rel = relativePath.replaceAll("\\", "/").replace(/^\.\//, "");
+  const match = APP_PATH.exec(rel);
+  const team = match?.[1];
+  const area = match?.[2];
+  const rest = match?.[3];
+  if (team === undefined || rest === undefined || (area !== "api" && area !== "web")) return false;
+  let outputs: readonly string[];
+  try {
+    outputs = areaRules(readTeamStack(root, team, area), area).buildOutput;
+  } catch {
+    return false;
+  }
+  return outputs.some((output) => rest === output || rest.startsWith(`${output}/`));
 }
 
 export function areaRules(stackId: string, area: "api" | "web"): AreaRules {
@@ -329,6 +350,18 @@ function parseStackValue(stack: unknown): DeclaredStacks {
     ...(typeof web === "string" ? { web } : {}),
     ...(typeof api === "string" ? { api } : {}),
   };
+}
+
+function buildOutputList(value: unknown, file: string): string[] {
+  if (!Array.isArray(value)) {
+    throw new Error(`Fix: ${file} build_output must be a list of paths relative to the package root.`);
+  }
+  return value.map((item) => {
+    if (typeof item !== "string" || !/^(?:\.?[A-Za-z0-9_-]+)(?:\.[A-Za-z0-9_-]+)*(?:\/(?:\.?[A-Za-z0-9_-]+)(?:\.[A-Za-z0-9_-]+)*)*$/.test(item)) {
+      throw new Error(`Fix: ${file} build_output entries are paths relative to the package root, such as .next or dist.`);
+    }
+    return item;
+  });
 }
 
 function longestExtension(base: string, extensions: readonly string[]): string | undefined {

@@ -5,7 +5,7 @@ import ts from "typescript";
 
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
-import { isBuildOutput } from "./scan-roots.ts";
+import { isDeclaredBuildOutput } from "./stack-profile.ts";
 
 const sourceFile = /(?:^|\/)apps\/([a-z0-9-]+)\/(?:api|web)\/src\//;
 const testFile = /(?:^|\/)apps\/([a-z0-9-]+)\/(?:api|web)\/tests\/.+\.(?:test|spec)\.ts$/;
@@ -284,9 +284,10 @@ function specFiles(dir: string, root: string, files: string[]): void {
     return;
   }
   for (const name of names) {
-    if (name === "node_modules" || name === ".git" || isBuildOutput(name)) continue;
+    if (name === "node_modules" || name === ".git") continue;
     const path = join(dir, name);
     const rel = relative(root, path).replaceAll("\\", "/");
+    if (isDeclaredBuildOutput(root, rel)) continue;
     if (rel === "platform/gate/fixtures" || rel.startsWith("platform/gate/fixtures/")) continue;
     if (statSync(path).isDirectory()) {
       specFiles(path, root, files);
