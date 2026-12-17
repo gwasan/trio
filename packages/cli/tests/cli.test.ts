@@ -627,40 +627,84 @@ test("packed trio check passes on a generated app with a team", () => {
   }
 });
 
-test("the README tag install works in an empty folder", { timeout: 300_000 }, () => {
+function readmeTagInstall(): { readonly script: string; readonly version: string } {
   const readme = readFileSync(join(trio, "README.md"), "utf8");
-  const workspaceText = /```yaml\n(allowBuilds:\n {2}trio: true\n)```/.exec(readme)?.[1];
-  const command = /```sh\n(pnpm add github:gwasan\/trio#v(\d+\.\d+\.\d+))\n```/.exec(readme);
-  const addCommand = command?.[1];
-  const pinned = command?.[2];
-  if (workspaceText === undefined || addCommand === undefined || pinned === undefined) {
-    throw new Error("README tag install steps were not found");
-  }
+  const script = [...readme.matchAll(/```sh\n([\s\S]*?)```/g)]
+    .map((match) => match[1] ?? "")
+    .find((text) => text.includes("github:gwasan/trio#v"));
+  const pinned = /pnpm add github:gwasan\/trio#v(\d+\.\d+\.\d+)/.exec(script ?? "")?.[1];
+  if (script === undefined || pinned === undefined) throw new Error("README tag install steps were not found");
+  return { script, version: pinned };
+}
+
+function pnpmBinDir(version: string, dir: string): string {
+  execFileSync("npm", ["install", "--silent", "--prefix", dir, `pnpm@${version}`], { stdio: "pipe" });
+  return join(dir, "node_modules/.bin");
+}
+
+test("the README tag install works on pnpm 10.33.4 and pnpm 12", { timeout: 600_000 }, () => {
+  const { script, version: pinned } = readmeTagInstall();
   const version = (JSON.parse(readFileSync(join(trio, "package.json"), "utf8")) as { version: string }).version;
   assert.equal(pinned, version);
+  for (const pnpmVersion of ["10.33.4", "12.29.0"]) {
+    const dir = tempDir();
+    const mirror = tempDir();
+    const pnpmHome = tempDir();
+    try {
+      const install = spawnSync("sh", ["-c", script], {
+        cwd: dir,
+        encoding: "utf8",
+        env: { ...pinnedRefEnv(mirror), PATH: `${pnpmBinDir(pnpmVersion, pnpmHome)}:${process.env.PATH ?? ""}` },
+        timeout: 240_000,
+        maxBuffer: 20 * 1024 * 1024,
+      });
+      const output = `${install.stdout ?? ""}\n${install.stderr ?? ""}`;
+      assert.equal(install.status, 0, `${pnpmVersion}\n${output}`);
+      assert.equal(output.includes("ERR_PNPM_GIT_DEP_PREPARE_NOT_ALLOWED"), false, pnpmVersion);
+      assert.equal(output.includes("ERR_PNPM_IGNORED_BUILDS"), false, pnpmVersion);
+      assert.equal(output.includes("ERR_PNPM_INVALID_VERSION_UNION"), false, pnpmVersion);
+      const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as {
+        dependencies: Record<string, string>;
+      };
+      assert.equal(pkg.dependencies.trio, `github:gwasan/trio#v${version}`);
+      const installed = JSON.parse(readFileSync(join(dir, "node_modules/trio/package.json"), "utf8")) as { version: string };
+      assert.equal(installed.version, version);
+      assert.equal(existsSync(join(dir, "node_modules/trio/dist/packages/cli/src/cli.js")), true, pnpmVersion);
+    } finally {
+      unlinkInstalledTrio(dir);
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(mirror, { recursive: true, force: true });
+      rmSync(pnpmHome, { recursive: true, force: true });
+    }
+  }
+});
+
+test("a create-trio app installs the tag on pnpm 12", { timeout: 300_000 }, () => {
   const dir = tempDir();
   const mirror = tempDir();
+  const pnpmHome = tempDir();
+  const fake = tempDir();
   try {
-    writeFileSync(join(dir, "pnpm-workspace.yaml"), workspaceText);
-    const install = spawnSync("sh", ["-c", addCommand], {
+    writeFileSync(join(fake, "pnpm"), "#!/bin/sh\nif [ \"$1\" = \"-v\" ]; then printf '%s\\n' 12.29.0; exit 0; fi\nexit 1\n", { mode: 0o755 });
+    assert.equal(createApp(dir, { ...process.env, PATH: `${fake}:${process.env.PATH ?? ""}` }), 0);
+    assert.match(readFileSync(join(dir, "pnpm-workspace.yaml"), "utf8"), /"trio@git\+https:\/\/github\.com\/gwasan\/trio\.git": true/);
+    const install = spawnSync("pnpm", ["install"], {
       cwd: dir,
       encoding: "utf8",
-      env: pinnedRefEnv(mirror),
+      env: { ...pinnedRefEnv(mirror), PATH: `${pnpmBinDir("12.29.0", pnpmHome)}:${process.env.PATH ?? ""}` },
       timeout: 240_000,
+      maxBuffer: 20 * 1024 * 1024,
     });
-    assert.equal(install.status, 0, `${install.stdout ?? ""}\n${install.stderr ?? ""}`);
-    assert.equal(`${install.stdout ?? ""}\n${install.stderr ?? ""}`.includes("ERR_PNPM_GIT_DEP_PREPARE_NOT_ALLOWED"), false);
-    const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as {
-      dependencies: Record<string, string>;
-    };
-    assert.equal(pkg.dependencies.trio, `github:gwasan/trio#v${version}`);
-    const installed = JSON.parse(readFileSync(join(dir, "node_modules/trio/package.json"), "utf8")) as { version: string };
-    assert.equal(installed.version, version);
+    const output = `${install.stdout ?? ""}\n${install.stderr ?? ""}`;
+    assert.equal(install.status, 0, output);
+    assert.equal(output.includes("ERR_PNPM_GIT_DEP_PREPARE_NOT_ALLOWED"), false);
     assert.equal(existsSync(join(dir, "node_modules/trio/dist/packages/cli/src/cli.js")), true);
   } finally {
     unlinkInstalledTrio(dir);
     rmSync(dir, { recursive: true, force: true });
     rmSync(mirror, { recursive: true, force: true });
+    rmSync(pnpmHome, { recursive: true, force: true });
+    rmSync(fake, { recursive: true, force: true });
   }
 });
 

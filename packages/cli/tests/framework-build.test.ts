@@ -38,6 +38,7 @@ test("a fresh app installs trio and the scaffolds build", { timeout: 600_000 }, 
     assert.match(readFileSync(join(dir, "pnpm-workspace.yaml"), "utf8"), /allowBuilds:\n {2}trio: true/);
     const version = packageVersion(trio);
     assert.match(readFileSync(join(dir, "package.json"), "utf8"), new RegExp(`github:gwasan/trio#v${version.split(".").join("\\.")}`));
+    // add team records the scaffold dependencies, so CI's frozen install matches.
     const install = run("pnpm", ["install"], dir, pinnedRefEnv(mirror));
     assert.equal(install.status, 0, install.output);
     assert.equal(install.output.includes("ERR_PNPM_IGNORED_BUILDS"), false);

@@ -64,6 +64,12 @@ export const counterexamples: Record<string, string> = {
   "bug: the constructor scanner is not deleted with dist": '["a"]',
   "bug: issue 49 memory is sqlite": '[{"backend":"mem0","team":"a","other":"a","text":"a"}]',
   "bug: issue 57 provider comes from the registry": '[{"name":"openai-compatible","configured":[]}]',
+  "bug: issue 69 a git tag prepare is approved":
+    '[{"version":"12.29.0","commit":"0000000000000000000000000000000000000000","form":"clone"}]',
+  "bug: issue 71 the portal starts without the runtime package": '[{"team":"a","kind":"health"}]',
+  "bug: issue 72 the runtime tarball does not depend on itself":
+    '[{"name":"yaml","spec":"^2.8.1","self":"file:../../platform/agent-runtime"}]',
+  "bug: issue 76 a new app starts from an empty folder": '["tarball"]',
 };
 
 export const parallelPropertyFiles: Record<string, readonly string[]> = {
@@ -86,6 +92,12 @@ export const parallelPropertyFiles: Record<string, readonly string[]> = {
     "bug: PR4 repeated CODEOWNERS line",
     "bug: PR5 shadow CODEOWNERS file",
   ],
+  "bug-properties-git.test.ts": ["bug: issue 69 a git tag prepare is approved"],
+  "bug-properties-release.test.ts": [
+    "bug: issue 71 the portal starts without the runtime package",
+    "bug: issue 72 the runtime tarball does not depend on itself",
+  ],
+  "bug-properties-readme.test.ts": ["bug: issue 76 a new app starts from an empty folder"],
 };
 
 // Measured 12.2s for bug-properties.test.ts with seed 20261216 and 100 runs.

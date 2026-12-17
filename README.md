@@ -11,7 +11,7 @@ An organisation that adopts trio accepts the conditions below. Each one is marke
 - **Repository: one repository per app. Hard limit.** Each app is one repository made with `create-trio`. Teams are folders inside it: `apps/<team>/api/`, `apps/<team>/web/`, `specs/<team>/` and `config/teams/<team>/`. `stack` is a field in that same repository, not a second repository. Teams in separate repositories are not supported ([issue 52](https://github.com/gwasan/trio/issues/52)).
 - **Turborepo monorepo. Default you can change.** Turborepo monorepos are supported. A generated app is a pnpm workspace: each `apps/<team>/api` and `apps/<team>/web` stays a package. `create-trio` and `trio add team` write a root `turbo.json` with `build`, `test`, `lint`, and `typecheck`, and leave an existing `turbo.json` in place. Each package's scripts are generated from its stack profile. A hand edit of those scripts fails the gate. A hand edit of the root turbo.json, pnpm-workspace.yaml, or a vendored config/stacks fails the gate with a Fix message. When `turbo.json` is present, the gate runs those four tasks through Turborepo with telemetry off. On a pull request the run is filtered to the teams whose files changed and to packages that depend on them. The cache is local. An app with no `turbo.json` still runs its test command directly. Structural, boundary, and comment checks always cover the whole repository. The root `turbo.json`, `pnpm-workspace.yaml`, and `config/stacks` are platform-owned.
 - **GitHub and GitHub Actions. Hard limit.** The gate runs as a GitHub Actions workflow that the app cannot replace. The cross-team check reads pull request reviews through the GitHub command line tool. Branch protection on `main` should require the `gate` check.
-- **Operating system and tools.** Use Node.js 22.18 or newer and pnpm 10.33.4. The gate also needs Python 3 for check-jsonschema. The GitHub checks run on Ubuntu Linux. The framework gate also needs Java 21 for TLC (the TLA+ model checker) and Docker with Compose, and its secrets scan runs only on Linux x64.
+- **Operating system and tools.** Use Node.js 22.18 or newer and pnpm 10.33.4 or pnpm 12.x. The gate also needs Python 3 for check-jsonschema. The GitHub checks run on Ubuntu Linux. The framework gate also needs Java 21 for TLC (the TLA+ model checker) and Docker with Compose, and its secrets scan runs only on Linux x64.
 - **Workflow and approvals are fixed. Hard limit.** `config/transitions.yaml` is the only list of states and moves: eleven states and twenty-four moves, with a retry limit of 2. An app cannot ship its own copy or change approvals, the state machine, the checks or the model ladder. Approving a spec, a deploy, a cross-team change and spending is always done by an owner.
 - **Teams. Default you can change.** Team names are not fixed. They come from `config/teams/*/team.yaml` or the `teams` list in `trio.config.yaml`. A name is lowercase letters, digits and hyphens, up to 32 characters. There is no fixed number of teams.
 - **Owners. Hard limit.** Ownership follows the path. A pull request that changes `apps/<team>/`, `specs/<team>/`, or `config/teams/<team>/` needs an approval from an owner of that team. The author's own review does not count. The login is an identity in configuration. `@gwasan` is a placeholder. Root turbo.json, pnpm-workspace.yaml, and config/stacks are platform-owned.
@@ -30,7 +30,7 @@ An organisation that adopts trio accepts the conditions below. Each one is marke
 
 ## Install
 
-Node.js 22.18 or newer and pnpm 10.33.4.
+Node.js 22.18 or newer and pnpm 10.33.4 or pnpm 12.x.
 
 ## How work moves
 
@@ -77,14 +77,41 @@ From a GitHub release tarball (no npm publish):
 pnpm add https://github.com/gwasan/trio/releases/download/v0.2.1/trio-0.2.1.tgz
 ```
 
-Or from the tag, after that tag exists. pnpm 10 does not run a git dependency's prepare script unless `pnpm-workspace.yaml` allows that package:
-
-```yaml
-allowBuilds:
-  trio: true
-```
+Or from the tag, after that tag exists. pnpm runs a git dependency's prepare script only when `pnpm-workspace.yaml` allows that artifact. pnpm 10.33.4 allows the package name `trio`. pnpm 12 allows the repository URL `trio@git+https://github.com/gwasan/trio.git`, which also covers a `github:` tarball from codeload. pnpm 10.33.4 rejects that URL key (`ERR_PNPM_INVALID_VERSION_UNION`), so one file cannot list both. pnpm 12 also requires `esbuild: true` because esbuild ships an install script. The command writes the block for the pnpm that is running, then installs the tag. Any other pnpm version stops before the install and names the supported versions.
 
 ```sh
+pnpm_version=$(pnpm -v)
+dots=$(printf '%s' "$pnpm_version" | tr -cd '.')
+case "$pnpm_version" in
+  10.33.4)
+    cat > pnpm-workspace.yaml << 'EOF'
+allowBuilds:
+  trio: true
+  esbuild: true
+EOF
+    ;;
+  12.[0-9]*.[0-9]*)
+    case "$pnpm_version" in
+      *[!0-9.]*)
+        echo "Fix: trio needs pnpm 10.33.4 or pnpm 12.x. This pnpm is ${pnpm_version}." >&2
+        exit 1
+        ;;
+    esac
+    if [ "$dots" != ".." ]; then
+      echo "Fix: trio needs pnpm 10.33.4 or pnpm 12.x. This pnpm is ${pnpm_version}." >&2
+      exit 1
+    fi
+    cat > pnpm-workspace.yaml << 'EOF'
+allowBuilds:
+  "trio@git+https://github.com/gwasan/trio.git": true
+  esbuild: true
+EOF
+    ;;
+  *)
+    echo "Fix: trio needs pnpm 10.33.4 or pnpm 12.x. This pnpm is ${pnpm_version}." >&2
+    exit 1
+    ;;
+esac
 pnpm add github:gwasan/trio#v0.2.1
 ```
 
@@ -94,13 +121,46 @@ Apps install the `trio` package for the CLI, the starter, and `deploy/aws`. The 
 
 ## New application
 
+Install the release tarballs into an empty folder, then generate the app. The portal chat loads `@trio/runtime`, so the block installs that tarball with `trio`. `pnpm dev` answers `/health` once the portal is up. The block adds payments with `--web-stack nextjs --api-stack nestjs`, one profile per area. `--stack nextjs` copies the Next.js profile onto the team's web package and leaves api plain. `--stack nestjs` copies the NestJS profile onto the team's api package. The default stack is `plain`.
+
 ```sh
+set -eu
+mkdir -p runner
+cd runner
+cat > pnpm-workspace.yaml << 'EOF'
+overrides:
+  "@trio/runtime": "https://github.com/gwasan/trio/releases/download/v0.2.1/trio-runtime-0.2.1.tgz"
+allowBuilds:
+  trio: true
+  esbuild: true
+  "@google/genai": true
+  cpu-features: true
+  protobufjs: true
+  ssh2: true
+EOF
+pnpm add \
+  https://github.com/gwasan/trio/releases/download/v0.2.1/trio-0.2.1.tgz \
+  https://github.com/gwasan/trio/releases/download/v0.2.1/trio-runtime-0.2.1.tgz \
+  https://github.com/gwasan/trio/releases/download/v0.2.1/trio-gate-0.2.1.tgz
 pnpm exec create-trio ../trio-demo
 cd ../trio-demo
-pnpm install
-pnpm exec trio add team payments
+# create-trio points trio at the tarball above, so this install updates that one lockfile entry.
+pnpm install --no-frozen-lockfile
+pnpm add -w https://github.com/gwasan/trio/releases/download/v0.2.1/trio-runtime-0.2.1.tgz
+pnpm exec trio add team payments --web-stack nextjs --api-stack nestjs
+# One area only: pnpm exec trio add team ledger --stack nextjs
+# Corepack's pnpm 12 file has no shebang. Turbo execs pnpm, so the app launcher has to come first.
+export PATH="$PWD/bin:$PATH"
+pnpm exec turbo run build --cache=local:rw
 pnpm gate
-pnpm dev
+export PORT="${PORT:-18080}"
+setsid pnpm dev &
+pid=$!
+code=0
+curl --retry 30 --retry-delay 1 --retry-connrefused --retry-all-errors -fsS "http://127.0.0.1:${PORT}/health" || code=$?
+kill -- -"$pid" 2>/dev/null || true
+wait "$pid" 2>/dev/null || true
+exit "$code"
 ```
 
 `trio new <dir>` is the same generator. The template writes `trio.config.yaml` with `extends` set to the platform defaults, empty `specs/` and `config/teams/`, `CODEOWNERS`, Docker Compose, Helm values, and `.github/workflows/gate.yml`. Team packages are added under `apps/<team>/`. That workflow calls `gwasan/trio/.github/workflows/gate-reusable.yml` pinned to the trio version. An application cannot replace the gate steps.
@@ -262,7 +322,7 @@ trio add-team billing --stack nestjs
 trio add team payments --web-stack nextjs --api-stack nestjs
 ```
 
-`trio add team <name>` and `trio add-team <name>` write `apps/<team>/api/`, `apps/<team>/web/`, `specs/<team>/`, and `config/teams/<team>/`, CODEOWNERS lines for that team folder, the spec, and the team config, a portal link, and the secret reference. `--stack` defaults to `plain`. `nextjs` copies `config/stacks/nextjs` onto `apps/<team>/web`. `nestjs` copies `config/stacks/nestjs` onto `apps/<team>/api`. The other package stays the plain scaffold. `--web-stack` and `--api-stack` set one profile per area, so one team can use both. Passing `--stack` more than once is an error.
+`trio add team <name>` and `trio add-team <name>` write `apps/<team>/api/`, `apps/<team>/web/`, `specs/<team>/`, and `config/teams/<team>/`, CODEOWNERS lines for that team folder, the spec, and the team config, a portal link, and the secret reference. `--stack` defaults to `plain`. `nextjs` copies `config/stacks/nextjs` onto `apps/<team>/web`. `nestjs` copies `config/stacks/nestjs` onto `apps/<team>/api`. The other package stays the plain scaffold. `--web-stack` and `--api-stack` set one profile per area, so one team can use both. Passing `--stack` more than once is an error. When the new package.json files declare dependencies, `trio add team` records them in `pnpm-lock.yaml`. `pnpm install` after that installs those packages, including under CI where the lockfile is frozen.
 
 ## Add a stack
 
@@ -282,7 +342,7 @@ The gate workflow's job is named `gate` (`.github/workflows/gate.yml`). Branch p
 
 Runtime and gate dependencies are open source: Node.js, TypeScript (Apache-2.0), pnpm (MIT), Turborepo 2.11.16 (MIT), dependency-cruiser (MIT), Playwright (Apache-2.0), the `yaml` package (ISC), fast-check 4.11.0 (MIT), `@types/node` (MIT), check-jsonschema (Apache-2.0), Spectral 6.15.0 (Apache-2.0), oasdiff 1.45.0 (Apache-2.0), `@playwright/mcp` 0.0.87 (Apache-2.0), `@modelcontextprotocol/sdk` (MIT), `@opentelemetry/api`, `@opentelemetry/sdk-trace` and `@opentelemetry/exporter-trace-otlp-http` (Apache-2.0), the OpenTelemetry collector 0.167.0 (Apache-2.0), OpenTofu 1.13.11 (MPL-2.0), tflint 0.66.0 (MPL-2.0), tflint-ruleset-aws 0.50.0 (MPL-2.0), the AWS provider 6.75.0 (MPL-2.0), the random provider 3.9.1 (MPL-2.0), Caddy 2.11.9 (Apache-2.0), Docker Compose 5.8.1 (Apache-2.0), and Helm 3.19.4 (Apache-2.0). This repository is MIT. The AWS module check downloads OpenTofu and tflint. The OpenAPI check downloads oasdiff. The Helm check downloads Helm. None of these checks call a paid service or install a cluster.
 
-The `nextjs` scaffold declares Next.js 16.5.2, React 19.3.1, and react-dom 19.3.1 (MIT), plus `@types/react` 19.3.4 and `@types/react-dom` 19.3.0 (MIT). The `nestjs` scaffold declares `@nestjs/common`, `@nestjs/core`, `@nestjs/platform-express` 12.7.2 and `@nestjs/cli` 12.0.15 (MIT), reflect-metadata 0.2.2 (Apache-2.0), and rxjs 7.8.2 (Apache-2.0). Direct dependencies of those packages are MIT, Apache-2.0, ISC, BSD, BlueOak-1.0.0, or CC-BY-4.0. None are AGPL or closed source. The framework does not install them. The gate type-checks the scaffold with small declaration shims so a team can pass before it installs those packages.
+The `nextjs` scaffold declares Next.js 16.5.2, React 19.3.1, and react-dom 19.3.1 (MIT), plus `@types/react` 19.3.4 and `@types/react-dom` 19.3.0 (MIT). The `nestjs` scaffold declares `@nestjs/common`, `@nestjs/core`, `@nestjs/platform-express` 12.7.0 and `@nestjs/cli` 12.0.15 (MIT), reflect-metadata 0.2.2 (Apache-2.0), and rxjs 7.8.2 (Apache-2.0). Direct dependencies of those packages are MIT, Apache-2.0, ISC, BSD, BlueOak-1.0.0, or CC-BY-4.0. None are AGPL or closed source. The framework does not install them. The gate type-checks the scaffold with small declaration shims so a team can pass before it installs those packages.
 
 These are not open-source libraries, and this repository does not call them:
 

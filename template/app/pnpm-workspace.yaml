@@ -2,3 +2,8 @@ packages:
   - "apps/*/*"
 allowBuilds:
   trio: true
+  esbuild: true
+  "@google/genai": true
+  cpu-features: true
+  protobufjs: true
+  ssh2: true
