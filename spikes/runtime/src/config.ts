@@ -515,8 +515,15 @@ export function loadConfig(configDir: string, team: string): RuntimeConfig {
   }
 
   const teamFile = path.join(configDir, "teams", team, "team.yaml");
-  const overlayDoc = readYaml(teamFile);
-  const overlay = overlayDoc.value;
+  let overlayDoc: ReturnType<typeof readYaml> | undefined;
+  try {
+    overlayDoc = readYaml(teamFile);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== "ENOENT") throw error;
+  }
+  const overlay = overlayDoc?.value ?? {};
+  if (overlayDoc) {
   rejectUnknown(
     teamFile,
     overlayDoc.text,
@@ -578,6 +585,7 @@ export function loadConfig(configDir: string, team: string): RuntimeConfig {
   }
   if (overlay.extra_checks !== undefined && !Array.isArray(overlay.extra_checks)) {
     throw new Error("extra_checks must be a list of checks to add");
+  }
   }
 
   let routines = routinesFrom(overlay.routines);

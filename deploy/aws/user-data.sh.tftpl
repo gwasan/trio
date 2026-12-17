@@ -153,21 +153,47 @@ secret_file = state_dir / "passwords.json"
 secret_file.write_text(json.dumps(passwords) + "\n", encoding="utf-8")
 os.chmod(secret_file, 0o600)
 
-caddy_lines = []
-if acme:
-    caddy_lines.extend(["{", f"\temail {acme}", "}", ""])
-caddy_lines.extend([f"{host} {{", "\treverse_proxy portal:8080", "}", ""])
-(state_dir / "Caddyfile").write_text("\n".join(caddy_lines), encoding="utf-8")
-
-runtime = root / "deploy/aws/runtime.env"
-runtime.write_text(
-    f"TRIO_APP={app}\nTRIO_HOST={host}\nAWS_REGION={region}\nAWS_DEFAULT_REGION={region}\n",
-    encoding="utf-8",
-)
-os.chmod(runtime, 0o600)
-run(
-    ["docker", "compose", "--env-file", str(runtime), "-f", "deploy/aws/compose.yaml", "up", "-d", "--build"],
-    cwd=root,
-)
+os.environ["COMPOSE_PARALLEL_LIMIT"] = "1"
+node_image = "public.ecr.aws/docker/library/node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070"
+if (root / "deploy/render-stack.mjs").exists():
+    run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "-v",
+            f"{root}:/work",
+            "-w",
+            "/work",
+            "-e",
+            f"TRIO_HOST={host}",
+            "-e",
+            f"TRIO_ACME_EMAIL={acme}",
+            "-e",
+            f"AWS_REGION={region}",
+            "-e",
+            f"TRIO_REGION={region}",
+            node_image,
+            "node",
+            "deploy/render-stack.mjs",
+        ]
+    )
+    run(["docker", "compose", "-f", "deploy/stack.compose.yaml", "up", "-d", "--build"], cwd=root)
+else:
+    caddy_lines = []
+    if acme:
+        caddy_lines.extend(["{", f"\temail {acme}", "}", ""])
+    caddy_lines.extend([f"{host} {{", "\treverse_proxy portal:8080", "}", ""])
+    (state_dir / "Caddyfile").write_text("\n".join(caddy_lines), encoding="utf-8")
+    runtime = root / "deploy/aws/runtime.env"
+    runtime.write_text(
+        f"TRIO_APP={app}\nTRIO_HOST={host}\nAWS_REGION={region}\nAWS_DEFAULT_REGION={region}\n",
+        encoding="utf-8",
+    )
+    os.chmod(runtime, 0o600)
+    run(
+        ["docker", "compose", "--env-file", str(runtime), "-f", "deploy/aws/compose.yaml", "up", "-d", "--build"],
+        cwd=root,
+    )
 print(f"trio is starting on https://{host}")
 PY

@@ -1,11 +1,20 @@
 import { DEFAULT_MODEL_RETRY, type AgentSettings, type ModelRef, type ModelRetryPolicy } from "../config.js";
 import { readAt } from "../scheduler.js";
 import { traceProviderCall } from "../telemetry.js";
+import { isBedrockCredentialsError } from "./aws-client.js";
 import { feedbackRequest, replyProblems } from "./reply.js";
 import { isSpendCapError, isUnmeteredCallError } from "./spend.js";
 import type { BedrockConverseClient, ConverseRequest, ConverseResponse } from "./types.js";
 
 const invalidRetries = 2;
+
+/** A provider failure the caller can read. A secret-shaped line stays off the message. */
+function providerDetail(cause: unknown): string {
+  if (!(cause instanceof Error)) return "";
+  const line = cause.message.split("\n")[0] ?? "";
+  if (line === "" || /sk-|ghp_|github_pat_|AKIA|BEGIN |password|secret:\/\//i.test(line)) return "";
+  return line;
+}
 
 export interface ModelAttempt {
   provider: string;
@@ -22,7 +31,8 @@ export class ModelCallError extends Error {
     const named = tried
       .map((entry) => `${entry.provider} ${entry.model} (${entry.attempts} ${entry.attempts === 1 ? "attempt" : "attempts"})`)
       .join(", ");
-    super(`Model call failed after ${attempts} attempts. Providers tried: ${named}`);
+    const causeText = providerDetail(cause);
+    super(`Model call failed after ${attempts} attempts. Providers tried: ${named}.${causeText === "" ? "" : ` ${causeText}`}`);
     this.name = "ModelCallError";
     this.attempts = attempts;
     this.tried = tried;
@@ -158,7 +168,7 @@ export class ModelAdapter {
       try {
         return await this.callRung(rung, input);
       } catch (error) {
-        if (isSpendCapError(error) || isUnmeteredCallError(error)) throw error;
+        if (isSpendCapError(error) || isUnmeteredCallError(error) || isBedrockCredentialsError(error)) throw error;
         lastError = error;
         if (attempt < this.policy.attempts) {
           await sleep(delay);
@@ -188,7 +198,7 @@ export class ModelAdapter {
       try {
         return await this.obtain(rung, input, sleep);
       } catch (error) {
-        if (isSpendCapError(error) || isUnmeteredCallError(error)) throw error;
+        if (isSpendCapError(error) || isUnmeteredCallError(error) || isBedrockCredentialsError(error)) throw error;
         lastError = error;
         tried.push({ provider: rung.provider, model: rung.name, attempts: this.policy.attempts });
       }
@@ -216,7 +226,7 @@ export class ModelAdapter {
       const result = await this.acceptOrRetry(rung, input, sleep);
       if (result.response) return result.response;
       tried.push({ provider: rung.provider, model: rung.name, attempts: result.attempts });
-      if (result.outage) return this.answerRest(rung, input, sleep, tried);
+      if (result.outage) return this.answerRest(rung, input, sleep, tried, result.error);
     }
     throw new ModelCallError(tried, new Error("invalid reply"));
   }
@@ -225,7 +235,7 @@ export class ModelAdapter {
     rung: ModelRef,
     input: Omit<ConverseRequest, "modelId" | "region">,
     sleep: (ms: number) => Promise<void>,
-  ): Promise<{ response?: ConverseResponse; attempts: number; outage: boolean }> {
+  ): Promise<{ response?: ConverseResponse; attempts: number; outage: boolean; error?: unknown }> {
     let request = input;
     let responses = 0;
     for (let retry = 0; retry <= invalidRetries; retry += 1) {
@@ -237,8 +247,8 @@ export class ModelAdapter {
         if (retry === invalidRetries) return { attempts: responses, outage: false };
         request = feedbackRequest(input, response, problems);
       } catch (error) {
-        if (isSpendCapError(error) || isUnmeteredCallError(error)) throw error;
-        return { attempts: this.policy.attempts, outage: true };
+        if (isSpendCapError(error) || isUnmeteredCallError(error) || isBedrockCredentialsError(error)) throw error;
+        return { attempts: this.policy.attempts, outage: true, error };
       }
     }
     return { attempts: responses, outage: false };
@@ -249,16 +259,17 @@ export class ModelAdapter {
     input: Omit<ConverseRequest, "modelId" | "region">,
     sleep: (ms: number) => Promise<void>,
     tried: ModelAttempt[],
+    cause?: unknown,
   ): Promise<ConverseResponse> {
     const rest = this.candidates().filter(
       (candidate) => candidate.provider !== failed.provider || candidate.name !== failed.name,
     );
-    let lastError: unknown = new Error("invalid reply");
+    let lastError: unknown = cause ?? new Error("model outage");
     for (const rung of rest) {
       const result = await this.acceptOrRetry(rung, input, sleep);
       if (result.response) return result.response;
       tried.push({ provider: rung.provider, model: rung.name, attempts: result.attempts });
-      if (result.outage) lastError = new Error("model outage");
+      if (result.outage && result.error !== undefined) lastError = result.error;
     }
     throw new ModelCallError(tried, lastError);
   }

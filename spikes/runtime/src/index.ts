@@ -1,4 +1,5 @@
 export { ChiefRuntime, type AcceptResult, type WakeEvent } from "./chief/runtime.js";
+export { runLocalWorkItem, runtimeConfigDir, type EngineerSpawn, type WorkRun } from "./run-work.js";
 export { createChiefAgent, runChiefTurn } from "./chief/agent.js";
 export { loadConfig, type RuntimeConfig } from "./config.js";
 export { parseGithubWebhook, verifyGithubSignature } from "./github.js";

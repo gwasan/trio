@@ -49,4 +49,6 @@ build:
   command: tsc
   args: ["--noEmit", "-p", "tsconfig.json"]
 extra_scripts:
+  dev: nest start
+  start: node dist/main.js
   build:framework: nest build

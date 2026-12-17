@@ -67,5 +67,9 @@ export function loadTeamRoutines(file: string): ConfiguredRoutine[] {
  */
 export function startRuntime(start: string): RuntimeWiring {
   const root = findRoot(start);
-  return wireRuntime(loadTrioConfig(join(root, "config/base.yaml")));
+  const base = join(root, "config/base.yaml");
+  const installed = join(root, "node_modules/trio/config/base.yaml");
+  const file = existsSync(base) ? base : installed;
+  if (!existsSync(file)) throw new Error("Fix: the runtime could not find config/base.yaml.");
+  return wireRuntime(loadTrioConfig(file));
 }

@@ -18,10 +18,16 @@ export interface DraftBox {
   drafts: SpecDraft[];
 }
 
+const testPathExample = "apps/<team>/api/tests/<name>.test.ts";
+
 const checkSchema = z.object({
   number: z.number().int().describe("Acceptance check number, starting at 1."),
   says: z.string().describe("What the check says, in plain language."),
-  test: z.string().describe("Repository path of the test that proves the check."),
+  test: z
+    .string()
+    .describe(
+      `TypeScript test path ending in .test.ts, for example ${testPathExample}. A .py path is rejected, and a missing path is rejected.`,
+    ),
 });
 
 /**
@@ -40,10 +46,15 @@ export function createAdkChief(options: {
   const { team, memory, drafts } = options;
   const writeWorkItem = new FunctionTool({
     name: "write_work_item",
-    description: "Writes the work item spec and its acceptance checks for this team only.",
+    description: `Writes the work item spec and its acceptance checks for this team only. Every check includes a TypeScript test path ending in .test.ts, for example ${testPathExample}.`,
     parameters: z.object({
       why: z.string().describe("Why this work is needed."),
-      checks: z.array(checkSchema).min(1).describe("Acceptance checks. Each one names the test that proves it."),
+      checks: z
+        .array(checkSchema)
+        .min(1)
+        .describe(
+          `Acceptance checks. Every check includes a TypeScript test path ending in .test.ts, for example ${testPathExample}.`,
+        ),
     }),
     execute: async ({ why, checks }) => {
       const parsed: AcceptanceCheck[] = checks.map((check) => ({
@@ -78,7 +89,7 @@ export function createAdkChief(options: {
     name: "chief_of_staff",
     description: `Chief of staff for the ${team} team. Drafts a work item spec with acceptance checks.`,
     model: options.model,
-    instruction: `You are the chief of staff for one team. Team: ${team}. When a request arrives, call write_work_item with acceptance checks. Each check needs plain-language text and a test path under apps/${team}/api/tests or apps/${team}/web/tests. Use recall_memory for this team only. Do not change code. After the tools finish, reply with one plain-English sentence. Do not reply with JSON or an empty object.`,
+    instruction: `You are the chief of staff for one team. Team: ${team}. When a request arrives, call write_work_item with acceptance checks. Each check needs plain-language text and a TypeScript test path ending in .test.ts, for example apps/${team}/api/tests/<name>.test.ts. A path that does not end in .test.ts, including a .py path or a missing path, is rejected. Use recall_memory for this team only. Do not change code. After the tools finish, reply with one plain-English sentence. Do not reply with JSON or an empty object.`,
     tools: [writeWorkItem, recallMemory],
     disallowTransferToParent: true,
     disallowTransferToPeers: true,
@@ -98,7 +109,14 @@ export async function runChiefTurn(agent: LlmAgent, team: string, text: string):
         spent.name = "SpendCapError";
         throw spent;
       }
-      chunks.push(event.errorMessage);
+      const line = event.errorMessage.split("\n")[0] ?? "";
+      if (line.startsWith("Fix:") && line.toLowerCase().includes("credential")) {
+        const missing = new Error(line);
+        missing.name = "BedrockCredentialsError";
+        throw missing;
+      }
+      if (line.startsWith("Fix:")) throw new Error(line);
+      throw new Error(line === "" ? "Fix: Bedrock did not answer." : `Fix: Bedrock did not answer. ${line}`);
     }
     if (isFinalResponse(event)) {
       const textPart = event.content?.parts?.map((part) => part.text ?? "").join("") ?? "";

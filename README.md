@@ -12,6 +12,7 @@ An organisation that adopts trio accepts the conditions below. Each one is marke
 - **Turborepo monorepo. Default you can change.** Turborepo monorepos are supported. A generated app is a pnpm workspace: each `apps/<team>/api` and `apps/<team>/web` stays a package. `create-trio` and `trio add team` write a root `turbo.json` with `build`, `test`, `lint`, and `typecheck`, and leave an existing `turbo.json` in place. Each package's scripts are generated from its stack profile. A hand edit of those scripts fails the gate. A hand edit of the root turbo.json, pnpm-workspace.yaml, or a vendored config/stacks fails the gate with a Fix message. When `turbo.json` is present, the gate runs those four tasks through Turborepo with telemetry off. On a pull request the run is filtered to the teams whose files changed and to packages that depend on them. The cache is local. An app with no `turbo.json` still runs its test command directly. Structural, boundary, and comment checks always cover the whole repository. The root `turbo.json`, `pnpm-workspace.yaml`, and `config/stacks` are platform-owned.
 - **GitHub and GitHub Actions. Hard limit.** The gate runs as a GitHub Actions workflow that the app cannot replace. The cross-team check reads pull request reviews through the GitHub command line tool. Branch protection on `main` should require the `gate` check.
 - **Operating system and tools.** Use Node.js 22.18 or newer and pnpm 10.33.4 or pnpm 12.x. The gate also needs Python 3 for check-jsonschema. The GitHub checks run on Ubuntu Linux. The framework gate also needs Java 21 for TLC (the TLA+ model checker) and Docker with Compose, and its secrets scan runs only on Linux x64.
+- **Docker for the engineer. Hard limit.** The engineer runs OpenHands headless (`docker run ... --headless`) after the owner approves the spec. `trio run` stops at WaitingOwnerYes and does not call `docker info`. Install Docker and start the daemon before that later engineer step.
 - **Workflow and approvals are fixed. Hard limit.** `config/transitions.yaml` is the only list of states and moves: eleven states and twenty-four moves, with a retry limit of 2. An app cannot ship its own copy or change approvals, the state machine, the checks or the model ladder. Approving a spec, a deploy, a cross-team change and spending is always done by an owner.
 - **Teams. Default you can change.** Team names are not fixed. They come from `config/teams/*/team.yaml` or the `teams` list in `trio.config.yaml`. A name is lowercase letters, digits and hyphens, up to 32 characters. There is no fixed number of teams.
 - **Owners. Hard limit.** Ownership follows the path. A pull request that changes `apps/<team>/`, `specs/<team>/`, or `config/teams/<team>/` needs an approval from an owner of that team. The author's own review does not count. The login is an identity in configuration. This repository's CODEOWNERS names `@gwasan`. A new app names `@app-owner` until you pass `--owner`. Root turbo.json, pnpm-workspace.yaml, and config/stacks are platform-owned.
@@ -19,14 +20,17 @@ An organisation that adopts trio accepts the conditions below. Each one is marke
 - **Evidence at merge. Hard limit.** A change to a team's source must add or change a test for that team. Evidence named in a spec must exist as a file for the head commit. A screen-facing acceptance check needs a passing result plus a screenshot, a trace and a snapshot for that commit.
 - **APIs are OpenAPI files. Hard limit.** Each team must have `apps/<team>/api/openapi.yaml`. The gate lints it with Spectral and fails on a breaking change found by oasdiff. Any backend that serves that contract fits. The `plain` stack keeps `apps/<team>/api/src/index.ts` as the implementation entry. The `nestjs` stack also requires `apps/<team>/api/src/main.ts` (`config/stacks/nestjs/src/main.ts` is the shipped file). That file starts the server and stays internal. Other teams import `apps/<team>/api/src/public.ts`.
 - **Secrets by reference only. Hard limit.** Team passwords are `secret://` references, and Model Context Protocol server settings use `env:NAME` references. The gitleaks scan checks the pull request diff for leaked secrets.
-- **Models.** Each ladder rung names a provider registered in the adapter registry. The built-in adapters are `bedrock` and `openai-compatible`. A `providers` entry or a module path registers another, and `config/schema/base.schema.json` takes its adapter enum from that registry. The default ladder is three Bedrock model ids. `model_retry` in `config/base.yaml` is the retry policy. `on_outage: next_rung` tries the later rungs and then that agent's `fallback` rungs when a provider is down. The saved rung does not change. Spend is metered for every attempt. There is no model gateway. An app cannot replace this ladder. At run time `TRIO_PROVIDER` can still select `bedrock`, or an OpenAI-compatible endpoint such as LiteLLM or Portkey.
-- **Deploy. Default you can change.** Deploy to AWS with the OpenTofu module, or to your own Kubernetes with the Helm chart.
+- **Models.** Each ladder rung names a provider registered in the adapter registry. The built-in adapters are `bedrock` and `openai-compatible`. A `providers` entry or a module path registers another, and `config/schema/base.schema.json` takes its adapter enum from that registry. The default ladder is three Bedrock model ids. `model_retry` in `config/base.yaml` is the retry policy. `on_outage: next_rung` tries the later rungs and then that agent's `fallback` rungs when a provider is down. The saved rung does not change. Spend is metered for every attempt. There is no model gateway. An app cannot replace this ladder. At run time `TRIO_PROVIDER` can still select `bedrock`, or an OpenAI-compatible endpoint such as LiteLLM or Portkey. The AWS deploy calls Bedrock with the instance role. The instance environment holds the region and the model id.
+- **AWS deploy prerequisites.** Before `trio deploy aws`, set `AWS_PROFILE` to an AWS CLI profile with credentials. Enable Bedrock model access in ap-southeast-2 for the configured models. Generate the app, install it, and give it teams. Push the app to `git.url` at `git.ref`.
+- **Deploy. Default you can change.** `trio deploy aws` deploys a generated app as one t4g.medium (arm64) in `ap-southeast-2` with a 30 GB disk. The security group opens 80 and 443. SSH stays closed unless `aws.ssh_cidr` names one CIDR. Caddy serves HTTPS on an sslip.io name. The command refuses a larger instance, a larger disk, and `aws.budget_enabled: true`. Teardown is `trio destroy aws --yes`. The Helm chart remains for a cluster you already run.
 - **Region. Default you can change.** The default is `ap-southeast-2` (Sydney). Any AWS region name is accepted.
-- **AWS budget. Default you can change.** The monthly budget is on by default at 50 US dollars, and can be set from 1 to 1000 or turned off.
+- **AWS budget. Default you can change.** The account already has the budget `trio-monthly-50usd`. Checked-in `aws.budget_enabled` is false, so this deploy leaves that budget in place. The amount can be a whole number from 1 to 1000 when an OpenTofu plan sets the flag in an account that still needs a budget. `trio deploy aws` refuses `aws.budget_enabled: true`.
 - **Install from GitHub. Hard limit.** trio is installed from a GitHub release tarball or a GitHub tag. It is not published to npm.
 - **Memory: SQLite. Hard limit.** `config/base.yaml` sets the memory backend to `sqlite`, and `config/schema/base.schema.json` accepts only `sqlite`. The agent runtime and the memory service both open that store with `node:sqlite`.
 - **Limits. Not built yet.** The defaults allow 3 open work items per team and 30 sandbox minutes. An app cannot change them, and no code enforces them yet ([issue 53](https://github.com/gwasan/trio/issues/53)).
-- **Portal chat. Hard limit.** The portal chat panel posts a message to that team's chief of staff. The reply is that agent's turn. The default model is the fake provider, so the portal does not call a paid model.
+- **Portal chat. Hard limit.** The portal chat panel posts a message to that team's chief of staff. The reply is that agent's turn. The default model is the fake provider, so the portal does not call a paid model. `trio run <team> "<request>"` runs one work item on the configured model ladder through the adapter registry, meters spend, writes `specs/<team>/<id>.md`, prints that spend, and stops at WaitingOwnerYes. It does not start the OpenHands engineer. `TRIO_BEDROCK_MODE=aws` uses the real Bedrock client. `fake` is the scripted client. A model that claims the spec was written when the file is missing is a failure: the runtime retries the next ladder rung, then escalates. It is not success. Merging the spec pull request on GitHub is the owner's approval.
+- **Local dev servers. Default you can change.** In a generated app, `pnpm dev` starts the portal and every team package that has a `dev` script. Ports come from `config/dev-ports.yaml`. Next.js reads `PORT`. The NestJS API reads `PORT` from its env module. `PORT` overrides the portal port. This repository's `pnpm dev` starts only the portal for the browser check.
+- **Local team pages. Hard limit.** A team page needs `TRIO_DEV_SECRETS=1` and `TRIO_SECRETS_FILE` pointing at a file in the test-results directory or outside the repository. The team page password is the `team-<name>-password` value in that file. The 401 page names a missing variable. It does not print the value.
 
 ## Install
 
@@ -162,6 +166,8 @@ pnpm gate
 export PORT="${PORT:-18080}"
 pidfile=$(mktemp)
 export TRIO_DEV_PID_FILE="$pidfile"
+export TRIO_DEV_SECRETS=1
+export TRIO_SECRETS_FILE="${PWD}/test-results/portal.secret"
 setsid pnpm dev &
 pid=$!
 code=0
@@ -179,6 +185,31 @@ exit "$code"
 `trio new <dir>` is the same generator. The template writes `trio.config.yaml` with `extends` set to the platform defaults, empty `specs/` and `config/teams/`, `CODEOWNERS`, Docker Compose, Helm values, and `.github/workflows/gate.yml`. Team packages are added under `apps/<team>/`. That workflow calls `gwasan/trio/.github/workflows/gate-reusable.yml` pinned to the trio version. An application cannot replace the gate steps.
 
 The portal chat panel posts to that team's chief of staff. The reply comes from the chief of staff agent. The portal uses the fake provider and does not call a paid model.
+
+In `trio-demo`, the app that block created, these three commands use the release just installed: [trio-0.2.3.tgz](https://github.com/gwasan/trio/releases/download/v0.2.3/trio-0.2.3.tgz), [trio-runtime-0.2.3.tgz](https://github.com/gwasan/trio/releases/download/v0.2.3/trio-runtime-0.2.3.tgz), and [trio-gate-0.2.3.tgz](https://github.com/gwasan/trio/releases/download/v0.2.3/trio-gate-0.2.3.tgz). `pnpm exec trio` is that CLI.
+
+Start the portal, the payments web app, and the payments API, and leave them running. Ports are in `config/dev-ports.yaml`. `trio add team` fills `teams.payments.web` and `teams.payments.api`. Next.js and the NestJS API read `PORT`.
+
+```sh
+export PATH="$PWD/bin:$PATH"
+export TRIO_DEV_SECRETS=1
+export TRIO_SECRETS_FILE="${PWD}/test-results/portal.secret"
+pnpm dev
+```
+
+The payments page password is the `team-payments-password` value in that secrets file. The 401 names a missing variable and does not print the value. This prints the key name and not the value:
+
+```sh
+printf '%s\n' 'team-payments-password'
+```
+
+Run one work item on the real Bedrock model. Docker is not required for this command. `TRIO_BEDROCK_MODE=aws` uses the real Bedrock client and `AWS_PROFILE` (or `bedrock.profile` when that variable is unset). gpt-oss is called at low reasoning effort so the tool call fits in the configured `max_tokens`. `fake` is the only mode that uses the scripted client. The command prints `spent $0.0000` with the measured spend, then stops at WaitingOwnerYes. Merge the spec pull request to approve it. There is no local approve command. A Bedrock error prints one Fix line with the provider's message and does not leave a Requested spec behind. `run.spend_cap_usd` in `trio.config.yaml` is the spend cap. When that key is omitted, the cap is the runtime default of 5. Bedrock calls do not send `outputConfig.effort`. A model that does not write a valid spec, and a model that says it wrote a spec when `specs/<team>/<id>.md` is not there, is retried on the next ladder rung and then the run stops. The next rung is not called once the spend cap is reached.
+
+```sh
+export PATH="$PWD/bin:$PATH"
+export AWS_PROFILE=your-profile
+TRIO_PROVIDER=bedrock TRIO_BEDROCK_MODE=aws pnpm exec trio run payments "add GET /refunds/:id"
+```
 
 `trio add team <name>` creates the four team folders, the CODEOWNERS lines, the portal link, and `secret://team-<name>-password`. The password is stored in AWS Secrets Manager at deploy time. Helm values store the secret id only. Nothing in git is the password.
 
@@ -310,15 +341,62 @@ agents:
 
 ## Deploy to AWS
 
-`deploy/aws/` is an OpenTofu module for one app. The gate checks it and does not call AWS. Deploy and destroy run on your machine with your AWS CLI profile:
+`deploy/aws/` is an OpenTofu module for one app. `bash deploy/aws/check.sh` checks it with `tofu validate` and a mocked `tofu test`. That check does not call AWS. Apply runs on your machine, with your AWS CLI profile, after the app is on the git URL in `trio.config.yaml`.
+
+Generate the five-team app, install it, and push `git.url` at `git.ref`:
+
+```sh
+pnpm exec trio new trio-demo
+cd trio-demo
+pnpm install
+pnpm exec trio add team payments --web-stack nextjs --api-stack nestjs
+pnpm exec trio add team orders --web-stack nextjs --api-stack nestjs
+pnpm exec trio add team catalog --web-stack nextjs --api-stack nestjs
+pnpm exec trio add team accounts --web-stack nextjs --api-stack nestjs
+pnpm exec trio add team support --web-stack nextjs --api-stack nestjs
+```
+
+From that app:
+
+```sh
+export AWS_PROFILE=your-profile
+pnpm exec trio deploy aws
+pnpm exec trio deploy smoke
+pnpm exec trio destroy aws --yes
+```
+
+The same three actions through the script, with state kept in the app:
+
+```sh
+export AWS_PROFILE=your-profile
+export TRIO_CONFIG="$PWD/trio.config.yaml"
+export TRIO_STATE_FILE="$PWD/deploy/aws-state/terraform.tfstate"
+root=$(pnpm root)
+bash "$root"/trio/deploy/aws/trio-deploy.sh deploy
+bash "$root"/trio/deploy/aws/trio-deploy.sh smoke
+bash "$root"/trio/deploy/aws/trio-deploy.sh destroy --yes
+```
+
+From this framework repository the script still deploys the portal stack and stores state in the gitignored terraform state file inside `deploy/aws`:
 
 ```sh
 export AWS_PROFILE=your-profile
 bash deploy/aws/trio-deploy.sh deploy
-bash deploy/aws/trio-deploy.sh destroy
+bash deploy/aws/trio-deploy.sh smoke
+bash deploy/aws/trio-deploy.sh destroy --yes
 ```
 
-`deploy` prints each team's HTTPS URL, a command that reads that team's password, and the UTC auto-stop schedule. It does not print the password. The default schedule is `cron(0 13 * * ? *)` (13:00 UTC). Set `aws.auto_stop` to empty to leave the instance running. The monthly budget is named `trio-monthly-50usd`. It emails `aws.budget_email` at 80 percent of actual spend and at 100 percent of forecast spend. Leave that value empty in the repository. `destroy` deletes the instance, disk, address, secrets, logs, budget, and schedule. Settings come from `trio.config.yaml`. The S3 state option and the note for wiring `trio deploy aws` are in `deploy/aws/README.md`.
+`deploy` prints each team's HTTPS URL, a command that reads that team's password, and the UTC auto-stop schedule. It leaves the password out of the output. The framework schedule is `cron(0 13 * * ? *)` (13:00 UTC). A generated app leaves `aws.auto_stop` empty, so the instance keeps running until destroy. `aws.ssh_cidr` empty means port 22 has no rule. Set it to one CIDR, such as 203.0.113.4 with prefix 32, to open SSH to that address. A prefix of 0 on 0.0.0.0 is rejected.
+
+`smoke` checks, over HTTPS on the sslip.io hostname:
+
+- `GET /<team>/health` for every team's Next.js web
+- `GET /<team>/api/health` for every team's NestJS api
+- `POST /agent/round-trip` for one Bedrock reply through the instance role
+
+Compose health checks call `/health` and do not call Bedrock. The round trip is the one `Converse` request, with `maxTokens` 32. A failure prints `Fix:` and leaves secret values out of the message.
+
+`destroy` deletes the instance, the 30 GB disk, the elastic IP, the team secrets, the log group, and the stop schedule. Pass `--yes`, or type yes when the terminal asks. A non-interactive run without `--yes` exits with a `Fix:` line before OpenTofu. With `aws.budget_enabled: false` it leaves the existing account budget `trio-monthly-50usd` in place. A destroy with no state file exits before installing OpenTofu. The account budget `trio-monthly-50usd` already exists, so the command refuses to create another one. Settings come from `trio.config.yaml`. Remote state is described in `deploy/aws/README.md`.
 
 ## Kubernetes
 
@@ -341,7 +419,7 @@ pnpm exec trio add team payments --web-stack nextjs --api-stack nestjs
 
 A new stack is one YAML file, `config/stacks/<id>.yaml`, validated by `config/schema/stack.schema.json`. The gate loads every file in `config/stacks`. No TypeScript edit is required for a profile whose rules fit that schema. Set `stack: <id>` on the team, or `stack: { web: <id>, api: <id> }`, or pass `--stack <id>` or `--web-stack <id> --api-stack <id>` to `trio add team`.
 
-The file names the area (`api`, `web`, or `both`), source, data, asset, and root extensions, `build_output` paths relative to that package root, required entry files, the public entries other teams may import, import prefixes, built-ins and the files that may use them, extra TypeScript compiler options, and the `test`, `lint`, `typecheck`, and `build` commands. The gate skips a `build_output` path only under `apps/<team>/<area>/` for the profile that area uses. A source folder with the same name is still scanned. `trio add team` writes those commands into each package's scripts. A later edit of those scripts fails the gate. `config/stacks/plain.yaml` is today's rules. `config/stacks/nextjs.yaml` and `config/stacks/nestjs.yaml` are the other shipped profiles. The gate runs `build`, `lint`, and `typecheck` as `tsc --noEmit`. The Next.js scaffold also keeps a `build:framework` script (`next build`), and the NestJS scaffold keeps `nest build`, for a full framework build after those packages are installed. The gate does not run `build:framework`. `process.env` is allowed only in the boundary file the profile lists (`config/stacks/nextjs/src/env.ts` for the Next.js screen). Timers stay banned in team code, including that boundary file: the shipped Next.js and NestJS scaffolds do not call them. `Reflect` metadata is allowed only where the profile lists it, and only in a file that imports `reflect-metadata`.
+The file names the area (`api`, `web`, or `both`), source, data, asset, and root extensions, `build_output` paths relative to that package root, required entry files, the public entries other teams may import, import prefixes, built-ins and the files that may use them, extra TypeScript compiler options, and the `test`, `lint`, `typecheck`, and `build` commands. The gate skips a `build_output` path only under `apps/<team>/<area>/` for the profile that area uses. A source folder with the same name is still scanned. `trio add team` writes those commands into each package's scripts. A later edit of those scripts fails the gate. `config/stacks/plain.yaml` is today's rules. `config/stacks/nextjs.yaml` and `config/stacks/nestjs.yaml` are the other shipped profiles. The gate runs `build`, `lint`, and `typecheck` as `tsc --noEmit`. The Next.js scaffold also keeps a `build:framework` script (`next build`), and the NestJS scaffold keeps `nest build`, for a full framework build after those packages are installed. The gate does not run `build:framework`. The Next.js profile also keeps `dev` (`next dev`) and `start` (`next start`). The NestJS profile keeps `dev` (`nest start`) and `start` (the compiled server). Both read `PORT`. `trio dev` sets `PORT` from `config/dev-ports.yaml`. `process.env` is allowed only in the boundary file the profile lists (`config/stacks/nextjs/src/env.ts` for the Next.js screen). Timers stay banned in team code, including that boundary file: the shipped Next.js and NestJS scaffolds do not call them. `Reflect` metadata is allowed only where the profile lists it, and only in a file that imports `reflect-metadata`.
 
 `trio add team <name> --stack <id>` copies `config/stacks/<id>` onto the area the profile names when that directory exists. The copy is a starting point. The structural checks still apply: cross-team imports, dynamic import, constructor escapes, dependency-cruiser, secrets, evidence, and one OpenAPI file per team. Another team imports only `apps/<team>/api/src/public.ts` or `apps/<team>/web/src/public.ts`. The app directory (`config/stacks/nextjs/app`), the pages directory, `config/stacks/nestjs/src/main.ts`, and the module file stay internal.
 
@@ -362,5 +440,5 @@ These are not open-source libraries, and this repository does not call them:
 - GitHub Actions, the hosted service that runs the workflows, is not open source. `actions/checkout@v4`, `actions/setup-node@v4`, `actions/setup-java@v4`, `actions/cache@v4`, and `pnpm/action-setup@v4` are MIT. The Actions runner is MIT.
 - The gate downloads TLA+ tools (`tla2tools.jar`, MIT) at the pinned release v1.8.0 and runs TLC on Eclipse Temurin (GPLv2 with the Classpath Exception). Those are check tools, not runtime dependencies.
 - The gate downloads gitleaks 8.30.1 (MIT) as a pinned linux x64 archive, checks its SHA-256, and scans the pull request diff. It is a check tool, not a runtime dependency.
-- Amazon Bedrock is named in configuration as the later model host. It is a hosted service. The model ids are data. No model call is made here.
-- AWS Secrets Manager is the deploy-time store for a team's portal password. Helm and Compose record a secret id. The released runtime package declares `@aws-sdk/client-bedrock-runtime` for the agent runtime. The gate does not call Bedrock or Secrets Manager.
+- Amazon Bedrock is named in configuration as the later model host. It is a hosted service. The model ids are data. The generated app signs one `Converse` request with Node's `node:crypto` (the Node.js licence). That signer is in this repository. It adds no package. The gate does not call Bedrock.
+- AWS Secrets Manager is the deploy-time store for a team's portal password. Helm and Compose record a secret id. The released runtime package declares `@aws-sdk/client-bedrock-runtime` for the agent runtime. The instance agent does not use that package. The gate does not call Secrets Manager.

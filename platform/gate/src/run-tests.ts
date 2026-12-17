@@ -502,10 +502,10 @@ async function runGate(): Promise<void> {
   writeFully(2, formatTestSelection(selection));
   const files = selection.files.map((file) => join(root, file));
   const problems = [...retryProblems(root), ...unrunTestProblems(root)];
-  // The README property installs a real app. It runs alone after the store is warm
-  // so that install does not share the machine with the rest of the suite.
-  const readme = files.filter((file) => file.endsWith("bug-properties-readme.test.ts"));
-  const rest = files.filter((file) => !file.endsWith("bug-properties-readme.test.ts"));
+  // The README property installs a real app, and the release property packs a
+  // tarball. Each runs alone, through the live runner, after the store is warm.
+  const alone = files.filter((file) => /bug-properties-(?:readme|release)\.test\.ts$/.test(file));
+  const rest = files.filter((file) => !alone.includes(file));
   if (files.some((file) => /bug-properties-(?:readme|git|release)\.test\.ts$/.test(file))) {
     const warmed = warmReadmeStore(root);
     if (warmed !== 0) process.exit(warmed);
@@ -513,7 +513,7 @@ async function runGate(): Promise<void> {
   const run = (selected: readonly string[], concurrency: number) =>
     runNodeTestsLive(selected, concurrency, (chunk, fd) => writeFully(fd, chunk));
   const parts = [
-    ...(readme.length > 0 ? [await run(readme, 1)] : []),
+    ...(alone.length > 0 ? [await run(alone, 1)] : []),
     ...(rest.length > 0 ? [await run(rest, availableParallelism())] : []),
   ];
   if (parts.length === 0) parts.push(await run([], availableParallelism()));

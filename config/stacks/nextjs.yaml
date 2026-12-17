@@ -35,4 +35,6 @@ build:
   command: tsc
   args: ["--noEmit", "-p", "tsconfig.json"]
 extra_scripts:
+  dev: next dev
+  start: next start
   build:framework: next build

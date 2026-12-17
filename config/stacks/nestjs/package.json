@@ -10,6 +10,8 @@
     "lint": "tsc --noEmit -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "build": "tsc --noEmit -p tsconfig.json",
+    "dev": "nest start",
+    "start": "node dist/main.js",
     "build:framework": "nest build"
   },
   "dependencies": {

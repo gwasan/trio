@@ -115,11 +115,12 @@ export function renderIndex(teams: readonly string[]): string {
   return renderPage("trio", `<h1>Teams</h1><ul>${links}</ul>`, teams, "", false);
 }
 
-export function renderPassword(team: string, teams: readonly string[]): string {
+export function renderPassword(team: string, teams: readonly string[], missing: readonly string[] = []): string {
   const action = `/team/${escapeHtml(team)}`;
+  const settings = missing.map((name) => `<p>Set ${escapeHtml(name)}.</p>`).join("");
   return renderPage(
     team,
-    `<h1>Password</h1><form method="post" action="${action}"><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password"><button type="submit">Open</button></form>`,
+    `<h1>Password</h1>${settings}<form method="post" action="${action}"><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password"><button type="submit">Open</button></form>`,
     teams,
     "",
     false,

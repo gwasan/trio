@@ -1,13 +1,39 @@
-import { existsSync, realpathSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { pathToFileURL, fileURLToPath } from "node:url";
+
+import { devPortsFile, packagesFromApp, planDev, portalPort, readDevPorts, spendCapFrom, startDev } from "./dev-ports.ts";
 
 import { addTeam, type AreaStacks } from "./add-team.ts";
 import { check } from "./check.ts";
 import { createApp, type CreateAppIdentity } from "./new-app.ts";
 import { upgrade } from "./upgrade.ts";
 import { trioRootFrom } from "./version.ts";
+
+function runAws(kind: "deploy" | "destroy", rest: readonly string[]): number {
+  const sub = rest[0];
+  let scriptCommand = "";
+  if (kind === "destroy" && sub === "aws") scriptCommand = "destroy";
+  if (kind === "deploy" && sub === "aws") scriptCommand = "deploy";
+  if (kind === "deploy" && sub === "smoke") scriptCommand = "smoke";
+  if (scriptCommand === "") {
+    console.error("Fix: use trio deploy aws, trio deploy smoke, or trio destroy aws.");
+    return 2;
+  }
+  const dir = directory(rest);
+  const trio = trioRootFrom(import.meta.url);
+  const script = join(trio, "deploy/aws/trio-deploy.sh");
+  const config = join(dir, "trio.config.yaml");
+  const state = join(dir, "deploy/aws-state/terraform.tfstate");
+  const extra = withoutDir(rest).slice(1);
+  const result = spawnSync("bash", [script, scriptCommand, "--config", config, ...extra], {
+    cwd: dir,
+    stdio: "inherit",
+    env: { ...process.env, TRIO_CONFIG: config, TRIO_STATE_FILE: state },
+  });
+  return result.status ?? 1;
+}
 
 function directory(args: readonly string[]): string {
   const index = args.indexOf("--dir");
@@ -126,26 +152,94 @@ export async function main(argv: readonly string[]): Promise<number> {
   }
   if (command === "check") return check(directory(rest));
   if (command === "upgrade") return upgrade(withoutDir(rest)[0], directory(rest));
+  if (command === "deploy" || command === "destroy") return runAws(command, rest);
   if (command === "dev") {
     const dir = directory(rest);
     const trio = trioRootFrom(import.meta.url);
+    const ports = readDevPorts(devPortsFile(dir));
+    const portal = portalPort(ports.portal, process.env.PORT);
     const serverJs = join(trio, "dist/platform/portal/src/server.js");
     const serverTs = join(trio, "platform/portal/src/server.ts");
-    const args = existsSync(serverJs) ? [serverJs] : ["--experimental-strip-types", serverTs];
-    const result = spawnSync(process.execPath, args, {
+    const portalArgs = existsSync(serverJs) ? [serverJs] : ["--experimental-strip-types", serverTs];
+    const processes = planDev({ ...ports, portal }, packagesFromApp(dir), {
       cwd: dir,
-      stdio: "inherit",
-      env: { ...process.env, TRIO_APP_ROOT: dir },
+      command: process.execPath,
+      args: portalArgs,
     });
-    return result.status ?? 1;
+    for (const proc of processes) {
+      const label = proc.team === undefined ? proc.role : `${proc.team} ${proc.role}`;
+      console.log(`${label} listening on ${proc.port}`);
+    }
+    return startDev(processes, dir);
+  }
+  if (command === "run") {
+    try {
+      const dir = directory(rest);
+      const cleaned = withoutDir(rest);
+      const team = cleaned[0];
+      const request = cleaned.slice(1).join(" ").trim();
+      if (team === undefined || !/^[a-z][a-z0-9-]{0,31}$/.test(team)) {
+        console.error("Fix: trio run needs a team name and a request.");
+        return 1;
+      }
+      if (request === "") {
+        console.error("Fix: trio run needs the request text after the team name.");
+        return 1;
+      }
+      const configFile = join(dir, "trio.config.yaml");
+      const spendCapUsd = existsSync(configFile) ? spendCapFrom(readFileSync(configFile, "utf8")) : undefined;
+      const trio = trioRootFrom(import.meta.url);
+      const runner = await loadWorkRunner(trio);
+      const result = await runner.runLocalWorkItem({
+        team,
+        request,
+        workRoot: dir,
+        dockerPresent: true,
+        ...(spendCapUsd === undefined ? {} : { spendCapUsd }),
+      });
+      if (typeof result.spentUsd === "number") console.log(`spent $${result.spentUsd.toFixed(4)}`);
+      if (!result.ok) {
+        console.error(result.error ?? "Fix: the work item did not finish.");
+        return 1;
+      }
+      if (result.specPath !== undefined) console.log(result.specPath);
+      if (result.state !== undefined) console.log(result.state);
+      return 0;
+    } catch (error) {
+      console.error(runFailureLine(error));
+      return 1;
+    }
   }
   if (command === "version" || command === "--version") {
     const { printVersion } = await import("./check.ts");
     printVersion();
     return 0;
   }
-  console.error("Fix: use trio new <dir> [--repo <url>] [--owner <login>], trio add team <name> [--stack <id> | --web-stack <id> --api-stack <id>], trio add-team <name> [--stack <id> | --web-stack <id> --api-stack <id>], trio check, trio upgrade [version], or trio dev.");
+  console.error("Fix: use trio new <dir> [--repo <url>] [--owner <login>], trio add team <name> [--stack <id> | --web-stack <id> --api-stack <id>], trio add-team <name> [--stack <id> | --web-stack <id> --api-stack <id>], trio check, trio upgrade [version], trio dev, trio run <team> \"<request>\", trio deploy aws, trio deploy smoke, or trio destroy aws.");
   return 1;
+}
+
+/** The one line a failed `trio run` prints. A stack stays off the terminal. */
+export function runFailureLine(error: unknown): string {
+  const message = error instanceof Error ? error.message : "";
+  const line = message.split("\n")[0] ?? "";
+  if (line.startsWith("Fix:")) return line;
+  return "Fix: the work item did not finish.";
+}
+
+async function loadWorkRunner(trioRoot: string): Promise<{
+  runLocalWorkItem: (options: {
+    team: string;
+    request: string;
+    workRoot: string;
+    dockerPresent: boolean;
+    spendCapUsd?: number;
+  }) => Promise<{ ok: boolean; specPath?: string; state?: string; spentUsd?: number; error?: string }>;
+}> {
+  const compiled = join(trioRoot, "spikes/runtime/dist/src/run-work.js");
+  const packed = "@trio/runtime/agent";
+  if (existsSync(compiled)) return import(pathToFileURL(compiled).href);
+  return import(packed);
 }
 
 const invoked = process.argv[1];

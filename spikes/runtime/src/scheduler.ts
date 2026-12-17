@@ -52,6 +52,21 @@ export async function importConfiguredModule(file: string): Promise<Record<strin
  * Runs a configured command. `trio check` is invoked through pnpm so the
  * repo bin is used. The child inherits the environment and adds any overlay.
  */
+export function runProcess(
+  command: string,
+  args: readonly string[],
+  env: Readonly<Record<string, string>> = {},
+): Promise<{ code: number }> {
+  return new Promise((resolve) => {
+    const child = spawn(command, [...args], {
+      env: { ...process.env, ...env },
+      stdio: "inherit",
+    });
+    child.on("error", () => resolve({ code: 1 }));
+    child.on("close", (code) => resolve({ code: code ?? 1 }));
+  });
+}
+
 export function runCommand(
   line: string,
   options: { cwd?: string; env?: Readonly<Record<string, string>> } = {},

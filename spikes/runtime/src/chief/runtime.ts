@@ -1,13 +1,13 @@
 import type { AgentSettings, RuntimeConfig } from "../config.js";
 import type { TeamMemory } from "../memory.js";
 import { ModelAdapter, isModelCallError } from "../model/adapter.js";
-import { createBedrockClient } from "../model/aws-client.js";
+import { createBedrockClient, isBedrockCredentialsError } from "../model/aws-client.js";
 import { RegistryClient, createProviderRegistry } from "../model/registry.js";
 import { SpendMeter, isSpendCapError, isUnmeteredCallError } from "../model/spend.js";
 import type { BedrockConverseClient } from "../model/types.js";
-import { nextCron, startRuntime } from "@trio/runtime";
+import { claimsWrittenSpec, nextCron, specAttemptOutcome, specFileReady, startRuntime } from "@trio/runtime";
 
-import { appendFileSync, DueScheduler, fileURLToPath, mkdirSync, nodeSchedule, path, readAt, runCommand, type ScheduleFn } from "../scheduler.js";
+import { appendFileSync, DueScheduler, fileURLToPath, mkdirSync, nodeSchedule, path, readAt, rmSync, runCommand, type ScheduleFn } from "../scheduler.js";
 import {
   IllegalMoveError,
   markStalled,
@@ -22,6 +22,29 @@ import type { EngineerResult, EngineerTask, TesterResult } from "../a2a/stub-ser
 import { reportTesterVerdict } from "../tester-status.js";
 import { specRelativePath, validateChecks, writeWorkItem, type AcceptanceCheck } from "../work-item.js";
 import { createChiefAgent, runChiefTurn, type DraftBox } from "./agent.js";
+
+function eventText(event: WakeEvent): string {
+  if (event.kind === "github") return "";
+  return event.text;
+}
+
+/** The provider's own first line. The request text is left out. */
+function diagnosis(error: unknown, request: string): string {
+  const parts: string[] = [];
+  const push = (value: string): void => {
+    const line = value.split("\n")[0] ?? "";
+    if (line === "" || (request !== "" && line.includes(request)) || parts.includes(line)) return;
+    parts.push(line);
+  };
+  if (error instanceof Error) {
+    push(error.message);
+    if (error.cause instanceof Error) push(error.cause.message);
+  }
+  const detail = parts.join(" ");
+  if (detail.startsWith("Fix:")) return detail;
+  if (detail) return `Fix: Bedrock did not answer. ${detail}`;
+  return "Fix: Bedrock did not answer.";
+}
 
 export type WakeEvent =
   | { id: string; kind: "chat"; team: string; text: string }
@@ -47,6 +70,8 @@ export interface ChiefRuntimeOptions {
   repository?: string;
   /** When set, the runtime uses this instead of spawning gate.command. */
   runGate?: (item: WorkItem) => Promise<{ ok: boolean; log: string; defer?: boolean }>;
+  /** Send every model call through the adapter registry, including the fake provider. */
+  throughRegistry?: boolean;
   now?: () => Date;
   sleep?: (ms: number) => Promise<void>;
   schedule?: ScheduleFn;
@@ -102,8 +127,14 @@ export class ChiefRuntime {
     startRuntime(fileURLToPath(import.meta.url));
     this.team = options.config.team;
     this.scheduler = new DueScheduler(options.schedule ?? nodeSchedule);
-    const inner: BedrockConverseClient =
-      options.config.bedrockMode === "aws"
+    const inner: BedrockConverseClient = options.throughRegistry
+      ? new RegistryClient(() =>
+          createProviderRegistry(options.config, {
+            configDir: options.config.configDir,
+            bedrock: () => options.bedrock,
+          }),
+        )
+      : options.config.bedrockMode === "aws"
         ? new RegistryClient(() =>
             createProviderRegistry(options.config, {
               configDir: options.config.configDir,
@@ -196,6 +227,10 @@ export class ChiefRuntime {
     this.scheduler.stop();
   }
 
+  spentUsd(): number {
+    return this.meter?.spentUsd() ?? 0;
+  }
+
   async flush(): Promise<void> {
     await this.tail;
   }
@@ -244,8 +279,9 @@ export class ChiefRuntime {
       return await this.applyGithub(event.identifier, event.trigger);
     } catch (error) {
       this.seen.delete(event.id);
-      if (isModelCallError(error) || isSpendCapError(error) || isUnmeteredCallError(error) || (error instanceof Error && error.name === "ModelCallError")) {
-        return this.stall();
+      if (isBedrockCredentialsError(error)) throw error;
+      if (isModelCallError(error) || isSpendCapError(error) || isUnmeteredCallError(error)) {
+        return this.stall(diagnosis(error, eventText(event)));
       }
       throw error;
     }
@@ -270,35 +306,57 @@ export class ChiefRuntime {
       checkFailures: { chief_of_staff: 0, engineer: 0, tester: 0 },
     };
     this.item = item;
-    this.write(item);
-    const before = this.drafts.drafts.length;
-    try {
-      const agent = createChiefAgent({
-        team: this.team,
-        adapter: this.adapterFor("chief_of_staff", failureCounts(item).chief_of_staff),
-        memory: this.options.memory,
-        drafts: this.drafts,
-        request: text,
-        sleep: this.options.sleep ?? ((ms) => new Promise((resolve) => {
-          nodeSchedule(() => resolve(), ms);
-        })),
-      });
-      await runChiefTurn(agent, this.team, text);
-    } catch (error) {
-      if (isModelCallError(error) || isSpendCapError(error) || isUnmeteredCallError(error) || (error instanceof Error && /Model call failed/.test(error.message))) {
-        return this.stall();
+    const ladder = this.options.config.agents.chief_of_staff.modelLadder.length;
+    let failures = failureCounts(item).chief_of_staff;
+    for (let attempt = 0; attempt < Math.max(ladder, 1); attempt += 1) {
+      const before = this.drafts.drafts.length;
+      let reply = "";
+      try {
+        const agent = createChiefAgent({
+          team: this.team,
+          adapter: this.adapterFor("chief_of_staff", failures),
+          memory: this.options.memory,
+          drafts: this.drafts,
+          request: text,
+          sleep: this.options.sleep ?? ((ms) => new Promise((resolve) => {
+            nodeSchedule(() => resolve(), ms);
+          })),
+        });
+        reply = await runChiefTurn(agent, this.team, text);
+      } catch (error) {
+        if (isBedrockCredentialsError(error)) throw error;
+        return this.stall(diagnosis(error, text));
       }
-      throw error;
+      const draft = this.drafts.drafts.length > before ? this.drafts.drafts.at(-1) : undefined;
+      if (draft) {
+        item = { ...item, why: draft.why, checks: draft.checks };
+        this.item = item;
+        this.write(item);
+      }
+      const claimed = draft !== undefined || claimsWrittenSpec(reply);
+      const ready = specFileReady(this.options.workRoot, item.team, item.identifier);
+      const outcome = specAttemptOutcome({
+        claimedWritten: claimed,
+        fileExists: ready,
+        rung: this.adapterFor("chief_of_staff", failures).rung,
+        ladderLength: ladder,
+      });
+      if (outcome === "written") {
+        item = await this.after(item, "draft_spec");
+        item = await this.after(item, "submit_spec");
+        this.item = item;
+        return { accepted: true, duplicate: false, state: item.state };
+      }
+      if (outcome === "retry") {
+        failures += 1;
+        continue;
+      }
+      if (outcome === "escalate") {
+        return this.stall("Fix: the model claimed the spec was written, but the spec file is missing.");
+      }
+      return this.stall("Fix: the model replied without writing the spec file.");
     }
-    const draft = this.drafts.drafts.at(-1);
-    if (!draft || this.drafts.drafts.length === before) {
-      return this.stall();
-    }
-    item = { ...item, why: draft.why, checks: draft.checks };
-    item = await this.after(item, "draft_spec");
-    item = await this.after(item, "submit_spec");
-    this.item = item;
-    return { accepted: true, duplicate: false, state: item.state };
+    return this.stall("Fix: the model claimed the spec was written, but the spec file is missing.");
   }
 
   private async applyGithub(identifier: string, trigger: Trigger): Promise<AcceptResult> {
@@ -454,12 +512,23 @@ export class ChiefRuntime {
     appendFileSync(logPath, line + "\n", "utf8");
   }
 
-  private stall(): AcceptResult {
+  private stall(error?: string): AcceptResult {
     if (this.item) {
       this.item = markStalled(this.item);
-      this.write(this.item);
+      if (specFileReady(this.options.workRoot, this.item.team, this.item.identifier)) this.write(this.item);
+      else this.erase(this.item);
     }
-    return { accepted: true, duplicate: false, stalled: true, state: this.item?.state };
+    return {
+      accepted: error === undefined,
+      duplicate: false,
+      stalled: true,
+      state: this.item?.state,
+      ...(error === undefined ? {} : { error }),
+    };
+  }
+
+  private erase(item: WorkItem): void {
+    rmSync(path.join(this.options.workRoot, "specs", item.team, `${item.identifier}.md`), { force: true });
   }
 
   private write(item: WorkItem): void {

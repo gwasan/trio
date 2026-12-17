@@ -1,0 +1,4 @@
+portal: 8080
+web_base: 19000
+api_base: 19100
+teams: {}

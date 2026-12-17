@@ -60,6 +60,7 @@ function stageRuntime(dir: string): void {
   } finally {
     rmSync(layout, { recursive: true, force: true });
   }
+  cpSync(join(root, "spikes/runtime/config"), join(dir, "config"), { recursive: true });
   cpSync(join(root, "deploy/aws"), join(dir, "deploy/aws"), {
     recursive: true,
     filter: (source) => !source.includes(`${join("deploy", "aws")}/.`) && !source.endsWith(".tfstate"),

@@ -20,6 +20,30 @@ export interface AwsClientOptions {
   createSdk?: (options: { region: string; profile?: string }) => AwsSdkLike;
 }
 
+export const BEDROCK_CREDENTIALS_FIX =
+  "Fix: Bedrock credentials were not found for the AWS profile. Set AWS_PROFILE, or bedrock.profile, to a profile that can call Bedrock.";
+
+export class BedrockCredentialsError extends Error {
+  constructor() {
+    super(BEDROCK_CREDENTIALS_FIX);
+    this.name = "BedrockCredentialsError";
+  }
+}
+
+export function isBedrockCredentialsError(error: unknown): boolean {
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+  for (let depth = 0; depth < 6 && current instanceof Error && !seen.has(current); depth += 1) {
+    seen.add(current);
+    if (current instanceof BedrockCredentialsError || current.name === "BedrockCredentialsError") return true;
+    if (current.name === "CredentialsProviderError") return true;
+    const text = current.message.toLowerCase();
+    if (text.includes("could not resolve credentials") || text.includes("could not load credentials")) return true;
+    current = current.cause;
+  }
+  return false;
+}
+
 export function defaultCreateAwsSdk(options: { region: string; profile?: string }): BedrockRuntimeClient {
   return new BedrockRuntimeClient({
     region: options.region,
@@ -69,20 +93,49 @@ function toSdkMessages(request: ConverseRequest): ConverseCommandInput["messages
   })) as ConverseCommandInput["messages"];
 }
 
+function reasoningText(value: unknown): string {
+  if (!value || typeof value !== "object") return "";
+  const record = value as { reasoningText?: { text?: unknown }; text?: unknown };
+  if (typeof record.reasoningText?.text === "string") return record.reasoningText.text;
+  if (typeof record.text === "string") return record.text;
+  return "";
+}
+
+function pushSdkBlock(blocks: unknown[], block: {
+  text?: string;
+  toolUse?: { name?: string; toolUseId?: string; input?: unknown };
+  reasoningContent?: unknown;
+  $unknown?: [string, unknown];
+}): void {
+  if (block.text) blocks.push({ text: block.text });
+  if (block.toolUse?.name) {
+    blocks.push({
+      toolUse: {
+        toolUseId: block.toolUse.toolUseId || block.toolUse.name,
+        name: block.toolUse.name,
+        input: block.toolUse.input ?? {},
+      },
+    });
+  }
+  const reasoning = reasoningText(block.reasoningContent);
+  if (reasoning) blocks.push({ text: reasoning });
+  const unknown = block.$unknown;
+  if (!unknown) return;
+  const kind = unknown[0];
+  if (kind === "reasoningContent" || kind === "reasoning_content") {
+    const text = reasoningText(unknown[1]);
+    if (text) blocks.push({ text });
+  }
+}
+
 function rawFromSdk(response: ConverseCommandOutput): unknown {
   const blocks: unknown[] = [];
-  for (const block of response.output?.message?.content ?? []) {
-    if (block.text) blocks.push({ text: block.text });
-    if (block.toolUse?.name && block.toolUse.toolUseId) {
-      blocks.push({
-        toolUse: {
-          toolUseId: block.toolUse.toolUseId,
-          name: block.toolUse.name,
-          input: block.toolUse.input ?? {},
-        },
-      });
-    }
-  }
+  for (const block of response.output?.message?.content ?? []) pushSdkBlock(blocks, block as {
+    text?: string;
+    toolUse?: { name?: string; toolUseId?: string; input?: unknown };
+    reasoningContent?: unknown;
+    $unknown?: [string, unknown];
+  });
   return {
     stopReason: response.stopReason ?? "end_turn",
     output: { message: { role: "assistant", content: blocks } },
@@ -117,19 +170,28 @@ export class AwsBedrockConverseClient implements BedrockConverseClient {
     if (request.region !== this.region) {
       throw new Error(`Converse request region ${request.region} does not match client region ${this.region}`);
     }
-    const command = new ConverseCommand({
+    const commandInput: ConverseCommandInput = {
       modelId: request.modelId,
       system: request.system ? [{ text: request.system }] : undefined,
       messages: toSdkMessages(request) as ConverseCommandInput["messages"],
       toolConfig: toSdkTools(request) as ConverseCommandInput["toolConfig"],
       inferenceConfig: request.maxTokens === undefined ? undefined : { maxTokens: request.maxTokens },
-    });
-    const response = await this.sdk.send(command);
+    };
+    const response = await this.send(commandInput);
     return normaliseProviderResponse(rawFromSdk(response));
   }
 
   destroy(): void {
     this.sdk.destroy?.();
+  }
+
+  private async send(input: ConverseCommandInput): Promise<ConverseCommandOutput> {
+    try {
+      return await this.sdk.send(new ConverseCommand(input));
+    } catch (error) {
+      if (isBedrockCredentialsError(error)) throw new BedrockCredentialsError();
+      throw error;
+    }
   }
 }
 
