@@ -231,7 +231,7 @@ function startProcess(proc: DevProcess, appRoot: string): ChildProcess {
   if (proc.role === "portal") {
     return spawn(proc.command, [...proc.args], { cwd: proc.cwd, env, stdio: "inherit" });
   }
-  const path = [join(proc.cwd, "node_modules/.bin"), join(appRoot, "node_modules/.bin"), env.PATH ?? ""].join(delimiter);
+  const path = [join(proc.cwd, "node_modules/.bin"), join(appRoot, "node_modules/.bin"), process.env.PATH ?? ""].join(delimiter);
   const script = devScript(proc.cwd);
   return spawn(process.execPath, ["-e", devScriptParent], {
     cwd: proc.cwd,
