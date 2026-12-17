@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, globSync } from "node:fs";
 import { join } from "node:path";
 
-import { nodeTestOutputProblems, runNodeTests } from "../../../platform/gate/src/run-tests.ts";
+import { nodeTestOutputProblems, runNodeTests, writeFully } from "../../../platform/gate/src/run-tests.ts";
 import { areaRules, readTeamStack } from "../../../platform/gate/src/stack-profile.ts";
 import { approvedTeams } from "../../../platform/gate/src/teams.ts";
 import { packageTaskFilters, readWorkspacePackages } from "../../../platform/gate/src/turbo-filter.ts";
@@ -63,7 +63,7 @@ export function runPackageTasks(appRoot: string, trioRoot: string): number {
     maxBuffer: 20 * 1024 * 1024,
   });
   const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
-  process.stdout.write(output);
+  writeFully(1, output);
   if (result.error !== undefined) {
     console.error(`Fix: turbo failed to start. ${result.error.message}`);
     return 1;
@@ -87,7 +87,10 @@ function turboBinary(appRoot: string, trioRoot: string): string | undefined {
 
 export function packageTaskEnv(appRoot: string, trioRoot: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
-  const prefix = [join(appRoot, "node_modules", ".bin"), join(trioRoot, "node_modules", ".bin")].join(":");
+  const bins = [join(appRoot, "node_modules", ".bin"), join(trioRoot, "node_modules", ".bin")];
+  // bin/pnpm is executable. Corepack's pnpm 12 file is not, and Turbo execs pnpm.
+  if (existsSync(join(appRoot, "bin", "pnpm"))) bins.unshift(join(appRoot, "bin"));
+  const prefix = bins.join(":");
   env.PATH = env.PATH === undefined || env.PATH === "" ? prefix : `${prefix}:${env.PATH}`;
   for (const key of REMOTE_CACHE_ENV) delete env[key];
   env.TURBO_TELEMETRY_DISABLED = "1";
@@ -108,7 +111,7 @@ function runDirectTests(appRoot: string): number {
     return 0;
   }
   const result = runNodeTests(files);
-  process.stdout.write(result.output);
+  writeFully(1, result.output);
   return result.status;
 }
 

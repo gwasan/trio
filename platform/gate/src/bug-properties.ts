@@ -11,6 +11,17 @@ import { join, relative } from "node:path";
 import fc from "fast-check";
 import ts from "typescript";
 
+import { gitDepPath, type GitFetch } from "../../../packages/cli/src/git-build.ts";
+import {
+  gitTagPrepareRuns,
+  oldGitTagPrepareRuns,
+  oldPackedRuntimeOmitsSelf,
+  oldPortalAnswers,
+  oldReadmeBehaviourHolds,
+  packedRuntimeOmitsSelf,
+  portalAnswersWithoutRuntime,
+  readmeBehaviourHolds,
+} from "./release-behaviour.ts";
 import { gateSteps } from "../../../packages/cli/src/gate-steps.ts";
 import { parseConfigText, unknownKeyErrors } from "../../agent-runtime/src/config-error.ts";
 import { routineSettingsError } from "../../agent-runtime/src/routines.ts";
@@ -1123,6 +1134,49 @@ export const bugCases: readonly BugCase[] = [
     fc.string({ minLength: 1, maxLength: 6, unit: fc.constantFrom(..."abcdef") }),
     (token) => token.length > 0 && !buildConstructorScanner().includes(`${join("dist", "spikes")}`),
     () => buildConstructorScanner().includes(`${join("dist", "spikes")}`),
+  ),
+  make(
+    "bug: issue 69 a git tag prepare is approved",
+    "issue 69",
+    100,
+    fc.record({
+      version: fc.constantFrom("12.29.0", "12.0.0", "10.33.4"),
+      commit: fc.string({ minLength: 40, maxLength: 40, unit: fc.constantFrom(..."0123456789abcdef") }),
+      form: fc.constantFrom("clone" as GitFetch, "tarball" as GitFetch),
+    }),
+    (sample) => gitTagPrepareRuns(sample.version) && gitDepPath(sample.commit, sample.form).includes(sample.commit),
+    (sample) => oldGitTagPrepareRuns(sample.version),
+  ),
+  make(
+    "bug: issue 71 the portal starts without the runtime package",
+    "issue 71",
+    100,
+    fc.record({
+      team: fc.string({ minLength: 1, maxLength: 16, unit: fc.constantFrom(..."abcdefghijklmnopqrstuvwxyz") }),
+      kind: fc.constantFrom("health", "index", "chat"),
+    }),
+    (sample) => portalAnswersWithoutRuntime(sample.kind, sample.team),
+    () => oldPortalAnswers(),
+  ),
+  make(
+    "bug: issue 72 the runtime tarball does not depend on itself",
+    "issue 72",
+    100,
+    fc.record({
+      name: fc.constantFrom("yaml", "zod", "express"),
+      spec: fc.constantFrom("^2.8.1", "^4.6.7", "^5.1.0"),
+      self: fc.constantFrom("file:../../platform/agent-runtime", "file:../agent-runtime"),
+    }),
+    (sample) => packedRuntimeOmitsSelf(sample.name, sample.spec, sample.self),
+    () => oldPackedRuntimeOmitsSelf(),
+  ),
+  make(
+    "bug: issue 76 a new app starts from an empty folder",
+    "issue 76",
+    100,
+    fc.constantFrom("tarball", "runtime", "port", "group"),
+    (piece) => readmeBehaviourHolds(piece),
+    (piece) => oldReadmeBehaviourHolds(piece),
   ),
 ];
 

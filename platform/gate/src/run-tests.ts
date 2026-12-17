@@ -1,14 +1,20 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, globSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, globSync, readFileSync, readdirSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { basename, join, relative } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
 
+import { inFlightTests } from "./gate-test-reporter.ts";
 import { isDirectRun } from "./is-main.ts";
+import { createTempDir, deleteTempDir } from "./temp-dir.ts";
 import { changedPaths } from "./pr-diff.ts";
 import { repoRoot } from "./repo-root.ts";
 import { isDeclaredBuildOutput } from "./stack-profile.ts";
 import { selectNodeTests } from "./select-tests.ts";
+
+// Longer than the README walkthrough (about 7 minutes on CI). A hung test fails by name.
+const testTimeoutMs = 900_000;
 
 const nodeTestGlobs = [
   "apps/**/api/tests/**/*.test.ts",
@@ -219,6 +225,17 @@ function retryProblems(root: string): string[] {
   return problems;
 }
 
+/** Writes the whole buffer. process.stdout.write plus process.exit drops the tail of a large log. */
+export function writeFully(fd: number, text: string): void {
+  const bytes = Buffer.from(text);
+  let offset = 0;
+  while (offset < bytes.length) {
+    const wrote = writeSync(fd, bytes, offset, bytes.length - offset);
+    if (wrote <= 0) return;
+    offset += wrote;
+  }
+}
+
 export function runNodeTests(
   files: readonly string[],
   concurrency?: number,
@@ -226,15 +243,46 @@ export function runNodeTests(
   if (files.length === 0) {
     return { status: 1, output: "Fix: the test runner found no test files.\n" };
   }
-  const args = ["--experimental-strip-types", "--test", "--test-reporter", "tap"];
+  const flightDir = createTempDir("trio-gate-flight-");
+  const flight = join(flightDir, "tests");
+  writeFileSync(flight, "");
+  const reporter = fileURLToPath(new URL("./gate-test-reporter.ts", import.meta.url));
+  const args = [
+    "--experimental-strip-types",
+    "--test",
+    `--test-timeout=${testTimeoutMs}`,
+    "--test-reporter",
+    "tap",
+    "--test-reporter-destination",
+    "stdout",
+    "--test-reporter",
+    reporter,
+    "--test-reporter-destination",
+    join(flightDir, "reporter.txt"),
+  ];
   if (concurrency !== undefined) args.push("--test-concurrency", String(concurrency));
   args.push(...files);
-  const result = spawnSync(process.execPath, args, { encoding: "utf8", env: testEnv() });
+  const env = testEnv();
+  env.TRIO_GATE_TEST_FLIGHT = flight;
+  const result = spawnSync(process.execPath, args, {
+    encoding: "utf8",
+    env,
+    maxBuffer: 64 * 1024 * 1024,
+  });
   const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
+  const flightText = existsSync(flight) ? readFileSync(flight, "utf8") : "";
+  deleteTempDir(flightDir);
+  const running = inFlightTests(flightText);
+  const summary = [
+    `gate-test runner status=${result.status ?? "none"} signal=${result.signal ?? "none"}`,
+    ...(running.length === 0 ? ["gate-test in-flight: none"] : running.map((name) => `gate-test in-flight: ${name}`)),
+    ...(result.error === undefined ? [] : [`gate-test error: ${result.error.message}`]),
+  ].join("\n");
   const problems = nodeTestOutputProblems(output);
   const childStatus = result.status ?? 1;
-  if (problems.length === 0) return { status: childStatus, output };
-  return { status: childStatus === 0 ? 1 : childStatus, output: `${output}${problems.join("\n")}\n` };
+  const reported = `${output}${summary}\n${problems.join("\n")}${problems.length > 0 ? "\n" : ""}`;
+  if (problems.length === 0) return { status: childStatus, output: reported };
+  return { status: childStatus === 0 ? 1 : childStatus, output: reported };
 }
 
 export function nodeTestOutputProblems(output: string): string[] {
@@ -255,12 +303,41 @@ export function nodeTestOutputProblems(output: string): string[] {
   return problems;
 }
 
+function warmReadmeStore(root: string): number {
+  const behaviour = fileURLToPath(new URL("./release-behaviour.ts", import.meta.url));
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--experimental-strip-types",
+      "--input-type=module",
+      "--eval",
+      `import { warmReadmeStore } from ${JSON.stringify(pathToFileURL(behaviour).href)}; warmReadmeStore();`,
+    ],
+    { cwd: root, stdio: "inherit" },
+  );
+  return result.status ?? 1;
+}
+
 if (isDirectRun(import.meta.url)) {
   const root = repoRoot(import.meta.url);
   const files = selectNodeTests(nodeTestFiles(root), changedPaths(root, process.env)).map((file) => join(root, file));
   const problems = [...retryProblems(root), ...unrunTestProblems(root)];
-  const result = runNodeTests(files, availableParallelism());
-  if (problems.length > 0) process.stderr.write(`${problems.join("\n")}\n`);
-  process.stdout.write(result.output);
-  process.exit(problems.length > 0 ? 1 : result.status);
+  // The README property installs a real app. Beside the walkthrough that file's
+  // wall clock exceeds 30s, so it runs alone after the store is warm.
+  const readme = files.filter((file) => file.endsWith("bug-properties-readme.test.ts"));
+  const rest = files.filter((file) => !file.endsWith("bug-properties-readme.test.ts"));
+  if (files.some((file) => /bug-properties-(?:readme|git|release)\.test\.ts$/.test(file))) {
+    const warmed = warmReadmeStore(root);
+    if (warmed !== 0) process.exit(warmed);
+  }
+  const parts = [
+    ...(readme.length > 0 ? [runNodeTests(readme, 1)] : []),
+    ...(rest.length > 0 ? [runNodeTests(rest, availableParallelism())] : []),
+  ];
+  if (parts.length === 0) parts.push(runNodeTests([], availableParallelism()));
+  const output = parts.map((part) => part.output).join("");
+  const status = parts.reduce((code, part) => (code === 0 ? part.status : code), 0);
+  if (problems.length > 0) writeFully(2, `${problems.join("\n")}\n`);
+  writeFully(1, output);
+  process.exit(problems.length > 0 ? 1 : status);
 }

@@ -1,0 +1,27 @@
+#!/bin/sh
+# Turbo runs each package script as `pnpm run <script>` and execs that pnpm
+# directly. Corepack's pnpm 12 file is a shell script with no shebang, so the
+# kernel returns ENOEXEC ("Exec format error (os error 8)") and Turbo stops.
+# A shell retries that file. This launcher is a normal executable: it runs the
+# next pnpm on PATH, through a shell only when that file has no shebang.
+here=$(CDPATH= cd -P -- "$(dirname "$0")" && pwd -P) || exit $?
+saved=$PATH
+target=
+IFS=:
+for dir in $saved; do
+  if [ "$dir" = "$here" ] || [ ! -x "$dir/pnpm" ]; then
+    continue
+  fi
+  target=$dir/pnpm
+  break
+done
+unset IFS
+if [ -z "$target" ]; then
+  echo "Fix: pnpm was not found on PATH." >&2
+  exit 127
+fi
+bytes=$(od -An -t x1 -N 4 "$target" | tr -d ' \n')
+case $bytes in
+  7f454c46*|2321*) exec "$target" "$@" ;;
+esac
+exec /bin/sh "$target" "$@"

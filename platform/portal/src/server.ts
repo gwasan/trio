@@ -4,8 +4,6 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 
-import { acceptTeamChat } from "@trio/runtime";
-
 import { answerTurn, clientSource, liveModel, readGraphicalConfig, type GraphicalConfig } from "../../graphical-answers/src/index.ts";
 import { portalLinks, type PortalLink } from "./links.ts";
 import { loadPasswordFile, passwordMatches, presentedPassword, type TeamPasswords } from "./passwords.ts";
@@ -304,6 +302,17 @@ function graphicalSession(root: string, portal: PortalOptions): GraphicalSession
   };
 }
 
+async function acceptChat(team: string, text: string): Promise<string> {
+  let runtime: typeof import("@trio/runtime");
+  try {
+    runtime = await import("@trio/runtime");
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "the runtime failed to load";
+    throw new Error(`Fix: install the @trio/runtime tarball. ${reason}`);
+  }
+  return runtime.acceptTeamChat(team, text);
+}
+
 async function handle(
   req: IncomingMessage,
   res: ServerResponse,
@@ -353,7 +362,7 @@ async function handle(
       return;
     }
     try {
-      const reply = await acceptTeamChat(chatTeam, params.get("message") ?? "");
+      const reply = await acceptChat(chatTeam, params.get("message") ?? "");
       send(res, 200, "text/html; charset=utf-8", renderPage(chatTeam, await screenHtml(root, chatTeam), teams, reply));
     } catch (error) {
       send(res, 400, "text/plain; charset=utf-8", error instanceof Error ? error.message : "Fix: the chat message was refused.");

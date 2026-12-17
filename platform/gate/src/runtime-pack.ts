@@ -1,0 +1,41 @@
+/** The spike depends on this package through a relative file path. The published tarball is that package. */
+const RUNTIME_PACKAGE = "@trio/runtime";
+
+export function runtimeReleaseUrl(version: string): string {
+  return `https://github.com/gwasan/trio/releases/download/v${version}/trio-runtime-${version}.tgz`;
+}
+
+export function publishedRuntimeDependencies(
+  dependencies: Readonly<Record<string, string>>,
+): Record<string, string> {
+  const published: Record<string, string> = {};
+  for (const [name, spec] of Object.entries(dependencies)) {
+    if (name === RUNTIME_PACKAGE) continue;
+    published[name] = spec;
+  }
+  return published;
+}
+
+/**
+ * Install scripts in the runtime dependency tree. pnpm 12 refuses them unless
+ * the consumer names each package. pnpm 10.33.4 accepts the same keys.
+ */
+export const runtimeBuildAllows = [
+  "esbuild: true",
+  '"@google/genai": true',
+  "cpu-features: true",
+  "protobufjs: true",
+  "ssh2: true",
+] as const;
+
+/** pnpm 10 and pnpm 12 both read overrides from pnpm-workspace.yaml. */
+export function releaseWorkspaceYaml(version: string): string {
+  return [
+    "overrides:",
+    `  "${RUNTIME_PACKAGE}": "${runtimeReleaseUrl(version)}"`,
+    "allowBuilds:",
+    "  trio: true",
+    ...runtimeBuildAllows.map((line) => `  ${line}`),
+    "",
+  ].join("\n");
+}

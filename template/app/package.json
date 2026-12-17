@@ -14,8 +14,8 @@
     "trio": "github:gwasan/trio#v__TRIO_VERSION__"
   },
   "devDependencies": {
-    "@types/node": "^22.19.0",
-    "turbo": "2.11.16",
-    "typescript": "^5.9.3"
+    "@types/node": "22.19.3",
+    "turbo": "2.11.15",
+    "typescript": "5.9.3"
   }
 }

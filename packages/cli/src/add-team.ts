@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -218,6 +219,7 @@ export function addTeam(name: string | undefined, root: string, stack: string | 
   }
   applyScripts(root, name, areas);
   if (ensureTurbo(root) !== 0) return 1;
+  if (recordLockfile(root, name) !== 0) return 1;
   const login = ownerLogin(root);
   addCodeowners(root, name, login);
   addPassword(root, name);
@@ -272,6 +274,34 @@ function scaffoldsReady(areas: ResolvedAreas): boolean {
     return false;
   }
   return true;
+}
+
+function declaredDependencies(file: string): boolean {
+  if (!existsSync(file)) return false;
+  const pkg = JSON.parse(readFileSync(file, "utf8")) as {
+    dependencies?: Record<string, string>;
+    devDependencies?: Record<string, string>;
+  };
+  return Object.keys(pkg.dependencies ?? {}).length + Object.keys(pkg.devDependencies ?? {}).length > 0;
+}
+
+function recordLockfile(root: string, name: string): number {
+  if (!existsSync(join(root, "pnpm-lock.yaml"))) return 0;
+  const packages = ["api", "web"].map((area) => join(root, "apps", name, area, "package.json"));
+  if (!packages.some(declaredDependencies)) return 0;
+  // CI makes pnpm install frozen. The new package.json files are not in the
+  // lockfile yet, so record them here. A later install can stay frozen.
+  const result = spawnSync("pnpm", ["install", "--lockfile-only", "--no-frozen-lockfile"], {
+    cwd: root,
+    encoding: "utf8",
+    timeout: 180_000,
+    maxBuffer: 20 * 1024 * 1024,
+  });
+  if (result.status === 0) return 0;
+  const output = `${result.stdout ?? ""}${result.stderr ?? ""}${result.error?.message ?? ""}`.trim();
+  if (output !== "") console.error(output);
+  console.error("Fix: pnpm could not record the team dependencies in pnpm-lock.yaml.");
+  return 1;
 }
 
 function applyScripts(root: string, name: string, areas: ResolvedAreas): void {
