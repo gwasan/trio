@@ -74,18 +74,18 @@ There are eleven states and twenty-four moves. The retry limit is 2. A failed ga
 From a GitHub release tarball (no npm publish):
 
 ```sh
-pnpm add https://github.com/gwasan/trio/releases/download/v0.1.0/trio-0.1.0.tgz
+pnpm add https://github.com/gwasan/trio/releases/download/v0.2.0/trio-0.2.0.tgz
 ```
 
 Or from the tag, after that tag exists:
 
 ```sh
-pnpm add github:gwasan/trio#v0.1.0
+pnpm add github:gwasan/trio#v0.2.0
 ```
 
-Pushing the tag `v0.1.0` runs `.github/workflows/release.yml`. That job runs `pnpm gate` before it builds `dist/` and publishes three GitHub Release assets. It does not publish to npm. `dist/` is not committed.
+Pushing the tag `v0.2.0` runs `.github/workflows/release.yml`. That job runs `pnpm gate` before it builds `dist/` and publishes three GitHub Release assets. It does not publish to npm. `dist/` is not committed.
 
-Apps install the `trio` package for the CLI, the starter, and `deploy/aws`. The `trio` package does not include the agent runtime. The agent runtime is `@trio/runtime`, attached to the same release as `trio-runtime-0.1.0.tgz`, and it also contains the state machine. Install that tarball only when the app runs agents. `@trio/gate` is `trio-gate-0.1.0.tgz` on the same release.
+Apps install the `trio` package for the CLI, the starter, and `deploy/aws`. The `trio` package does not include the agent runtime. The agent runtime is `@trio/runtime`, attached to the same release as `trio-runtime-0.2.0.tgz`, and it also contains the state machine. Install that tarball only when the app runs agents. `@trio/gate` is `trio-gate-0.2.0.tgz` on the same release.
 
 ## New application
 
