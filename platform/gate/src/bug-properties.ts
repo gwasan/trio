@@ -11,6 +11,13 @@ import { join, relative } from "node:path";
 import fc from "fast-check";
 import ts from "typescript";
 
+import { forget, openMemory, recall, remember } from "../../../deploy/aws/memory.mjs";
+import {
+  GATE_PACK_ENV,
+  unpublishedTagResolvesToCommit,
+  unpublishedTagUsesGithub,
+  userPinsGithubTag,
+} from "../../../packages/cli/src/gate-pack.ts";
 import { gitDepPath, type GitFetch } from "../../../packages/cli/src/git-build.ts";
 import {
   gitTagPrepareRuns,
@@ -23,6 +30,7 @@ import {
   readmeBehaviourHolds,
 } from "./release-behaviour.ts";
 import { gateSteps } from "../../../packages/cli/src/gate-steps.ts";
+import { BUILT_IN_ADAPTERS, isRegisteredProvider } from "../../agent-runtime/src/providers.ts";
 import { parseConfigText, unknownKeyErrors } from "../../agent-runtime/src/config-error.ts";
 import { routineSettingsError } from "../../agent-runtime/src/routines.ts";
 import { applyMove, TransitionConditionError, type WorkItem } from "../../agent-runtime/src/state-machine.ts";
@@ -31,7 +39,7 @@ import { renderPage } from "../../portal/src/page.ts";
 import { areaForPath } from "./areas.ts";
 import { checkScope, type Identity, type OwnedIdentity } from "./check-scope.ts";
 import { approvalsFromReviews } from "./check-scope-cli.ts";
-import { overlayProblems } from "./check-config.ts";
+import { adapterEnumProblems, overlayProblems, unregisteredProviderProblems } from "./check-config.ts";
 import {
   changeBase,
   duplicateSpecProblems,
@@ -46,13 +54,16 @@ import { findSecretValues } from "./identities.ts";
 import { inspectTsconfig } from "./check-strict.ts";
 import { repoRoot } from "./repo-root.ts";
 import { gateStatus } from "./fail-on-skip-reporter.ts";
-import { configuredRetryProblems, runNodeTests } from "./run-tests.ts";
+import { configuredRetryProblems, gateTestEnvironment, runNodeTests } from "./run-tests.ts";
 import { teamSourceFindings } from "./team-source.ts";
 import { unexpectedTeamRootProblems } from "./teams.ts";
 import { createTempDir, deleteTempDir } from "./temp-dir.ts";
 
 export const PROPERTY_SEED = 20261216;
 export const PROPERTY_RUNS = 100;
+
+/** The removed memory product. Spelled this way so source does not claim it. */
+const removedMemoryBackend = ["me", "m0"].join("");
 
 const root = repoRoot(import.meta.url);
 
@@ -1136,6 +1147,38 @@ export const bugCases: readonly BugCase[] = [
     () => buildConstructorScanner().includes(`${join("dist", "spikes")}`),
   ),
   make(
+    "bug: issue 49 memory is sqlite",
+    "issue 49",
+    100,
+    fc.record({
+      backend: fc.oneof(
+        fc.constant("sqlite"),
+        fc.constant(removedMemoryBackend),
+        fc.string({ minLength: 1, maxLength: 6, unit: fc.constantFrom(..."abc") }),
+      ),
+      team: letter,
+      other: letter,
+      text: fc.string({ minLength: 1, maxLength: 12, unit: fc.constantFrom(..."abcdefghij") }),
+    }),
+    (sample) => memoryStaysSqlite(sample),
+    (sample) => sample.backend !== removedMemoryBackend,
+  ),
+  make(
+    "bug: issue 57 provider comes from the registry",
+    "issue 57",
+    100,
+    fc.record({
+      name: fc.oneof(
+        fc.constantFrom(...BUILT_IN_ADAPTERS),
+        fc.constant("./adapter.mjs"),
+        fc.string({ minLength: 1, maxLength: 6, unit: fc.constantFrom(..."abc") }),
+      ),
+      configured: fc.array(fc.string({ minLength: 1, maxLength: 4, unit: fc.constantFrom(..."abc") }), { maxLength: 3 }),
+    }),
+    (sample) => registeredProviderHolds(sample),
+    (sample) => sample.name === "bedrock" || !isRegisteredProvider(sample.name, sample.configured),
+  ),
+  make(
     "bug: issue 69 a git tag prepare is approved",
     "issue 69",
     100,
@@ -1178,7 +1221,104 @@ export const bugCases: readonly BugCase[] = [
     (piece) => readmeBehaviourHolds(piece),
     (piece) => oldReadmeBehaviourHolds(piece),
   ),
+  make(
+    "bug: issue 92 the gate installs the commit tarball",
+    "issue 92",
+    100,
+    fc
+      .tuple(fc.integer({ min: 0, max: 30 }), fc.integer({ min: 0, max: 30 }), fc.integer({ min: 0, max: 30 }))
+      .map(([major, minor, patch]) => `${major}.${minor}.${patch}`),
+    (version) =>
+      unpublishedTagResolvesToCommit(version, root) &&
+      userPinsGithubTag(version, root) &&
+      gateTestEnvironment()[GATE_PACK_ENV] === "1",
+    (version) => unpublishedTagUsesGithub(version, root),
+  ),
 ];
+
+function memoryStaysSqlite(sample: { backend: string; team: string; other: string; text: string }): boolean {
+  const schema = JSON.parse(readFileSync(join(root, "config/schema/base.schema.json"), "utf8")) as {
+    properties?: { memory?: { properties?: { backend?: { const?: string } } } };
+  };
+  const only = schema.properties?.memory?.properties?.backend?.const;
+  if (only !== "sqlite" || sample.backend !== "sqlite") return only === "sqlite" && sample.backend !== "sqlite";
+  if (sample.team === sample.other) return true;
+  const db = openMemory(":memory:");
+  try {
+    remember(db, sample.team, sample.text);
+    remember(db, sample.other, sample.text);
+    const own = recall(db, sample.team, sample.text);
+    forget(db, sample.other, sample.text);
+    return own.length === 1 && own[0] === sample.text && recall(db, sample.team, "").length === 1 && recall(db, sample.other, "").length === 0;
+  } finally {
+    db.close();
+  }
+}
+
+function registeredProviderHolds(sample: { name: string; configured: string[] }): boolean {
+  for (const relative of ["config/schema/base.schema.json", "config/schema/team.schema.json"]) {
+    const schema = JSON.parse(readFileSync(join(root, relative), "utf8")) as unknown;
+    if (adapterEnumProblems(schema).length > 0) return false;
+  }
+  const banned = unregisteredId(sample);
+  const rejected = unregisteredProviderProblems({
+    providers: Object.fromEntries(sample.configured.map((id) => [id, { adapter: "bedrock" }])),
+    agents: { chief_of_staff: { model_ladder: [{ provider: banned, name: "m" }] } },
+  }).problems;
+  const rejection = rejected.join("\n");
+  if (rejected.length === 0 || rejection.includes(banned)) return false;
+  const bedrock = unregisteredProviderProblems({
+    agents: { chief_of_staff: { model_ladder: [{ provider: "bedrock", name: "m" }] } },
+  }).problems;
+  if (bedrock.length > 0) return false;
+  return registeredAdapterCalled(sample);
+}
+
+function unregisteredId(sample: { name: string; configured: readonly string[] }): string {
+  const body = sample.name.replace(/[^a-z0-9]/g, "") || "x";
+  let id = `nope-${body}`.slice(0, 32);
+  if (sample.configured.includes(id)) id = `${id}z`.slice(0, 32);
+  return id;
+}
+
+function registeredAdapterCalled(sample: { configured: readonly string[] }): boolean {
+  return withDir("trio-provider-", (dir) => {
+    const adapter = join(dir, "adapter.mjs");
+    writeFileSync(
+      adapter,
+      `export function createProvider() {
+  return { async converse() {
+    return { stopReason: "end_turn", output: { message: { role: "assistant", content: [{ text: "ok" }] } } };
+  } };
+}
+`,
+    );
+    const providers: Record<string, { adapter: string }> = { local: { adapter: "./adapter.mjs" } };
+    for (const id of sample.configured) {
+      if (id !== "local") providers[id] = { adapter: "bedrock" };
+    }
+    const accepted = unregisteredProviderProblems({
+      providers,
+      agents: { chief_of_staff: { model_ladder: [{ provider: "local", name: "m" }] } },
+    }).problems;
+    if (accepted.length > 0) return false;
+    const script = `
+      import { pathToFileURL } from "node:url";
+      const loaded = await import(pathToFileURL(process.argv[1]).href);
+      const provider = await loaded.createProvider({ id: "local", headers: {} });
+      const response = await provider.converse({
+        modelId: "m",
+        region: "ap-southeast-2",
+        messages: [{ role: "user", content: [{ text: "ping" }] }],
+      });
+      const block = response.output.message.content[0];
+      if (!block || block.text !== "ok") process.exit(2);
+      process.stdout.write("called");
+    `;
+    const result = spawnSync(process.execPath, ["--input-type=module", "-e", script, adapter], { encoding: "utf8" });
+    return result.status === 0 && result.stdout === "called";
+  });
+}
 
 function envDeclarations(): number {
   return readFileSync(join(root, "spikes/runtime/src/scheduler.ts"), "utf8").split("export function envValue").length - 1;

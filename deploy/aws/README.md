@@ -41,7 +41,7 @@ Names start with the `app` value, so more than one app can share an account.
 
 Burstable instance types (`t…`) use standard CPU credits.
 
-The memory service is a small local store with `remember`, `recall`, and `forget`, filtered by team. It does not call a hosted model.
+The memory service is a SQLite file opened with `node:sqlite`. It stores `remember`, `recall`, and `forget`, filtered by team. It does not call a hosted model.
 
 ## State
 
