@@ -4,6 +4,7 @@ import { writeFileSync } from "node:fs";
 type RunnerTest = {
   readonly name?: string;
   readonly parent?: RunnerTest | null;
+  readonly parentTest?: RunnerTest | null;
   readonly subtests?: readonly RunnerTest[];
   readonly entryFile?: string;
   readonly finished?: boolean;
@@ -45,39 +46,56 @@ function unfinishedNames(root: RunnerTest): string[] {
   return names;
 }
 
+function fileFromArgv(): string {
+  // A test child is re-execed as `node <file>`. The runner parent has a longer argv.
+  const args = process.argv.slice(1).filter((arg) => !arg.startsWith("-"));
+  if (args.length !== 1) return "";
+  return args[0] ?? "";
+}
+
 /**
- * process.exit drops the child's reporter messages. The names below are the
- * tests that had not finished, written before the real exit. Tests that
- * already finished stay out of this list: the runner calls process.exit
- * after a normal file too.
+ * A hook's tests hang off parentTest. A test's tests hang off parent.
+ * Top-level code is neither, and the file path is the child argv.
  */
-function noteRegisteredTests(): void {
+function exitContext(current: unknown): { readonly root: RunnerTest | undefined; readonly file: string } {
+  const node = asTest(current);
+  const parentTest = asTest(node?.parentTest);
+  const root = parentTest !== undefined ? rootTest(parentTest) : node === undefined ? undefined : rootTest(node);
+  const file = root?.entryFile || fileFromArgv();
+  return { root, file };
+}
+
+/**
+ * process.exit and process.reallyExit both reach reallyExit, and both drop
+ * the child's reporter messages. The file line is written even when this
+ * call is not inside a test. A normal file never calls reallyExit.
+ */
+function noteExit(): void {
   const path = process.env.TRIO_GATE_TEST_FLIGHT;
   if (path === undefined || path === "") return;
-  const current = asTest(executionAsyncResource());
-  if (current === undefined) return;
-  const root = rootTest(current);
-  const file = root.entryFile ?? current.entryFile ?? "";
+  const { root, file } = exitContext(executionAsyncResource());
   if (file === "") return;
-  const lines = unfinishedNames(root)
-    .filter((name) => name !== file)
-    .map((name) => `registered\t${clean(name)}\t${clean(file)}\n`)
-    .join("");
-  if (lines === "") return;
+  const names =
+    root === undefined ? [] : unfinishedNames(root).filter((name) => name !== file);
+  const lines = [
+    `exited\t${clean(file)}\t${clean(file)}\n`,
+    ...names.map((name) => `registered\t${clean(name)}\t${clean(file)}\n`),
+  ].join("");
   writeFileSync(path, lines, { flag: "a" });
 }
 
-const realExit = process.exit;
+type ReallyExit = (code?: number) => never;
+const proc = process as NodeJS.Process & { reallyExit: ReallyExit };
+const realReallyExit = proc.reallyExit.bind(process);
 let leaving = false;
-const wrapped = ((code?: number) => {
+proc.reallyExit = ((code?: number) => {
   if (!leaving) {
     leaving = true;
     try {
-      noteRegisteredTests();
+      noteExit();
     } catch {
       // The process is already leaving. Losing the note still exits.
     }
   }
-  realExit(code);
-}) as typeof process.exit;
-process.exit = wrapped;
+  realReallyExit(code);
+}) as ReallyExit;

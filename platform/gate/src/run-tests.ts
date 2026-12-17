@@ -1,5 +1,5 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { existsSync, globSync, readFileSync, readdirSync, statSync, write, writeFileSync, writeSync } from "node:fs";
+import { existsSync, globSync, readFileSync, readdirSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { basename, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -226,14 +226,24 @@ function retryProblems(root: string): string[] {
 }
 
 const pause = new Int32Array(new SharedArrayBuffer(4));
+const blockingFds = new Set<number>();
 
 function isRetryableWrite(error: unknown): boolean {
   const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
   return code === "EAGAIN" || code === "EWOULDBLOCK";
 }
 
+function ensureBlocking(fd: number): void {
+  if (blockingFds.has(fd)) return;
+  blockingFds.add(fd);
+  const stream = fd === 1 ? process.stdout : fd === 2 ? process.stderr : undefined;
+  const handle = (stream as { _handle?: { setBlocking?: (blocking: boolean) => void } } | undefined)?._handle;
+  handle?.setBlocking?.(true);
+}
+
 /** Writes the whole buffer. process.stdout.write plus process.exit drops the tail of a large log. */
 export function writeFully(fd: number, text: string): void {
+  ensureBlocking(fd);
   const bytes = Buffer.from(text);
   let offset = 0;
   while (offset < bytes.length) {
@@ -248,53 +258,24 @@ export function writeFully(fd: number, text: string): void {
   }
 }
 
-/**
- * Writes without blocking the event loop. The caller is reading a child pipe;
- * a blocking write lets that pipe fill and the reporter's writeSync throws.
- */
-function writeLater(fd: number, text: string): Promise<void> {
-  const bytes = Buffer.from(text);
-  return new Promise((resolve) => {
-    const attempt = (offset: number): void => {
-      if (offset >= bytes.length) {
-        resolve();
-        return;
-      }
-      write(fd, bytes, offset, bytes.length - offset, null, (error, wrote) => {
-        if (isRetryableWrite(error)) {
-          setTimeout(() => attempt(offset), 2);
-          return;
-        }
-        if (error !== null || wrote <= 0) {
-          resolve();
-          return;
-        }
-        attempt(offset + wrote);
-      });
-    };
-    attempt(0);
-  });
-}
-
 function isFileResult(name: string, file: string): boolean {
   return name === file || resolve(name) === resolve(file);
 }
 
 /**
- * A child that calls process.exit is reported as one result named the file.
- * Tests still unfinished at that exit, and tests enqueued before a file-level
- * result when the exit note is missing, are the tests that exit hid.
- * Enqueued names from a file that reported its own tests are left alone.
+ * reallyExit drops the child's own results. The exit note names that file.
+ * Unfinished tests noted beside it are named too. A file that never calls
+ * reallyExit, including a file with no tests, is not in this list.
  */
 function hiddenTestNames(flightText: string): string[] {
   type Counts = Map<string, number>;
-  type Bucket = { reported: Counts; queued: Counts; registered: Counts; fileResult: boolean };
+  type Bucket = { reported: Counts; registered: Counts; exited: boolean };
   const files = new Map<string, Bucket>();
   const tally = (file: string): Bucket => {
     const key = resolve(file);
     const found = files.get(key);
     if (found !== undefined) return found;
-    const created = { reported: new Map(), queued: new Map(), registered: new Map(), fileResult: false };
+    const created = { reported: new Map(), registered: new Map(), exited: false };
     files.set(key, created);
     return created;
   };
@@ -304,20 +285,19 @@ function hiddenTestNames(flightText: string): string[] {
   for (const line of flightText.split("\n")) {
     const [kind, name, file] = line.split("\t");
     if (name === undefined || name === "" || file === undefined || file === "") continue;
-    if (isFileResult(name, file)) {
-      if (kind === "end" || kind === "fail") tally(file).fileResult = true;
+    if (kind === "exited") {
+      tally(file).exited = true;
       continue;
     }
+    if (isFileResult(name, file)) continue;
     const bucket = tally(file);
     if (kind === "end" || kind === "fail") add(bucket.reported, name);
-    else if (kind === "queue") add(bucket.queued, name);
     else if (kind === "registered") add(bucket.registered, name);
   }
   const missing: string[] = [];
-  for (const bucket of files.values()) {
-    const expected = bucket.registered.size > 0 ? bucket.registered : bucket.fileResult ? bucket.queued : undefined;
-    if (expected === undefined) continue;
-    for (const [name, count] of expected) {
+  for (const [file, bucket] of files) {
+    if (bucket.exited) missing.push(file);
+    for (const [name, count] of bucket.registered) {
       const gap = count - (bucket.reported.get(name) ?? 0);
       for (let index = 0; index < gap; index += 1) missing.push(name);
     }
@@ -522,17 +502,13 @@ async function runGate(): Promise<void> {
     const warmed = warmReadmeStore(root);
     if (warmed !== 0) process.exit(warmed);
   }
-  let pending = Promise.resolve();
   const run = (selected: readonly string[], concurrency: number) =>
-    runNodeTestsLive(selected, concurrency, (chunk, fd) => {
-      pending = pending.then(() => writeLater(fd, chunk));
-    });
+    runNodeTestsLive(selected, concurrency, (chunk, fd) => writeFully(fd, chunk));
   const parts = [
     ...(readme.length > 0 ? [await run(readme, 1)] : []),
     ...(rest.length > 0 ? [await run(rest, availableParallelism())] : []),
   ];
   if (parts.length === 0) parts.push(await run([], availableParallelism()));
-  await pending;
   for (const part of parts) writeFully(1, part.report);
   if (problems.length > 0) writeFully(2, `${problems.join("\n")}\n`);
   const status = parts.reduce((code, part) => (code === 0 ? part.status : code), 0);

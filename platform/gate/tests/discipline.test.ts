@@ -8,7 +8,8 @@ import { pathToFileURL } from "node:url";
 import { gateSteps } from "../../../packages/cli/src/gate-steps.ts";
 import { gateStatus } from "../src/fail-on-skip-reporter.ts";
 import { playwrightRetryProblems, runPlaywright } from "../src/run-playwright.ts";
-import { configuredRetryProblems, runNodeTests, runNodeTestsLive, unrunTestProblems } from "../src/run-tests.ts";
+import { gateTestFiles, configuredRetryProblems, runNodeTests, runNodeTestsLive, unrunTestProblems } from "../src/run-tests.ts";
+import { selectNodeTests } from "../src/select-tests.ts";
 import { repoRoot } from "../src/repo-root.ts";
 import { createTempDir, deleteTempDir, deleteTrackedTempDirs } from "../src/temp-dir.ts";
 
@@ -73,6 +74,10 @@ test("the test script uses the gate runner", () => {
 test("test files are discovered without a hand-edited manifest", () => {
   assert.equal(existsSync(join(root, "platform/gate/test-manifest.txt")), false);
   assert.deepEqual(unrunTestProblems(root), []);
+  const property = "platform/gate/tests/exit-early.property.test.ts";
+  const discovered = gateTestFiles(root);
+  assert.ok(discovered.includes(property));
+  assert.ok(selectNodeTests(discovered, ["platform/gate/src/run-tests.ts"]).includes(property));
 });
 
 test("the gate runs the runtime spike tests on Node 22", () => {
@@ -182,11 +187,19 @@ test("process.exit(0) fails every way a file can register a test", () => {
     "subtest.test.ts": ["subtest early", "subtest inner", "subtest later"],
     "suite.test.ts": ["suite early", "suite later"],
     "template.test.ts": ["template early", "template later"],
+    "really.test.ts": ["really early", "really later"],
   };
+  const fileLevel = [
+    "after.test.ts",
+    "afterEach.test.ts",
+    "before.test.ts",
+    "beforeEach.test.ts",
+    "toplevel.test.ts",
+  ];
   const files = readdirSync(dir)
     .filter((name) => name.endsWith(".test.ts"))
     .sort();
-  assert.deepEqual(files, Object.keys(expected).sort());
+  assert.deepEqual(files, [...Object.keys(expected), ...fileLevel].sort());
   const result = runNodeTests(files.map((name) => join(dir, name)));
   assert.notEqual(result.status, 0, result.output);
   const failed = new Set(
@@ -197,6 +210,12 @@ test("process.exit(0) fails every way a file can register a test", () => {
   );
   for (const [file, names] of Object.entries(expected)) {
     for (const name of names) assert.ok(failed.has(name), `${file} ${result.output}`);
+  }
+  for (const file of fileLevel) {
+    assert.ok(
+      [...failed].some((name) => name.endsWith(`/${file}`)),
+      `${file} ${result.output}`,
+    );
   }
   assert.equal(failed.has("middle before"), false, result.output);
 });
@@ -227,16 +246,15 @@ test("the runner prints a test start before the file finishes", async () => {
       file,
       'import { test } from "node:test";\ntest("slow", async () => { await new Promise((resolve) => setTimeout(resolve, 400)); });\n',
     );
-    const started = Date.now();
-    let firstAt = 0;
-    const result = await runNodeTestsLive([file], 1, () => {
-      if (firstAt === 0) firstAt = Date.now();
+    const chunks: string[] = [];
+    const result = await runNodeTestsLive([file], 1, (chunk, fd) => {
+      if (fd === 1) chunks.push(chunk);
     });
-    const finished = Date.now();
     assert.equal(result.status, 0, result.output);
-    assert.ok(firstAt > 0);
-    assert.ok(finished - started >= 400, `run finished in ${finished - started}ms`);
-    assert.ok(finished - firstAt >= 200, `first output ${finished - firstAt}ms before the end`);
+    const startChunk = chunks.findIndex((chunk) => chunk.includes("gate-test start slow"));
+    assert.ok(startChunk >= 0, chunks.join(""));
+    assert.equal(chunks.slice(0, startChunk + 1).join("").includes("ok "), false, chunks.join(""));
+    assert.match(chunks.slice(startChunk + 1).join(""), /ok .+slow/);
   } finally {
     deleteTempDir(dir);
   }

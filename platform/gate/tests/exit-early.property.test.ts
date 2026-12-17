@@ -30,9 +30,21 @@ const styles = [
   "helper",
   "local",
   "require",
+  "really",
+  "toplevel",
+  "before",
+  "beforeEach",
+  "after",
+  "afterEach",
 ] as const;
 
 type Style = (typeof styles)[number];
+
+const fileStyles = new Set<Style>(["toplevel", "before", "beforeEach", "after", "afterEach"]);
+
+function isFileStyle(style: Style): style is "toplevel" | "before" | "beforeEach" | "after" | "afterEach" {
+  return fileStyles.has(style);
+}
 
 type ExitSample = {
   readonly total: number;
@@ -62,8 +74,37 @@ function call(style: Style, name: string, body: string): string {
   return `test("${name}", () => { ${body} });`;
 }
 
+function outsideSource(value: ExitSample, index: number): string {
+  const tests: string[] = [];
+  for (let offset = 0; offset < value.total; offset += 1) {
+    const name = `s${index}t${offset}`;
+    const body = offset >= value.at ? "assert.equal(1, 2);" : "";
+    tests.push(`test("${name}", () => { ${body} });`);
+  }
+  if (value.style === "toplevel") {
+    return [
+      'import assert from "node:assert/strict";',
+      'import { test } from "node:test";',
+      "",
+      ...tests.slice(0, value.at),
+      `process.exit(${value.code});`,
+      ...tests.slice(value.at),
+      "",
+    ].join("\n");
+  }
+  return [
+    'import assert from "node:assert/strict";',
+    `import { ${value.style}, test } from "node:test";`,
+    "",
+    `${value.style}(() => { process.exit(${value.code}); });`,
+    ...tests,
+    "",
+  ].join("\n");
+}
+
 function source(value: ExitSample, index: number): string {
-  const header: Record<Style, string> = {
+  if (isFileStyle(value.style)) return outsideSource(value, index);
+  const header: Record<Exclude<Style, "toplevel" | "before" | "beforeEach" | "after" | "afterEach">, string> = {
     test: 'import { test } from "node:test";',
     it: 'import { it } from "node:test";',
     renamed: 'import { test as check } from "node:test";',
@@ -79,13 +120,14 @@ function source(value: ExitSample, index: number): string {
     local: 'import { test } from "node:test";\nlet check: typeof test;\ncheck = test;',
     require:
       'import { createRequire } from "node:module";\nconst require = createRequire(import.meta.url);\nconst { test } = require("node:test") as typeof import("node:test");',
+    really: 'import { test } from "node:test";',
   };
   const lines = ['import assert from "node:assert/strict";', header[value.style], ""];
   const calls: string[] = [];
   for (let offset = 0; offset < value.total; offset += 1) {
     const name = `s${index}t${offset}`;
-    const body =
-      offset === value.at ? `process.exit(${value.code});` : offset > value.at ? "assert.equal(1, 2);" : "";
+    const exit = value.style === "really" ? `process.reallyExit(${value.code});` : `process.exit(${value.code});`;
+    const body = offset === value.at ? exit : offset > value.at ? "assert.equal(1, 2);" : "";
     calls.push(call(value.style, name, body));
   }
   if (value.style === "describe") lines.push(`describe("group", () => {\n${calls.join("\n")}\n});`);
@@ -120,6 +162,10 @@ function runDraws(draws: readonly ExitSample[]): { readonly status: number; read
 }
 
 function missingNames(value: ExitSample, index: number, failed: ReadonlySet<string>): string[] {
+  if (isFileStyle(value.style)) {
+    const file = `s${index}.test.ts`;
+    return [...failed].some((name) => name.endsWith(`/${file}`)) ? [] : [file];
+  }
   const missing: string[] = [];
   for (let offset = value.at; offset < value.total; offset += 1) {
     const name = `s${index}t${offset}`;
@@ -132,8 +178,16 @@ test("process.exit at any point fails that test and every test after it", () => 
   assert.equal(SEED, 20261216);
   assert.ok(RUNS >= 100);
   assert.ok(styles.length >= 10);
-  const draws = fc.sample(sample, { seed: SEED, numRuns: RUNS });
-  assert.equal(draws.length, RUNS);
+  const required: ExitSample[] = [
+    { total: 2, at: 0, code: 0, style: "toplevel" },
+    { total: 2, at: 0, code: 0, style: "before" },
+    { total: 2, at: 0, code: 0, style: "beforeEach" },
+    { total: 2, at: 0, code: 0, style: "after" },
+    { total: 2, at: 0, code: 0, style: "afterEach" },
+    { total: 2, at: 0, code: 0, style: "really" },
+  ];
+  const draws = [...fc.sample(sample, { seed: SEED, numRuns: RUNS }), ...required];
+  assert.equal(draws.length, RUNS + required.length);
   const seen = new Set(draws.map((value) => value.style));
   assert.ok(seen.has("namespace") && seen.has("helper") && seen.has("local") && seen.has("require"));
   const outcome = runDraws(draws);

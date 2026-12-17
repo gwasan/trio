@@ -14,6 +14,7 @@ function clean(value: string): string {
 }
 
 let flightFd: number | undefined;
+let stdoutBlocking = false;
 const pause = new Int32Array(new SharedArrayBuffer(4));
 
 function record(text: string): void {
@@ -23,8 +24,16 @@ function record(text: string): void {
   writeSync(flightFd, text);
 }
 
-/** Retries when stdout is a full non-blocking pipe. A throw here kills the reporter. */
+/** A full non-blocking pipe throws EAGAIN from writeSync and kills the reporter. */
+function useBlockingStdout(): void {
+  if (stdoutBlocking) return;
+  stdoutBlocking = true;
+  const handle = (process.stdout as { _handle?: { setBlocking?: (blocking: boolean) => void } })._handle;
+  handle?.setBlocking?.(true);
+}
+
 function writeStdout(text: string): void {
+  useBlockingStdout();
   const bytes = Buffer.from(text);
   let offset = 0;
   while (offset < bytes.length) {
@@ -61,12 +70,6 @@ export default async function* gateTestReporter(source: AsyncIterable<TestEvent>
     const name = event.data?.name ?? "";
     const file = event.data?.file ?? "";
     if (name === "") continue;
-    if (event.type === "test:enqueue") {
-      const text = `queue\t${clean(name)}\t${clean(file)}\n`;
-      record(text);
-      yield text;
-      continue;
-    }
     if (event.type === "test:start") {
       const text = `start\t${clean(name)}\t${clean(file)}\n`;
       record(text);
