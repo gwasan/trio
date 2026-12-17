@@ -84,7 +84,7 @@ components:
   - id: Column
     kind: basic
     description: Vertical stack of child component ids. Use for mixed layouts and forms.
-    use_when: the answer has more than one component, such as a form or a mix. Do not add it around a single component.
+    use_when: the answer has more than one component stacked vertically, such as a chart and a table or a form. Do not add it around a single component. Do not place those components side by side.
     cues: []
     required: [children]
     properties:
@@ -96,7 +96,7 @@ components:
   - id: Row
     kind: basic
     description: Horizontal stack of child component ids.
-    use_when: the user asks for components side by side.
+    use_when: the user asks for components side by side. A chart and a table are stacked vertically.
     cues: []
     required: [children]
     properties:
@@ -214,7 +214,7 @@ components:
   - id: Chart
     kind: trio
     description: A bar or line chart of counts.
-    use_when: a bar or line chart of counts by group. labels are one per group, not one label per record. Do not wrap it in a frame. values are numbers.
+    use_when: a bar or line chart of counts by group. labels are one per group, not one label per record. Do not wrap it in a frame. values are numbers. Include the title.
     cues: ["chart", "bar chart", "line chart", "plot"]
     required: [title, kind, labels, values]
     properties:
@@ -237,7 +237,7 @@ components:
   - id: MermaidDiagram
     kind: trio
     description: A state diagram. Nodes send the show_state action.
-    use_when: a flow or a state machine. Not a table of work items and not a text field.
+    use_when: a flow or a state machine. Join states with -->. A line that is not an arrow is not a transition. Not a table of work items and not a text field.
     cues: ["state machine", "diagram"]
     required: [title, diagram, states, action]
     properties:

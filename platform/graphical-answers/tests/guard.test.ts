@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
 import fc from "fast-check";
@@ -19,7 +22,7 @@ import {
   type TransportResponse,
 } from "../src/model.ts";
 import { moduleRoot } from "../src/paths.ts";
-import { join } from "node:path";
+import { acceptRenderInput, explainRenderInput, renderToolSchema } from "../src/schema.ts";
 
 const catalog = loadCatalog(join(moduleRoot(), "catalog/components.yaml"));
 const seed = { seed: 20261216, numRuns: 100 };
@@ -59,8 +62,9 @@ test("shape phrases in the prompt match the catalog schema", () => {
   fc.assert(
     fc.property(fc.constantFrom(...catalog.components), (component) => {
       const line = prompt.split("\n").find((item) => item.startsWith(`${component.id}:`)) ?? "";
+      const actions = catalog.actions.map((action) => action.name);
       return Object.entries(component.properties).every(([key, schema]) => {
-        const phrase = propertyPhrase(key, schema);
+        const phrase = propertyPhrase(key, schema, actions);
         const opposite = phrase.includes("string") ? `${key} is an object` : phrase.includes("object") ? `${key} is a string` : "";
         return line.includes(phrase) && (opposite === "" || !line.includes(opposite));
       });
@@ -148,6 +152,24 @@ test("an extra diagram edge and a moved group item are wrong", () => {
     );
   assert.equal(contentAgrees(grouped("a", "b"), grouped("A", "B")), true);
   assert.equal(contentAgrees(grouped("a", "b"), grouped("b", "a")), false);
+  const moved = (big: { id: string; label: string }, small: { id: string; label: string }) =>
+    surface(
+      [
+        {
+          id: "root",
+          component: "GroupedList",
+          title: "Features",
+          groups: [
+            { name: "Big", items: [big] },
+            { name: "small", items: [small] },
+          ],
+        },
+      ],
+      "Features",
+    );
+  const alpha = { id: "a", label: "Alpha" };
+  const beta = { id: "b", label: "beta" };
+  assert.equal(contentAgrees(moved(alpha, beta), moved(beta, alpha)), false);
   fc.assert(
     fc.property(letters, letters, (from, to) => {
       const edge = from === to ? `${from}x` : to;
@@ -267,6 +289,176 @@ test("rendered output that copies the instruction is rejected", async () => {
     seed,
   );
 });
+
+test("mermaid's state parser is MIT and a non-transition is rejected on its line", () => {
+  const licence = JSON.parse(readFileSync(fileURLToPath(import.meta.resolve("mermaid/package.json")), "utf8")) as { license?: string };
+  assert.equal(licence.license, "MIT");
+  const divider = "stateDiagram-v2\n  state Active {\n    a --> b\n    --\n    c --> d\n  }";
+  const divided = diagramInput(divider, ["a", "b", "c", "d"]);
+  const open = diagramInput("stateDiagram-v2\n  state Active {\n    a --> b\n    c --> d\n  }", ["a", "b", "c", "d"]);
+  assert.match(explainRenderInput(divided).join(" "), /components\[0\]\.diagram: line 4 is not a transition/);
+  assert.equal(acceptRenderInput(divided), undefined);
+  assert.equal(contentAgrees(surface(divided.components, "Work"), surface(open.components, "Work")), false);
+  fc.assert(
+    fc.property(letters, letters, (from, to) => {
+      const target = from === to ? `${from}x` : to;
+      const arrow = `stateDiagram-v2\n  ${from} --> ${target}`;
+      const dash = `${arrow}\n  ${from} -- ${target}`;
+      const dotted = `${arrow}\n  ${from} -.-> ${target}`;
+      const upper = `stateDiagram-v2\n  ${from.toUpperCase()} --> ${target.toUpperCase()}`;
+      const good = diagramInput(arrow, [from, target]);
+      const bad = diagramInput(dash, [from, target]);
+      const dots = diagramInput(dotted, [from, target]);
+      const same = diagramInput(upper, [from.toUpperCase(), target.toUpperCase()]);
+      const badLine = explainRenderInput(bad).join(" ");
+      const dotLine = explainRenderInput(dots).join(" ");
+      return (
+        acceptRenderInput(good) !== undefined &&
+        contentAgrees(surface(good.components, "Work"), surface(same.components, "Work")) === true &&
+        contentAgrees(surface(bad.components, "Work"), surface(good.components, "Work")) === false &&
+        acceptRenderInput(bad) === undefined &&
+        acceptRenderInput(dots) === undefined &&
+        badLine.includes("components[0].diagram: line 3 is not a transition") &&
+        dotLine.includes("components[0].diagram: line 3 is not a transition")
+      );
+    }),
+    seed,
+  );
+});
+
+test("catalog action ids are the only actions in the tool schema and the prompt", () => {
+  const names = catalog.actions.map((action) => action.name);
+  const prompt = modelInstructions(catalog);
+  assert.equal(prompt.includes(`action is one of ${names.join(", ")}`), true);
+  assert.equal(prompt.includes(`event.name, one of ${names.join(", ")}`), true);
+  const column = catalog.components.find((component) => component.required.includes("children") && component.useWhen.includes("vertically"));
+  const row = catalog.components.find((component) => component.useWhen.includes("side by side"));
+  const chart = catalog.components.find((component) => component.useWhen.includes("Include the title."));
+  assert.ok(column !== undefined && row !== undefined && chart !== undefined);
+  assert.equal(prompt.includes(column.useWhen), true);
+  assert.equal(prompt.includes("Omit none of them."), true);
+  assert.equal(prompt.includes("Join states with -->."), true);
+  fc.assert(
+    fc.property(letters, (noise) => {
+      const invented = `act${noise}`;
+      const enums = actionEnums(renderToolSchema());
+      const table = {
+        title: "Features",
+        components: [{ id: "root", component: "Table", title: "Features", columns: ["summary"], rows: [{ id: "r1", cells: ["one"] }], action: invented }],
+      };
+      const object = {
+        title: "Features",
+        components: [{ id: "root", component: "Table", title: "Features", columns: ["summary"], rows: [{ id: "r1", cells: ["one"] }], action: { name: invented } }],
+      };
+      const event = {
+        title: "Features",
+        components: [
+          { id: "root", component: "Table", title: "Features", columns: ["summary"], rows: [{ id: "r1", cells: ["one"] }], action: { event: { name: invented } } },
+        ],
+      };
+      const named = explainRenderInput(table).join(" ");
+      const boxed = explainRenderInput(object).join(" ");
+      const nested = explainRenderInput(event).join(" ");
+      return (
+        enums.some((values) => values.join(",") === names.join(",")) &&
+        enums.every((values) => !values.includes(invented)) &&
+        acceptRenderInput(table) === undefined &&
+        named.includes(`unknown action '${invented}'`) &&
+        names.every((name) => named.includes(name) && boxed.includes(name) && nested.includes(name))
+      );
+    }),
+    seed,
+  );
+});
+
+test("removing the group name from the comparison hides a moved item", () => {
+  const source = readFileSync(join(moduleRoot(), "src/content.ts"), "utf8");
+  const template = "member:${name}:${id}:${label}";
+  assert.equal(source.includes(template), true);
+  const grouped = (big: { id: string; label: string }, small: { id: string; label: string }) =>
+    surface(
+      [
+        {
+          id: "root",
+          component: "GroupedList",
+          title: "Features",
+          groups: [
+            { name: "Big", items: [big] },
+            { name: "small", items: [small] },
+          ],
+        },
+      ],
+      "Features",
+    );
+  const alpha = { id: "a", label: "alpha" };
+  const beta = { id: "b", label: "beta" };
+  const placed = (templateText: string, big: { id: string; label: string }, small: { id: string; label: string }) =>
+    [fillMember(templateText, "big", big), fillMember(templateText, "small", small)].sort().join("|");
+  assert.equal(contentAgrees(grouped(alpha, beta), grouped(beta, alpha)), false);
+  const dropped = template.replace("${name}:", "");
+  assert.notEqual(dropped, template);
+  assert.equal(placed(template, alpha, beta) === placed(template, beta, alpha), false);
+  assert.equal(placed(dropped, alpha, beta) === placed(dropped, beta, alpha), true);
+});
+
+test("invalid tool input drops the failed exchange, and leaving it in keeps the tool result", async () => {
+  const source = readFileSync(join(moduleRoot(), "src/model.ts"), "utf8");
+  const call = "if (invalidInput) stripLastToolExchange(messages);";
+  assert.equal(source.includes(call), true);
+  assert.equal(source.replace(call, "").includes(call), false);
+  await fc.assert(
+    fc.asyncProperty(letters, async (noise) => {
+      const marker = `qq${noise}`;
+      const prompt = { catalog, text: "how many specs are there", callTool: async () => ({ marker, ...rows(1) }) };
+      const valid: TransportResponse = {
+        stopReason: "tool_use",
+        output: {
+          message: {
+            role: "assistant",
+            content: [{ toolUse: { toolUseId: "ok", name: "render", input: { title: "specs", components: [{ id: "root", component: "Stat", label: "Total specs", value: "1" }] } } }],
+          },
+        },
+      };
+      const { client, seen } = transport((_request, callNumber) => {
+        if (callNumber === 1) return dataCall();
+        if (callNumber === 2) throw new Error("ValidationException: toolUse.input is invalid");
+        return valid;
+      });
+      const result = await composeWithTransport(client, prompt);
+      const sent = JSON.stringify(seen[1]?.messages ?? "");
+      const after = JSON.stringify(seen[2]?.messages ?? "");
+      return result !== undefined && sent.includes(marker) && !after.includes(marker) && after.includes("tool input was invalid");
+    }),
+    seed,
+  );
+});
+
+function diagramInput(diagram: string, states: string[]): { title: string; components: Record<string, unknown>[] } {
+  return {
+    title: "Work",
+    components: [{ id: "root", component: "MermaidDiagram", title: "Work", diagram, states, action: "show_state" }],
+  };
+}
+
+function actionEnums(schema: unknown): string[][] {
+  const found: string[][] = [];
+  const visit = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item);
+      return;
+    }
+    if (typeof value !== "object" || value === null) return;
+    const record = value as { enum?: unknown };
+    if (Array.isArray(record.enum) && record.enum.every((item) => typeof item === "string")) found.push(record.enum);
+    for (const child of Object.values(record)) visit(child);
+  };
+  visit(schema);
+  return found;
+}
+
+function fillMember(template: string, name: string, item: { id: string; label: string }): string {
+  return template.replaceAll("${name}", name).replaceAll("${id}", item.id).replaceAll("${label}", item.label);
+}
 
 test("temporary keys and letter-digit secret keys are redacted", () => {
   fc.assert(

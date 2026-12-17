@@ -4,6 +4,7 @@ import { loadCatalog, type CatalogComponent, type ComponentCatalog } from "./cat
 import { surface } from "./messages.ts";
 import { catalogFile } from "./paths.ts";
 import { containsHostile, schemaAccepts } from "./schema-core.ts";
+import { parseStateDiagram } from "./state-diagram.ts";
 
 let document: object | undefined;
 let renderDocument: Record<string, unknown> | undefined;
@@ -48,13 +49,14 @@ const safeName = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 /** Accept a render-tool object only when the wrapped catalog messages validate. */
 export function acceptRenderInput(input: Record<string, unknown>): unknown[] | undefined {
   if (containsHostile(input) || unknownTopLevel(input).length > 0) return undefined;
-  if (Array.isArray(input.messages) && validateCatalog(input.messages) && actionProblems(componentsFromMessages(input.messages)).length === 0) {
-    return input.messages;
+  if (Array.isArray(input.messages) && validateCatalog(input.messages)) {
+    const components = componentsFromMessages(input.messages);
+    if (actionProblems(components).length === 0 && diagramProblems(components).length === 0) return input.messages;
   }
   if (!Array.isArray(input.components) || typeof input.title !== "string") return undefined;
   const components = input.components.filter((item): item is Record<string, unknown> => isRecord(item));
   if (components.length !== input.components.length) return undefined;
-  if (actionProblems(components).length > 0) return undefined;
+  if (actionProblems(components).length > 0 || diagramProblems(components).length > 0) return undefined;
   const messages = surface(components, input.title);
   return validateCatalog(messages) ? messages : undefined;
 }
@@ -72,6 +74,7 @@ export function explainRenderInput(input: Record<string, unknown>): string[] {
   if (Array.isArray(input.components)) {
     problems.push(...rootProblems(input.components));
     problems.push(...actionProblems(input.components));
+    problems.push(...diagramProblems(input.components));
     problems.push(...componentProblems(input.components));
   }
   const unique = [...new Set(problems)].slice(0, 6);
@@ -189,7 +192,7 @@ function joinPointer(path: string, instancePath: string): string {
 }
 
 function actionProblems(components: readonly unknown[]): string[] {
-  const names = loadCatalog(catalogFile()).actions.map((action) => action.name);
+  const names = actionIds();
   const allowed = new Set(names);
   const problems: string[] = [];
   components.forEach((item, index) => {
@@ -205,10 +208,9 @@ function walkAction(
   names: readonly string[],
   problems: string[],
 ): void {
-  const action = record.action;
-  if (typeof action === "string" && !allowed.has(action)) problems.push(actionLine(`${path}.action`, action, names));
-  if (isRecord(action) && isRecord(action.event) && typeof action.event.name === "string" && !allowed.has(action.event.name)) {
-    problems.push(actionLine(`${path}.action.event.name`, action.event.name, names));
+  if ("action" in record) {
+    const problem = actionProblem(`${path}.action`, record.action, allowed, names);
+    if (problem !== undefined) problems.push(problem);
   }
   for (const [key, value] of Object.entries(record)) {
     if (key === "action") continue;
@@ -218,6 +220,50 @@ function walkAction(
       });
     } else if (isRecord(value)) walkAction(value, `${path}.${key}`, allowed, names, problems);
   }
+}
+
+function actionProblem(path: string, action: unknown, allowed: ReadonlySet<string>, names: readonly string[]): string | undefined {
+  if (typeof action === "string") return allowed.has(action) ? undefined : actionLine(path, action, names);
+  if (isEventAction(action)) {
+    const name = action.event.name;
+    return typeof name === "string" && allowed.has(name) ? undefined : actionLine(`${path}.event.name`, typeof name === "string" ? name : "", names);
+  }
+  return actionLine(path, looseName(action), names);
+}
+
+function isEventAction(action: unknown): action is { event: { name?: unknown } } {
+  if (!isRecord(action) || Object.keys(action).length !== 1 || !isRecord(action.event)) return false;
+  const keys = Object.keys(action.event);
+  return keys.length === 1 && keys[0] === "name";
+}
+
+function looseName(action: unknown): string {
+  if (!isRecord(action)) return "";
+  if (typeof action.name === "string") return action.name;
+  if (isRecord(action.event) && typeof action.event.name === "string") return action.event.name;
+  return "";
+}
+
+function diagramProblems(components: readonly unknown[]): string[] {
+  const problems: string[] = [];
+  components.forEach((item, index) => {
+    if (!isRecord(item) || typeof item.diagram !== "string") return;
+    const parsed = parseStateDiagram(item.diagram);
+    if (!parsed.ok) {
+      problems.push(diagramLine(`components[${index}].diagram`, parsed.line));
+      return;
+    }
+    for (const line of parsed.dividerLines) problems.push(diagramLine(`components[${index}].diagram`, line));
+  });
+  return problems;
+}
+
+function diagramLine(path: string, line: number | undefined): string {
+  return line === undefined ? `${path}: could not be parsed` : `${path}: line ${line} is not a transition`;
+}
+
+function actionIds(): string[] {
+  return loadCatalog(catalogFile()).actions.map((action) => action.name);
 }
 
 function actionLine(path: string, name: string, allowed: readonly string[]): string {
@@ -240,7 +286,7 @@ function bedrockComponent(component: CatalogComponent): Record<string, unknown> 
     id: { type: "string", minLength: 1, maxLength: 64 },
     component: { enum: [component.id] },
   };
-  for (const [key, value] of Object.entries(component.properties)) properties[key] = inlineRefs(value);
+  for (const [key, value] of Object.entries(component.properties)) properties[key] = inlineRefs(value, key === "action" ? "action" : "value");
   return {
     type: "object",
     additionalProperties: false,
@@ -249,15 +295,26 @@ function bedrockComponent(component: CatalogComponent): Record<string, unknown> 
   };
 }
 
-function inlineRefs(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map((item) => inlineRefs(item));
+type RefRole = "value" | "action" | "event";
+
+function inlineRefs(value: unknown, role: RefRole = "value"): unknown {
+  if (Array.isArray(value)) return value.map((item) => inlineRefs(item, "value"));
   if (!isRecord(value)) return value;
   if (value.$ref === "#/$defs/text") return { type: "string", minLength: 1, maxLength: 400 };
   if (value.$ref === "#/$defs/longText") return { type: "string", minLength: 1, maxLength: 8000 };
-  if (value.$ref === "#/$defs/id") return { type: "string", minLength: 1, maxLength: 64 };
+  if (value.$ref === "#/$defs/id") {
+    return role === "action" || role === "event" ? { type: "string", enum: actionIds() } : { type: "string", minLength: 1, maxLength: 64 };
+  }
   const copy: Record<string, unknown> = {};
-  for (const [key, child] of Object.entries(value)) copy[key] = inlineRefs(child);
+  for (const [key, child] of Object.entries(value)) copy[key] = inlineRefs(child, childRole(role, key));
   return copy;
+}
+
+function childRole(role: RefRole, key: string): RefRole {
+  if (key === "action") return "action";
+  if (role === "action" && key === "event") return "event";
+  if (role === "event" && key === "name") return "event";
+  return "value";
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

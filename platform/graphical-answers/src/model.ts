@@ -276,7 +276,7 @@ function toolList(catalog: ComponentCatalog): TransportTool[] {
 }
 
 export function modelInstructions(catalog: ComponentCatalog): string {
-  const components = catalog.components.map((component) => componentLine(component)).join("\n");
+  const components = catalog.components.map((component) => componentLine(component, actionNames(catalog))).join("\n");
   const tools = catalog.tools.map((tool) => `${tool.name}: ${tool.description}`).join("\n");
   const example = exampleCall(catalog);
   const actions = catalog.actions.map((action) => action.name).join(", ");
@@ -301,20 +301,24 @@ export function modelInstructions(catalog: ComponentCatalog): string {
     .join("\n");
 }
 
-function componentLine(component: ComponentCatalog["components"][number]): string {
+function componentLine(component: ComponentCatalog["components"][number], actions: readonly string[]): string {
   const use = component.useWhen === "" ? component.description : `Use when ${component.useWhen}`;
   const together = component.together.length === 0 ? "" : ` Together: ${component.together.join(", ")}.`;
-  const required = component.required.join(", ");
+  const required = component.required.length === 0 ? "Required: none." : `Required: ${component.required.join(", ")}. Omit none of them.`;
   const shapes = Object.entries(component.properties)
-    .map(([key, schema]) => propertyPhrase(key, schema))
+    .map(([key, schema]) => propertyPhrase(key, schema, actions))
     .join("; ");
   const series = component.bind.series;
   const grouped = isRecord(series) && typeof series.by === "string" ? ` Labels are one per ${series.by} group, not one label per row.` : "";
-  return `${component.id}: ${use} Required: ${required === "" ? "none" : required}.${together} Shapes: ${shapes}.${grouped}`;
+  return `${component.id}: ${use} ${required}${together} Shapes: ${shapes}.${grouped}`;
+}
+
+function actionNames(catalog: ComponentCatalog): string[] {
+  return catalog.actions.map((action) => action.name);
 }
 
 function renderDescription(catalog: ComponentCatalog, example: string): string {
-  const lines = catalog.components.map((component) => componentLine(component)).join(" ");
+  const lines = catalog.components.map((component) => componentLine(component, actionNames(catalog))).join(" ");
   const sample = example === "" ? "" : ` Example: ${example}`;
   return `Return the graphical answer. Choose by Use when. ${lines} ${shapeRules()}${sample} The example shows the shape only.`;
 }
@@ -323,7 +327,14 @@ function shapeRules(): string {
   return "One component has id root. Each component has id and component. Put every prop on the component. Do not use a field named type. Do not nest props. Do not send components as a string. Send exactly one render call.";
 }
 
-export function propertyPhrase(name: string, schema: unknown): string {
+export function propertyPhrase(name: string, schema: unknown, actions: readonly string[] = []): string {
+  if (name === "action" && actions.length > 0 && isRecord(schema)) {
+    const list = actions.join(", ");
+    if (schema.type === "object" && isRecord(schema.properties) && isRecord(schema.properties.event)) {
+      return `${name} is an object with event.name, one of ${list}`;
+    }
+    if (schema.$ref === "#/$defs/id" || schema.type === "string") return `${name} is one of ${list}`;
+  }
   if (!isRecord(schema)) return `${name} is a value`;
   if (schema.$ref === "#/$defs/id") return `${name} is a string id`;
   if (schema.$ref === "#/$defs/text" || schema.$ref === "#/$defs/longText" || schema.type === "string") return `${name} is a string`;
@@ -358,9 +369,10 @@ function formExample(catalog: ComponentCatalog): string {
   if (acceptRenderInput(input) === undefined) return "";
   const layout = catalog.components.find((component) => component.id === catalog.layout);
   const button = catalog.components.find((component) => component.id === buttonId);
+  const names = actionNames(catalog);
   const phrases = [
-    layout === undefined ? "" : propertyPhrase("children", layout.properties.children),
-    button === undefined ? "" : propertyPhrase("action", button.properties.action),
+    layout === undefined ? "" : propertyPhrase("children", layout.properties.children, names),
+    button === undefined ? "" : propertyPhrase("action", button.properties.action, names),
   ].filter((line) => line !== "");
   return `Form example: ${JSON.stringify(input)} ${phrases.join(". ")}.`;
 }

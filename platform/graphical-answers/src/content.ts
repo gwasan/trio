@@ -3,6 +3,7 @@
  * answer for the same request. A value the model invented is not correct.
  * Component ids are not named here; data is recognised by its properties.
  */
+import { parseStateDiagram } from "./state-diagram.ts";
 
 const mermaidWord = new Set(["stateDiagram-v2", "stateDiagram", "state", "direction", "LR", "TB", "note", "left", "right", "of", "as", "end"]);
 
@@ -38,7 +39,11 @@ export function dataFacts(messages: unknown): string[] {
       }
     }
     if (typeof component.diagram === "string") {
-      for (const edge of diagramEdges(component.diagram)) facts.push(`edge:${edge}`);
+      const parsed = parseStateDiagram(component.diagram);
+      if (parsed.ok) {
+        for (const edge of parsed.edges) facts.push(`edge:${fold(edge.from)}-->${fold(edge.to)}`);
+        for (const line of parsed.dividerLines) facts.push(`separator:${line}`);
+      }
     }
     if (Array.isArray(component.labels) && Array.isArray(component.values)) {
       const count = Math.min(component.labels.length, component.values.length);
@@ -189,14 +194,9 @@ function dataValues(components: readonly Record<string, unknown>[]): string[] {
 }
 
 function diagramEdges(diagram: string): string[] {
-  const edges: string[] = [];
-  for (const match of diagram.matchAll(/([A-Za-z_][A-Za-z0-9_]*)\s*-->\s*([A-Za-z_][A-Za-z0-9_]*)/g)) {
-    const from = match[1] ?? "";
-    const to = match[2] ?? "";
-    if (from === "" || to === "" || mermaidWord.has(from) || mermaidWord.has(to)) continue;
-    edges.push(`${fold(from)}-->${fold(to)}`);
-  }
-  return edges;
+  const parsed = parseStateDiagram(diagram);
+  if (!parsed.ok) return [];
+  return parsed.edges.map((edge) => `${fold(edge.from)}-->${fold(edge.to)}`);
 }
 
 function toolEdges(tools: readonly unknown[]): Set<string> {
