@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { readFileSync, readdirSync } from "node:fs";
@@ -69,6 +69,24 @@ function publishedPorts(yaml) {
     if (inPorts && line.trim() !== "") inPorts = false;
   }
   return ports;
+}
+
+function runScript(args, env) {
+  return new Promise((resolve, reject) => {
+    const child = spawn("bash", args, { cwd: here, env: { ...process.env, ...env } });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk;
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk;
+    });
+    child.on("error", reject);
+    child.on("close", (status) => resolve({ status, stdout, stderr }));
+  });
 }
 
 function listen(handler) {
@@ -445,20 +463,16 @@ test("smoke against a local server checks every team and does not call tofu", { 
   });
   try {
     const config = join(root, "trio.config.yaml");
-    const passed = spawnSync("bash", [join(here, "trio-deploy.sh"), "smoke", "--config", config, "--base-url", `http://127.0.0.1:${healthy.port}`], {
-      cwd: here,
-      encoding: "utf8",
-      env: { ...process.env, TRIO_SMOKE_ATTEMPTS: "1" },
+    const passed = await runScript([join(here, "trio-deploy.sh"), "smoke", "--config", config, "--base-url", `http://127.0.0.1:${healthy.port}`], {
+      TRIO_SMOKE_ATTEMPTS: "1",
     });
     assert.equal(passed.status, 0, passed.stderr);
     assert.match(passed.stdout, /smoke: ok/);
     assert.match(passed.stdout, /GET \/payments\/health/);
     assert.match(passed.stdout, /POST \/agent\/round-trip/);
     assert.equal(passed.stdout.includes("tofu"), false);
-    const failed = spawnSync("bash", [join(here, "trio-deploy.sh"), "smoke", "--config", config, "--base-url", `http://127.0.0.1:${broken.port}`], {
-      cwd: here,
-      encoding: "utf8",
-      env: { ...process.env, TRIO_SMOKE_ATTEMPTS: "1" },
+    const failed = await runScript([join(here, "trio-deploy.sh"), "smoke", "--config", config, "--base-url", `http://127.0.0.1:${broken.port}`], {
+      TRIO_SMOKE_ATTEMPTS: "1",
     });
     assert.equal(failed.status, 1);
     const output = `${failed.stdout}${failed.stderr}`;

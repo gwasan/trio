@@ -267,12 +267,13 @@ The same three actions through the script, with state kept in the app:
 export AWS_PROFILE=your-profile
 export TRIO_CONFIG="$PWD/trio.config.yaml"
 export TRIO_STATE_FILE="$PWD/deploy/aws-state/terraform.tfstate"
-bash node_modules/trio/deploy/aws/trio-deploy.sh deploy
-bash node_modules/trio/deploy/aws/trio-deploy.sh smoke
-bash node_modules/trio/deploy/aws/trio-deploy.sh destroy
+root=$(pnpm root)
+bash "$root"/trio/deploy/aws/trio-deploy.sh deploy
+bash "$root"/trio/deploy/aws/trio-deploy.sh smoke
+bash "$root"/trio/deploy/aws/trio-deploy.sh destroy
 ```
 
-From this framework repository the script still deploys the portal stack and stores state in `deploy/aws/terraform.tfstate`:
+From this framework repository the script still deploys the portal stack and stores state in the gitignored terraform state file inside `deploy/aws`:
 
 ```sh
 export AWS_PROFILE=your-profile
@@ -281,7 +282,7 @@ bash deploy/aws/trio-deploy.sh smoke
 bash deploy/aws/trio-deploy.sh destroy
 ```
 
-`deploy` prints each team's HTTPS URL, a command that reads that team's password, and the UTC auto-stop schedule. It leaves the password out of the output. The framework schedule is `cron(0 13 * * ? *)` (13:00 UTC). A generated app leaves `aws.auto_stop` empty, so the instance keeps running until destroy. `aws.ssh_cidr` empty means port 22 has no rule. Set it to one CIDR, such as `203.0.113.4/32`, to open SSH to that range. `0.0.0.0/0` is rejected.
+`deploy` prints each team's HTTPS URL, a command that reads that team's password, and the UTC auto-stop schedule. It leaves the password out of the output. The framework schedule is `cron(0 13 * * ? *)` (13:00 UTC). A generated app leaves `aws.auto_stop` empty, so the instance keeps running until destroy. `aws.ssh_cidr` empty means port 22 has no rule. Set it to one CIDR, such as 203.0.113.4 with prefix 32, to open SSH to that address. A prefix of 0 on 0.0.0.0 is rejected.
 
 `smoke` checks, over HTTPS on the sslip.io hostname:
 
