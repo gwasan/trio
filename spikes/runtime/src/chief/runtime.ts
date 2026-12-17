@@ -3,7 +3,7 @@ import type { TeamMemory } from "../memory.js";
 import { ModelAdapter, isModelCallError } from "../model/adapter.js";
 import { createBedrockClient } from "../model/aws-client.js";
 import { RegistryClient, createProviderRegistry } from "../model/registry.js";
-import { SpendMeter, isSpendCapError } from "../model/spend.js";
+import { SpendMeter, isSpendCapError, isUnmeteredCallError } from "../model/spend.js";
 import type { BedrockConverseClient } from "../model/types.js";
 import { nextCron, startRuntime } from "@trio/runtime";
 
@@ -155,11 +155,13 @@ export class ChiefRuntime {
   private adapterFor(role: AgentRole, failures: number): ModelAdapter {
     const settings = readAt<AgentSettings>(this.options.config.agents, role);
     if (!settings) throw new Error(`Unknown agent ${role}`);
+    if (this.meter && this.item) this.meter.setWorkItem(this.item.identifier);
     return new ModelAdapter(
       this.bedrock,
       settings,
       this.options.config.region,
       failures,
+      this.options.config.modelRetry,
     );
   }
 
@@ -242,7 +244,7 @@ export class ChiefRuntime {
       return await this.applyGithub(event.identifier, event.trigger);
     } catch (error) {
       this.seen.delete(event.id);
-      if (isModelCallError(error) || isSpendCapError(error) || (error instanceof Error && error.name === "ModelCallError")) {
+      if (isModelCallError(error) || isSpendCapError(error) || isUnmeteredCallError(error) || (error instanceof Error && error.name === "ModelCallError")) {
         return this.stall();
       }
       throw error;
@@ -283,7 +285,7 @@ export class ChiefRuntime {
       });
       await runChiefTurn(agent, this.team, text);
     } catch (error) {
-      if (isModelCallError(error) || isSpendCapError(error) || (error instanceof Error && /Model call failed/.test(error.message))) {
+      if (isModelCallError(error) || isSpendCapError(error) || isUnmeteredCallError(error) || (error instanceof Error && /Model call failed/.test(error.message))) {
         return this.stall();
       }
       throw error;
@@ -399,7 +401,9 @@ export class ChiefRuntime {
       result = await this.expectReport(item.identifier);
     }
     if (result.usage && this.meter) {
-      this.meter.add(task.model, result.usage.inputTokens, result.usage.outputTokens);
+      this.meter.setWorkItem(item.identifier);
+      const provider = this.adapterFor("engineer", readAt<number>(failureCounts(item), "engineer") ?? 0).currentProvider();
+      this.meter.add(task.model, result.usage.inputTokens, result.usage.outputTokens, provider);
     }
     const expectedBranch = `work/${item.team}/${item.identifier}`;
     if (result.branch !== expectedBranch || !result.pullRequest || !result.commit) {

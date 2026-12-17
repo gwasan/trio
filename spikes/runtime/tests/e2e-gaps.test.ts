@@ -356,10 +356,17 @@ test("the spend meter stops the work item and counts OpenHands tokens", async ()
     price,
     5,
   );
+  silent.setWorkItem("silent-item");
   await assert.rejects(
-    () => silent.converse({ modelId: "openai.gpt-oss-20b-1:0", region, messages: [] }),
+    () => silent.converse({ modelId: "openai.gpt-oss-20b-1:0", provider: "bedrock", region, messages: [] }),
     /no usage block/,
   );
+  const silentRows = silent.attemptsFor("silent-item");
+  assert.equal(silentRows.length, 1);
+  assert.equal(silentRows[0]?.outcome, "failed");
+  assert.equal(silentRows[0]?.costUsd, 0);
+  assert.equal(silentRows[0]?.provider, "bedrock");
+  assert.equal(silent.attemptsFor("other-item").length, 0);
 });
 
 test("the chief draft spend cap stalls the item and keeps the wake", async () => {

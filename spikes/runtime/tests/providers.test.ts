@@ -478,15 +478,23 @@ providers:
   const bedrock = registry.get("bedrock");
   assert.ok(bedrock);
   const bedrockMeter = new SpendMeter(bedrock, config.prices, 5);
+  bedrockMeter.setWorkItem("silent-item");
   await assert.rejects(
     () =>
       bedrockMeter.converse({
         modelId: "openai.gpt-oss-20b-1:0",
+        provider: "bedrock",
         region,
         messages: [{ role: "user", content: [{ text: "ping" }] }],
       }),
     /no usage block/,
   );
+  const silentRows = bedrockMeter.attemptsFor("silent-item");
+  assert.equal(silentRows.length, 1);
+  assert.equal(silentRows[0]?.provider, "bedrock");
+  assert.equal(silentRows[0]?.outcome, "failed");
+  assert.equal(silentRows[0]?.costUsd, 0);
+  assert.equal(silentRows[0]?.inputTokens, undefined);
   const priced = new ScriptedBedrockClient(
     (): ConverseResponse => ({
       stopReason: "end_turn",
@@ -563,7 +571,10 @@ providers:
       "- { provider: missing, name: nope }",
     ),
   );
-  assert.throws(() => loadConfig(directory, "payments"), /Unknown provider missing/);
+  assert.throws(() => loadConfig(directory, "payments"), (error: unknown) => {
+    const message = error instanceof Error ? error.message : "";
+    return message.includes("Unknown provider") && !message.includes("missing");
+  });
 
   writeBase(
     directory,

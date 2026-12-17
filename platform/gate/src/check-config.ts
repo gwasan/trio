@@ -23,6 +23,7 @@ import {
 } from "../../agent-runtime/src/state-machine.ts";
 import { loadTeamRoutines } from "../../agent-runtime/src/start.ts";
 
+import { BUILT_IN_ADAPTERS, isBuiltInAdapter, isModulePath, isRegisteredProvider } from "../../agent-runtime/src/providers.ts";
 import { findSecretValues } from "./identities.ts";
 import { unreachableTransitions } from "./transition-graph.ts";
 import { isDirectRun } from "./is-main.ts";
@@ -117,7 +118,8 @@ function readSchema(schemaFile: string): SchemaNode {
 function schemaLines(file: string, schema: SchemaNode, stdout: string): string[] {
   return schemaErrors(stdout).flatMap((error) =>
     leaves(error).map(
-      (leaf) => `Fix: ${file} ${displayPointer(leaf.path)}: ${ruleText(leaf.message, patternsAt(schema, leaf.path))}`,
+      (leaf) =>
+        `Fix: ${file} ${displayPointer(leaf.path)}: ${ruleText(leaf.message, patternsAt(schema, leaf.path), leaf.path)}`,
     ),
   );
 }
@@ -221,7 +223,10 @@ function safeTest(pattern: string, token: string): boolean {
   }
 }
 
-function ruleText(message: string, patterns: readonly string[]): string {
+function ruleText(message: string, patterns: readonly string[], pointer = ""): string {
+  if (pointer.endsWith("memory.backend") || pointer.endsWith("/memory/backend")) {
+    return "sqlite is the only supported value";
+  }
   if (message.includes("does not match")) {
     const reference = patterns.some((pattern) => pattern.includes("secret://") || pattern.includes("env:"));
     return reference ? "must match secret:// or env:NAME" : "must match its schema pattern";
@@ -497,6 +502,114 @@ export function configProblems(root: string): string[] {
   problems.push(...transitionDrift(root));
   problems.push(...teamFolderProblems(root));
   problems.push(...passwordProblems(root));
+  problems.push(...adapterEnumDrift(root));
+  problems.push(...providerRegistryProblems(root));
+  return problems;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** The schema's adapter enum is the registry list. A hand edit that adds an id fails this check. */
+export function adapterEnumProblems(schema: unknown): string[] {
+  const defs = isRecord(schema) && isRecord(schema.$defs) ? schema.$defs : undefined;
+  const adapter = defs !== undefined && isRecord(defs.adapterId) ? defs.adapterId : undefined;
+  const found = adapter?.enum;
+  const expected = [...BUILT_IN_ADAPTERS];
+  if (!Array.isArray(found) || found.length !== expected.length || found.some((item, index) => item !== expected[index])) {
+    return ["Fix: the schema adapter enum must list the adapter registry, in that order."];
+  }
+  return [];
+}
+
+function adapterEnumDrift(root: string): string[] {
+  const problems: string[] = [];
+  for (const relative of ["config/schema/base.schema.json", "config/schema/team.schema.json"]) {
+    const file = join(root, relative);
+    if (adapterEnumProblems(readSchema(file)).length > 0) {
+      problems.push(`Fix: ${relative} adapter enum must list the adapter registry, in that order.`);
+    }
+  }
+  return problems;
+}
+
+/**
+ * A ladder provider must be a built-in adapter, a `providers` name, or a module path.
+ * The message names the path, not the rejected value.
+ */
+export function unregisteredProviderProblems(
+  document: unknown,
+  inherited: readonly string[] = [],
+): { readonly problems: string[]; readonly names: string[] } {
+  if (!isRecord(document)) return { problems: [], names: [...inherited] };
+  const names = [...inherited];
+  const problems: string[] = [];
+  if (isRecord(document.providers)) {
+    for (const [id, entry] of Object.entries(document.providers)) {
+      names.push(id);
+      if (!isRecord(entry) || typeof entry.adapter !== "string") {
+        problems.push(`Fix: providers.${id}.adapter is missing.`);
+        continue;
+      }
+      if (!isBuiltInAdapter(entry.adapter) && !isModulePath(entry.adapter)) {
+        problems.push(`Fix: providers.${id}.adapter must be a registered adapter or a module path.`);
+      }
+      if (
+        entry.adapter === "openai-compatible" &&
+        (typeof entry.base_url !== "string" || !/^https?:\/\//.test(entry.base_url))
+      ) {
+        problems.push(`Fix: providers.${id} uses openai-compatible and needs base_url.`);
+      }
+      if (entry.api_key !== undefined && (typeof entry.api_key !== "string" || !entry.api_key.startsWith("env:"))) {
+        problems.push(`Fix: providers.${id}.api_key must be an env:NAME reference.`);
+      }
+    }
+  }
+  const agents = isRecord(document.agents) ? document.agents : {};
+  for (const role of ["chief_of_staff", "engineer", "tester"]) {
+    const agent = agents[role];
+    if (!isRecord(agent)) continue;
+    problems.push(...rungProviderProblems(agent.model_ladder, `agents.${role}.model_ladder`, names));
+    problems.push(...rungProviderProblems(agent.fallback, `agents.${role}.fallback`, names));
+  }
+  const ladders = isRecord(document.model_ladders) ? document.model_ladders : {};
+  for (const role of ["chief_of_staff", "engineer", "tester"]) {
+    problems.push(...rungProviderProblems(ladders[role], `model_ladders.${role}`, names));
+  }
+  return { problems, names };
+}
+
+function rungProviderProblems(ladder: unknown, path: string, names: readonly string[]): string[] {
+  if (ladder === undefined) return [];
+  if (!Array.isArray(ladder)) return [`Fix: ${path} must be a list.`];
+  const problems: string[] = [];
+  for (let index = 0; index < ladder.length; index += 1) {
+    const rung = ladder[index];
+    const provider = isRecord(rung) && typeof rung.provider === "string" ? rung.provider : "";
+    if (!isRegisteredProvider(provider, names)) {
+      problems.push(`Fix: ${path}[${index}].provider is not a registered adapter.`);
+      continue;
+    }
+    if (provider === "openai-compatible" && !names.includes(provider)) {
+      problems.push(`Fix: ${path}[${index}].provider needs a providers entry with base_url.`);
+    }
+  }
+  return problems;
+}
+
+function providerRegistryProblems(root: string): string[] {
+  const base = readConfig(join(root, "config/base.yaml"));
+  if (base.errors.length > 0) return [];
+  const checked = unregisteredProviderProblems(base.value);
+  const problems = [...checked.problems];
+  for (const team of approvedTeams(root)) {
+    const file = join(root, "config/teams", team, "team.yaml");
+    if (!existsSync(file)) continue;
+    const parsed = readConfig(file);
+    if (parsed.errors.length > 0) continue;
+    problems.push(...unregisteredProviderProblems(parsed.value, checked.names).problems);
+  }
   return problems;
 }
 
