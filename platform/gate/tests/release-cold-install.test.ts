@@ -39,13 +39,14 @@ function pathWithoutMake(): string {
 
 function pnpmBinary(version: string): string {
   const dir = join(tmpdir(), `trio-pnpm-${version}`);
-  const binary = join(dir, "node_modules/pnpm/pnpm");
+  const binary = join(dir, "node_modules/.bin/pnpm");
   if (!existsSync(binary)) {
     execFileSync("npm", ["install", "--silent", "--prefix", dir, `pnpm@${version}`], {
       stdio: "pipe",
       timeout: 180_000,
     });
   }
+  if (!existsSync(binary)) throw new Error(`pnpm ${version} did not install a binary`);
   return binary;
 }
 

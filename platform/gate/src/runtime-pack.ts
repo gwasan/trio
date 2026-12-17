@@ -35,9 +35,12 @@ export const runtimeBuildAllows = [
  * The packed `trio` package has no prepare script, so a `trio` build
  * permission matches nothing and pnpm warns. ssh2 and cpu-features are
  * optional native builds; leaving both false skips node-gyp.
+ * pnpm 12 blocks the runtime tarball URL when it is a nested dependency.
+ * blockExoticSubdeps turns that check off for this override.
  */
 export function releaseWorkspaceYaml(version: string): string {
   return [
+    "blockExoticSubdeps: false",
     "overrides:",
     `  "${RUNTIME_PACKAGE}": "${runtimeReleaseUrl(version)}"`,
     "allowBuilds:",
