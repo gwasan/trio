@@ -1,6 +1,7 @@
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
+import { resolvedTrioPin } from "./gate-pack.ts";
 import { applyAllowBuilds, missingPnpmMessage, pnpmVersion, supportedPnpm, unsupportedPnpmMessage } from "./git-build.ts";
 import { trioRootFrom, trioVersion } from "./version.ts";
 
@@ -85,8 +86,19 @@ export function createApp(dir: string | undefined, env: NodeJS.ProcessEnv = proc
   };
   pkg.name = packageName(dir);
   pkg.packageManager = `pnpm@${pnpm}`;
-  const spec = releaseTrioSpec(cwd);
-  if (spec !== undefined && pkg.dependencies !== undefined) pkg.dependencies.trio = spec;
+  const release = releaseTrioSpec(cwd);
+  if (pkg.dependencies !== undefined) {
+    if (release !== undefined) pkg.dependencies.trio = release;
+    else {
+      try {
+        pkg.dependencies.trio = resolvedTrioPin(version, env, trio);
+      } catch (error) {
+        console.error(error instanceof Error ? error.message : String(error));
+        console.error("Fix: pack trio from this commit before installing it.");
+        return 1;
+      }
+    }
+  }
   writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
   console.log(`created ${dir} on trio ${version}`);
   return 0;
