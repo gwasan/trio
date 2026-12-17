@@ -502,8 +502,8 @@ async function runGate(): Promise<void> {
   writeFully(2, formatTestSelection(selection));
   const files = selection.files.map((file) => join(root, file));
   const problems = [...retryProblems(root), ...unrunTestProblems(root)];
-  // The README property installs a real app. Beside the walkthrough that file's
-  // wall clock exceeds 30s, so it runs alone after the store is warm.
+  // The README property installs a real app. It runs alone after the store is warm
+  // so that install does not share the machine with the rest of the suite.
   const readme = files.filter((file) => file.endsWith("bug-properties-readme.test.ts"));
   const rest = files.filter((file) => !file.endsWith("bug-properties-readme.test.ts"));
   if (files.some((file) => /bug-properties-(?:readme|git|release)\.test\.ts$/.test(file))) {

@@ -49,9 +49,19 @@ function portalCommands(root: string): string[] {
     .filter((line) => line.includes(root) && /platform\/portal\/src\/server\.(?:js|ts)/.test(line));
 }
 
-function tarballPackage(tarball: string): { name?: string; dependencies?: Record<string, string> } {
+function tarballPackage(tarball: string): {
+  name?: string;
+  dependencies?: Record<string, string>;
+  optionalDependencies?: Record<string, string>;
+  peerDependencies?: Record<string, string>;
+} {
   const text = execFileSync("tar", ["-xOzf", tarball, "package/package.json"], { encoding: "utf8" });
-  return JSON.parse(text) as { name?: string; dependencies?: Record<string, string> };
+  return JSON.parse(text) as {
+    name?: string;
+    dependencies?: Record<string, string>;
+    optionalDependencies?: Record<string, string>;
+    peerDependencies?: Record<string, string>;
+  };
 }
 
 function localScript(packed: string): string {
@@ -85,10 +95,10 @@ test(
     const runtimePackage = tarballPackage(join(packed, `trio-runtime-${version}.tgz`));
     assert.equal(runtimePackage.dependencies?.["@trio/runtime"], undefined);
     const gatePackage = tarballPackage(join(packed, `trio-gate-${version}.tgz`));
-    assert.equal(
-      gatePackage.dependencies?.["@trio/runtime"],
-      `https://github.com/gwasan/trio/releases/download/v${version}/trio-runtime-${version}.tgz`,
-    );
+    const runtimeTarball = `https://github.com/gwasan/trio/releases/download/v${version}/trio-runtime-${version}.tgz`;
+    assert.equal(gatePackage.dependencies?.["@trio/runtime"], undefined);
+    assert.equal(gatePackage.optionalDependencies?.["@trio/runtime"], undefined);
+    assert.equal(gatePackage.peerDependencies?.["@trio/runtime"], runtimeTarball);
     const script = localScript(packed);
     assert.equal(script.includes("github.com/gwasan/trio/releases/download"), false);
     const schema = join(trio, ".venv/bin/check-jsonschema");

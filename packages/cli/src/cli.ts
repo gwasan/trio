@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import { addTeam, type AreaStacks } from "./add-team.ts";
 import { check } from "./check.ts";
-import { createApp } from "./new-app.ts";
+import { createApp, type CreateAppIdentity } from "./new-app.ts";
 import { upgrade } from "./upgrade.ts";
 import { trioRootFrom } from "./version.ts";
 
@@ -104,9 +104,45 @@ function nameAndStack(args: readonly string[]): { readonly name: string | undefi
   return { name: names[0], stack: stack ?? "plain" };
 }
 
+function newAppRequest(args: readonly string[]): { readonly dir: string | undefined; readonly identity: CreateAppIdentity } {
+  let dir: string | undefined;
+  let repo: string | undefined;
+  let owner: string | undefined;
+  for (let index = 0; index < args.length; index += 1) {
+    const token = args[index];
+    if (token === "--repo" || token === "--owner") {
+      const value = args[index + 1];
+      if (value === undefined || value.startsWith("--")) throw new Error(`Fix: ${token} needs a value.`);
+      if (token === "--repo") {
+        if (repo !== undefined) throw new Error("Fix: --repo was given more than once.");
+        repo = value;
+      } else {
+        if (owner !== undefined) throw new Error("Fix: --owner was given more than once.");
+        owner = value;
+      }
+      index += 1;
+      continue;
+    }
+    if (token !== undefined && token.startsWith("--")) {
+      throw new Error(`Fix: ${token} is not a create-trio option. Pass the directory, --repo, and --owner.`);
+    }
+    if (dir !== undefined) throw new Error("Fix: create-trio takes one directory.");
+    dir = token;
+  }
+  return { dir, identity: { ...(repo !== undefined ? { repo } : {}), ...(owner !== undefined ? { owner } : {}) } };
+}
+
 export async function main(argv: readonly string[]): Promise<number> {
   const [command, ...rest] = argv;
-  if (command === "new") return createApp(rest[0]);
+  if (command === "new") {
+    try {
+      const request = newAppRequest(rest);
+      return createApp(request.dir, process.env, process.cwd(), request.identity);
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : "trio failed");
+      return 1;
+    }
+  }
   const teamArgs = teamRequest(command, rest);
   if (teamArgs !== undefined) {
     const parsed = nameAndStack(teamArgs);
@@ -133,7 +169,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     printVersion();
     return 0;
   }
-  console.error("Fix: use trio new <dir>, trio add team <name> [--stack <id> | --web-stack <id> --api-stack <id>], trio add-team <name> [--stack <id> | --web-stack <id> --api-stack <id>], trio check, trio upgrade [version], trio dev, trio deploy aws, trio deploy smoke, or trio destroy aws.");
+  console.error("Fix: use trio new <dir> [--repo <url>] [--owner <login>], trio add team <name> [--stack <id> | --web-stack <id> --api-stack <id>], trio add-team <name> [--stack <id> | --web-stack <id> --api-stack <id>], trio check, trio upgrade [version], trio dev, trio deploy aws, trio deploy smoke, or trio destroy aws.");
   return 1;
 }
 

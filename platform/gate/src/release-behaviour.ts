@@ -133,6 +133,67 @@ function runtimeManifest(): Record<string, string> {
   return (JSON.parse(text) as { dependencies?: Record<string, string> }).dependencies ?? {};
 }
 
+type PackedManifest = {
+  readonly dependencies?: Record<string, string>;
+  readonly optionalDependencies?: Record<string, string>;
+};
+
+const packedDepFields = ["dependencies", "optionalDependencies"] as const;
+
+export type PackedDepSample = {
+  readonly field: (typeof packedDepFields)[number];
+  readonly name: string;
+  readonly spec: string;
+};
+
+/** A url, tarball, or git spec naming another @trio package. Direct installs may use these. Subdependencies may not. */
+export function exoticTrioDependency(name: string, spec: string): boolean {
+  if (!name.startsWith("@trio/")) return false;
+  return (
+    spec.startsWith("https:") ||
+    spec.startsWith("http:") ||
+    spec.startsWith("git+") ||
+    spec.startsWith("git:") ||
+    spec.startsWith("github:") ||
+    spec.startsWith("file:") ||
+    spec.startsWith("link:") ||
+    spec.endsWith(".tgz")
+  );
+}
+
+let packedManifestCache: readonly PackedManifest[] | undefined;
+
+function readPackedManifests(): readonly PackedManifest[] {
+  if (packedManifestCache !== undefined) return packedManifestCache;
+  const version = packageVersion();
+  const dir = packedReleaseDir();
+  packedManifestCache = ["trio", "trio-runtime", "trio-gate"].map((name) => {
+    const text = execFileSync("tar", ["-xOzf", join(dir, `${name}-${version}.tgz`), "package/package.json"], {
+      encoding: "utf8",
+    });
+    return JSON.parse(text) as PackedManifest;
+  });
+  return packedManifestCache;
+}
+
+/** No packed manifest lists a url, tarball, or git spec under dependencies or optionalDependencies for another @trio package. */
+export function packedTrioDepsStayDirect(sample: PackedDepSample): boolean {
+  for (const manifest of readPackedManifests()) {
+    for (const field of packedDepFields) {
+      for (const [name, spec] of Object.entries(manifest[field] ?? {})) {
+        if (exoticTrioDependency(name, spec)) return false;
+      }
+    }
+  }
+  if (!exoticTrioDependency(sample.name, sample.spec)) return true;
+  return readPackedManifests().every((manifest) => (manifest[sample.field]?.[sample.name] ?? "") !== sample.spec);
+}
+
+/** The pre-fix gate package put the runtime tarball URL in dependencies. That shape is the counterexample. */
+export function oldPackedGateDependedOnRuntimeUrl(sample: PackedDepSample): boolean {
+  return !(sample.field === "dependencies" && sample.name === "@trio/runtime" && sample.spec.startsWith("https://"));
+}
+
 /** The release packing script's runtime tarball has no file: dependency on itself. */
 export function packedRuntimeOmitsSelf(name: string, spec: string, self: string): boolean {
   const manifest = runtimeManifest();
@@ -388,7 +449,7 @@ pnpm dev
 `;
 
 function propertyReadme(): string {
-  // The file budget is 30s. Turbo and the gate run in the corepack walkthrough.
+  // Turbo and the gate run in the corepack walkthrough.
   // This run is the install and the real pnpm dev / curl health check.
   return localReadme(packedReleaseDir())
     .replace("pnpm exec turbo run build --cache=local:rw\n", "")

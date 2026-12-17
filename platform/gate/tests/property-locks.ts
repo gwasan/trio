@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { after, test } from "node:test";
 
 import { bugCases } from "../src/bug-properties.ts";
@@ -69,7 +70,13 @@ export const counterexamples: Record<string, string> = {
   "bug: issue 71 the portal starts without the runtime package": '[{"team":"a","kind":"health"}]',
   "bug: issue 72 the runtime tarball does not depend on itself":
     '[{"name":"yaml","spec":"^2.8.1","self":"file:../../platform/agent-runtime"}]',
+  "bug: issue 107 a packed trio package does not depend on a tarball url":
+    '[{"field":"dependencies","name":"@trio/runtime","spec":"https://github.com/gwasan/trio/releases/download/v0.0.0/trio-runtime-0.0.0.tgz"}]',
   "bug: issue 76 a new app starts from an empty folder": '["tarball"]',
+  "bug: issue 87 a new app keeps the caller's git url and owner":
+    '[{"name":"a","owner":"a","host":"a","supplied":false}]',
+  "bug: issue 88 the generated README add command creates the team": '["a"]',
+  "bug: issue 89 a release tarball install does not build cpu-features": '["a"]',
   "bug: issue 92 the gate installs the commit tarball": '["0.0.0"]',
 };
 
@@ -97,6 +104,7 @@ export const parallelPropertyFiles: Record<string, readonly string[]> = {
   "bug-properties-release.test.ts": [
     "bug: issue 71 the portal starts without the runtime package",
     "bug: issue 72 the runtime tarball does not depend on itself",
+    "bug: issue 107 a packed trio package does not depend on a tarball url",
   ],
   "bug-properties-readme.test.ts": ["bug: issue 76 a new app starts from an empty folder"],
   "bug-properties-gate-pack.test.ts": ["bug: issue 92 the gate installs the commit tarball"],
@@ -104,19 +112,70 @@ export const parallelPropertyFiles: Record<string, readonly string[]> = {
     "bug: issue 49 memory is sqlite",
     "bug: issue 57 provider comes from the registry",
   ],
+  "bug-properties-spike.test.ts": [
+    "bug: PR12 spike list matches transitions.yaml",
+    "bug: PR16 spike guard is compared",
+  ],
+  "bug-properties-identity.test.ts": ["bug: issue 87 a new app keeps the caller's git url and owner"],
+  "bug-properties-commands.test.ts": ["bug: issue 88 the generated README add command creates the team"],
+  "bug-properties-tarball.test.ts": ["bug: issue 89 a release tarball install does not build cpu-features"],
 };
 
-// Measured 12.2s for bug-properties.test.ts with seed 20261216 and 100 runs.
-// The TypeScript binder and the constructor scanner each start a compiler, so
-// those properties run in their own files. 30s is more than twice the main
-// file and stays under 60s. The same budget covers the property files beside it.
+// Linux records waited children in /proc/self/stat. Userland CLK_TCK is 100.
+const linuxClockTicks = 100;
+
+function waitedChildCpuMicros(): number {
+  if (process.platform !== "linux") return 0;
+  const text = readFileSync("/proc/self/stat", "utf8");
+  const fields = text.slice(text.lastIndexOf(")") + 2).split(" ");
+  const cutime = Number(fields[13]);
+  const cstime = Number(fields[14]);
+  if (!Number.isFinite(cutime) || !Number.isFinite(cstime)) {
+    throw new Error("could not read waited child CPU time from /proc/self/stat");
+  }
+  return ((cutime + cstime) * 1_000_000) / linuxClockTicks;
+}
+
+function propertyCpuMicros(): number {
+  const usage = process.cpuUsage();
+  return usage.user + usage.system + waitedChildCpuMicros();
+}
+
+/** Waiting inflates the clock. Parallel children inflate the CPU sum. The file's own cost is the lesser. */
+export function propertyFileChargeMs(wallMs: number, cpuMs: number): number {
+  return Math.min(wallMs, cpuMs);
+}
+
+function propertyFileLabel(): string {
+  for (let i = process.argv.length - 1; i >= 0; i -= 1) {
+    const arg = process.argv[i];
+    if (arg !== undefined && arg.endsWith(".ts")) return arg.split("/").pop() ?? arg;
+  }
+  return "property-locks.ts";
+}
+
+// Seed 20261216 and 100 runs: the scanner file is about 7s and the main
+// property file is about 5s. 30s is more than twice that cost. The same
+// budget covers the property files beside it. A caller can tighten it, not raise it.
 export const PROPERTY_FILE_BUDGET_MS = 30_000;
 
-export function watchPropertyFile(): void {
-  const started = Date.now();
+export function watchPropertyFile(budgetMs = PROPERTY_FILE_BUDGET_MS): void {
+  if (!Number.isInteger(budgetMs) || budgetMs < 1 || budgetMs > PROPERTY_FILE_BUDGET_MS) {
+    throw new Error(`property file budget must be a whole number from 1 to ${PROPERTY_FILE_BUDGET_MS}ms`);
+  }
+  const startedCpu = propertyCpuMicros();
+  const startedWall = Date.now();
   after(() => {
-    const elapsed = Date.now() - started;
-    assert.ok(elapsed < PROPERTY_FILE_BUDGET_MS, `this property file took ${elapsed}ms. Budget is ${PROPERTY_FILE_BUDGET_MS}ms.`);
+    const cpuMs = Math.round((propertyCpuMicros() - startedCpu) / 1000);
+    const wallMs = Date.now() - startedWall;
+    const chargedMs = propertyFileChargeMs(wallMs, cpuMs);
+    process.stderr.write(
+      `property-budget file=${propertyFileLabel()} hook=property-locks.ts wall=${wallMs} cpu=${cpuMs} charged=${chargedMs}\n`,
+    );
+    assert.ok(
+      chargedMs < budgetMs,
+      `this property file took ${chargedMs}ms (wall ${wallMs}ms, process CPU ${cpuMs}ms). Budget is ${budgetMs}ms.`,
+    );
   });
 }
 
