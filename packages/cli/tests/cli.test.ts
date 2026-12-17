@@ -14,7 +14,7 @@ import { createApp, NEUTRAL_OWNER } from "../src/new-app.ts";
 import { missingReadmePaths } from "../src/readme-paths.ts";
 import { upgrade } from "../src/upgrade.ts";
 import { trioRootFrom } from "../src/version.ts";
-import { pinnedRefEnv } from "./pinned-ref.ts";
+import { headCommit, pinnedRefEnv } from "./pinned-ref.ts";
 
 const trio = trioRootFrom(import.meta.url);
 
@@ -730,7 +730,12 @@ test("a fresh app installs the pinned ref and passes trio check", { timeout: 300
     };
     assert.equal(pkg.dependencies.trio, pin);
     assert.equal(version, "0.2.1");
-    // The tag is not on GitHub yet. Git resolves the pin to this commit; pnpm then downloads that commit.
+    // The lockfile records a codeload commit. Point it at this checkout so pnpm downloads this commit, not the last release tag.
+    const lockPath = join(app, "pnpm-lock.yaml");
+    const lock = readFileSync(lockPath, "utf8");
+    const recorded = /codeload\.github\.com\/gwasan\/trio\/tar\.gz\/([0-9a-f]{40})/.exec(lock)?.[1];
+    assert.equal(typeof recorded, "string");
+    writeFileSync(lockPath, lock.replaceAll(recorded ?? "", headCommit(trio)));
     const env = pinnedRefEnv(mirror);
     const install = spawnSync("pnpm", ["install"], { cwd: app, encoding: "utf8", env, timeout: 240_000 });
     assert.equal(install.status, 0, `${install.stdout ?? ""}\n${install.stderr ?? ""}`);

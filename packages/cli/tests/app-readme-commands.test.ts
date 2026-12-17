@@ -40,7 +40,7 @@ test("each command in the generated README runs in a fresh app", { timeout: 900_
     const commands = appReadmeCommands(readme);
     const runtimeCommand = commands.find((command) => command.startsWith("pnpm add -w "));
     const addCommand = commands.find((command) => command.startsWith("pnpm exec trio add team "));
-    assert.equal(commands[0], "pnpm install");
+    assert.equal(commands[0], "pnpm install --no-frozen-lockfile");
     assert.equal(commands.at(-1), "pnpm dev");
     assert.match(runtimeCommand ?? "", /^pnpm add -w https:\/\/github\.com\/gwasan\/trio\/releases\/download\/v.+\/trio-runtime-.+\.tgz$/);
     assert.match(addCommand ?? "", /^pnpm exec trio add team \S+ --web-stack nextjs --api-stack nestjs$/);
@@ -53,8 +53,7 @@ test("each command in the generated README runs in a fresh app", { timeout: 900_
         .filter((command) => command !== "pnpm dev")
         .map((command) => (command.startsWith("pnpm add -w ") ? `pnpm add -w ${runtime}` : command)),
     ].join("\n");
-    const env = { ...process.env };
-    delete env.CI;
+    const env = { ...process.env, CI: "true" };
     delete env.PORT;
     const ran = spawnSync("sh", ["-c", script], {
       cwd: app,
