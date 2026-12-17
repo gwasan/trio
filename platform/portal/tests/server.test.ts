@@ -94,6 +94,37 @@ test("the portal serves seeded payments and the chat panel", async () => {
   }
 });
 
+test("a team page names the missing setting and hides the submitted password", async () => {
+  const previousFile = process.env.TRIO_SECRETS_FILE;
+  const previousDev = process.env.TRIO_DEV_SECRETS;
+  delete process.env.TRIO_SECRETS_FILE;
+  delete process.env.TRIO_DEV_SECRETS;
+  const server = start(0, { root: demo });
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address !== null && typeof address === "object");
+  const secret = "xyzsecretvalue";
+  try {
+    const page = await fetch(`http://127.0.0.1:${address.port}/team/payments`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: `password=${secret}`,
+    });
+    assert.equal(page.status, 401);
+    const html = await page.text();
+    assert.match(html, /Set TRIO_SECRETS_FILE\./);
+    assert.match(html, /Set TRIO_DEV_SECRETS\./);
+    assert.equal(html.includes(secret), false);
+  } finally {
+    if (previousFile === undefined) delete process.env.TRIO_SECRETS_FILE;
+    else process.env.TRIO_SECRETS_FILE = previousFile;
+    if (previousDev === undefined) delete process.env.TRIO_DEV_SECRETS;
+    else process.env.TRIO_DEV_SECRETS = previousDev;
+    server.close();
+    await once(server, "close");
+  }
+});
+
 test("a secrets file inside the app tree is ignored", async () => {
   const server = start(0, { root: demo, secretsFile: join(demo, "config/portal.yaml") });
   await once(server, "listening");

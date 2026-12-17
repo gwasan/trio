@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 
 import { answerTurn, clientSource, liveModel, readGraphicalConfig, type GraphicalConfig } from "../../graphical-answers/src/index.ts";
+import { missingPortalSettings } from "./access.ts";
 import { portalLinks, type PortalLink } from "./links.ts";
 import { loadPasswordFile, passwordMatches, presentedPassword, type TeamPasswords } from "./passwords.ts";
 import { renderIndex, renderPage, renderPassword } from "./page.ts";
@@ -269,6 +270,11 @@ export function start(port = 8080, options: PortalOptions | TeamPasswords | null
   const secretsFile = portal.secretsFile ?? (process.env.TRIO_SECRETS_FILE === "" ? undefined : process.env.TRIO_SECRETS_FILE);
   if (secretsFile !== undefined) ensureDevSecrets(root, secretsFile);
   const secrets = loadSecrets(root, secretsFile);
+  const missing = missingPortalSettings({
+    secretsFileSet: secretsFile !== undefined,
+    devSecretsOn: process.env.TRIO_DEV_SECRETS === "1",
+    secretsFileExists: secretsFile !== undefined && existsSync(secretsFile),
+  });
   const session = graphicalSession(root, portal);
   if (session.settings.enabled) {
     void clientSource().catch(() => {
@@ -276,7 +282,7 @@ export function start(port = 8080, options: PortalOptions | TeamPasswords | null
     });
   }
   const server = createServer((req, res) => {
-    void handle(req, res, root, secrets, session).catch((error: unknown) => {
+    void handle(req, res, root, secrets, session, missing).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : "portal failed";
       if (!res.headersSent) send(res, 500, "text/plain; charset=utf-8", message);
     });
@@ -313,12 +319,18 @@ async function acceptChat(team: string, text: string): Promise<string> {
   return runtime.acceptTeamChat(team, text);
 }
 
+function unauthorized(missing: readonly string[]): string {
+  if (missing.length === 0) return "Unauthorized";
+  return `Unauthorized. Set ${missing.join(" and ")}.`;
+}
+
 async function handle(
   req: IncomingMessage,
   res: ServerResponse,
   root: string,
   secrets: ReadonlyMap<string, string>,
   session: GraphicalSession,
+  missing: readonly string[],
 ): Promise<void> {
   if (req.method !== "GET" && req.method !== "HEAD" && req.method !== "POST") {
     send(res, 405, "text/plain; charset=utf-8", "Method not allowed");
@@ -341,7 +353,7 @@ async function handle(
   const chatTeam = /^\/team\/([a-z][a-z0-9-]{0,31})\/chat$/.exec(path)?.[1];
   if (chatTeam !== undefined) {
     if (session.settings.enabled) {
-      await serveChat(req, res, root, secrets, session, chatTeam);
+      await serveChat(req, res, root, secrets, session, chatTeam, missing);
       return;
     }
     if (req.method !== "POST") {
@@ -358,7 +370,7 @@ async function handle(
     const presented = bearer(req.headers.authorization) ?? params.get("password") ?? undefined;
     const cookie = cookieValue(req.headers.cookie, `trio_${chatTeam}`);
     if (!allowed(chatTeam, chatLink, secrets, presented, cookie)) {
-      send(res, 401, "text/plain; charset=utf-8", "Unauthorized");
+      send(res, 401, "text/plain; charset=utf-8", unauthorized(missing));
       return;
     }
     try {
@@ -387,7 +399,7 @@ async function handle(
   }
   const cookie = cookieValue(req.headers.cookie, `trio_${team}`);
   if (!allowed(team, link, secrets, presented, cookie)) {
-    send(res, 401, "text/html; charset=utf-8", renderPassword(team, teams));
+    send(res, 401, "text/html; charset=utf-8", renderPassword(team, teams, missing));
     return;
   }
   if (listed !== undefined) {
@@ -432,6 +444,7 @@ async function serveChat(
   secrets: ReadonlyMap<string, string>,
   session: GraphicalSession,
   team: string,
+  missing: readonly string[],
 ): Promise<void> {
   if (!session.settings.enabled) {
     send(res, 404, "text/plain; charset=utf-8", "Not found");
@@ -449,7 +462,7 @@ async function serveChat(
   const presented = bearer(req.headers.authorization);
   const cookie = cookieValue(req.headers.cookie, `trio_${team}`);
   if (!allowed(team, link, secrets, presented, cookie)) {
-    send(res, 401, "application/json; charset=utf-8", JSON.stringify({ error: "Unauthorized" }));
+    send(res, 401, "application/json; charset=utf-8", JSON.stringify({ error: unauthorized(missing) }));
     return;
   }
   let raw = "";

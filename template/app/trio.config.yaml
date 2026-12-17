@@ -28,3 +28,5 @@ identities:
     owns: all
 secrets:
   team_passwords: {}
+run:
+  spend_cap_usd: 5

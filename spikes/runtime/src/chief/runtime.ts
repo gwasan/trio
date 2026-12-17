@@ -5,7 +5,7 @@ import { createBedrockClient } from "../model/aws-client.js";
 import { RegistryClient, createProviderRegistry } from "../model/registry.js";
 import { SpendMeter, isSpendCapError } from "../model/spend.js";
 import type { BedrockConverseClient } from "../model/types.js";
-import { nextCron, startRuntime } from "@trio/runtime";
+import { claimsWrittenSpec, nextCron, specAttemptOutcome, specFileReady, startRuntime } from "@trio/runtime";
 
 import { appendFileSync, DueScheduler, fileURLToPath, mkdirSync, nodeSchedule, path, readAt, runCommand, type ScheduleFn } from "../scheduler.js";
 import {
@@ -47,6 +47,8 @@ export interface ChiefRuntimeOptions {
   repository?: string;
   /** When set, the runtime uses this instead of spawning gate.command. */
   runGate?: (item: WorkItem) => Promise<{ ok: boolean; log: string; defer?: boolean }>;
+  /** Send every model call through the adapter registry, including the fake provider. */
+  throughRegistry?: boolean;
   now?: () => Date;
   sleep?: (ms: number) => Promise<void>;
   schedule?: ScheduleFn;
@@ -102,8 +104,14 @@ export class ChiefRuntime {
     startRuntime(fileURLToPath(import.meta.url));
     this.team = options.config.team;
     this.scheduler = new DueScheduler(options.schedule ?? nodeSchedule);
-    const inner: BedrockConverseClient =
-      options.config.bedrockMode === "aws"
+    const inner: BedrockConverseClient = options.throughRegistry
+      ? new RegistryClient(() =>
+          createProviderRegistry(options.config, {
+            configDir: options.config.configDir,
+            bedrock: () => options.bedrock,
+          }),
+        )
+      : options.config.bedrockMode === "aws"
         ? new RegistryClient(() =>
             createProviderRegistry(options.config, {
               configDir: options.config.configDir,
@@ -194,6 +202,10 @@ export class ChiefRuntime {
     this.scheduler.stop();
   }
 
+  spentUsd(): number {
+    return this.meter?.spentUsd() ?? 0;
+  }
+
   async flush(): Promise<void> {
     await this.tail;
   }
@@ -269,34 +281,69 @@ export class ChiefRuntime {
     };
     this.item = item;
     this.write(item);
-    const before = this.drafts.drafts.length;
-    try {
-      const agent = createChiefAgent({
-        team: this.team,
-        adapter: this.adapterFor("chief_of_staff", failureCounts(item).chief_of_staff),
-        memory: this.options.memory,
-        drafts: this.drafts,
-        request: text,
-        sleep: this.options.sleep ?? ((ms) => new Promise((resolve) => {
-          nodeSchedule(() => resolve(), ms);
-        })),
-      });
-      await runChiefTurn(agent, this.team, text);
-    } catch (error) {
-      if (isModelCallError(error) || isSpendCapError(error) || (error instanceof Error && /Model call failed/.test(error.message))) {
-        return this.stall();
+    const ladder = this.options.config.agents.chief_of_staff.modelLadder.length;
+    let failures = failureCounts(item).chief_of_staff;
+    for (let attempt = 0; attempt < Math.max(ladder, 1); attempt += 1) {
+      const before = this.drafts.drafts.length;
+      let reply = "";
+      try {
+        const agent = createChiefAgent({
+          team: this.team,
+          adapter: this.adapterFor("chief_of_staff", failures),
+          memory: this.options.memory,
+          drafts: this.drafts,
+          request: text,
+          sleep: this.options.sleep ?? ((ms) => new Promise((resolve) => {
+            nodeSchedule(() => resolve(), ms);
+          })),
+        });
+        reply = await runChiefTurn(agent, this.team, text);
+      } catch (error) {
+        if (isModelCallError(error) || isSpendCapError(error) || (error instanceof Error && /Model call failed/.test(error.message))) {
+          return this.stall();
+        }
+        throw error;
       }
-      throw error;
-    }
-    const draft = this.drafts.drafts.at(-1);
-    if (!draft || this.drafts.drafts.length === before) {
+      const draft = this.drafts.drafts.length > before ? this.drafts.drafts.at(-1) : undefined;
+      if (draft) {
+        item = { ...item, why: draft.why, checks: draft.checks };
+        this.item = item;
+        this.write(item);
+      }
+      const claimed = draft !== undefined || claimsWrittenSpec(reply);
+      const ready = specFileReady(this.options.workRoot, item.team, item.identifier);
+      const outcome = specAttemptOutcome({
+        claimedWritten: claimed,
+        fileExists: ready,
+        rung: this.adapterFor("chief_of_staff", failures).rung,
+        ladderLength: ladder,
+      });
+      if (outcome === "written") {
+        item = await this.after(item, "draft_spec");
+        item = await this.after(item, "submit_spec");
+        this.item = item;
+        return { accepted: true, duplicate: false, state: item.state };
+      }
+      if (outcome === "retry") {
+        failures += 1;
+        continue;
+      }
+      if (outcome === "escalate") {
+        const stalled = this.stall();
+        return {
+          ...stalled,
+          accepted: false,
+          error: "The model claimed the spec was written, but the spec file is missing.",
+        };
+      }
       return this.stall();
     }
-    item = { ...item, why: draft.why, checks: draft.checks };
-    item = await this.after(item, "draft_spec");
-    item = await this.after(item, "submit_spec");
-    this.item = item;
-    return { accepted: true, duplicate: false, state: item.state };
+    const stalled = this.stall();
+    return {
+      ...stalled,
+      accepted: false,
+      error: "The model claimed the spec was written, but the spec file is missing.",
+    };
   }
 
   private async applyGithub(identifier: string, trigger: Trigger): Promise<AcceptResult> {

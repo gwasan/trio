@@ -1,7 +1,9 @@
-import { existsSync, realpathSync } from "node:fs";
-import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { pathToFileURL, fileURLToPath } from "node:url";
+
+import { dockerDaemonRunning } from "../../../platform/agent-runtime/src/docker-required.ts";
+import { devPortsFile, packagesFromApp, planDev, portalPort, readDevPorts, spendCapFrom, startDev } from "./dev-ports.ts";
 
 import { addTeam, type AreaStacks } from "./add-team.ts";
 import { check } from "./check.ts";
@@ -93,23 +95,75 @@ export async function main(argv: readonly string[]): Promise<number> {
   if (command === "dev") {
     const dir = directory(rest);
     const trio = trioRootFrom(import.meta.url);
+    const ports = readDevPorts(devPortsFile(dir));
+    const portal = portalPort(ports.portal, process.env.PORT);
     const serverJs = join(trio, "dist/platform/portal/src/server.js");
     const serverTs = join(trio, "platform/portal/src/server.ts");
-    const args = existsSync(serverJs) ? [serverJs] : ["--experimental-strip-types", serverTs];
-    const result = spawnSync(process.execPath, args, {
+    const portalArgs = existsSync(serverJs) ? [serverJs] : ["--experimental-strip-types", serverTs];
+    const processes = planDev({ ...ports, portal }, packagesFromApp(dir), {
       cwd: dir,
-      stdio: "inherit",
-      env: { ...process.env, TRIO_APP_ROOT: dir },
+      command: process.execPath,
+      args: portalArgs,
     });
-    return result.status ?? 1;
+    for (const proc of processes) {
+      const label = proc.team === undefined ? proc.role : `${proc.team} ${proc.role}`;
+      console.log(`${label} listening on ${proc.port}`);
+    }
+    return startDev(processes, dir);
+  }
+  if (command === "run") {
+    const dir = directory(rest);
+    const cleaned = withoutDir(rest);
+    const team = cleaned[0];
+    const request = cleaned.slice(1).join(" ").trim();
+    if (team === undefined || !/^[a-z][a-z0-9-]{0,31}$/.test(team)) {
+      console.error("Fix: trio run needs a team name and a request.");
+      return 1;
+    }
+    if (request === "") {
+      console.error("Fix: trio run needs the request text after the team name.");
+      return 1;
+    }
+    const configFile = join(dir, "trio.config.yaml");
+    const spendCapUsd = existsSync(configFile) ? spendCapFrom(readFileSync(configFile, "utf8")) : undefined;
+    const trio = trioRootFrom(import.meta.url);
+    const runner = await loadWorkRunner(trio);
+    const result = await runner.runLocalWorkItem({
+      team,
+      request,
+      workRoot: dir,
+      dockerPresent: dockerDaemonRunning(),
+      ...(spendCapUsd === undefined ? {} : { spendCapUsd }),
+    });
+    if (!result.ok) {
+      console.error(result.error ?? "Fix: the work item did not finish.");
+      return 1;
+    }
+    if (result.specPath !== undefined) console.log(result.specPath);
+    if (result.state !== undefined) console.log(result.state);
+    return 0;
   }
   if (command === "version" || command === "--version") {
     const { printVersion } = await import("./check.ts");
     printVersion();
     return 0;
   }
-  console.error("Fix: use trio new <dir>, trio add team <name> [--stack <id> | --web-stack <id> --api-stack <id>], trio add-team <name> [--stack <id> | --web-stack <id> --api-stack <id>], trio check, trio upgrade [version], or trio dev.");
+  console.error("Fix: use trio new <dir>, trio add team <name> [--stack <id> | --web-stack <id> --api-stack <id>], trio add-team <name> [--stack <id> | --web-stack <id> --api-stack <id>], trio check, trio upgrade [version], trio dev, or trio run <team> \"<request>\".");
   return 1;
+}
+
+async function loadWorkRunner(trioRoot: string): Promise<{
+  runLocalWorkItem: (options: {
+    team: string;
+    request: string;
+    workRoot: string;
+    dockerPresent: boolean;
+    spendCapUsd?: number;
+  }) => Promise<{ ok: boolean; specPath?: string; state?: string; error?: string }>;
+}> {
+  const local = join(trioRoot, "spikes/runtime/src/run-work.ts");
+  const packed = "@trio/runtime/agent";
+  return import(existsSync(local) ? pathToFileURL(local).href : packed);
 }
 
 const invoked = process.argv[1];

@@ -53,6 +53,9 @@ export { acceptTeamChat } from "./chat.ts";
 export { ENGINEER_BRIEF } from "./brief.ts";
 export { openHandsLaunch } from "./openhands.ts";
 export type { OpenHandsLaunch } from "./openhands.ts";
+export { DOCKER_FIX, dockerDaemonRunning, requireDocker } from "./docker-required.ts";
+export { claimsWrittenSpec, specAttemptOutcome, specFileReady } from "./spec-claim.ts";
+export type { SpecAttempt } from "./spec-claim.ts";
 export { PROTOTYPE_ESCAPES, PROTOTYPE_ESCAPE_NAMES } from "./escapes.ts";
 export {
   ConfigBoundaryError,
