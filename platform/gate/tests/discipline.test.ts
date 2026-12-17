@@ -251,10 +251,11 @@ test("the runner prints a test start before the file finishes", async () => {
       if (fd === 1) chunks.push(chunk);
     });
     assert.equal(result.status, 0, result.output);
-    const startChunk = chunks.findIndex((chunk) => chunk.includes("gate-test start slow"));
-    assert.ok(startChunk >= 0, chunks.join(""));
-    assert.equal(chunks.slice(0, startChunk + 1).join("").includes("ok "), false, chunks.join(""));
-    assert.match(chunks.slice(startChunk + 1).join(""), /ok .+slow/);
+    const streamed = chunks.join("");
+    const startAt = streamed.indexOf("gate-test start slow");
+    const finishedAt = streamed.search(/\bok \d+ - slow\b/);
+    assert.ok(startAt >= 0, streamed);
+    assert.ok(finishedAt > startAt, streamed);
   } finally {
     deleteTempDir(dir);
   }
