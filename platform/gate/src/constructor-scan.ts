@@ -1,9 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { createTempDir, deleteTempDir } from "./temp-dir.ts";
+import { createTempDir, createTempDirIn, deleteTempDir } from "./temp-dir.ts";
 
 const scannableName = /\.(?:ts|tsx|js|jsx|cjs|mjs|mts|cts)$/;
 const scannerFiles = ["check-timers.js", "banned-identifiers.js", "scheduler.js", "check-timers-cli.js"];
@@ -20,9 +20,8 @@ function repoFromGateSrc(here: string): string {
 /** Copy the compiled scanner out of dist. A test rebuild deletes dist while a scan is starting. */
 function snapshotScanner(sourceDir: string): string {
   const parent = join(repoFromGateSrc(dirname(fileURLToPath(import.meta.url))), ".scanner");
-  mkdirSync(parent, { recursive: true });
   for (let attempt = 0; attempt < 8; attempt += 1) {
-    const stable = mkdtempSync(join(parent, "snap-"));
+    const stable = createTempDirIn(parent, "snap-");
     try {
       for (const name of scannerFiles) copyFileSync(join(sourceDir, name), join(stable, name));
       const banned = readFileSync(join(stable, "banned-identifiers.js"), "utf8");
@@ -36,7 +35,7 @@ function snapshotScanner(sourceDir: string): string {
     } catch {
       // dist was replaced between the exists check and the copy.
     }
-    rmSync(stable, { recursive: true, force: true });
+    deleteTempDir(stable);
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
   }
   throw new Error("constructor scan needs dist/spikes/runtime/src/check-timers.js. Run pnpm install.");
