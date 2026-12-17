@@ -92,8 +92,61 @@ test("an unknown stack id fails the team file and a missing id stays plain", () 
     assert.equal(problems.length, 1);
     assert.match(problems[0] ?? "", /Fix: config\/teams\/ledger\/team\.yaml stack must name a file in config\/stacks\//);
     assert.match(problems[0] ?? "", /nextjs/);
-    assert.equal(readTeamStack(dir, "billing"), "plain");
-    assert.equal(readTeamStack(dir, "ledger"), "plain");
+    assert.equal(readTeamStack(dir, "billing", "api"), "plain");
+    assert.equal(readTeamStack(dir, "billing", "web"), "plain");
+    assert.equal(readTeamStack(dir, "ledger", "api"), "plain");
+    assert.equal(readTeamStack(dir, "ledger", "web"), "plain");
+  } finally {
+    deleteTempDir(dir);
+  }
+});
+
+test("a mapping names one profile per area and a string still applies to its area", () => {
+  const dir = temp();
+  try {
+    const folder = join(dir, "config/teams/payments");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(
+      join(folder, "team.yaml"),
+      "team: payments\nstack:\n  web: nextjs\n  api: nestjs\nextra_checks: []\ntools: []\n",
+    );
+    assert.equal(readTeamStack(dir, "payments", "web"), "nextjs");
+    assert.equal(readTeamStack(dir, "payments", "api"), "nestjs");
+    assert.deepEqual(teamStackProblems(dir), []);
+    mkdirSync(join(dir, "apps/payments/web/src"), { recursive: true });
+    mkdirSync(join(dir, "apps/payments/api/src"), { recursive: true });
+    for (const relative of [
+      "apps/payments/api/package.json",
+      "apps/payments/api/tsconfig.json",
+      "apps/payments/api/openapi.yaml",
+      "apps/payments/api/src/index.ts",
+      "apps/payments/web/package.json",
+      "apps/payments/web/tsconfig.json",
+      "apps/payments/web/src/index.ts",
+      "config/teams/payments/routines.yaml",
+      "specs/payments/.gitkeep",
+    ]) {
+      const path = join(dir, relative);
+      mkdirSync(join(path, ".."), { recursive: true });
+      writeFileSync(path, relative.endsWith(".gitkeep") ? "" : "{}\n");
+    }
+    const problems = layoutProblems(dir);
+    assert.ok(problems.some((line) => line.includes("apps/payments/web") && line.includes("app, pages")), problems.join("\n"));
+    assert.ok(problems.some((line) => line.includes("apps/payments/api/src/main.ts")), problems.join("\n"));
+    writeFileSync(join(folder, "team.yaml"), "team: payments\nstack: nextjs\nextra_checks: []\ntools: []\n");
+    assert.equal(readTeamStack(dir, "payments", "web"), "nextjs");
+    assert.equal(readTeamStack(dir, "payments", "api"), "plain");
+    writeFileSync(join(folder, "team.yaml"), "team: payments\nstack:\n  web: nestjs\nextra_checks: []\ntools: []\n");
+    const mismatch = teamStackProblems(dir);
+    assert.match(mismatch.join("\n"), /Fix: config\/teams\/payments\/team\.yaml stack\.web is nestjs, which applies to api/);
+    const bin = checkJsonschemaBin(root);
+    const schema = join(root, "config/schema/team.schema.json");
+    writeFileSync(join(folder, "team.yaml"), "team: payments\nstack:\n  web: nextjs\n  api: nestjs\nextra_checks: []\ntools: []\n");
+    const matched = validateSchema(bin, schema, join(folder, "team.yaml"));
+    assert.equal(matched.ok, true, matched.message);
+    writeFileSync(join(folder, "team.yaml"), "team: payments\nstack:\n  screen: nextjs\nextra_checks: []\ntools: []\n");
+    const rejected = validateSchema(bin, schema, join(folder, "team.yaml"));
+    assert.equal(rejected.ok, false, rejected.message);
   } finally {
     deleteTempDir(dir);
   }

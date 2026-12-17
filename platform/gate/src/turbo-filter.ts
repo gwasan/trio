@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 import { changedPaths } from "./pr-diff.ts";
+import { isBuildOutput } from "./scan-roots.ts";
 import { TEAM_NAME } from "./teams.ts";
 
 export type WorkspacePackage = {
@@ -102,7 +103,7 @@ const RELATIVE_IMPORT = /(?:^|[^\w$])(?:from|import)\s*(?:\(\s*)?["'](\.[^"']+)[
 
 function sourceFiles(dir: string, out: string[]): void {
   for (const name of readdirSync(dir)) {
-    if (name === "node_modules" || name === "dist" || name === ".turbo") continue;
+    if (name === "node_modules" || name === ".turbo" || isBuildOutput(name)) continue;
     const path = join(dir, name);
     if (statSync(path).isDirectory()) {
       sourceFiles(path, out);

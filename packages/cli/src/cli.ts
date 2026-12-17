@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { addTeam } from "./add-team.ts";
+import { addTeam, type AreaStacks } from "./add-team.ts";
 import { check } from "./check.ts";
 import { createApp } from "./new-app.ts";
 import { upgrade } from "./upgrade.ts";
@@ -31,22 +31,53 @@ function teamRequest(command: string | undefined, rest: readonly string[]): read
   return undefined;
 }
 
-function nameAndStack(args: readonly string[]): { readonly name: string | undefined; readonly stack: string } {
+function flagValue(args: readonly string[], index: number, flag: string): string {
+  const value = args[index + 1];
+  if (value === undefined || value.startsWith("--")) throw new Error(`Fix: ${flag} needs a profile id.`);
+  return value;
+}
+
+function nameAndStack(args: readonly string[]): { readonly name: string | undefined; readonly stack: string | AreaStacks } {
   const cleaned = withoutDir(args);
-  let stack = "plain";
+  let stack: string | undefined;
+  let web: string | undefined;
+  let api: string | undefined;
   const names: string[] = [];
   for (let index = 0; index < cleaned.length; index += 1) {
     const token = cleaned[index];
     if (token === "--stack") {
-      const value = cleaned[index + 1];
-      if (value === undefined || value.startsWith("--")) throw new Error("Fix: --stack needs a profile id.");
-      stack = value;
+      if (stack !== undefined) {
+        throw new Error("Fix: --stack was given more than once. Set one profile with --stack, or one profile per area with --web-stack and --api-stack.");
+      }
+      stack = flagValue(cleaned, index, "--stack");
+      index += 1;
+      continue;
+    }
+    if (token === "--web-stack" || token === "--api-stack") {
+      const value = flagValue(cleaned, index, token);
+      if (token === "--web-stack") {
+        if (web !== undefined) throw new Error("Fix: --web-stack was given more than once.");
+        web = value;
+      } else {
+        if (api !== undefined) throw new Error("Fix: --api-stack was given more than once.");
+        api = value;
+      }
       index += 1;
       continue;
     }
     if (token !== undefined && !token.startsWith("--")) names.push(token);
   }
-  return { name: names[0], stack };
+  if (stack !== undefined && (web !== undefined || api !== undefined)) {
+    throw new Error("Fix: pass --stack, or --web-stack and --api-stack.");
+  }
+  if (web !== undefined || api !== undefined) {
+    const areas: AreaStacks = {
+      ...(web !== undefined ? { web } : {}),
+      ...(api !== undefined ? { api } : {}),
+    };
+    return { name: names[0], stack: areas };
+  }
+  return { name: names[0], stack: stack ?? "plain" };
 }
 
 export async function main(argv: readonly string[]): Promise<number> {
@@ -77,7 +108,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     printVersion();
     return 0;
   }
-  console.error("Fix: use trio new <dir>, trio add team <name> [--stack <id>], trio add-team <name> [--stack <id>], trio check, trio upgrade [version], or trio dev.");
+  console.error("Fix: use trio new <dir>, trio add team <name> [--stack <id> | --web-stack <id> --api-stack <id>], trio add-team <name> [--stack <id> | --web-stack <id> --api-stack <id>], trio check, trio upgrade [version], or trio dev.");
   return 1;
 }
 

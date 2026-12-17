@@ -3,7 +3,7 @@ import { join, relative } from "node:path";
 
 import ts from "typescript";
 
-import { readScanRoots } from "./scan-roots.ts";
+import { isBuildOutput, readScanRoots } from "./scan-roots.ts";
 import { readTeamStack } from "./stack-profile.ts";
 import { locateTeam, teamFileClass } from "./team-source.ts";
 
@@ -11,7 +11,7 @@ function stackFor(root: string, fileRel: string): string {
   const located = locateTeam(fileRel);
   if (located === undefined || (located.area !== "api" && located.area !== "web")) return "plain";
   const base = located.prefix === "" ? root : join(root, located.prefix);
-  return readTeamStack(base, located.team);
+  return readTeamStack(base, located.team, located.area);
 }
 
 function commentAllowed(text: string, start: number, raw: string): boolean {
@@ -40,7 +40,7 @@ export function hasBannedComment(text: string): boolean {
 function walk(dir: string, root: string, files: string[]): void {
   if (!existsSync(dir)) return;
   for (const name of readdirSync(dir)) {
-    if (name === "node_modules" || name === ".turbo") continue;
+    if (name === "node_modules" || name === ".turbo" || isBuildOutput(name)) continue;
     if (name === ".gitkeep") continue;
     const path = join(dir, name);
     const rel = relative(root, path).replaceAll("\\", "/");

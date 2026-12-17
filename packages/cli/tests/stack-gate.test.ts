@@ -41,6 +41,51 @@ test("plain stays the default and an unknown stack is refused", async () => {
   }
 });
 
+test("one team can use nextjs for web and nestjs for api", async () => {
+  const dir = tempDir();
+  const errors: string[] = [];
+  const writeError = console.error;
+  console.error = (...args: unknown[]) => {
+    errors.push(args.map((arg) => String(arg)).join(" "));
+  };
+  try {
+    assert.equal(createApp(dir), 0);
+    await assert.rejects(
+      () => main(["add", "team", "orders", "--stack", "nextjs", "--stack", "nestjs", "--dir", dir]),
+      /Fix: --stack was given more than once/,
+    );
+    assert.equal(existsSync(join(dir, "config/teams/orders")), false);
+    await assert.rejects(
+      () => main(["add", "team", "orders", "--stack", "nextjs", "--api-stack", "nestjs", "--dir", dir]),
+      /Fix: pass --stack, or --web-stack and --api-stack/,
+    );
+    assert.equal(existsSync(join(dir, "config/teams/orders")), false);
+    assert.equal(await main(["add", "team", "payments", "--web-stack", "nextjs", "--api-stack", "nestjs", "--dir", dir]), 0);
+    const yaml = readFileSync(join(dir, "config/teams/payments/team.yaml"), "utf8");
+    assert.match(yaml, /^team: payments\nstack:\n {2}web: nextjs\n {2}api: nestjs\n/);
+    assert.equal(existsSync(join(dir, "apps/payments/web/app/page.tsx")), true);
+    assert.equal(existsSync(join(dir, "apps/payments/web/src/public.ts")), true);
+    assert.equal(existsSync(join(dir, "apps/payments/api/src/main.ts")), true);
+    assert.equal(existsSync(join(dir, "apps/payments/api/src/public.ts")), true);
+    assert.match(readFileSync(join(dir, "apps/payments/api/openapi.yaml"), "utf8"), /openapi:/);
+    const web = JSON.parse(readFileSync(join(dir, "apps/payments/web/package.json"), "utf8")) as { scripts: Record<string, string> };
+    const api = JSON.parse(readFileSync(join(dir, "apps/payments/api/package.json"), "utf8")) as { scripts: Record<string, string> };
+    assert.equal(web.scripts["build:framework"], "next build");
+    assert.equal(api.scripts["build:framework"], "nest build");
+    assert.match(web.scripts.build ?? "", /^tsc --noEmit/);
+    assert.match(api.scripts.build ?? "", /^tsc --noEmit/);
+    errors.length = 0;
+    assert.equal(await main(["add", "team", "catalog", "--web-stack", "nestjs", "--dir", dir]), 1);
+    assert.match(errors.join("\n"), /Fix: stack nestjs applies to api/);
+    assert.equal(existsSync(join(dir, "config/teams/catalog")), false);
+    assert.equal(await main(["add", "team", "catalog", "--stack", "nextjs,nestjs", "--dir", dir]), 1);
+    assert.equal(existsSync(join(dir, "config/teams/catalog")), false);
+  } finally {
+    console.error = writeError;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a nextjs screen and a nestjs api pass the gate, and a boundary or cross-team edit fails", { timeout: 180_000 }, async () => {
   const dir = tempDir();
   const link = join(dir, "node_modules/trio");

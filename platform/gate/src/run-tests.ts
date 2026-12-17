@@ -7,6 +7,7 @@ import ts from "typescript";
 import { isDirectRun } from "./is-main.ts";
 import { changedPaths } from "./pr-diff.ts";
 import { repoRoot } from "./repo-root.ts";
+import { isBuildOutput } from "./scan-roots.ts";
 import { selectNodeTests } from "./select-tests.ts";
 
 const nodeTestGlobs = [
@@ -56,7 +57,7 @@ function deployTestFiles(root: string): string[] {
 function walk(dir: string, root: string, visit: (rel: string, name: string) => void): void {
   if (!existsSync(dir)) return;
   for (const name of readdirSync(dir)) {
-    if (name === "node_modules" || name === ".git" || name === "dist" || name === "spikes") continue;
+    if (name === "node_modules" || name === ".git" || name === "spikes" || isBuildOutput(name)) continue;
     const path = join(dir, name);
     const rel = relative(root, path).replaceAll("\\", "/");
     if (rel === "platform/gate/fixtures" || rel.startsWith("platform/gate/fixtures/")) continue;

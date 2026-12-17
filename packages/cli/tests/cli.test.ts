@@ -38,6 +38,10 @@ test("create-trio writes a pinned app and refuses a second copy", () => {
     assert.match(readFileSync(join(dir, "pnpm-workspace.yaml"), "utf8"), /apps\/\*\/\*/);
     assert.equal(existsSync(join(dir, ".npmrc")), true);
     assert.equal(existsSync(join(dir, ".gitignore")), true);
+    const ignore = readFileSync(join(dir, ".gitignore"), "utf8");
+    for (const line of [".next/", "out/", "next-env.d.ts"]) {
+      assert.ok(ignore.split("\n").includes(line), line);
+    }
     assert.equal(createApp(dir), 1);
   } finally {
     rmSync(dir, { recursive: true, force: true });

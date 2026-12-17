@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
+import { isBuildOutput } from "./scan-roots.ts";
 import { areaRules, readTeamStack } from "./stack-profile.ts";
 
 const allowedChildOptions = new Set(["rootDir", "outDir", "types", "lib", "noEmit"]);
@@ -41,7 +42,7 @@ function extendsBase(root: string, file: string, extendsPath: string): boolean {
 function walk(dir: string, found: string[]): void {
   if (!existsSync(dir)) return;
   for (const name of readdirSync(dir)) {
-    if (name === "node_modules" || name === "fixtures" || name === "dist") continue;
+    if (name === "node_modules" || name === "fixtures" || isBuildOutput(name)) continue;
     const path = join(dir, name);
     const stat = statSync(path);
     if (stat.isDirectory()) {
@@ -58,7 +59,7 @@ function stackCompilerOptions(root: string, file: string): ReadonlyMap<string, r
   const team = match?.[1];
   const area = match?.[2];
   if ((area !== "api" && area !== "web") || team === undefined) return new Map();
-  const rules = areaRules(readTeamStack(root, team), area);
+  const rules = areaRules(readTeamStack(root, team, area), area);
   return new Map(rules.compilerOptions.map((option) => [option.name, option.values]));
 }
 
@@ -154,7 +155,7 @@ export function suppressionProblems(dir: string): readonly StrictProblem[] {
 function scanSuppressions(dir: string, root: string, problems: StrictProblem[]): void {
   if (!existsSync(dir)) return;
   for (const name of readdirSync(dir)) {
-    if (name === "node_modules" || name === "fixtures") continue;
+    if (name === "node_modules" || name === "fixtures" || isBuildOutput(name)) continue;
     const path = join(dir, name);
     const stat = statSync(path);
     if (stat.isDirectory()) {

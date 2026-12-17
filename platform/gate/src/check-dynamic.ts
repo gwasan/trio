@@ -4,7 +4,7 @@ import { dirname, join, relative } from "node:path";
 import { forbiddenClaimProblems } from "./check-claims.ts";
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
-import { readScanRoots } from "./scan-roots.ts";
+import { isBuildOutput, readScanRoots } from "./scan-roots.ts";
 import { builtinHint, readTeamStack } from "./stack-profile.ts";
 import { commentProblems } from "./check-comments.ts";
 import { analyzeTeamFiles, locateTeam, rulesForTeamFile, teamFileClass, type TeamFile } from "./team-source.ts";
@@ -31,11 +31,11 @@ function stackLookup(root: string): (fileRel: string) => string {
   return (fileRel) => {
     const located = locateTeam(fileRel);
     if (located === undefined || (located.area !== "api" && located.area !== "web")) return "plain";
-    const key = `${located.prefix}\0${located.team}`;
+    const key = `${located.prefix}\0${located.team}\0${located.area}`;
     const hit = cache.get(key);
     if (hit !== undefined) return hit;
     const base = located.prefix === "" ? root : join(root, located.prefix);
-    const stack = readTeamStack(base, located.team);
+    const stack = readTeamStack(base, located.team, located.area);
     cache.set(key, stack);
     return stack;
   };
@@ -44,7 +44,7 @@ function stackLookup(root: string): (fileRel: string) => string {
 function walk(dir: string, root: string, files: string[], stackFor: (fileRel: string) => string): void {
   if (!existsSync(dir)) return;
   for (const name of readdirSync(dir)) {
-    if (name === "node_modules" || name === ".turbo") continue;
+    if (name === "node_modules" || name === ".turbo" || isBuildOutput(name)) continue;
     const path = join(dir, name);
     const rel = relative(root, path).replaceAll("\\", "/");
     if (rel === "platform/gate/fixtures" || rel.startsWith("platform/gate/fixtures/")) continue;

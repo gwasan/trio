@@ -244,27 +244,38 @@ export function builtinHint(rules: AreaRules, relative: string, name: string): s
   return undefined;
 }
 
-export function readTeamStack(root: string, team: string): string {
-  const declared = declaredStack(root, team);
-  if (declared === undefined) return "plain";
-  if (!stackProfiles().has(declared)) return "plain";
-  return declared;
+export type PackageArea = "api" | "web";
+
+type DeclaredStacks =
+  | { readonly kind: "absent" }
+  | { readonly kind: "string"; readonly id: string }
+  | { readonly kind: "areas"; readonly web?: string; readonly api?: string }
+  | { readonly kind: "invalid" };
+
+export function readTeamStack(root: string, team: string, area: PackageArea): string {
+  const declared = declaredStacks(root, team);
+  const id = declared.kind === "string" ? declared.id : declared.kind === "areas" ? declared[area] : undefined;
+  if (id === undefined) return "plain";
+  return profileApplies(id, area) ? id : "plain";
 }
 
-export function declaredStack(root: string, team: string): string | undefined {
+export function declaredStacks(root: string, team: string): DeclaredStacks {
   const file = join(root, "config/teams", team, "team.yaml");
-  if (!existsSync(file)) return undefined;
+  if (!existsSync(file)) return { kind: "absent" };
   let document: unknown;
   try {
     document = parse(readFileSync(file, "utf8"));
   } catch {
-    return undefined;
+    return { kind: "invalid" };
   }
-  if (typeof document !== "object" || document === null || !("stack" in document)) return undefined;
-  const stack = document.stack;
-  if (stack === undefined) return undefined;
-  if (typeof stack !== "string") return undefined;
-  return stack;
+  if (typeof document !== "object" || document === null || !("stack" in document)) return { kind: "absent" };
+  return parseStackValue((document as { stack?: unknown }).stack);
+}
+
+export function profileApplies(id: string, area: PackageArea): boolean {
+  const profile = stackProfiles().get(id);
+  if (profile === undefined) return false;
+  return profile.area === "both" || profile.area === area;
 }
 
 export function teamStackProblems(root: string): string[] {
@@ -272,16 +283,52 @@ export function teamStackProblems(root: string): string[] {
   const teamsDir = join(root, "config/teams");
   if (!existsSync(teamsDir)) return problems;
   const ids = [...stackProfiles().keys()].sort();
+  const listed = ids.join(", ");
   for (const team of readdirSync(teamsDir).sort()) {
-    const stack = declaredStack(root, team);
-    if (stack === undefined) continue;
-    if (!ids.includes(stack)) {
-      problems.push(
-        `Fix: config/teams/${team}/team.yaml stack must name a file in config/stacks/. Profiles: ${ids.join(", ")}.`,
-      );
+    const declared = declaredStacks(root, team);
+    const file = `config/teams/${team}/team.yaml`;
+    if (declared.kind === "absent") continue;
+    if (declared.kind === "invalid") {
+      problems.push(`Fix: ${file} stack must be a profile id or one profile per area (web and api).`);
+      continue;
+    }
+    if (declared.kind === "string") {
+      if (!ids.includes(declared.id)) {
+        problems.push(`Fix: ${file} stack must name a file in config/stacks/. Profiles: ${listed}.`);
+      }
+      continue;
+    }
+    for (const area of ["web", "api"] as const) {
+      const id = declared[area];
+      if (id === undefined) continue;
+      if (!ids.includes(id)) {
+        problems.push(`Fix: ${file} stack.${area} must name a file in config/stacks/. Profiles: ${listed}.`);
+        continue;
+      }
+      if (!profileApplies(id, area)) {
+        const profile = stackProfiles().get(id);
+        problems.push(`Fix: ${file} stack.${area} is ${id}, which applies to ${profile?.area}. Name a ${area} profile.`);
+      }
     }
   }
   return problems;
+}
+
+function parseStackValue(stack: unknown): DeclaredStacks {
+  if (typeof stack === "string" && stack !== "") return { kind: "string", id: stack };
+  if (typeof stack !== "object" || stack === null || Array.isArray(stack)) return { kind: "invalid" };
+  const record = stack as Record<string, unknown>;
+  const keys = Object.keys(record);
+  if (keys.length === 0 || keys.some((key) => key !== "web" && key !== "api")) return { kind: "invalid" };
+  const web = record.web;
+  const api = record.api;
+  if (web !== undefined && (typeof web !== "string" || web === "")) return { kind: "invalid" };
+  if (api !== undefined && (typeof api !== "string" || api === "")) return { kind: "invalid" };
+  return {
+    kind: "areas",
+    ...(typeof web === "string" ? { web } : {}),
+    ...(typeof api === "string" ? { api } : {}),
+  };
 }
 
 function longestExtension(base: string, extensions: readonly string[]): string | undefined {

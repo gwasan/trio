@@ -1,11 +1,13 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
+import { isBuildOutput } from "./scan-roots.ts";
+
 const claimed = ["me", "m0"].join("");
 const areas = ["specs", "config", "platform", "spikes", "deploy", "screens", "apis", "template", "packages"];
 
 function skip(rel: string): boolean {
-  if (rel.includes("node_modules") || rel.includes("/dist/") || rel.startsWith("dist/")) return true;
+  if (rel.includes("node_modules") || rel.split("/").some((part) => isBuildOutput(part))) return true;
   if (rel.includes("/tests/") || rel.endsWith(".test.ts") || rel.includes("/fixtures/")) return true;
   if (rel.includes("pnpm-lock") || rel.endsWith(".lock")) return true;
   return false;
@@ -13,7 +15,7 @@ function skip(rel: string): boolean {
 
 function walk(dir: string, root: string, files: string[]): void {
   for (const name of readdirSync(dir)) {
-    if (name === "node_modules" || name === "dist") continue;
+    if (name === "node_modules" || isBuildOutput(name)) continue;
     const path = join(dir, name);
     const rel = relative(root, path).replaceAll("\\", "/");
     if (skip(rel)) continue;
