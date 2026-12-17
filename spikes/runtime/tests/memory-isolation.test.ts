@@ -24,6 +24,9 @@ test("team A cannot read or forget team B's memory", async () => {
   assert.deepEqual(injected, []);
   assert.deepEqual(await memory.recall("orders", ""), []);
 
+  memory.saveMachine("payments", "pay-1", "{\"retryCount\":1}");
+  assert.equal(memory.loadMachine("orders", "pay-1"), undefined);
+  assert.equal(memory.loadMachine("payments", "pay-1"), "{\"retryCount\":1}");
   const stolen = await memory.forget("orders", stored.id);
   assert.equal(stolen.forgotten, false);
   assert.equal((await memory.recall("payments", "refund")).length, 1);
@@ -38,6 +41,8 @@ test("team A cannot read or forget team B's memory", async () => {
   const stillThere = await reopened.recall("orders", "refund");
   assert.equal(stillThere.length, 1);
   assert.deepEqual(await reopened.recall("payments", "refund"), []);
+  assert.equal(reopened.loadMachine("payments", "pay-1"), "{\"retryCount\":1}");
+  assert.equal(reopened.loadMachine("orders", "pay-1"), undefined);
   reopened.close();
 });
 

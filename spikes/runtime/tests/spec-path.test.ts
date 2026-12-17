@@ -14,7 +14,7 @@ test("the runtime writes a spec from the work item id and removes the slug file"
     mkdirSync(directory, { recursive: true });
     writeFileSync(
       path.join(directory, `${identifier}-show-the-fare.md`),
-      `---\nidentifier: ${identifier}\nteam: payments\nstate: Building\n---\nWhy: show the fare\n`,
+      `---\nidentifier: "${identifier}"\nteam: payments\nstate: building\n---\nWhy: show the fare\n`,
     );
     const written = writeWorkItem(root, {
       identifier,

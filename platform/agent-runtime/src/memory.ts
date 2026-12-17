@@ -15,6 +15,9 @@ export interface TeamMemory {
   remember(team: string, text: string): Promise<MemoryFact>;
   recall(team: string, query: string): Promise<MemoryFact[]>;
   forget(team: string, id: string): Promise<{ forgotten: boolean }>;
+  /** Work-item machine state. The spec file does not carry it. */
+  saveMachine(team: string, identifier: string, record: string): void;
+  loadMachine(team: string, identifier: string): string | undefined;
 }
 
 const TEAM_NAME = /^[a-z][a-z0-9-]{0,31}$/;
@@ -37,6 +40,34 @@ export class SqliteTeamMemory implements TeamMemory {
         text TEXT NOT NULL
       )
     `);
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS work_machine (
+        team TEXT NOT NULL,
+        identifier TEXT NOT NULL,
+        record TEXT NOT NULL,
+        PRIMARY KEY (team, identifier)
+      )
+    `);
+  }
+
+  saveMachine(team: string, identifier: string, record: string): void {
+    assertTeamName(team);
+    if (!/^[A-Za-z0-9-]+$/.test(identifier)) {
+      throw new Error("Fix: the work item id must be a plain name.");
+    }
+    this.db
+      .prepare(
+        `INSERT INTO work_machine (team, identifier, record) VALUES (?, ?, ?)
+         ON CONFLICT(team, identifier) DO UPDATE SET record = excluded.record`,
+      )
+      .run(team, identifier, record);
+  }
+
+  loadMachine(team: string, identifier: string): string | undefined {
+    assertTeamName(team);
+    const row = this.db.prepare("SELECT record FROM work_machine WHERE team = ? AND identifier = ?").get(team, identifier);
+    if (!row) return undefined;
+    return String(row.record);
   }
 
   async remember(team: string, text: string): Promise<MemoryFact> {
