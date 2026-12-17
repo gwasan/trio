@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { relocatedPath } from "../../../migrations/0.1.0.ts";
+import { applyAllowBuilds, missingPnpmMessage, pinPackageManager, pnpmVersion, supportedPnpm, unsupportedPnpmMessage } from "./git-build.ts";
 import { compareSemver, parseSemver } from "./semver.ts";
 import { trioRootFrom, trioVersion } from "./version.ts";
 
@@ -82,7 +83,7 @@ function writePin(root: string, version: string): void {
   );
 }
 
-export async function upgrade(version: string | undefined, root: string): Promise<number> {
+export async function upgrade(version: string | undefined, root: string, env: NodeJS.ProcessEnv = process.env): Promise<number> {
   if (!existsSync(join(root, "trio.config.yaml"))) {
     console.error("Fix: run trio upgrade inside an app created by create-trio.");
     return 1;
@@ -115,6 +116,15 @@ export async function upgrade(version: string | undefined, root: string): Promis
       if (name === "0.1.0.ts") moveOldBinaries = true;
     }
   }
+  const pnpm = pnpmVersion(env);
+  if (pnpm === undefined || supportedPnpm(pnpm) === undefined) {
+    console.error(pnpm === undefined ? missingPnpmMessage() : unsupportedPnpmMessage(pnpm));
+    return 1;
+  }
+  const workspace = files.get("pnpm-workspace.yaml");
+  if (workspace !== undefined) files.set("pnpm-workspace.yaml", applyAllowBuilds(workspace, pnpm));
+  const manifest = files.get("package.json");
+  if (manifest !== undefined) files.set("package.json", pinPackageManager(manifest, pnpm));
   for (const relative of before.keys()) {
     if (files.has(relative)) continue;
     const path = join(root, relative);

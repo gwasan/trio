@@ -20,6 +20,16 @@ test("pnpm-workspace.yaml and config/stacks drift fail with a Fix", () => {
     assert.match(problems, /Fix: pnpm-workspace\.yaml/);
     assert.match(problems, /Fix: config\/stacks/);
     assert.equal(problems.includes("turbo.json"), false);
+    writeFileSync(join(dir, "pnpm-workspace.yaml"), readFileSync(join(root, "template/app/pnpm-workspace.yaml"), "utf8").replace(
+      "  trio: true\n",
+      '  "trio@git+https://github.com/gwasan/trio.git": true\n',
+    ));
+    assert.equal(platformDriftProblems(dir, root).some((problem) => problem.includes("pnpm-workspace.yaml")), false);
+    writeFileSync(join(dir, "pnpm-workspace.yaml"), readFileSync(join(root, "template/app/pnpm-workspace.yaml"), "utf8").replace(
+      "  esbuild: true\n",
+      "  esbuild: false\n",
+    ));
+    assert.match(platformDriftProblems(dir, root).join("\n"), /Fix: pnpm-workspace\.yaml/);
   } finally {
     deleteTempDir(dir);
   }

@@ -1,6 +1,7 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
+import { applyAllowBuilds, missingPnpmMessage, pnpmVersion, supportedPnpm, unsupportedPnpmMessage } from "./git-build.ts";
 import { trioRootFrom, trioVersion } from "./version.ts";
 
 function packageName(dir: string): string {
@@ -27,13 +28,18 @@ function replaceVersion(dir: string, version: string): void {
   }
 }
 
-export function createApp(dir: string | undefined): number {
+export function createApp(dir: string | undefined, env: NodeJS.ProcessEnv = process.env): number {
   if (dir === undefined || dir === "") {
     console.error("Fix: create-trio needs a directory.");
     return 1;
   }
   if (existsSync(dir) && readdirSync(dir).length > 0) {
     console.error(`Fix: ${dir} already exists and is not empty.`);
+    return 1;
+  }
+  const pnpm = pnpmVersion(env);
+  if (pnpm === undefined || supportedPnpm(pnpm) === undefined) {
+    console.error(pnpm === undefined ? missingPnpmMessage() : unsupportedPnpmMessage(pnpm));
     return 1;
   }
   const trio = trioRootFrom(import.meta.url);
@@ -49,9 +55,12 @@ export function createApp(dir: string | undefined): number {
     const path = join(dir, name);
     if (!existsSync(path)) writeFileSync(path, contents);
   }
+  const workspace = join(dir, "pnpm-workspace.yaml");
+  writeFileSync(workspace, applyAllowBuilds(readFileSync(workspace, "utf8"), pnpm));
   const pkgPath = join(dir, "package.json");
-  const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { name?: string };
+  const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { name?: string; packageManager?: string };
   pkg.name = packageName(dir);
+  pkg.packageManager = `pnpm@${pnpm}`;
   writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
   console.log(`created ${dir} on trio ${version}`);
   return 0;

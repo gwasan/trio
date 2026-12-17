@@ -62,6 +62,8 @@ export const counterexamples: Record<string, string> = {
   "bug: a registry rate limit is retried": '["a"]',
   "bug: an image digest is not an email": '["public.ecr.aws/docker/library/a:a@sha256:0000000000000000000000000000000000000000000000000000000000000000"]',
   "bug: the constructor scanner is not deleted with dist": '["a"]',
+  "bug: issue 69 a git tag prepare is approved":
+    '[{"version":"12.29.0","commit":"0000000000000000000000000000000000000000","form":"clone"}]',
 };
 
 export const parallelPropertyFiles: Record<string, readonly string[]> = {

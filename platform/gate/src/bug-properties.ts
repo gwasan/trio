@@ -11,6 +11,7 @@ import { join, relative } from "node:path";
 import fc from "fast-check";
 import ts from "typescript";
 
+import { allowBuildsMap, gitDepPath, gitPrepareAllowed, type GitFetch } from "../../../packages/cli/src/git-build.ts";
 import { gateSteps } from "../../../packages/cli/src/gate-steps.ts";
 import { parseConfigText, unknownKeyErrors } from "../../agent-runtime/src/config-error.ts";
 import { routineSettingsError } from "../../agent-runtime/src/routines.ts";
@@ -1123,6 +1124,21 @@ export const bugCases: readonly BugCase[] = [
     fc.string({ minLength: 1, maxLength: 6, unit: fc.constantFrom(..."abcdef") }),
     (token) => token.length > 0 && !buildConstructorScanner().includes(`${join("dist", "spikes")}`),
     () => buildConstructorScanner().includes(`${join("dist", "spikes")}`),
+  ),
+  make(
+    "bug: issue 69 a git tag prepare is approved",
+    "issue 69",
+    100,
+    fc.record({
+      version: fc.constantFrom("12.29.0", "12.0.0", "10.33.4"),
+      commit: fc.string({ minLength: 40, maxLength: 40, unit: fc.constantFrom(..."0123456789abcdef") }),
+      form: fc.constantFrom("clone" as GitFetch, "tarball" as GitFetch),
+    }),
+    (sample) => {
+      const map = allowBuildsMap(sample.version);
+      return map !== undefined && gitPrepareAllowed(map, sample.version, gitDepPath(sample.commit, sample.form));
+    },
+    (sample) => gitPrepareAllowed({ trio: true }, sample.version, gitDepPath(sample.commit, sample.form)),
   ),
 ];
 

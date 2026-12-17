@@ -60,8 +60,9 @@ Each row is a bug that was fixed on `main`. The property test generates many inp
 | Docker Hub HTTP 429 fails the local stack on the first try | PR 19 CI | `bug: a registry rate limit is retried` | Token `a`. The check did not mention `429 Too Many Requests`, and the images were `FROM node:22-bookworm-slim`. |
 | Rebuilding dist deletes the constructor scanner mid-import | PR 19 CI | `bug: the constructor scanner is not deleted with dist` | Token `a`. The scanner path still sits under `dist/spikes`. |
 | A pinned image digest is rejected as an email address | PR 19 CI | `bug: an image digest is not an email` | A `name:tag@sha256:` reference. The old check treated every `@` as an email. |
+| A git tag install is blocked on pnpm 12 when allowBuilds names trio | issue #69 | `bug: issue 69 a git tag prepare is approved` | pnpm `12.29.0`, commit `0000000000000000000000000000000000000000`, form `clone`. The name-only allowBuilds does not approve that git prepare. The repository URL key does, on pnpm 12, for a clone and for a codeload tarball. pnpm 10.33.4 still approves the package name. |
 
-56 properties above hold on this tree. Seed `20261216`. Each property runs 100 times. The slow property files run as separate test files so the runner executes them concurrently. The CODEOWNERS and work-item properties copy only the files those checks read.
+57 properties above hold on this tree. Seed `20261216`. Each property runs 100 times. The slow property files run as separate test files so the runner executes them concurrently. The CODEOWNERS and work-item properties copy only the files those checks read.
 
 ## Known counterexamples
 

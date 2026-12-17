@@ -11,7 +11,7 @@ An organisation that adopts trio accepts the conditions below. Each one is marke
 - **Repository: one repository per app. Hard limit.** Each app is one repository made with `create-trio`. Teams are folders inside it: `apps/<team>/api/`, `apps/<team>/web/`, `specs/<team>/` and `config/teams/<team>/`. `stack` is a field in that same repository, not a second repository. Teams in separate repositories are not supported ([issue 52](https://github.com/gwasan/trio/issues/52)).
 - **Turborepo monorepo. Default you can change.** Turborepo monorepos are supported. A generated app is a pnpm workspace: each `apps/<team>/api` and `apps/<team>/web` stays a package. `create-trio` and `trio add team` write a root `turbo.json` with `build`, `test`, `lint`, and `typecheck`, and leave an existing `turbo.json` in place. Each package's scripts are generated from its stack profile. A hand edit of those scripts fails the gate. A hand edit of the root turbo.json, pnpm-workspace.yaml, or a vendored config/stacks fails the gate with a Fix message. When `turbo.json` is present, the gate runs those four tasks through Turborepo with telemetry off. On a pull request the run is filtered to the teams whose files changed and to packages that depend on them. The cache is local. An app with no `turbo.json` still runs its test command directly. Structural, boundary, and comment checks always cover the whole repository. The root `turbo.json`, `pnpm-workspace.yaml`, and `config/stacks` are platform-owned.
 - **GitHub and GitHub Actions. Hard limit.** The gate runs as a GitHub Actions workflow that the app cannot replace. The cross-team check reads pull request reviews through the GitHub command line tool. Branch protection on `main` should require the `gate` check.
-- **Operating system and tools.** Use Node.js 22.18 or newer and pnpm 10.33.4. The gate also needs Python 3 for check-jsonschema. The GitHub checks run on Ubuntu Linux. The framework gate also needs Java 21 for TLC (the TLA+ model checker) and Docker with Compose, and its secrets scan runs only on Linux x64.
+- **Operating system and tools.** Use Node.js 22.18 or newer and pnpm 10.33.4 or pnpm 12.x. The gate also needs Python 3 for check-jsonschema. The GitHub checks run on Ubuntu Linux. The framework gate also needs Java 21 for TLC (the TLA+ model checker) and Docker with Compose, and its secrets scan runs only on Linux x64.
 - **Workflow and approvals are fixed. Hard limit.** `config/transitions.yaml` is the only list of states and moves: eleven states and twenty-four moves, with a retry limit of 2. An app cannot ship its own copy or change approvals, the state machine, the checks or the model ladder. Approving a spec, a deploy, a cross-team change and spending is always done by an owner.
 - **Teams. Default you can change.** Team names are not fixed. They come from `config/teams/*/team.yaml` or the `teams` list in `trio.config.yaml`. A name is lowercase letters, digits and hyphens, up to 32 characters. There is no fixed number of teams.
 - **Owners. Hard limit.** Ownership follows the path. A pull request that changes `apps/<team>/`, `specs/<team>/`, or `config/teams/<team>/` needs an approval from an owner of that team. The author's own review does not count. The login is an identity in configuration. `@gwasan` is a placeholder. Root turbo.json, pnpm-workspace.yaml, and config/stacks are platform-owned.
@@ -30,7 +30,7 @@ An organisation that adopts trio accepts the conditions below. Each one is marke
 
 ## Install
 
-Node.js 22.18 or newer and pnpm 10.33.4.
+Node.js 22.18 or newer and pnpm 10.33.4 or pnpm 12.x.
 
 ## How work moves
 
@@ -77,14 +77,41 @@ From a GitHub release tarball (no npm publish):
 pnpm add https://github.com/gwasan/trio/releases/download/v0.2.1/trio-0.2.1.tgz
 ```
 
-Or from the tag, after that tag exists. pnpm 10 does not run a git dependency's prepare script unless `pnpm-workspace.yaml` allows that package:
-
-```yaml
-allowBuilds:
-  trio: true
-```
+Or from the tag, after that tag exists. pnpm runs a git dependency's prepare script only when `pnpm-workspace.yaml` allows that artifact. pnpm 10.33.4 allows the package name `trio`. pnpm 12 allows the repository URL `trio@git+https://github.com/gwasan/trio.git`, which also covers a `github:` tarball from codeload. pnpm 10.33.4 rejects that URL key (`ERR_PNPM_INVALID_VERSION_UNION`), so one file cannot list both. pnpm 12 also requires `esbuild: true` because esbuild ships an install script. The command writes the block for the pnpm that is running, then installs the tag. Any other pnpm version stops before the install and names the supported versions.
 
 ```sh
+pnpm_version=$(pnpm -v)
+dots=$(printf '%s' "$pnpm_version" | tr -cd '.')
+case "$pnpm_version" in
+  10.33.4)
+    cat > pnpm-workspace.yaml << 'EOF'
+allowBuilds:
+  trio: true
+  esbuild: true
+EOF
+    ;;
+  12.[0-9]*.[0-9]*)
+    case "$pnpm_version" in
+      *[!0-9.]*)
+        echo "Fix: trio needs pnpm 10.33.4 or pnpm 12.x. This pnpm is ${pnpm_version}." >&2
+        exit 1
+        ;;
+    esac
+    if [ "$dots" != ".." ]; then
+      echo "Fix: trio needs pnpm 10.33.4 or pnpm 12.x. This pnpm is ${pnpm_version}." >&2
+      exit 1
+    fi
+    cat > pnpm-workspace.yaml << 'EOF'
+allowBuilds:
+  "trio@git+https://github.com/gwasan/trio.git": true
+  esbuild: true
+EOF
+    ;;
+  *)
+    echo "Fix: trio needs pnpm 10.33.4 or pnpm 12.x. This pnpm is ${pnpm_version}." >&2
+    exit 1
+    ;;
+esac
 pnpm add github:gwasan/trio#v0.2.1
 ```
 
