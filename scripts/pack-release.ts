@@ -129,6 +129,7 @@ const stampSkip = new Set([
   "node_modules",
   ".git",
   "dist",
+  "dist.lock",
   "test-results",
   ".turbo",
   "coverage",

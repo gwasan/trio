@@ -135,6 +135,8 @@ test("the README release install workspace matches pnpm 10 and pnpm 12", () => {
   const blocks = [...script.matchAll(/<< 'EOF'\n([\s\S]*?)EOF/g)].map((match) => match[1] ?? "");
   const version = (JSON.parse(readFileSync(join(trio, "package.json"), "utf8")) as { version: string }).version;
   assert.deepEqual(blocks, [releaseWorkspaceYaml(version)]);
+  const template = readFileSync(join(trio, "template/app/pnpm-workspace.yaml"), "utf8");
+  assert.match(template, new RegExp(`"@trio/runtime": "${version}"`));
 });
 
 test("create-trio copies every installed trio tarball into the app", () => {

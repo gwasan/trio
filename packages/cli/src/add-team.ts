@@ -298,9 +298,11 @@ function recordLockfile(root: string, name: string): number {
   const trio = trioRootFrom(import.meta.url);
   // Inside this repo's gate the app must not ask GitHub for a tag that the bump has not pushed.
   if (gatePackEnabled() && sourceCheckout(trio) && useCommitTarball(root, trio) !== 0) return 1;
-  // CI makes pnpm install frozen. The new package.json files are not in the
-  // lockfile yet, so record them here. A later install can stay frozen.
-  const result = spawnSync("pnpm", ["install", "--lockfile-only", "--no-frozen-lockfile"], {
+  // CI installs with a frozen lockfile, so the new package.json files have to
+  // be recorded here. pnpm 10.33.4 does not install missing packages on the
+  // next command, so the same install has to link them. pnpm 12.29.0 would
+  // link them later; this command does it on both.
+  const result = spawnSync("pnpm", ["install", "--no-frozen-lockfile"], {
     cwd: root,
     encoding: "utf8",
     timeout: 180_000,
@@ -309,7 +311,7 @@ function recordLockfile(root: string, name: string): number {
   if (result.status === 0) return 0;
   const output = `${result.stdout ?? ""}${result.stderr ?? ""}${result.error?.message ?? ""}`.trim();
   if (output !== "") console.error(output);
-  console.error("Fix: pnpm could not record the team dependencies in pnpm-lock.yaml.");
+  console.error("Fix: pnpm could not install the team dependencies.");
   return 1;
 }
 
