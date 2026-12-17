@@ -115,6 +115,7 @@ test(
           const elapsed = Date.now() - started;
           assert.equal(walk.status, 0, `${pnpmVersion} ${elapsed}ms\n${output}`);
           assert.equal(output.includes("ERR_PNPM_EXOTIC_SUBDEP"), false, pnpmVersion);
+          assert.equal(output.includes("ERR_PNPM_IGNORED_BUILDS"), false, pnpmVersion);
           assert.match(output, /check: ok/);
           assert.match(output, /\{"status":"ok"\}/);
           const runnerPkg = JSON.parse(readFileSync(join(parent, "runner/package.json"), "utf8")) as {
@@ -127,13 +128,12 @@ test(
             directTarball(runnerPkg.dependencies, name);
             directTarball(appPkg.dependencies, name);
           }
-          for (const file of [
-            join(parent, "runner/pnpm-workspace.yaml"),
-            join(parent, "trio-demo/pnpm-workspace.yaml"),
-          ]) {
-            const yaml = readFileSync(file, "utf8");
-            assert.equal(yaml.includes("blockExoticSubdeps"), false, yaml);
-          }
+          const runnerWorkspace = readFileSync(join(parent, "runner/pnpm-workspace.yaml"), "utf8");
+          assert.match(runnerWorkspace, /allowBuilds:[\s\S]*\n {2}esbuild: true/);
+          assert.equal(runnerWorkspace.includes("blockExoticSubdeps"), false, runnerWorkspace);
+          const appWorkspace = readFileSync(join(parent, "trio-demo/pnpm-workspace.yaml"), "utf8");
+          assert.match(appWorkspace, /esbuild: true/);
+          assert.equal(appWorkspace.includes("blockExoticSubdeps"), false, appWorkspace);
           console.log(`readme install ${pnpmVersion} ${elapsed}ms`);
         } finally {
           rmSync(home, { recursive: true, force: true });

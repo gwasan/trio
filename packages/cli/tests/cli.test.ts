@@ -8,6 +8,7 @@ import { test } from "node:test";
 import { parse, stringify } from "yaml";
 
 import { migrate } from "../../../migrations/0.1.0.ts";
+import { releaseWorkspaceYaml } from "../../../platform/gate/src/runtime-pack.ts";
 import { addTeam } from "../src/add-team.ts";
 import { appOverlayProblems, check, configGate } from "../src/check.ts";
 import { tarballPackageVersion } from "../src/gate-pack.ts";
@@ -224,6 +225,14 @@ function readPackedConfig(script: string, file: string): { status: number; stdou
   return { status: result.status ?? 1, stdout: result.stdout, stderr: result.stderr };
 }
 
+function writeReleaseRunner(runner: string): void {
+  const version = (JSON.parse(readFileSync(join(trio, "package.json"), "utf8")) as { version: string }).version;
+  writeFileSync(join(runner, "package.json"), `${JSON.stringify({ name: "trio-runner", private: true })}\n`);
+  // Same workspace the README "New application" block writes. Without allowBuilds,
+  // pnpm 12 exits ERR_PNPM_IGNORED_BUILDS because esbuild's install script is not approved.
+  writeFileSync(join(runner, "pnpm-workspace.yaml"), releaseWorkspaceYaml(version));
+}
+
 test("packed create-trio and five teams load, and bad configs fail", () => {
   const packed = tempDir();
   const runner = tempDir();
@@ -231,7 +240,7 @@ test("packed create-trio and five teams load, and bad configs fail", () => {
   try {
     execFileSync("pnpm", ["pack", "--pack-destination", packed], { cwd: trio, stdio: "pipe" });
     const tarball = join(packed, "trio-0.2.2.tgz");
-    writeFileSync(join(runner, "package.json"), `${JSON.stringify({ name: "trio-runner", private: true })}\n`);
+    writeReleaseRunner(runner);
     execFileSync("pnpm", ["add", tarball], { cwd: runner, stdio: "pipe" });
     execFileSync("pnpm", ["exec", "create-trio", app], { cwd: runner, stdio: "pipe" });
     for (const name of packedTeams) {
@@ -597,7 +606,7 @@ test("packed trio check passes on a generated app with a team", () => {
   try {
     execFileSync("pnpm", ["pack", "--pack-destination", packed], { cwd: trio, stdio: "pipe" });
     const tarball = join(packed, "trio-0.2.2.tgz");
-    writeFileSync(join(runner, "package.json"), `${JSON.stringify({ name: "trio-runner", private: true })}\n`);
+    writeReleaseRunner(runner);
     execFileSync("pnpm", ["add", tarball], { cwd: runner, stdio: "pipe" });
     execFileSync("pnpm", ["exec", "create-trio", app], { cwd: runner, stdio: "pipe" });
     execFileSync("pnpm", ["exec", "trio", "add", "team", "payments", "--dir", app], { cwd: runner, stdio: "pipe" });
