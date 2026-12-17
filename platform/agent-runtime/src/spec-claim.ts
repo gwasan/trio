@@ -31,5 +31,9 @@ export function specFileReady(root: string, team: string, identifier: string): b
   const file = join(root, "specs", team, `${identifier}.md`);
   if (!existsSync(file)) return false;
   const text = readFileSync(file, "utf8");
-  return text.includes(`identifier: ${identifier}`) && /number:\s*1\b/.test(text);
+  const named =
+    text.includes(`identifier: ${identifier}`) ||
+    text.includes(`identifier: "${identifier}"`) ||
+    text.includes(`identifier: '${identifier}'`);
+  return named && /number:\s*1\b/.test(text);
 }

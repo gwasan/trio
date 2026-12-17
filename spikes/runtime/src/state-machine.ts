@@ -53,10 +53,20 @@ export type Trigger =
   | "send_back"
   | "cancel";
 
+export interface SeeClause {
+  text?: string;
+  role?: string;
+  name?: string;
+}
+
 export interface AcceptanceCheck {
   number: number;
   says: string;
   test: string;
+  /** Required by spec.schema.json. Omitted by the model tool, and written as false. */
+  screen?: boolean;
+  path?: string;
+  see?: SeeClause[];
 }
 
 export interface FailureCounts {

@@ -135,7 +135,10 @@ test("chief drafts a spec, hands it to the engineer and tester over A2A, and dri
     assert.ok(item.checks.every((check) => check.test.endsWith(".test.ts") && check.says.length > 0));
     const specPath = path.join(workRoot, "specs", "payments", `${item.identifier}.md`);
     const spec = readFileSync(specPath, "utf8");
-    assert.match(spec, /state: WaitingOwnerYes/);
+    assert.match(spec, /state: "waiting-owner-yes"/);
+    assert.match(spec, /screen: false/);
+    assert.equal(spec.includes("retry_count"), false);
+    assert.equal(spec.includes("checks_locked"), false);
     assert.match(spec, /check-1\.test\.ts/);
 
     const remembered = await memory.recall("payments", "refund");
