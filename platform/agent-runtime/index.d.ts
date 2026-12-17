@@ -235,3 +235,8 @@ export function unknownKeyErrors(
 ): string[];
 export function mapChild(node: ConfigMap | null, key: string): ConfigMap | null;
 export function keyPosition(text: string, node: ConfigMap | null, key: string): { line: number; column: number };
+export declare const BUILT_IN_ADAPTERS: readonly ["bedrock", "openai-compatible"];
+export type BuiltInAdapter = (typeof BUILT_IN_ADAPTERS)[number];
+export function isBuiltInAdapter(value: string): value is BuiltInAdapter;
+export function isModulePath(value: string): boolean;
+export function isRegisteredProvider(provider: string, configured: Iterable<string>): boolean;
