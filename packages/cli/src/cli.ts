@@ -179,8 +179,9 @@ async function loadWorkRunner(trioRoot: string): Promise<{
   }) => Promise<{ ok: boolean; specPath?: string; state?: string; error?: string }>;
 }> {
   const compiled = join(trioRoot, "spikes/runtime/dist/src/run-work.js");
+  const packed = "@trio/runtime/agent";
   if (existsSync(compiled)) return import(pathToFileURL(compiled).href);
-  return import("@trio/runtime/agent");
+  return import(packed);
 }
 
 const invoked = process.argv[1];
