@@ -41,6 +41,13 @@ export { createAdkChief, runChiefTurn } from "./adk-chief.ts";
 export type { AcceptanceCheck, DraftBox, SpecDraft } from "./adk-chief.ts";
 export { assertTeamName, SqliteTeamMemory } from "./memory.ts";
 export type { MemoryFact, TeamMemory } from "./memory.ts";
+export {
+  BUILT_IN_ADAPTERS,
+  isBuiltInAdapter,
+  isModulePath,
+  isRegisteredProvider,
+  type BuiltInAdapter,
+} from "./providers.ts";
 export { assertCron, cronMatches, dueRoutines, nextCron, routineSettingsError } from "./routines.ts";
 export type { ConfiguredRoutine } from "./routines.ts";
 export { approvalActions, deleteRecord, requireOwnerYes, send } from "./approvals.ts";

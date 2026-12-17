@@ -24,6 +24,24 @@ export function isSpendCapError(error: unknown): error is SpendCapError {
   return false;
 }
 
+/** A provider answered, and the answer cannot be priced. Another call would be unmetered too. */
+export class UnmeteredCallError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "UnmeteredCallError";
+  }
+}
+
+export function isUnmeteredCallError(error: unknown): error is UnmeteredCallError {
+  let current: unknown = error;
+  for (let depth = 0; depth < 6 && current; depth += 1) {
+    if (current instanceof UnmeteredCallError) return true;
+    if (current instanceof Error && current.name === "UnmeteredCallError") return true;
+    current = current instanceof Error ? current.cause : undefined;
+  }
+  return false;
+}
+
 /**
  * Counts tokens and US$ for one work item. Bedrock usage comes from the
  * wrapped client. OpenHands usage is added from base_state.json.
@@ -43,7 +61,7 @@ export class SpendMeter implements BedrockConverseClient {
 
   add(model: string, inputTokens: number, outputTokens: number): void {
     const price = readAt<ModelPrice>(this.prices, model);
-    if (!price) throw new Error(`No configured price for ${model}`);
+    if (!price) throw new UnmeteredCallError(`No configured price for ${model}`);
     if (!Number.isFinite(inputTokens) || !Number.isFinite(outputTokens) || inputTokens < 0 || outputTokens < 0) {
       throw new Error(`Token counts for ${model} must be non-negative numbers`);
     }
@@ -56,7 +74,7 @@ export class SpendMeter implements BedrockConverseClient {
     const response = await this.inner.converse(request);
     const usage = response.usage;
     if (!usage) {
-      throw new Error(`Provider response for ${request.modelId} has no usage block. Spend cannot be counted.`);
+      throw new UnmeteredCallError(`Provider response for ${request.modelId} has no usage block. Spend cannot be counted.`);
     }
     this.add(request.modelId, usage.inputTokens, usage.outputTokens);
     return response;

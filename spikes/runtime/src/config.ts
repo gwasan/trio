@@ -1,4 +1,4 @@
-import { routineSettingsError } from "@trio/runtime";
+import { BUILT_IN_ADAPTERS, isModulePath, routineSettingsError } from "@trio/runtime";
 import { envValue, path, readAt, readFileSync, writeAt } from "./scheduler.js";
 import {
   asConfigMap,
@@ -32,9 +32,23 @@ export interface ProviderConfig {
   path?: string;
 }
 
+/** What one converse call does when a provider fails. `stay` keeps to the current rung. */
+export interface ModelRetryPolicy {
+  /** Tries on one rung before the next candidate, or before giving up. */
+  attempts: number;
+  /** First wait after a failed try. It doubles on each retry of the same rung. */
+  backoffMs: number;
+  /** `next_rung` also tries the remaining ladder rungs, then the agent's `fallback` rungs. */
+  onOutage: "stay" | "next_rung";
+}
+
+export const DEFAULT_MODEL_RETRY: ModelRetryPolicy = { attempts: 3, backoffMs: 100, onOutage: "stay" };
+
 export interface AgentSettings {
   framework: string;
   modelLadder: ModelRef[];
+  /** Backup rungs, tried after the ladder when a provider is down. They never move the ladder. */
+  fallback?: ModelRef[];
   stepUpAfterFailures: number;
   maxTokens?: number;
 }
@@ -69,6 +83,7 @@ export interface RuntimeConfig {
   repositoryName: string;
   repositoryUrl?: string;
   providers: Readonly<Record<string, ProviderConfig>>;
+  modelRetry: ModelRetryPolicy;
   configDir: string;
 }
 
@@ -92,8 +107,10 @@ const BASE_KEYS = new Set([
   "gate",
   "repository",
   "providers",
+  "model_retry",
 ]);
 
+const RETRY_KEYS = new Set(["attempts", "backoff_ms", "on_outage"]);
 const OVERLAY_KEYS = new Set(["team", "agents", "extra_checks", "tools", "routines"]);
 const OVERLAY_AGENT_KEYS = new Set(["model_ladder", "step_up_after_failures", "tools"]);
 const BEDROCK_KEYS = new Set(["region", "mode", "profile", "prices", "spend_cap_usd"]);
@@ -189,8 +206,10 @@ function mapsIn(node: unknown): ConfigMap[] {
 }
 
 function rejectLadder(file: string, text: string, agentNode: ConfigMap | null): void {
-  for (const rung of mapsIn(childNode(agentNode, "model_ladder"))) {
-    rejectUnknown(file, text, rung, RUNG_KEYS, "model rung", "unknown configuration key");
+  for (const key of ["model_ladder", "fallback"]) {
+    for (const rung of mapsIn(childNode(agentNode, key))) {
+      rejectUnknown(file, text, rung, RUNG_KEYS, "model rung", "unknown configuration key");
+    }
   }
 }
 
@@ -216,17 +235,6 @@ function modelRef(value: unknown): ModelRef {
   };
 }
 
-function isModulePath(value: string): boolean {
-  return (
-    value.startsWith(".") ||
-    value.startsWith("/") ||
-    value.endsWith(".mjs") ||
-    value.endsWith(".js") ||
-    value.endsWith(".cjs") ||
-    value.endsWith(".ts")
-  );
-}
-
 /**
  * Resolves a ladder `provider` to an adapter definition.
  * Built-ins are `bedrock` and `openai-compatible`. A module path is an adapter too.
@@ -243,9 +251,11 @@ export function providerDefinition(
   if (provider === "openai-compatible") {
     throw new Error("openai-compatible needs a providers.openai-compatible entry with base_url");
   }
-  throw new Error(
-    `Unknown provider ${provider}. Built-ins are bedrock and openai-compatible. Add a providers entry or a module path.`,
-  );
+  throw new Error(unknownProviderMessage(provider));
+}
+
+export function unknownProviderMessage(provider: string): string {
+  return `Unknown provider ${provider}. Built-ins are ${BUILT_IN_ADAPTERS.join(" and ")}. Add a providers entry or a module path.`;
 }
 
 /**
@@ -332,27 +342,32 @@ function providersFrom(
   return providers;
 }
 
-function agentSettings(value: unknown, fallback?: AgentSettings): AgentSettings {
+function agentSettings(value: unknown, current?: AgentSettings): AgentSettings {
   if (!isRecord(value)) throw new Error("Agent settings must be a mapping");
-  const ladderSource = value.model_ladder ?? fallback?.modelLadder;
+  const ladderSource = value.model_ladder ?? current?.modelLadder;
   if (!Array.isArray(ladderSource) || ladderSource.length === 0) {
     throw new Error("An agent needs a model ladder with at least one rung");
   }
-  const step = value.step_up_after_failures ?? fallback?.stepUpAfterFailures;
+  const step = value.step_up_after_failures ?? current?.stepUpAfterFailures;
   if (typeof step !== "number" || !Number.isInteger(step) || step < 1 || step > 10) {
     throw new Error("step_up_after_failures must be an integer from 1 to 10");
   }
-  const framework = value.framework ?? fallback?.framework;
+  const framework = value.framework ?? current?.framework;
   if (typeof framework !== "string" || !framework) {
     throw new Error("Agent framework is missing");
   }
-  const maxTokens = value.max_tokens ?? fallback?.maxTokens;
+  const maxTokens = value.max_tokens ?? current?.maxTokens;
   if (maxTokens !== undefined && (typeof maxTokens !== "number" || !Number.isInteger(maxTokens) || maxTokens < 1)) {
     throw new Error("max_tokens must be a positive integer");
   }
+  if (value.fallback !== undefined && !Array.isArray(value.fallback)) {
+    throw new Error("fallback must be a list of model rungs");
+  }
+  const backup = Array.isArray(value.fallback) ? value.fallback.map(modelRef) : (current?.fallback ?? []);
   return {
     framework,
     modelLadder: ladderSource.map(modelRef),
+    fallback: backup,
     stepUpAfterFailures: step,
     maxTokens: typeof maxTokens === "number" ? maxTokens : undefined,
   };
@@ -372,6 +387,25 @@ function pricesFrom(value: unknown): Record<string, ModelPrice> {
     writeAt(prices, model, { inputPerMillion: price.input_per_million, outputPerMillion: price.output_per_million });
   }
   return prices;
+}
+
+function modelRetryFrom(value: unknown, doc: { file: string; text: string; node: ConfigMap | null }): ModelRetryPolicy {
+  if (value === undefined) return DEFAULT_MODEL_RETRY;
+  if (!isRecord(value)) throw new Error("model_retry must be a mapping");
+  rejectUnknown(doc.file, doc.text, asConfigMap(childNode(doc.node, "model_retry")), RETRY_KEYS, "model_retry", "unknown configuration key");
+  const attempts = value.attempts ?? DEFAULT_MODEL_RETRY.attempts;
+  if (typeof attempts !== "number" || !Number.isInteger(attempts) || attempts < 1 || attempts > 10) {
+    throw new Error("model_retry.attempts must be an integer from 1 to 10");
+  }
+  const backoffMs = value.backoff_ms ?? DEFAULT_MODEL_RETRY.backoffMs;
+  if (typeof backoffMs !== "number" || !Number.isInteger(backoffMs) || backoffMs < 0 || backoffMs > 10_000) {
+    throw new Error("model_retry.backoff_ms must be an integer from 0 to 10000");
+  }
+  const onOutage = value.on_outage ?? DEFAULT_MODEL_RETRY.onOutage;
+  if (onOutage !== "stay" && onOutage !== "next_rung") {
+    throw new Error("model_retry.on_outage must be stay or next_rung");
+  }
+  return { attempts, backoffMs, onOutage };
 }
 
 function bedrockMode(value: unknown): "fake" | "aws" {
@@ -565,7 +599,7 @@ export function loadConfig(configDir: string, team: string): RuntimeConfig {
 
   const prices = pricesFrom(base.bedrock.prices);
   for (const agent of Object.values(agents)) {
-    for (const rung of agent.modelLadder) {
+    for (const rung of [...agent.modelLadder, ...(agent.fallback ?? [])]) {
       providerDefinition(providers, rung.provider);
       if (rung.inputPerMillion !== undefined && rung.outputPerMillion !== undefined) {
         writeAt(prices, rung.name, { inputPerMillion: rung.inputPerMillion, outputPerMillion: rung.outputPerMillion });
@@ -590,6 +624,7 @@ export function loadConfig(configDir: string, team: string): RuntimeConfig {
     repositoryName,
     repositoryUrl,
     providers,
+    modelRetry: modelRetryFrom(base.model_retry, { file: baseFile, text: baseDoc.text, node: baseDoc.node }),
     configDir,
   };
 }

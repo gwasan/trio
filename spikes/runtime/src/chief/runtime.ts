@@ -3,7 +3,7 @@ import type { TeamMemory } from "../memory.js";
 import { ModelAdapter, isModelCallError } from "../model/adapter.js";
 import { createBedrockClient } from "../model/aws-client.js";
 import { RegistryClient, createProviderRegistry } from "../model/registry.js";
-import { SpendMeter, isSpendCapError } from "../model/spend.js";
+import { SpendMeter, isSpendCapError, isUnmeteredCallError } from "../model/spend.js";
 import type { BedrockConverseClient } from "../model/types.js";
 import { nextCron, startRuntime } from "@trio/runtime";
 
@@ -160,6 +160,7 @@ export class ChiefRuntime {
       settings,
       this.options.config.region,
       failures,
+      this.options.config.modelRetry,
     );
   }
 
@@ -242,7 +243,7 @@ export class ChiefRuntime {
       return await this.applyGithub(event.identifier, event.trigger);
     } catch (error) {
       this.seen.delete(event.id);
-      if (isModelCallError(error) || isSpendCapError(error) || (error instanceof Error && error.name === "ModelCallError")) {
+      if (isModelCallError(error) || isSpendCapError(error) || isUnmeteredCallError(error) || (error instanceof Error && error.name === "ModelCallError")) {
         return this.stall();
       }
       throw error;
@@ -283,7 +284,7 @@ export class ChiefRuntime {
       });
       await runChiefTurn(agent, this.team, text);
     } catch (error) {
-      if (isModelCallError(error) || isSpendCapError(error) || (error instanceof Error && /Model call failed/.test(error.message))) {
+      if (isModelCallError(error) || isSpendCapError(error) || isUnmeteredCallError(error) || (error instanceof Error && /Model call failed/.test(error.message))) {
         return this.stall();
       }
       throw error;

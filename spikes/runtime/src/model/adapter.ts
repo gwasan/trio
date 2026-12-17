@@ -1,16 +1,28 @@
-import type { AgentSettings, ModelRef } from "../config.js";
+import { DEFAULT_MODEL_RETRY, type AgentSettings, type ModelRef, type ModelRetryPolicy } from "../config.js";
 import { readAt } from "../scheduler.js";
 import { traceProviderCall } from "../telemetry.js";
-import { isSpendCapError } from "./spend.js";
+import { isSpendCapError, isUnmeteredCallError } from "./spend.js";
 import type { BedrockConverseClient, ConverseRequest, ConverseResponse } from "./types.js";
+
+export interface ModelAttempt {
+  provider: string;
+  model: string;
+  attempts: number;
+}
 
 export class ModelCallError extends Error {
   readonly attempts: number;
+  readonly tried: readonly ModelAttempt[];
 
-  constructor(attempts: number, cause: unknown) {
-    super(`Model call failed after ${attempts} attempts`);
+  constructor(tried: readonly ModelAttempt[], cause: unknown) {
+    const attempts = tried.reduce((total, entry) => total + entry.attempts, 0);
+    const named = tried
+      .map((entry) => `${entry.provider} ${entry.model} (${entry.attempts} ${entry.attempts === 1 ? "attempt" : "attempts"})`)
+      .join(", ");
+    super(`Model call failed after ${attempts} attempts. Providers tried: ${named}`);
     this.name = "ModelCallError";
     this.attempts = attempts;
+    this.tried = tried;
     this.cause = cause;
   }
 }
@@ -40,6 +52,7 @@ export class ModelAdapter {
     private readonly settings: AgentSettings,
     private readonly region: string,
     failureCount = 0,
+    private readonly policy: ModelRetryPolicy = DEFAULT_MODEL_RETRY,
   ) {
     if (settings.modelLadder.length === 0) {
       throw new Error("Model ladder is empty");
@@ -83,7 +96,10 @@ export class ModelAdapter {
   }
 
   async converse(input: Omit<ConverseRequest, "modelId" | "region">): Promise<ConverseResponse> {
-    const current = this.currentRung();
+    return this.callRung(this.currentRung(), input);
+  }
+
+  private callRung(current: ModelRef, input: Omit<ConverseRequest, "modelId" | "region">): Promise<ConverseResponse> {
     const model = current.name;
     const provider = current.provider;
     return traceProviderCall(provider, model, () =>
@@ -98,26 +114,53 @@ export class ModelAdapter {
   }
 
   /**
-   * Outside failures (the model call itself) retry up to 3 times with
-   * growing waits. They do not step the ladder and they do not raise a limit.
+   * The rungs one reliable call may use, in order: the current rung, then
+   * (when the policy says next_rung) the rest of the ladder, then the agent's
+   * fallback rungs. A rung listed twice is tried once.
+   */
+  private candidates(): ModelRef[] {
+    const ladder = this.settings.modelLadder;
+    const ordered = [
+      this.currentRung(),
+      ...(this.policy.onOutage === "next_rung" ? ladder.slice(this.rung + 1) : []),
+      ...(this.settings.fallback ?? []),
+    ];
+    return ordered.filter(
+      (rung, index) => ordered.findIndex((other) => other.provider === rung.provider && other.name === rung.name) === index,
+    );
+  }
+
+  /**
+   * Outside failures (the model call itself) retry on one rung, with growing
+   * waits, as often as the policy says. Then the next candidate is tried.
+   * They do not step the ladder and they do not raise a limit. A spend cap or
+   * an uncountable response stops the call: no further provider is tried.
+   * Every attempt goes through the same client, so the spend meter sees each one.
    */
   async converseReliably(
     input: Omit<ConverseRequest, "modelId" | "region">,
     sleep: (ms: number) => Promise<void>,
   ): Promise<ConverseResponse> {
-    let delay = 100;
+    const tried: ModelAttempt[] = [];
     let lastError: unknown;
-    for (let attempt = 1; attempt <= 3; attempt += 1) {
-      try {
-        return await this.converse(input);
-      } catch (error) {
-        if (isSpendCapError(error)) throw error;
-        lastError = error;
-        if (attempt === 3) break;
-        await sleep(delay);
-        delay *= 2;
+    for (const rung of this.candidates()) {
+      let delay = this.policy.backoffMs;
+      let made = 0;
+      for (let attempt = 1; attempt <= this.policy.attempts; attempt += 1) {
+        made = attempt;
+        try {
+          return await this.callRung(rung, input);
+        } catch (error) {
+          if (isSpendCapError(error) || isUnmeteredCallError(error)) throw error;
+          lastError = error;
+          if (attempt < this.policy.attempts) {
+            await sleep(delay);
+            delay *= 2;
+          }
+        }
       }
+      tried.push({ provider: rung.provider, model: rung.name, attempts: made });
     }
-    throw new ModelCallError(3, lastError);
+    throw new ModelCallError(tried, lastError);
   }
 }
