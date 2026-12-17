@@ -1,3 +1,3 @@
-const nextConfig = { reactStrictMode: true };
+const nextConfig = { reactStrictMode: true, agentRules: false, experimental: { agentUpgrade: false } };
 
 export default nextConfig;

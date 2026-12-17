@@ -80,6 +80,7 @@ export const counterexamples: Record<string, string> = {
   "bug: issue 92 the gate installs the commit tarball": '["0.0.0"]',
   "bug: issue 112 add team installs declared dependencies":
     '[{"pnpm":"10.33.4","team":"a","stack":"nextjs"}]',
+  "bug: issue 114 next dev does not write AGENTS.md": '[{"team":"ta","rooted":false}]',
 };
 
 export const parallelPropertyFiles: Record<string, readonly string[]> = {
