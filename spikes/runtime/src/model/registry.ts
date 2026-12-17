@@ -1,4 +1,5 @@
-import { providerDefinition, type ProviderConfig, type RuntimeConfig } from "../config.js";
+import { isBuiltInAdapter, type BuiltInAdapter } from "@trio/runtime";
+import { providerDefinition, unknownProviderMessage, type ProviderConfig, type RuntimeConfig } from "../config.js";
 import { importConfiguredModule, path } from "../scheduler.js";
 import { OpenAICompatibleClient } from "./openai-compatible.js";
 import { guardProvider } from "./redact.js";
@@ -50,14 +51,30 @@ async function instantiate(
   return guardProvider(client, definition);
 }
 
+type BuiltInFactory = (id: string, definition: ProviderConfig, options: { bedrock: () => ModelProvider }) => ModelProvider;
+
+/** Typed on the adapter list, so a built-in id cannot exist without a factory. */
+const BUILT_IN_FACTORIES: Record<BuiltInAdapter, BuiltInFactory> = {
+  bedrock: (_id, _definition, options) => options.bedrock(),
+  "openai-compatible": (id, definition) => OpenAICompatibleClient.fromConfig(id, definition),
+};
+
+function builtInFactory(adapter: BuiltInAdapter): BuiltInFactory {
+  switch (adapter) {
+    case "bedrock":
+      return BUILT_IN_FACTORIES.bedrock;
+    case "openai-compatible":
+      return BUILT_IN_FACTORIES["openai-compatible"];
+  }
+}
+
 async function buildProvider(
   id: string,
   definition: ProviderConfig,
   config: RuntimeConfig,
   options: { configDir?: string; bedrock: () => ModelProvider },
 ): Promise<ModelProvider> {
-  if (definition.adapter === "bedrock") return options.bedrock();
-  if (definition.adapter === "openai-compatible") return OpenAICompatibleClient.fromConfig(id, definition);
+  if (isBuiltInAdapter(definition.adapter)) return builtInFactory(definition.adapter)(id, definition, options);
   const file = moduleFile(definition.adapter, options.configDir ?? config.configDir);
   return loadModule(file, {
     id,
@@ -79,7 +96,7 @@ export async function createProviderRegistry(
 ): Promise<Map<string, ModelProvider>> {
   const ids = new Set<string>(Object.keys(config.providers));
   for (const agent of Object.values(config.agents)) {
-    for (const rung of agent.modelLadder) ids.add(rung.provider);
+    for (const rung of [...agent.modelLadder, ...(agent.fallback ?? [])]) ids.add(rung.provider);
   }
   const map = new Map<string, ModelProvider>();
   for (const id of ids) {
@@ -102,9 +119,7 @@ export class RegistryClient implements BedrockConverseClient {
     const key = request.provider ?? "bedrock";
     const client = registry.get(key);
     if (!client) {
-      throw new Error(
-        `Unknown provider ${key}. Built-ins are bedrock and openai-compatible. Add a providers entry or a module path.`,
-      );
+      throw new Error(unknownProviderMessage());
     }
     return client.converse(request);
   }

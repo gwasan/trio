@@ -68,7 +68,7 @@ function transpileSpike(dir: string): void {
   const runtime = pathToFileURL(join(root, "platform/agent-runtime/src")).href;
   writeFileSync(
     join(dir, "runtime-link.js"),
-    `export { routineSettingsError } from ${JSON.stringify(`${runtime}/routines.ts`)};\nexport { ConfigBoundaryError, asConfigMap, formatConfigError, keyPosition, mapChild, parseConfigText, renderConfigFailure, unknownKeyErrors } from ${JSON.stringify(`${runtime}/config-error.ts`)};\n`,
+    `export { routineSettingsError } from ${JSON.stringify(`${runtime}/routines.ts`)};\nexport { BUILT_IN_ADAPTERS, isBuiltInAdapter, isModulePath, isRegisteredProvider } from ${JSON.stringify(`${runtime}/providers.ts`)};\nexport { ConfigBoundaryError, asConfigMap, formatConfigError, keyPosition, mapChild, parseConfigText, renderConfigFailure, unknownKeyErrors } from ${JSON.stringify(`${runtime}/config-error.ts`)};\n`,
   );
   for (const name of ["scheduler.ts", "state-machine.ts", "config-error.ts", "config.ts"]) {
     const file = join(root, "spikes/runtime/src", name);

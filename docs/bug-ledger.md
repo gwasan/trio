@@ -64,8 +64,11 @@ Each row is a bug that was fixed on `main`. The property test generates many inp
 | `pnpm dev` crashes because the portal imports `@trio/runtime` at load | issue #71 | `bug: issue 71 the portal starts without the runtime package` | Team `a`, path kind `health`. A top-level import of `@trio/runtime` stops the portal before `/health`. |
 | The runtime release tarball depends on itself through a file path | issue #72 | `bug: issue 72 the runtime tarball does not depend on itself` | Dependency `yaml` at `^2.8.1`, self spec `file:../../platform/agent-runtime`. The spike manifest keeps that self link. The release packing script's tarball does not. |
 | The README new-application block skips the install | issue #76 | `bug: issue 76 a new app starts from an empty folder` | Dropping the `trio-<version>.tgz` install. The old block starts at `create-trio`, does not export `PORT`, and leaves the dev process running. The fixed block is run with pnpm and curl. |
+| Memory accepts a backend other than sqlite | issue #49 | `bug: issue 49 memory is sqlite` | Backend `mem0`, teams `a` and `a`, text `a`. The schema const is `sqlite`, and the service keeps one team's fact after the other team forgets it. |
+| The model ladder accepts only Bedrock | issue #57 | `bug: issue 57 provider comes from the registry` | A config whose provider is not registered is rejected, and a config that names a module adapter is accepted and that adapter's `converse` is called. The shrunk pre-fix input is provider `openai-compatible` with no extra `providers` entry. The runtime load-and-call property is `spikes/runtime/tests/provider.property.test.ts`. |
+| A provider outage retries the same model and never a backup | issue #55 | `spikes/runtime/tests/fallback.property.test.ts` | `attempts` 1, `dead` 1, `onOutage` stay, secret `sk-a`. The old call stopped on the first provider. |
 
-60 properties above hold on this tree. Seed `20261216`. Each property runs 100 times. The slow property files run as separate test files so the runner executes them concurrently. The CODEOWNERS and work-item properties copy only the files those checks read.
+62 gate properties, plus the outage row and the registered-adapter row, which run in the runtime spike. Seed `20261216`. Each property runs 100 times. The slow property files run as separate test files so the runner executes them concurrently. The CODEOWNERS and work-item properties copy only the files those checks read.
 
 ## Known counterexamples
 
