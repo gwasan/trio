@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -19,20 +19,24 @@ function repoFromGateSrc(here: string): string {
 
 /** Copy the compiled scanner out of dist. A test rebuild deletes dist while a scan is starting. */
 function snapshotScanner(sourceDir: string): string {
-  const here = dirname(fileURLToPath(import.meta.url));
-  const stable = join(repoFromGateSrc(here), ".scanner");
-  mkdirSync(stable, { recursive: true });
+  const parent = join(repoFromGateSrc(dirname(fileURLToPath(import.meta.url))), ".scanner");
+  mkdirSync(parent, { recursive: true });
   for (let attempt = 0; attempt < 8; attempt += 1) {
+    const stable = mkdtempSync(join(parent, "snap-"));
     try {
       for (const name of scannerFiles) copyFileSync(join(sourceDir, name), join(stable, name));
       const banned = readFileSync(join(stable, "banned-identifiers.js"), "utf8");
       const timers = readFileSync(join(stable, "check-timers.js"), "utf8");
-      if (banned.includes("export const PROTOTYPE_ESCAPE_NAMES") && timers.includes("scanConstructorSources")) {
+      if (
+        banned.includes("export const PROTOTYPE_ESCAPE_NAMES") &&
+        timers.includes("export function scanConstructorSources")
+      ) {
         return join(stable, "check-timers.js");
       }
     } catch {
-      // dist was replaced between the exists check and the copy. Wait for the rebuild to land.
+      // dist was replaced between the exists check and the copy.
     }
+    rmSync(stable, { recursive: true, force: true });
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
   }
   throw new Error("constructor scan needs dist/spikes/runtime/src/check-timers.js. Run pnpm install.");
