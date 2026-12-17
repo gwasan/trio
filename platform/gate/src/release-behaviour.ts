@@ -1,6 +1,6 @@
 import { spawn, spawnSync, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { allowBuildsYaml, supportedPnpm } from "../../../packages/cli/src/git-build.ts";
@@ -317,7 +317,31 @@ function stopPortals(root: string): boolean {
   return lines.length > 0;
 }
 
-function runBlock(script: string, timeout: number): BlockRun {
+function defaultStoreContents(): string | undefined {
+  const homes = [process.env.PNPM_HOME, join(homedir(), ".local/share/pnpm")].filter(
+    (value): value is string => value !== undefined && value !== "",
+  );
+  for (const home of homes) {
+    const contents = join(home, "store", "v10");
+    if (existsSync(contents)) return contents;
+  }
+  return undefined;
+}
+
+function privateStore(parent: string, clone: boolean): string {
+  const storeDir = join(parent, "pnpm-store");
+  mkdirSync(storeDir, { recursive: true });
+  if (!clone) return storeDir;
+  const source = defaultStoreContents();
+  if (source === undefined) return storeDir;
+  // Hardlink the existing store. pnpm 12, running in parallel, can migrate the
+  // shared store or hold its lock for longer than this file's budget.
+  const copied = spawnSync("cp", ["-al", source, join(storeDir, "v10")], { encoding: "utf8" });
+  if (copied.status !== 0) rmSync(join(storeDir, "v10"), { recursive: true, force: true });
+  return storeDir;
+}
+
+function runBlock(script: string, timeout: number, cloneStore: boolean): BlockRun {
   // The README and the old block both `cd ../trio-demo`. That sibling has to
   // stay inside this temp directory, or a later run finds /tmp/trio-demo and
   // keeps going (pnpm gate) until the timeout.
@@ -325,7 +349,12 @@ function runBlock(script: string, timeout: number): BlockRun {
   const dir = join(parent, "work");
   mkdirSync(dir);
   const pnpm = pnpmCommand("10.33.4");
-  const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${dirname(pnpm)}:${process.env.PATH ?? ""}`, CI: "1" };
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    PATH: `${dirname(pnpm)}:${process.env.PATH ?? ""}`,
+    CI: "1",
+    npm_config_store_dir: privateStore(parent, cloneStore),
+  };
   delete env.PORT;
   const result = spawnSync("sh", ["-c", script], {
     cwd: dir,
@@ -335,6 +364,10 @@ function runBlock(script: string, timeout: number): BlockRun {
     maxBuffer: 20 * 1024 * 1024,
   });
   const log = `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
+  if (cloneStore && (result.status ?? 1) !== 0) {
+    const lines = log.trim().split("\n");
+    console.error(lines.slice(-40).join("\n"));
+  }
   const pkgPath = join(dir, "trio-demo", "package.json");
   const dependencies =
     existsSync(pkgPath)
@@ -345,10 +378,10 @@ function runBlock(script: string, timeout: number): BlockRun {
   return { status: result.status ?? 1, log, leftover, dependencies };
 }
 
-function cachedBlock(script: string, timeout: number): BlockRun {
+function cachedBlock(script: string, timeout: number, cloneStore: boolean): BlockRun {
   const seen = blockCache.get(script);
   if (seen !== undefined) return seen;
-  const run = runBlock(script, timeout);
+  const run = runBlock(script, timeout, cloneStore);
   blockCache.set(script, run);
   return run;
 }
@@ -381,10 +414,10 @@ function propertyReadme(): string {
 
 /** The README block, run with pnpm and curl, installs, answers /health, and leaves no portal. */
 export function readmeBehaviourHolds(piece: string): boolean {
-  return pieceHolds(cachedBlock(propertyReadme(), 180_000), piece);
+  return pieceHolds(cachedBlock(propertyReadme(), 180_000, true), piece);
 }
 
 /** The old block starts at create-trio and never installs the release. */
 export function oldReadmeBehaviourHolds(piece: string): boolean {
-  return pieceHolds(cachedBlock(oldNewApp, 15_000), piece);
+  return pieceHolds(cachedBlock(oldNewApp, 15_000, false), piece);
 }
