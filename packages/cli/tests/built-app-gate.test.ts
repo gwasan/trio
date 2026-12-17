@@ -10,7 +10,6 @@ import { addTeam } from "../src/add-team.ts";
 import { check } from "../src/check.ts";
 import { createApp } from "../src/new-app.ts";
 import { trioRootFrom } from "../src/version.ts";
-import { pinnedRefEnv } from "./pinned-ref.ts";
 
 const trio = trioRootFrom(import.meta.url);
 const teams = ["payments", "orders", "catalog", "accounts", "support"] as const;
@@ -33,7 +32,8 @@ function run(
 
 test("five teams with web and api pass the gate after the framework build", { timeout: 900_000 }, () => {
   const dir = createTempDir("trio-built-gate-");
-  const mirror = createTempDir("trio-built-pin-");
+  const pack = process.env.TRIO_GATE_PACK;
+  process.env.TRIO_GATE_PACK = "1";
   try {
     assert.equal(createApp(dir), 0);
     for (const team of teams) {
@@ -44,7 +44,7 @@ test("five teams with web and api pass the gate after the framework build", { ti
       assert.equal(existsSync(join(dir, "apps", team, "web", "src/public.ts")), true, team);
       assert.equal(existsSync(join(dir, "apps", team, "api", "src/public.ts")), true, team);
     }
-    const install = run("pnpm", ["install"], dir, pinnedRefEnv(mirror));
+    const install = run("pnpm", ["install", "--frozen-lockfile"], dir);
     assert.equal(install.status, 0, install.output);
     for (const team of teams) {
       const web = run("pnpm", ["build:framework"], join(dir, "apps", team, "web"));
@@ -86,7 +86,8 @@ test("five teams with web and api pass the gate after the framework build", { ti
     assert.equal(existsSync(join(sampleWeb, "next-env.d.ts")), true);
     assert.equal(existsSync(join(sampleApi, "dist")), true);
   } finally {
+    if (pack === undefined) delete process.env.TRIO_GATE_PACK;
+    else process.env.TRIO_GATE_PACK = pack;
     deleteTempDir(dir);
-    deleteTempDir(mirror);
   }
 });
