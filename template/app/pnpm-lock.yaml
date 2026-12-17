@@ -10,7 +10,7 @@ importers:
     dependencies:
       trio:
         specifier: github:gwasan/trio#v0.2.1
-        version: https://codeload.github.com/gwasan/trio/tar.gz/ef1041cc68c33e38882c4c19212ac73db5df1ac2
+        version: https://codeload.github.com/gwasan/trio/tar.gz/f4cfd33c8d1b50c2dcfb64e110a1c2756236a9e2
     devDependencies:
       '@types/node':
         specifier: 22.19.3
@@ -1228,8 +1228,8 @@ packages:
     resolution: {integrity: sha512-o5sSPKEkg/DIQNmH43V0/uerLrpzVedkUh8tGNvaeXpfpuwjKenlSox/2O/BTlZUtEe+JG7s5YhEz608PlAHRA==}
     engines: {node: '>=0.6'}
 
-  trio@https://codeload.github.com/gwasan/trio/tar.gz/ef1041cc68c33e38882c4c19212ac73db5df1ac2:
-    resolution: {gitHosted: true, tarball: https://codeload.github.com/gwasan/trio/tar.gz/ef1041cc68c33e38882c4c19212ac73db5df1ac2}
+  trio@https://codeload.github.com/gwasan/trio/tar.gz/f4cfd33c8d1b50c2dcfb64e110a1c2756236a9e2:
+    resolution: {gitHosted: true, tarball: https://codeload.github.com/gwasan/trio/tar.gz/f4cfd33c8d1b50c2dcfb64e110a1c2756236a9e2}
     version: 0.2.1
     engines: {node: '>=22.18.0'}
     hasBin: true
@@ -2524,7 +2524,7 @@ snapshots:
 
   toidentifier@1.0.1: {}
 
-  trio@https://codeload.github.com/gwasan/trio/tar.gz/ef1041cc68c33e38882c4c19212ac73db5df1ac2:
+  trio@https://codeload.github.com/gwasan/trio/tar.gz/f4cfd33c8d1b50c2dcfb64e110a1c2756236a9e2:
     dependencies:
       '@a2ui/react': 0.17.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@3.25.76)
       '@a2ui/web_core': 0.18.0
