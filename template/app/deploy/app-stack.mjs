@@ -122,7 +122,7 @@ export function nextConfigSource(team, basePath) {
   if (basePath !== "" && basePath !== `/${team}`) {
     fail("BASE_PATH must be empty or /<team>.");
   }
-  const fields = ["reactStrictMode: true"];
+  const fields = ["reactStrictMode: true", "agentRules: false", "experimental: { agentUpgrade: false }"];
   if (basePath !== "") fields.push(`basePath: ${JSON.stringify(basePath)}`);
   return `const nextConfig = { ${fields.join(", ")} };\nexport default nextConfig;\n`;
 }

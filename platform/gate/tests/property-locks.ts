@@ -78,6 +78,7 @@ export const counterexamples: Record<string, string> = {
   "bug: issue 88 the generated README add command creates the team": '["a"]',
   "bug: issue 89 a release tarball install does not build cpu-features": '["a"]',
   "bug: issue 92 the gate installs the commit tarball": '["0.0.0"]',
+  "bug: issue 114 next dev does not write AGENTS.md": '[{"team":"ta","rooted":false}]',
 };
 
 export const parallelPropertyFiles: Record<string, readonly string[]> = {

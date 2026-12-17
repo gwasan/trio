@@ -8,6 +8,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
+import { runInNewContext } from "node:vm";
 import fc from "fast-check";
 import ts from "typescript";
 
@@ -38,6 +39,7 @@ import { routineSettingsError } from "../../agent-runtime/src/routines.ts";
 import { applyMove, TransitionConditionError, type WorkItem } from "../../agent-runtime/src/state-machine.ts";
 import { writeSpec } from "../../agent-runtime/src/spec-file.ts";
 import { renderPage } from "../../portal/src/page.ts";
+import { nextConfigSource } from "../../../template/app/deploy/app-stack.mjs";
 import { areaForPath } from "./areas.ts";
 import { checkScope, type Identity, type OwnedIdentity } from "./check-scope.ts";
 import { approvalsFromReviews } from "./check-scope-cli.ts";
@@ -63,6 +65,7 @@ import {
 } from "./adoption-behaviour.ts";
 import { previousReleaseDeniesNativeBuild, releaseDeniesNativeBuild } from "./tarball-build.ts";
 import { repoRoot } from "./repo-root.ts";
+import { classify, stackProfiles } from "./stack-profile.ts";
 import { gateStatus } from "./fail-on-skip-reporter.ts";
 import { configuredRetryProblems, gateTestEnvironment, runNodeTests } from "./run-tests.ts";
 import { teamSourceFindings } from "./team-source.ts";
@@ -1291,7 +1294,73 @@ export const bugCases: readonly BugCase[] = [
       gateTestEnvironment()[GATE_PACK_ENV] === "1",
     (version) => unpublishedTagUsesGithub(version, root),
   ),
+  make(
+    "bug: issue 114 next dev does not write AGENTS.md",
+    "issue #114",
+    100,
+    fc.record({
+      team: fc
+        .string({ minLength: 1, maxLength: 8, unit: fc.constantFrom(..."abcdefghijklmnopqrstuvwxyz") })
+        .map((name) => `t${name}`),
+      rooted: fc.boolean(),
+    }),
+    (sample) => nextDevLeavesAgentsFile(sample.team, sample.rooted, false),
+    (sample) => nextDevLeavesAgentsFile(sample.team, sample.rooted, true),
+  ),
 ];
+
+type NextDevConfig = {
+  agentRules?: unknown;
+  experimental?: unknown;
+};
+
+/** Next 16.5 writes AGENTS.md when either flag is not strictly false. */
+function nextDevWritesAgentsMd(config: NextDevConfig): boolean {
+  const experimental = config.experimental;
+  const upgrade =
+    typeof experimental === "object" && experimental !== null
+      ? (experimental as { agentUpgrade?: unknown }).agentUpgrade
+      : undefined;
+  return config.agentRules !== false || upgrade !== false;
+}
+
+function loadNextConfig(source: string): NextDevConfig {
+  const script = source.replace(/export default nextConfig;?\s*$/, "module.exports = nextConfig;");
+  if (script === source) throw new Error("next config must export nextConfig");
+  const module: { exports: NextDevConfig } = { exports: {} };
+  runInNewContext(script, { module, exports: module.exports }, { timeout: 1_000 });
+  return module.exports;
+}
+
+function rootMjsScreenRules() {
+  for (const profile of stackProfiles().values()) {
+    if (profile.area !== "web") continue;
+    if (!profile.rules.rootExtensions.includes(".mjs")) continue;
+    return profile.rules;
+  }
+  throw new Error("Fix: no web profile allows a root .mjs config.");
+}
+
+function oldScaffoldNextConfig(): string {
+  return "const nextConfig = { reactStrictMode: true };\n\nexport default nextConfig;\n";
+}
+
+function oldDeployNextConfig(basePath: string): string {
+  const fields = ["reactStrictMode: true"];
+  if (basePath !== "") fields.push(`basePath: ${JSON.stringify(basePath)}`);
+  return `const nextConfig = { ${fields.join(", ")} };\nexport default nextConfig;\n`;
+}
+
+function nextDevLeavesAgentsFile(team: string, rooted: boolean, old: boolean): boolean {
+  const basePath = rooted ? `/${team}` : "";
+  const scaffold = old
+    ? oldScaffoldNextConfig()
+    : readFileSync(join(root, "config/stacks/nextjs/next.config.mjs"), "utf8");
+  const deploy = old ? oldDeployNextConfig(basePath) : nextConfigSource(team, basePath);
+  const quiet = !nextDevWritesAgentsMd(loadNextConfig(scaffold)) && !nextDevWritesAgentsMd(loadNextConfig(deploy));
+  if (old) return quiet;
+  return quiet && classify("AGENTS.md", rootMjsScreenRules()) === "reject";
+}
 
 function memoryStaysSqlite(sample: { backend: string; team: string; other: string; text: string }): boolean {
   const schema = JSON.parse(readFileSync(join(root, "config/schema/base.schema.json"), "utf8")) as {
