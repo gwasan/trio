@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -188,14 +188,127 @@ export function startDev(processes: readonly DevProcess[], appRoot: string): Pro
     const stop = (code: number) => {
       if (settled) return;
       settled = true;
-      for (const child of children) {
-        if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
-      }
-      resolve(code);
+      let finished = false;
+      const done = () => {
+        if (finished || children.some(running)) return;
+        finished = true;
+        clearTimeout(timer);
+        resolve(code);
+      };
+      const timer = setTimeout(() => {
+        for (const child of children) {
+          if (running(child)) child.kill("SIGTERM");
+        }
+        setTimeout(() => {
+          if (finished) return;
+          finished = true;
+          resolve(code);
+        }, 500);
+      }, 5_000);
+      for (const child of children) child.once("exit", done);
+      for (const child of children) signalDevCommand(child);
+      done();
     };
     process.once("SIGINT", () => stop(0));
     process.once("SIGTERM", () => stop(0));
     const portal = children[0];
     if (portal !== undefined) portal.once("exit", (code) => stop(code ?? 1));
   });
+}
+
+function running(child: ChildProcess): boolean {
+  return child.exitCode === null && child.signalCode === null;
+}
+
+// pnpm prints ELIFECYCLE when the signal hits pnpm or the shell it inserted.
+// The dev server is the first process under that shell. Signaling the server lets pnpm exit 0.
+export function signalDevCommand(child: ChildProcess): void {
+  const pid = child.pid;
+  if (pid === undefined) return;
+  if (!existsSync("/proc") || (!isShell(pid) && !isPnpm(pid))) {
+    signal(pid);
+    return;
+  }
+  const deadline = Date.now() + 2_000;
+  let targets = commandPids(pid);
+  while (targets.length === 0 && Date.now() < deadline) {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    targets = commandPids(pid);
+  }
+  for (const target of targets) signal(target);
+}
+
+function signal(pid: number): void {
+  try {
+    process.kill(pid, "SIGTERM");
+  } catch {
+    // The process already exited.
+  }
+}
+
+function commandPids(pid: number): number[] {
+  const commands: number[] = [];
+  const visit = (parent: number): void => {
+    for (const child of childPids(parent)) {
+      if (isShell(child) || isPnpm(child)) {
+        visit(child);
+        continue;
+      }
+      commands.push(child);
+    }
+  };
+  visit(pid);
+  return commands;
+}
+
+function childPids(pid: number): number[] {
+  const found: number[] = [];
+  let entries: string[];
+  try {
+    entries = readdirSync("/proc");
+  } catch {
+    return found;
+  }
+  for (const entry of entries) {
+    if (!/^[0-9]+$/.test(entry)) continue;
+    const parent = statusValue(Number(entry), "PPid");
+    if (parent === String(pid)) found.push(Number(entry));
+  }
+  return found;
+}
+
+function isShell(pid: number): boolean {
+  const name = argv0(pid);
+  return name === "sh" || name === "bash" || name === "dash";
+}
+
+function isPnpm(pid: number): boolean {
+  const text = cmdline(pid).toString().replaceAll("\0", " ");
+  return /(?:^|[\s/])pnpm(?:\.cjs|\.mjs|-native)?(?:\s|$)/.test(text);
+}
+
+function argv0(pid: number): string {
+  const bytes = cmdline(pid);
+  const end = bytes.indexOf(0);
+  const file = bytes.subarray(0, end === -1 ? bytes.length : end).toString();
+  const slash = Math.max(file.lastIndexOf("/"), file.lastIndexOf("\\"));
+  return file.slice(slash + 1);
+}
+
+function statusValue(pid: number, key: string): string {
+  try {
+    const text = readFileSync(`/proc/${pid}/status`, "utf8");
+    const line = text.split("\n").find((entry) => entry.startsWith(`${key}:`));
+    return line?.slice(key.length + 1).trim() ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function cmdline(pid: number): Buffer {
+  try {
+    return readFileSync(`/proc/${pid}/cmdline`);
+  } catch {
+    return Buffer.alloc(0);
+  }
 }
