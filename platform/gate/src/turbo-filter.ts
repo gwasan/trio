@@ -1,7 +1,8 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 
 import { changedPaths } from "./pr-diff.ts";
+import { isDeclaredBuildOutput } from "./stack-profile.ts";
 import { TEAM_NAME } from "./teams.ts";
 
 export type WorkspacePackage = {
@@ -100,12 +101,14 @@ function readPackage(area: "api" | "web", team: string, pkgPath: string): Worksp
 const SOURCE = /\.(?:[cm]?tsx?|[cm]?jsx?)$/;
 const RELATIVE_IMPORT = /(?:^|[^\w$])(?:from|import)\s*(?:\(\s*)?["'](\.[^"']+)["']/g;
 
-function sourceFiles(dir: string, out: string[]): void {
+function sourceFiles(root: string, dir: string, out: string[]): void {
   for (const name of readdirSync(dir)) {
-    if (name === "node_modules" || name === "dist" || name === ".turbo") continue;
+    if (name === "node_modules" || name === ".turbo") continue;
     const path = join(dir, name);
+    const rel = relative(root, path).replaceAll("\\", "/");
+    if (isDeclaredBuildOutput(root, rel)) continue;
     if (statSync(path).isDirectory()) {
-      sourceFiles(path, out);
+      sourceFiles(root, path, out);
       continue;
     }
     if (SOURCE.test(name)) out.push(path);
@@ -134,7 +137,7 @@ function importEdges(root: string, packages: readonly WorkspacePackage[]): Map<s
   for (const pkg of packages) {
     const dir = join(root, pkg.dir);
     const files: string[] = [];
-    if (existsSync(dir)) sourceFiles(dir, files);
+    if (existsSync(dir)) sourceFiles(root, dir, files);
     const deps = new Set<string>();
     for (const file of files) {
       const rel = file.slice(root.length + 1).replaceAll("\\", "/");

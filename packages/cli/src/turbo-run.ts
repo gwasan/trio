@@ -115,8 +115,8 @@ function runDirectTests(appRoot: string): number {
 function appTestFiles(appRoot: string): { readonly files: string[]; readonly status: number } {
   const files = new Set<string>();
   for (const team of approvedTeams(appRoot)) {
-    const stack = readTeamStack(appRoot, team);
     for (const area of ["api", "web"] as const) {
+      const stack = readTeamStack(appRoot, team, area);
       const rules = areaRules(stack, area);
       const dir = join(appRoot, "apps", team, area);
       if (!existsSync(dir)) continue;

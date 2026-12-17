@@ -4,6 +4,7 @@ source_extensions: [".ts", ".tsx"]
 data_extensions: [".json", ".yaml"]
 asset_extensions: []
 root_extensions: []
+build_output: []
 entries:
   required: ["src/index.ts", "src/public.ts"]
   one_of_directories: []

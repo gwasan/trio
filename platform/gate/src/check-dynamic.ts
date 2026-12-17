@@ -5,7 +5,7 @@ import { forbiddenClaimProblems } from "./check-claims.ts";
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
 import { readScanRoots } from "./scan-roots.ts";
-import { builtinHint, readTeamStack } from "./stack-profile.ts";
+import { builtinHint, isDeclaredBuildOutput, readTeamStack } from "./stack-profile.ts";
 import { commentProblems } from "./check-comments.ts";
 import { analyzeTeamFiles, locateTeam, rulesForTeamFile, teamFileClass, type TeamFile } from "./team-source.ts";
 
@@ -31,11 +31,11 @@ function stackLookup(root: string): (fileRel: string) => string {
   return (fileRel) => {
     const located = locateTeam(fileRel);
     if (located === undefined || (located.area !== "api" && located.area !== "web")) return "plain";
-    const key = `${located.prefix}\0${located.team}`;
+    const key = `${located.prefix}\0${located.team}\0${located.area}`;
     const hit = cache.get(key);
     if (hit !== undefined) return hit;
     const base = located.prefix === "" ? root : join(root, located.prefix);
-    const stack = readTeamStack(base, located.team);
+    const stack = readTeamStack(base, located.team, located.area);
     cache.set(key, stack);
     return stack;
   };
@@ -47,6 +47,7 @@ function walk(dir: string, root: string, files: string[], stackFor: (fileRel: st
     if (name === "node_modules" || name === ".turbo") continue;
     const path = join(dir, name);
     const rel = relative(root, path).replaceAll("\\", "/");
+    if (isDeclaredBuildOutput(root, rel)) continue;
     if (rel === "platform/gate/fixtures" || rel.startsWith("platform/gate/fixtures/")) continue;
     const info = statSync(path);
     if (info.isDirectory()) {

@@ -28,8 +28,8 @@ export function layoutProblems(root: string): string[] {
         problems.push(`Fix: ${relative} is missing. Run trio add team ${team}.`);
       }
     }
-    const stack = readTeamStack(root, team);
     for (const area of packages) {
+      const stack = readTeamStack(root, team, area);
       const rules = areaRules(stack, area);
       for (const entry of rules.entries.required) {
         if (entry === "src/index.ts") continue;

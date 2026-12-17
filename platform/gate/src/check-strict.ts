@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
-import { areaRules, readTeamStack } from "./stack-profile.ts";
+import { areaRules, isDeclaredBuildOutput, readTeamStack } from "./stack-profile.ts";
 
 const allowedChildOptions = new Set(["rootDir", "outDir", "types", "lib", "noEmit"]);
 
@@ -38,14 +38,16 @@ function extendsBase(root: string, file: string, extendsPath: string): boolean {
   return candidates.some((candidate) => sameFile(candidate, resolved));
 }
 
-function walk(dir: string, found: string[]): void {
+function walk(dir: string, root: string, found: string[]): void {
   if (!existsSync(dir)) return;
   for (const name of readdirSync(dir)) {
-    if (name === "node_modules" || name === "fixtures" || name === "dist") continue;
+    if (name === "node_modules" || name === "fixtures") continue;
     const path = join(dir, name);
+    const rel = relative(root, path).replaceAll("\\", "/");
+    if (isDeclaredBuildOutput(root, rel)) continue;
     const stat = statSync(path);
     if (stat.isDirectory()) {
-      walk(path, found);
+      walk(path, root, found);
       continue;
     }
     if (name === "tsconfig.json") found.push(path);
@@ -58,7 +60,7 @@ function stackCompilerOptions(root: string, file: string): ReadonlyMap<string, r
   const team = match?.[1];
   const area = match?.[2];
   if ((area !== "api" && area !== "web") || team === undefined) return new Map();
-  const rules = areaRules(readTeamStack(root, team), area);
+  const rules = areaRules(readTeamStack(root, team, area), area);
   return new Map(rules.compilerOptions.map((option) => [option.name, option.values]));
 }
 
@@ -122,9 +124,9 @@ export function checkStrict(root: string): readonly StrictProblem[] {
   const problems: StrictProblem[] = [];
   const configs: string[] = [];
   for (const dir of ["apps", "platform", "packages", "migrations"]) {
-    walk(join(root, dir), configs);
+    walk(join(root, dir), root, configs);
   }
-  walk(join(root, "template/fixtures/demo/apps"), configs);
+  walk(join(root, "template/fixtures/demo/apps"), root, configs);
   configs.push(join(root, "tsconfig.json"));
   const base = join(root, "platform/tsconfig/base.json");
 
@@ -156,6 +158,8 @@ function scanSuppressions(dir: string, root: string, problems: StrictProblem[]):
   for (const name of readdirSync(dir)) {
     if (name === "node_modules" || name === "fixtures") continue;
     const path = join(dir, name);
+    const rel = relative(root, path).replaceAll("\\", "/");
+    if (isDeclaredBuildOutput(root, rel)) continue;
     const stat = statSync(path);
     if (stat.isDirectory()) {
       scanSuppressions(path, root, problems);

@@ -10,6 +10,7 @@
     "data_extensions",
     "asset_extensions",
     "root_extensions",
+    "build_output",
     "entries",
     "public_entries",
     "imports",
@@ -30,6 +31,14 @@
     "root_extensions": {
       "description": "Allowed only for a file directly in the team area root, such as next.config.mjs.",
       "$ref": "#/$defs/extensions"
+    },
+    "build_output": {
+      "description": "Paths relative to the package root (apps/<team>/<area>/) that a framework build writes. The gate skips these paths only. A source folder with the same name is still scanned.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^(?:\\.?[A-Za-z0-9_-]+)(?:\\.[A-Za-z0-9_-]+)*(?:/(?:\\.?[A-Za-z0-9_-]+)(?:\\.[A-Za-z0-9_-]+)*)*$"
+      }
     },
     "entries": {
       "type": "object",

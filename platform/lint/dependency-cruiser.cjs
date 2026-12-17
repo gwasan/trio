@@ -29,15 +29,21 @@ function rulesFor(stackId, area) {
   return plain;
 }
 
-function teamStack(team) {
+function teamStack(team, area) {
   const file = join(scanRoot, "config/teams", team, "team.yaml");
   if (!existsSync(file)) return "plain";
+  let id = "plain";
   try {
     const doc = readYaml(file);
-    if (doc && typeof doc.stack === "string" && profiles.has(doc.stack)) return doc.stack;
+    const stack = doc && doc.stack;
+    if (typeof stack === "string") id = stack;
+    else if (stack && typeof stack === "object" && typeof stack[area] === "string") id = stack[area];
   } catch {
     return "plain";
   }
+  const profile = profiles.get(id);
+  if (profile === undefined) return "plain";
+  if (profile.area === "both" || profile.area === area) return id;
   return "plain";
 }
 
@@ -62,7 +68,7 @@ function publicPattern() {
   for (const team of teamNames()) {
     for (const area of ["api", "web"]) {
       if (!existsSync(join(scanRoot, "apps", team, area))) continue;
-      const profile = rulesFor(teamStack(team), area);
+      const profile = rulesFor(teamStack(team, area), area);
       const entries = profile.public_entries ?? { files: ["src/public.ts"], directories: [] };
       const base = `apps/${team}/${area}`;
       for (const file of entries.files ?? []) parts.push(`^${escapeRegExp(`${base}/${file}`)}$`);
@@ -72,8 +78,25 @@ function publicPattern() {
   return parts.length === 0 ? "(?!)" : parts.join("|");
 }
 
+function buildOutputExclude() {
+  const parts = ["(^|/)fixtures(/|$)"];
+  for (const team of teams) {
+    for (const area of ["api", "web"]) {
+      if (!existsSync(join(scanRoot, "apps", team, area))) continue;
+      const outputs = rulesFor(teamStack(team, area), area).build_output;
+      if (!Array.isArray(outputs)) continue;
+      for (const output of outputs) {
+        if (typeof output !== "string" || output === "") continue;
+        parts.push(`^${escapeRegExp(`apps/${team}/${area}/${output}`)}(?:/|$)`);
+      }
+    }
+  }
+  return parts.join("|");
+}
+
 const teams = teamNames();
 const publicEntry = publicPattern();
+const buildOutput = buildOutputExclude();
 const fix = "Fix: import the other team only through src/public.ts. That is the only public file its stack profile lists.";
 
 const forbidden = teams.map((team) => ({
@@ -124,7 +147,7 @@ module.exports = {
   forbidden,
   options: {
     doNotFollow: { path: "node_modules" },
-    exclude: { path: "(^|/)fixtures(/|$)" },
+    exclude: { path: buildOutput },
     tsPreCompilationDeps: true,
   },
 };
