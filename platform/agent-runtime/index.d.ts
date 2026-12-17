@@ -22,6 +22,8 @@ export interface TeamMemory {
   remember(team: string, text: string): Promise<MemoryFact>;
   recall(team: string, query: string): Promise<MemoryFact[]>;
   forget(team: string, id: string): Promise<{ forgotten: boolean }>;
+  saveMachine(team: string, identifier: string, record: string): void;
+  loadMachine(team: string, identifier: string): string | undefined;
 }
 
 export interface EngineerTask {
@@ -119,6 +121,8 @@ export class SqliteTeamMemory implements TeamMemory {
   remember(team: string, text: string): Promise<MemoryFact>;
   recall(team: string, query: string): Promise<MemoryFact[]>;
   forget(team: string, id: string): Promise<{ forgotten: boolean }>;
+  saveMachine(team: string, identifier: string, record: string): void;
+  loadMachine(team: string, identifier: string): string | undefined;
   close(): void;
 }
 export function assertTeamName(team: string): void;

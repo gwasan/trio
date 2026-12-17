@@ -1,8 +1,13 @@
+import { stringify, parse as parseYaml } from "yaml";
+
 import { mkdirSync, path, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "./scheduler.js";
+import { specDocumentProblems } from "./spec-schema.js";
 
 import {
   isWorkState,
   type AcceptanceCheck,
+  type FailureCounts,
+  type SeeClause,
   type WorkItem,
   type WorkState,
 } from "./state-machine.js";
@@ -47,88 +52,180 @@ export function specRelativePath(item: Pick<WorkItem, "team" | "identifier" | "n
   return path.posix.join("specs", item.team, `${item.identifier}.md`);
 }
 
+const OPEN_CHECKS = new Set<WorkState>(["Requested", "SpecDrafted", "WaitingOwnerYes"]);
+
+/** PascalCase runtime names are the Mermaid form of the schema's kebab-case states. */
+export function schemaState(state: WorkState): string {
+  return state.replace(/[A-Z]/g, (letter, offset) => (offset === 0 ? letter.toLowerCase() : `-${letter.toLowerCase()}`));
+}
+
+function workStateFromSchema(value: string): WorkState {
+  const pascal = value
+    .split("-")
+    .map((part) => (part === "" ? "" : part.charAt(0).toUpperCase() + part.slice(1)))
+    .join("");
+  if (!isWorkState(pascal)) throw new Error("Fix: the spec state is not a work item state.");
+  return pascal;
+}
+
+function seeDocument(see: SeeClause): Record<string, string> | undefined {
+  if (typeof see.text === "string" && see.text !== "") return { text: see.text };
+  if (typeof see.role === "string" && see.role !== "" && typeof see.name === "string" && see.name !== "") {
+    return { role: see.role, name: see.name };
+  }
+  return undefined;
+}
+
+function checkDocument(check: AcceptanceCheck): Record<string, unknown> {
+  const doc: Record<string, unknown> = {
+    number: check.number,
+    says: check.says,
+    test: check.test,
+    screen: check.screen === true,
+  };
+  if (check.screen === true && typeof check.path === "string") doc.path = check.path;
+  if (check.screen === true && check.see !== undefined) {
+    const see = check.see.map(seeDocument).filter((entry): entry is Record<string, string> => entry !== undefined);
+    if (see.length > 0) doc.see = see;
+  }
+  return doc;
+}
+
+/**
+ * Spec front matter is config/schema/spec.schema.json.
+ * Retry count, stalled, and the check lock are machine state. They stay in SQLite.
+ */
+export function specDocument(item: WorkItem): Record<string, unknown> {
+  return {
+    identifier: item.identifier,
+    team: item.team,
+    state: schemaState(item.state),
+    checks: item.checks.map(checkDocument),
+  };
+}
+
+export function machineRecord(item: WorkItem): string {
+  const record: Record<string, unknown> = {
+    retryCount: item.retryCount,
+    stalled: item.stalled,
+    checksLocked: item.checksLocked,
+  };
+  if (item.checkFailures !== undefined) record.checkFailures = item.checkFailures;
+  if (item.branch !== undefined) record.branch = item.branch;
+  if (item.pullRequest !== undefined) record.pullRequest = item.pullRequest;
+  if (item.commit !== undefined) record.commit = item.commit;
+  if (item.verdict !== undefined) record.verdict = item.verdict;
+  if (item.evidence !== undefined && item.evidence.length > 0) record.evidence = item.evidence;
+  return JSON.stringify(record);
+}
+
 export function renderWorkItem(item: WorkItem): string {
-  const checks = item.checks
-    .map(
-      (check) =>
-        `  - { number: ${check.number}, says: ${JSON.stringify(check.says)}, test: ${JSON.stringify(check.test)} }`,
-    )
-    .join("\n");
-  const evidence = (item.evidence ?? []).map((entry) => `  - ${JSON.stringify(entry)}`).join("\n");
-  return [
-    "---",
-    `identifier: ${item.identifier}`,
-    `team: ${item.team}`,
-    `state: ${item.state}`,
-    `retry_count: ${item.retryCount}`,
-    `stalled: ${item.stalled}`,
-    `checks_locked: ${item.checksLocked}`,
-    "checks:",
-    checks,
-    item.branch ? `branch: ${item.branch}` : "",
-    item.pullRequest ? `pull_request: ${JSON.stringify(item.pullRequest)}` : "",
-    item.commit ? `commit: ${item.commit}` : "",
-    item.verdict ? `verdict: ${item.verdict}` : "",
-    evidence ? "evidence:\n" + evidence : "",
-    "---",
-    `Why: ${item.why}`,
-    "",
-  ]
-    .filter((line) => line !== "")
-    .join("\n");
+  const yaml = stringify(specDocument(item), {
+    defaultKeyType: "PLAIN",
+    defaultStringType: "QUOTE_DOUBLE",
+    lineWidth: 0,
+  });
+  const body = yaml.endsWith("\n") ? yaml : `${yaml}\n`;
+  const problem = specDocumentProblems(parseYaml(body));
+  if (problem !== "") throw new Error(problem);
+  return `---\n${body}---\nWhy: ${item.why}\n`;
 }
 
 function field(markdown: string, name: string): string | undefined {
   const match = new RegExp(`^${name}: (.+)$`, "m").exec(markdown);
-  return match?.[1]?.trim();
+  const value = match?.[1]?.trim();
+  if (value === undefined) return undefined;
+  if (value.length >= 2 && ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")))) {
+    return value.slice(1, -1);
+  }
+  return value;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function readSee(value: unknown): SeeClause[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const see: SeeClause[] = [];
+  for (const entry of value) {
+    if (!isRecord(entry)) continue;
+    if (typeof entry.text === "string") see.push({ text: entry.text });
+    else if (typeof entry.role === "string" && typeof entry.name === "string") see.push({ role: entry.role, name: entry.name });
+  }
+  return see.length > 0 ? see : undefined;
+}
+
+function readChecks(value: unknown): AcceptanceCheck[] {
+  if (!Array.isArray(value)) return [];
+  const checks: AcceptanceCheck[] = [];
+  for (const entry of value) {
+    if (!isRecord(entry) || typeof entry.number !== "number" || typeof entry.says !== "string" || typeof entry.test !== "string") {
+      continue;
+    }
+    const check: AcceptanceCheck = { number: entry.number, says: entry.says, test: entry.test, screen: entry.screen === true };
+    if (typeof entry.path === "string") check.path = entry.path;
+    const see = readSee(entry.see);
+    if (see !== undefined) check.see = see;
+    checks.push(check);
+  }
+  return checks;
+}
+
+function isFailureCounts(value: unknown): value is FailureCounts {
+  if (!isRecord(value)) return false;
+  return (
+    typeof value.chief_of_staff === "number" &&
+    typeof value.engineer === "number" &&
+    typeof value.tester === "number"
+  );
 }
 
 export function parseWorkItem(markdown: string): WorkItem {
-  const identifier = field(markdown, "identifier");
-  const team = field(markdown, "team");
-  const state = field(markdown, "state");
-  if (!identifier || !team || !state || !isWorkState(state)) {
+  const match = /^---\n([\s\S]*?)\n---/.exec(markdown);
+  const yaml = match?.[1];
+  const doc = yaml === undefined ? undefined : parseYaml(yaml);
+  if (!isRecord(doc) || typeof doc.identifier !== "string" || typeof doc.team !== "string" || typeof doc.state !== "string") {
     throw new Error("Work item file is missing identifier, team, or a known state");
   }
-  const checks: AcceptanceCheck[] = [];
-  const checkPattern = /- \{ number: (\d+), says: (".*?"), test: (".*?") \}/g;
-  for (const match of markdown.matchAll(checkPattern)) {
-    const number = Number(match[1]);
-    const says = JSON.parse(match[2] ?? "\"\"") as string;
-    const test = JSON.parse(match[3] ?? "\"\"") as string;
-    checks.push({ number, says, test });
-  }
-  const whyMatch = /^Why: (.+)$/m.exec(markdown);
-  const retry = Number(field(markdown, "retry_count") ?? "0");
-  const verdict = field(markdown, "verdict");
-  const evidence: string[] = [];
-  const evidencePattern = /^  - (".*")$/gm;
-  if (markdown.includes("evidence:")) {
-    const section = markdown.split("evidence:")[1]?.split("---")[0] ?? "";
-    for (const match of section.matchAll(evidencePattern)) {
-      evidence.push(JSON.parse(match[1] ?? "\"\"") as string);
-    }
-  }
+  const state = workStateFromSchema(doc.state);
+  const whyMatch = /^Why: (.*)$/m.exec(markdown);
   const item: WorkItem = {
-    identifier,
-    team,
-    name: slug(whyMatch?.[1] ?? identifier),
-    state: state as WorkState,
-    retryCount: Number.isInteger(retry) ? retry : 0,
-    stalled: field(markdown, "stalled") === "true",
+    identifier: doc.identifier,
+    team: doc.team,
+    name: slug(whyMatch?.[1] ?? doc.identifier),
+    state,
+    retryCount: 0,
+    stalled: false,
     why: whyMatch?.[1] ?? "",
-    checks,
-    checksLocked: field(markdown, "checks_locked") === "true",
+    checks: readChecks(doc.checks),
+    checksLocked: !OPEN_CHECKS.has(state),
   };
-  const branch = field(markdown, "branch");
-  const pullRequest = field(markdown, "pull_request");
-  const commit = field(markdown, "commit");
-  if (branch) item.branch = branch;
-  if (pullRequest) item.pullRequest = JSON.parse(pullRequest) as string;
-  if (commit) item.commit = commit;
-  if (verdict === "pass" || verdict === "fail") item.verdict = verdict;
-  if (evidence.length > 0) item.evidence = evidence;
   return item;
+}
+
+export function applyMachineRecord(item: WorkItem, raw: string | undefined): WorkItem {
+  if (raw === undefined) return item;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return item;
+  }
+  if (!isRecord(parsed)) return item;
+  const next: WorkItem = { ...item, checks: item.checks.map((check) => ({ ...check })) };
+  if (typeof parsed.retryCount === "number" && Number.isInteger(parsed.retryCount)) next.retryCount = parsed.retryCount;
+  if (typeof parsed.stalled === "boolean") next.stalled = parsed.stalled;
+  if (typeof parsed.checksLocked === "boolean") next.checksLocked = parsed.checksLocked;
+  if (typeof parsed.branch === "string") next.branch = parsed.branch;
+  if (typeof parsed.pullRequest === "string") next.pullRequest = parsed.pullRequest;
+  if (typeof parsed.commit === "string") next.commit = parsed.commit;
+  if (parsed.verdict === "pass" || parsed.verdict === "fail") next.verdict = parsed.verdict;
+  if (Array.isArray(parsed.evidence) && parsed.evidence.every((entry) => typeof entry === "string")) {
+    next.evidence = parsed.evidence as string[];
+  }
+  if (isFailureCounts(parsed.checkFailures)) next.checkFailures = parsed.checkFailures;
+  return next;
 }
 
 export function writeWorkItem(root: string, item: WorkItem): string {
@@ -147,6 +244,10 @@ export function writeWorkItem(root: string, item: WorkItem): string {
   return absolute;
 }
 
-export function readWorkItem(absolute: string): WorkItem {
-  return parseWorkItem(readFileSync(absolute, "utf8"));
+export function readWorkItem(
+  absolute: string,
+  memory?: { loadMachine(team: string, identifier: string): string | undefined },
+): WorkItem {
+  const item = parseWorkItem(readFileSync(absolute, "utf8"));
+  return applyMachineRecord(item, memory?.loadMachine(item.team, item.identifier));
 }

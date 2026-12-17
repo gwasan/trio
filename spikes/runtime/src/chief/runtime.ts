@@ -20,7 +20,7 @@ import {
 import { handOff, parseResult } from "../a2a/handoff.js";
 import type { EngineerResult, EngineerTask, TesterResult } from "../a2a/stub-server.js";
 import { reportTesterVerdict } from "../tester-status.js";
-import { specRelativePath, validateChecks, writeWorkItem, type AcceptanceCheck } from "../work-item.js";
+import { machineRecord, specRelativePath, validateChecks, writeWorkItem, type AcceptanceCheck } from "../work-item.js";
 import { createChiefAgent, runChiefTurn, type DraftBox } from "./agent.js";
 
 function eventText(event: WakeEvent): string {
@@ -532,6 +532,8 @@ export class ChiefRuntime {
   }
 
   private write(item: WorkItem): void {
-    writeWorkItem(this.options.workRoot, item);
+    if (item.checks.length === 0) this.erase(item);
+    else writeWorkItem(this.options.workRoot, item);
+    this.options.memory.saveMachine(item.team, item.identifier, machineRecord(item));
   }
 }
