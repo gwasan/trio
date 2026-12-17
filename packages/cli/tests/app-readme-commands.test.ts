@@ -53,7 +53,7 @@ test("each command in the generated README runs in a fresh app", { timeout: 900_
         .filter((command) => command !== "pnpm dev")
         .map((command) => (command.startsWith("pnpm add -w ") ? `pnpm add -w ${runtime}` : command)),
     ].join("\n");
-    const env = { ...process.env, CI: "true" };
+    const env: NodeJS.ProcessEnv = { ...process.env, CI: "true" };
     delete env.PORT;
     const ran = spawnSync("sh", ["-c", script], {
       cwd: app,
