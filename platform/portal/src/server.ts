@@ -519,6 +519,8 @@ if (isDirectRun()) {
     console.error("Fix: set PORT to a positive integer.");
     process.exit(1);
   }
+  const pidFile = process.env.TRIO_DEV_PID_FILE;
+  if (pidFile !== undefined && pidFile !== "") writeFileSync(pidFile, `${process.pid}\n`);
   const passwordFile = process.env.TRIO_TEAM_PASSWORDS_FILE;
   const portalMode = process.env.TRIO_APP_ROOT !== undefined || process.env.TRIO_SECRETS_FILE !== undefined;
   let server: Server;
@@ -529,6 +531,17 @@ if (isDirectRun()) {
     console.error(error instanceof Error ? error.message : "Fix: the team password file could not be read.");
     process.exit(1);
   }
+  // A group kill of pnpm prints ELIFECYCLE even after /health succeeded.
+  // Exiting 0 on SIGTERM lets the caller stop this process and have pnpm exit 0.
+  let stopping = false;
+  const stop = (): void => {
+    if (stopping) return;
+    stopping = true;
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 500).unref();
+  };
+  process.on("SIGTERM", stop);
+  process.on("SIGINT", stop);
   server.on("error", (error: NodeJS.ErrnoException) => {
     if (error.code === "EADDRINUSE") {
       console.error(`Fix: port ${port} is already in use. Stop the other process or set PORT.`);

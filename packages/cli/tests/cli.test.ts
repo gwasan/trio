@@ -529,8 +529,8 @@ test("a plain package typechecks every stack public file", () => {
     assert.equal(addTeam("billing", dir, "nestjs"), 0);
     assert.equal(addTeam("catalog", dir, "nextjs"), 0);
     mkdirSync(join(dir, "node_modules/@types"), { recursive: true });
-    symlinkSync(trio, link, "dir");
-    symlinkSync(join(trio, "node_modules/@types/node"), types, "dir");
+    if (!existsSync(link)) symlinkSync(trio, link, "dir");
+    if (!existsSync(types)) symlinkSync(join(trio, "node_modules/@types/node"), types, "dir");
     const entry = join(dir, "apps/payments/web/src/index.ts");
     writeFileSync(
       entry,

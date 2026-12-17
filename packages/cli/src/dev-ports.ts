@@ -1,6 +1,6 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 
 import { parse, stringify } from "yaml";
 
@@ -174,28 +174,172 @@ export function planDev(
   return processes;
 }
 
+// A team dev script stays under this process, not under pnpm. pnpm prints
+// ELIFECYCLE when its script dies from SIGTERM, including a clean stop.
+export const devScriptParent =
+  "const {spawn}=require('node:child_process');" +
+  "const parts=(process.env.TRIO_DEV_SCRIPT??'').trim().split(/\\s+/).filter(Boolean);" +
+  "const command=parts[0];" +
+  "if(!command) process.exit(1);" +
+  "const child=spawn(command, parts.slice(1), {stdio:'inherit'});" +
+  "let stopping=false;" +
+  "const stop=()=>{ if(stopping) return; stopping=true;" +
+  " if(child.exitCode===null && child.signalCode===null) child.kill('SIGTERM');" +
+  " const timer=setTimeout(()=>process.exit(0), 1000); timer.unref();" +
+  " child.once('exit', ()=>process.exit(0)); };" +
+  "process.on('SIGTERM', stop); process.on('SIGINT', stop);" +
+  "child.on('exit', (code, signal)=>{ if(stopping) return; process.exit(signal===null ? (code??1) : 1); });";
+
 export function startDev(processes: readonly DevProcess[], appRoot: string): Promise<number> {
   if (processes.length === 0) return Promise.resolve(1);
-  const children = processes.map((proc) =>
-    spawn(proc.command, [...proc.args], {
-      cwd: proc.cwd,
-      env: { ...process.env, PORT: String(proc.port), TRIO_APP_ROOT: appRoot },
-      stdio: "inherit",
-    }),
-  );
+  const children = processes.map((proc) => startProcess(proc, appRoot));
   return new Promise((resolve) => {
     let settled = false;
     const stop = (code: number) => {
       if (settled) return;
       settled = true;
-      for (const child of children) {
-        if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
-      }
-      resolve(code);
+      let finished = false;
+      const done = () => {
+        if (finished || children.some(running)) return;
+        finished = true;
+        clearTimeout(timer);
+        resolve(code);
+      };
+      const timer = setTimeout(() => {
+        for (const child of children) {
+          if (running(child)) child.kill("SIGTERM");
+        }
+        setTimeout(() => {
+          if (finished) return;
+          finished = true;
+          resolve(code);
+        }, 500);
+      }, 5_000);
+      for (const child of children) child.once("exit", done);
+      for (const child of children) signalDevCommand(child);
+      done();
     };
     process.once("SIGINT", () => stop(0));
     process.once("SIGTERM", () => stop(0));
     const portal = children[0];
     if (portal !== undefined) portal.once("exit", (code) => stop(code ?? 1));
   });
+}
+
+function startProcess(proc: DevProcess, appRoot: string): ChildProcess {
+  const env = { ...process.env, PORT: String(proc.port), TRIO_APP_ROOT: appRoot };
+  if (proc.role === "portal") {
+    return spawn(proc.command, [...proc.args], { cwd: proc.cwd, env, stdio: "inherit" });
+  }
+  const path = [join(proc.cwd, "node_modules/.bin"), join(appRoot, "node_modules/.bin"), process.env.PATH ?? ""].join(delimiter);
+  const script = devScript(proc.cwd);
+  return spawn(process.execPath, ["-e", devScriptParent], {
+    cwd: proc.cwd,
+    env: { ...env, PATH: path, TRIO_DEV_SCRIPT: script },
+    stdio: "inherit",
+  });
+}
+
+function devScript(cwd: string): string {
+  const pkg = JSON.parse(readFileSync(join(cwd, "package.json"), "utf8")) as { scripts?: { dev?: string } };
+  const script = pkg.scripts?.dev;
+  if (script === undefined || script.trim() === "") throw new Error("Fix: the package has no dev script.");
+  return script;
+}
+
+function running(child: ChildProcess): boolean {
+  return child.exitCode === null && child.signalCode === null;
+}
+
+// pnpm prints ELIFECYCLE when the signal hits pnpm or the shell it inserted.
+// The dev server is the first process under that shell. Signaling the server lets pnpm exit 0.
+export function signalDevCommand(child: ChildProcess): void {
+  const pid = child.pid;
+  if (pid === undefined) return;
+  if (!existsSync("/proc") || (!isShell(pid) && !isPnpm(pid))) {
+    signal(pid);
+    return;
+  }
+  const deadline = Date.now() + 2_000;
+  let targets = commandPids(pid);
+  while (targets.length === 0 && Date.now() < deadline) {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    targets = commandPids(pid);
+  }
+  for (const target of targets) signal(target);
+}
+
+function signal(pid: number): void {
+  try {
+    process.kill(pid, "SIGTERM");
+  } catch {
+    // The process already exited.
+  }
+}
+
+function commandPids(pid: number): number[] {
+  const commands: number[] = [];
+  const visit = (parent: number): void => {
+    for (const child of childPids(parent)) {
+      if (isShell(child) || isPnpm(child)) {
+        visit(child);
+        continue;
+      }
+      commands.push(child);
+    }
+  };
+  visit(pid);
+  return commands;
+}
+
+function childPids(pid: number): number[] {
+  const found: number[] = [];
+  let entries: string[];
+  try {
+    entries = readdirSync("/proc");
+  } catch {
+    return found;
+  }
+  for (const entry of entries) {
+    if (!/^[0-9]+$/.test(entry)) continue;
+    const parent = statusValue(Number(entry), "PPid");
+    if (parent === String(pid)) found.push(Number(entry));
+  }
+  return found;
+}
+
+function isShell(pid: number): boolean {
+  const name = argv0(pid);
+  return name === "sh" || name === "bash" || name === "dash";
+}
+
+function isPnpm(pid: number): boolean {
+  const text = cmdline(pid).toString().replaceAll("\0", " ");
+  return /(?:^|[\s/])pnpm(?:\.cjs|\.mjs|-native)?(?:\s|$)/.test(text);
+}
+
+function argv0(pid: number): string {
+  const bytes = cmdline(pid);
+  const end = bytes.indexOf(0);
+  const file = bytes.subarray(0, end === -1 ? bytes.length : end).toString();
+  const slash = Math.max(file.lastIndexOf("/"), file.lastIndexOf("\\"));
+  return file.slice(slash + 1);
+}
+
+function statusValue(pid: number, key: string): string {
+  try {
+    const text = readFileSync(`/proc/${pid}/status`, "utf8");
+    const line = text.split("\n").find((entry) => entry.startsWith(`${key}:`));
+    return line?.slice(key.length + 1).trim() ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function cmdline(pid: number): Buffer {
+  try {
+    return readFileSync(`/proc/${pid}/cmdline`);
+  } catch {
+    return Buffer.alloc(0);
+  }
 }

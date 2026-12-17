@@ -56,7 +56,7 @@ function directTarball(dependencies: Record<string, string> | undefined, name: s
 }
 
 test(
-  "the README new application block installs on pnpm 10.33.4 and pnpm 12.29.0",
+  "the README new application block installs, adds a team, and builds on pnpm 10.33.4 and pnpm 12.29.0",
   { timeout: 1_200_000 },
   async () => {
     const packed = createTempDir("trio-readme-pack-");
@@ -130,7 +130,26 @@ test(
           const appWorkspace = readFileSync(join(parent, "trio-demo/pnpm-workspace.yaml"), "utf8");
           assert.match(appWorkspace, /esbuild: true/);
           assert.equal(appWorkspace.includes("blockExoticSubdeps"), false, appWorkspace);
-          console.log(`readme install ${pnpmVersion} ${elapsed}ms`);
+          assert.match(appWorkspace, new RegExp(`"@trio/runtime": "${version}"`));
+          assert.equal(output.includes("ELIFECYCLE"), false, `${pnpmVersion}\n${output}`);
+          assert.equal(output.includes("peer @trio/runtime"), false, `${pnpmVersion}\n${output}`);
+          const appDir = join(parent, "trio-demo");
+          assert.equal(existsSync(join(appDir, "apps/payments/web/node_modules/next/package.json")), true, pnpmVersion);
+          assert.equal(existsSync(join(appDir, "apps/payments/api/node_modules/@nestjs/cli/package.json")), true, pnpmVersion);
+          const frameworkStarted = Date.now();
+          const framework = spawnSync("pnpm", ["-r", "--workspace-concurrency=2", "run", "build:framework"], {
+            cwd: appDir,
+            encoding: "utf8",
+            env,
+            timeout: 180_000,
+            maxBuffer: 20 * 1024 * 1024,
+          });
+          const frameworkOutput = `${framework.stdout ?? ""}\n${framework.stderr ?? ""}`;
+          const frameworkElapsed = Date.now() - frameworkStarted;
+          assert.equal(framework.status, 0, `${pnpmVersion} build:framework ${frameworkElapsed}ms\n${frameworkOutput}`);
+          assert.equal(frameworkOutput.includes("next: not found"), false, pnpmVersion);
+          assert.equal(frameworkOutput.includes("nest: not found"), false, pnpmVersion);
+          console.log(`readme install ${pnpmVersion} ${elapsed}ms framework ${frameworkElapsed}ms`);
         } finally {
           deleteTempDir(home);
           deleteTempDir(parent);
