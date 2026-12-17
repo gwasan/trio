@@ -523,14 +523,30 @@ test("property: a credential error stays the fixed line and hides the secret", a
   const secretArb = fc.stringMatching(/^[a-z0-9]{8,16}$/).map((value) => `credential-${value}`);
   await fc.assert(
     fc.asyncProperty(secretArb, fc.stringMatching(/^[a-z]{1,12}$/), async (secret, profile) => {
-      const problem = credentialProblem({
+      const named = credentialProblem({
         env: { AWS_PROFILE: profile, AWS_SECRET_ACCESS_KEY: secret },
-        credentialsText: `[${profile}]\naws_secret_access_key = ${secret}\n`,
+        credentialsText: `[other]\naws_secret_access_key = ${secret}\n`,
         configText: "",
         webIdentityFileExists: false,
       });
-      assert.equal(problem, "Fix: set AWS_PROFILE to a profile with credentials.");
-      assert.equal(problem.includes(secret), false);
+      assert.equal(named, `Error: failed to get shared config profile, ${profile}`);
+      assert.equal(named.includes(secret), false);
+      const unnamed = credentialProblem({
+        env: { AWS_SECRET_ACCESS_KEY: secret },
+        credentialsText: `[other]\naws_secret_access_key = ${secret}\n`,
+        configText: "",
+        webIdentityFileExists: false,
+      });
+      assert.equal(unnamed, "Fix: set AWS_PROFILE to a profile with credentials.");
+      assert.equal(unnamed.includes(secret), false);
+      const hidden = credentialProblem({
+        env: { AWS_PROFILE: secret, AWS_SECRET_ACCESS_KEY: secret },
+        credentialsText: "",
+        configText: "",
+        webIdentityFileExists: false,
+      });
+      assert.equal(hidden, "Fix: set AWS_PROFILE to a profile with credentials.");
+      assert.equal(hidden.includes(secret), false);
       const ready = credentialProblem({
         env: { AWS_PROFILE: profile, AWS_ACCESS_KEY_ID: "TESTACCESSKEY00000001", AWS_SECRET_ACCESS_KEY: secret },
         credentialsText: "",

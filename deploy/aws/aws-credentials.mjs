@@ -41,17 +41,39 @@ function profileUsable(bag) {
   return profileKeys.some((key) => nonEmpty(bag[key]));
 }
 
+function secretValues(env, credentials, config) {
+  const values = [];
+  if (nonEmpty(env.AWS_SECRET_ACCESS_KEY)) values.push(env.AWS_SECRET_ACCESS_KEY.trim());
+  if (nonEmpty(env.AWS_SESSION_TOKEN)) values.push(env.AWS_SESSION_TOKEN.trim());
+  for (const sections of [credentials, config]) {
+    for (const bag of sections.values()) {
+      for (const value of Object.values(bag)) {
+        if (typeof value === "string" && value.length >= 6) values.push(value);
+      }
+    }
+  }
+  return values;
+}
+
+function missingProfile(name, secrets) {
+  if (!/^[A-Za-z0-9+=,.@_-]{1,128}$/.test(name)) return "Fix: set AWS_PROFILE to a profile with credentials.";
+  if (secrets.some((secret) => name.includes(secret))) return "Fix: set AWS_PROFILE to a profile with credentials.";
+  return `Error: failed to get shared config profile, ${name}`;
+}
+
 export function credentialProblem({ env, credentialsText, configText, webIdentityFileExists }) {
   if (nonEmpty(env.AWS_ACCESS_KEY_ID) && nonEmpty(env.AWS_SECRET_ACCESS_KEY)) return undefined;
   if (nonEmpty(env.AWS_WEB_IDENTITY_TOKEN_FILE) && webIdentityFileExists) return undefined;
   if (nonEmpty(env.AWS_CONTAINER_CREDENTIALS_RELATIVE_URI) || nonEmpty(env.AWS_CONTAINER_CREDENTIALS_FULL_URI)) {
     return undefined;
   }
-  const profile = nonEmpty(env.AWS_PROFILE) ? env.AWS_PROFILE.trim() : "default";
   const credentials = parseIni(credentialsText);
   const config = parseIni(configText);
+  const named = nonEmpty(env.AWS_PROFILE) ? env.AWS_PROFILE.trim() : "";
+  const profile = named === "" ? "default" : named;
   if (profileUsable(credentials.get(profile)) || profileUsable(config.get(profile))) return undefined;
-  return "Fix: set AWS_PROFILE to a profile with credentials.";
+  if (named === "") return "Fix: set AWS_PROFILE to a profile with credentials.";
+  return missingProfile(named, secretValues(env, credentials, config));
 }
 
 function readText(path) {
