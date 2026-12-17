@@ -150,12 +150,12 @@ pnpm exec trio add team payments
 # Next.js or NestJS: pnpm exec trio add team ledger --stack nextjs
 pnpm exec turbo run build --cache=local:rw
 pnpm gate
-PORT="${PORT:-18080}"
-pnpm dev &
+export PORT="${PORT:-18080}"
+setsid pnpm dev &
 pid=$!
 code=0
 curl --retry 30 --retry-delay 1 --retry-connrefused --retry-all-errors -fsS "http://127.0.0.1:${PORT}/health" || code=$?
-kill "$pid" 2>/dev/null || true
+kill -- -"$pid" 2>/dev/null || true
 wait "$pid" 2>/dev/null || true
 exit "$code"
 ```

@@ -11,8 +11,17 @@ import { join, relative } from "node:path";
 import fc from "fast-check";
 import ts from "typescript";
 
-import { allowBuildsMap, gitDepPath, gitPrepareAllowed, type GitFetch } from "../../../packages/cli/src/git-build.ts";
-import { publishedRuntimeDependencies } from "./runtime-pack.ts";
+import { gitDepPath, type GitFetch } from "../../../packages/cli/src/git-build.ts";
+import {
+  gitTagPrepareRuns,
+  oldGitTagPrepareRuns,
+  oldPackedRuntimeOmitsSelf,
+  oldPortalAnswers,
+  oldReadmeBehaviourHolds,
+  packedRuntimeOmitsSelf,
+  portalAnswersWithoutRuntime,
+  readmeBehaviourHolds,
+} from "./release-behaviour.ts";
 import { gateSteps } from "../../../packages/cli/src/gate-steps.ts";
 import { parseConfigText, unknownKeyErrors } from "../../agent-runtime/src/config-error.ts";
 import { routineSettingsError } from "../../agent-runtime/src/routines.ts";
@@ -1135,11 +1144,8 @@ export const bugCases: readonly BugCase[] = [
       commit: fc.string({ minLength: 40, maxLength: 40, unit: fc.constantFrom(..."0123456789abcdef") }),
       form: fc.constantFrom("clone" as GitFetch, "tarball" as GitFetch),
     }),
-    (sample) => {
-      const map = allowBuildsMap(sample.version);
-      return map !== undefined && gitPrepareAllowed(map, sample.version, gitDepPath(sample.commit, sample.form));
-    },
-    (sample) => gitPrepareAllowed({ trio: true }, sample.version, gitDepPath(sample.commit, sample.form)),
+    (sample) => gitTagPrepareRuns(sample.version) && gitDepPath(sample.commit, sample.form).includes(sample.commit),
+    (sample) => oldGitTagPrepareRuns(sample.version),
   ),
   make(
     "bug: issue 71 the portal starts without the runtime package",
@@ -1149,8 +1155,8 @@ export const bugCases: readonly BugCase[] = [
       team: fc.string({ minLength: 1, maxLength: 16, unit: fc.constantFrom(..."abcdefghijklmnopqrstuvwxyz") }),
       kind: fc.constantFrom("health", "index", "chat"),
     }),
-    (sample) => portalStarts(readFileSync(join(root, "platform/portal/src/server.ts"), "utf8"), sample.kind),
-    (sample) => portalStarts(PRE_PORTAL, sample.kind),
+    (sample) => portalAnswersWithoutRuntime(sample.kind, sample.team),
+    () => oldPortalAnswers(),
   ),
   make(
     "bug: issue 72 the runtime tarball does not depend on itself",
@@ -1161,82 +1167,18 @@ export const bugCases: readonly BugCase[] = [
       spec: fc.constantFrom("^2.8.1", "^4.6.7", "^5.1.0"),
       self: fc.constantFrom("file:../../platform/agent-runtime", "file:../agent-runtime"),
     }),
-    (sample) => {
-      const published = publishedRuntimeDependencies({ "@trio/runtime": sample.self, [sample.name]: sample.spec });
-      return published["@trio/runtime"] === undefined && published[sample.name] === sample.spec;
-    },
-    (sample) => {
-      const copied = { "@trio/runtime": sample.self, [sample.name]: sample.spec };
-      return copied["@trio/runtime"] === undefined;
-    },
+    (sample) => packedRuntimeOmitsSelf(sample.name, sample.spec, sample.self),
+    () => oldPackedRuntimeOmitsSelf(),
   ),
   make(
     "bug: issue 76 a new app starts from an empty folder",
     "issue 76",
     100,
-    fc.constantFrom("tarball", "runtime", "stack", "order"),
-    (piece) => {
-      const block = newApplicationBlock(readFileSync(join(root, "README.md"), "utf8"));
-      return newApplicationReady(block) && !newApplicationReady(withoutNewAppPiece(block, piece));
-    },
-    () => newApplicationReady(OLD_NEW_APP),
+    fc.constantFrom("tarball", "runtime", "port", "group"),
+    (piece) => readmeBehaviourHolds(piece),
+    (piece) => oldReadmeBehaviourHolds(piece),
   ),
 ];
-
-const PRE_PORTAL = `import { acceptTeamChat } from "@trio/runtime";\nexport type PortalOptions = {};\n`;
-
-const OLD_NEW_APP = `pnpm exec create-trio ../trio-demo
-cd ../trio-demo
-pnpm install
-pnpm exec trio add team payments
-pnpm gate
-pnpm dev
-`;
-
-function portalStarts(source: string, kind: string): boolean {
-  const marker = source.indexOf("export type PortalOptions");
-  const head = marker < 0 ? source : source.slice(0, marker);
-  if (/from ["']@trio\/runtime["']/.test(head)) return false;
-  if (kind === "chat") return /import\(\s*["']@trio\/runtime["']\s*\)/.test(source);
-  return kind === "health" || kind === "index";
-}
-
-function newApplicationBlock(readme: string): string {
-  return (
-    [...readme.matchAll(/```sh\n([\s\S]*?)```/g)]
-      .map((match) => match[1] ?? "")
-      .find((text) => text.includes("create-trio") && text.includes("pnpm dev")) ?? ""
-  );
-}
-
-function newApplicationReady(text: string): boolean {
-  const createAt = text.indexOf("pnpm exec create-trio");
-  const addAt = text.search(/pnpm add[\s\S]*?trio-\d+\.\d+\.\d+\.tgz/);
-  return (
-    addAt >= 0 &&
-    createAt > addAt &&
-    /trio-runtime-\d+\.\d+\.\d+\.tgz/.test(text) &&
-    text.includes("--stack") &&
-    text.includes("turbo run build") &&
-    text.includes("pnpm gate") &&
-    text.includes("pnpm dev") &&
-    text.includes("/health")
-  );
-}
-
-function withoutNewAppPiece(text: string, piece: string): string {
-  if (piece === "tarball") return text.replaceAll(/trio-\d+\.\d+\.\d+\.tgz/g, "missing.tgz");
-  if (piece === "runtime") return text.replaceAll(/trio-runtime-\d+\.\d+\.\d+\.tgz/g, "runtime-missing.tgz");
-  if (piece === "stack") return text.replaceAll("--stack", "--profile");
-  const lines = text.split("\n");
-  const create = lines.findIndex((line) => line.includes("create-trio"));
-  const add = lines.findIndex((line) => line.includes("pnpm add"));
-  if (create < 0 || add < 0 || create < add) return text;
-  const next = [...lines];
-  const moved = next.splice(create, 1);
-  next.splice(add, 0, moved[0] ?? "");
-  return next.join("\n");
-}
 
 function envDeclarations(): number {
   return readFileSync(join(root, "spikes/runtime/src/scheduler.ts"), "utf8").split("export function envValue").length - 1;

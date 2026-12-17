@@ -29,6 +29,13 @@ function pnpmBinDir(pnpmVersion: string, dir: string): string {
   return join(dir, "node_modules/.bin");
 }
 
+function portalCommands(root: string): string[] {
+  const listed = spawnSync("ps", ["-eo", "pid,cmd"], { encoding: "utf8" });
+  return (listed.stdout ?? "")
+    .split("\n")
+    .filter((line) => line.includes(root) && /platform\/portal\/src\/server\.(?:js|ts)/.test(line));
+}
+
 function tarballPackage(tarball: string): { name?: string; dependencies?: Record<string, string> } {
   const text = execFileSync("tar", ["-xOzf", tarball, "package/package.json"], { encoding: "utf8" });
   return JSON.parse(text) as { name?: string; dependencies?: Record<string, string> };
@@ -73,10 +80,11 @@ test(
     assert.equal(script.includes("github.com/gwasan/trio/releases/download"), false);
     const schema = join(trio, ".venv/bin/check-jsonschema");
     try {
-      for (const [index, pnpmVersion] of ["10.33.4", "12.29.0"].entries()) {
+      for (const pnpmVersion of ["10.33.4", "12.29.0"]) {
         const pnpmHome = tempDir();
         const path = `${pnpmBinDir(pnpmVersion, pnpmHome)}:${process.env.PATH ?? ""}`;
-        const env: NodeJS.ProcessEnv = { ...process.env, PATH: path, PORT: String(18080 + index) };
+        const env: NodeJS.ProcessEnv = { ...process.env, PATH: path };
+        delete env.PORT;
         if (existsSync(schema)) env.TRIO_JSONSCHEMA_BIN = schema;
         for (const name of [`trio-${version}.tgz`, `trio-runtime-${version}.tgz`, `trio-gate-${version}.tgz`]) {
           const alone = tempDir();
@@ -102,6 +110,10 @@ test(
         }
         const parent = tempDir();
         try {
+          assert.equal(env.PORT, undefined);
+          assert.match(script, /export PORT="\$\{PORT:-18080\}"/);
+          assert.match(script, /kill -- -"\$pid"/);
+          const started = Date.now();
           const walk = spawnSync("sh", ["-c", script], {
             cwd: parent,
             encoding: "utf8",
@@ -110,11 +122,18 @@ test(
             maxBuffer: 20 * 1024 * 1024,
           });
           const output = `${walk.stdout ?? ""}\n${walk.stderr ?? ""}`;
-          assert.equal(walk.status, 0, `${pnpmVersion}\n${output}`);
+          const elapsed = Date.now() - started;
+          const workspacePath = join(parent, "trio-demo", "pnpm-workspace.yaml");
+          const workspace = existsSync(workspacePath) ? readFileSync(workspacePath, "utf8") : "";
+          assert.equal(walk.status, 0, `${pnpmVersion} ${elapsed}ms\n${output}\n${workspace}`);
+          assert.equal(workspace.includes("minimumReleaseAge: 0"), false, workspace);
           assert.match(output, /\{"status":"ok"\}/);
+          assert.equal(output.includes("Exec format error"), false, `${pnpmVersion}\n${output}`);
           assert.equal(output.includes("ERR_MODULE_NOT_FOUND"), false, pnpmVersion);
           assert.equal(output.includes("ERR_PNPM_LINKED_PKG_DIR_NOT_FOUND"), false, pnpmVersion);
           assert.equal(output.includes("ERR_PNPM_IGNORED_BUILDS"), false, pnpmVersion);
+          const left = portalCommands(parent);
+          assert.deepEqual(left, [], `${pnpmVersion} left a portal running\n${left.join("\n")}\n${output}`);
           const app = join(parent, "trio-demo");
           const dependency = (
             JSON.parse(readFileSync(join(app, "package.json"), "utf8")) as { dependencies: Record<string, string> }
@@ -123,6 +142,19 @@ test(
           assert.equal(existsSync(join(app, "node_modules/trio/dist/platform/portal/src/server.js")), true);
           assert.equal(existsSync(join(app, "node_modules/@trio/runtime/package.json")), true);
         } finally {
+          for (const line of portalCommands(parent)) {
+            const pid = Number(line.trim().split(/\s+/)[0]);
+            if (!Number.isInteger(pid) || pid <= 0) continue;
+            try {
+              process.kill(-pid, "SIGTERM");
+            } catch {
+              try {
+                process.kill(pid, "SIGTERM");
+              } catch {
+                // The portal already exited.
+              }
+            }
+          }
           rmSync(parent, { recursive: true, force: true });
           rmSync(pnpmHome, { recursive: true, force: true });
         }

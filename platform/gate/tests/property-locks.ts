@@ -90,6 +90,12 @@ export const parallelPropertyFiles: Record<string, readonly string[]> = {
     "bug: PR4 repeated CODEOWNERS line",
     "bug: PR5 shadow CODEOWNERS file",
   ],
+  "bug-properties-release.test.ts": [
+    "bug: issue 69 a git tag prepare is approved",
+    "bug: issue 71 the portal starts without the runtime package",
+    "bug: issue 72 the runtime tarball does not depend on itself",
+    "bug: issue 76 a new app starts from an empty folder",
+  ],
 };
 
 // Measured 12.2s for bug-properties.test.ts with seed 20261216 and 100 runs.
