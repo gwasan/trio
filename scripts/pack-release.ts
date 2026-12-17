@@ -1,8 +1,8 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 
 import { publishedRuntimeDependencies, runtimeReleaseUrl } from "../platform/gate/src/runtime-pack.ts";
 
@@ -106,8 +106,8 @@ function stageGate(dir: string): void {
 }
 
 // The property files and the walkthrough each pack. flock so one process builds
-// the tarballs and the others copy that result. The stamp is HEAD, the diff,
-// and untracked files, so a source change builds again.
+// the tarballs and the others copy that result. The stamp is file content, so a
+// copy outside git still rebuilds when the sources differ.
 if (process.env.TRIO_PACK_LOCKED !== "1") {
   const locked = spawnSync(
     "flock",
@@ -121,16 +121,39 @@ if (process.env.TRIO_PACK_LOCKED !== "1") {
   process.exit(locked.status ?? 1);
 }
 
+const stampSkip = new Set([
+  "node_modules",
+  ".git",
+  "dist",
+  "test-results",
+  ".turbo",
+  "coverage",
+  ".venv",
+  ".tools",
+  ".terraform",
+  ".generated",
+  ".tflint.d",
+]);
+
 function packStamp(): string {
   const hash = createHash("sha256");
-  const git = { cwd: root, encoding: "utf8" as const, maxBuffer: 50 * 1024 * 1024 };
-  hash.update(spawnSync("git", ["rev-parse", "HEAD"], git).stdout ?? "");
-  hash.update(spawnSync("git", ["diff", "HEAD"], git).stdout ?? "");
-  const untracked = spawnSync("git", ["ls-files", "-z", "--others", "--exclude-standard"], git).stdout ?? "";
-  for (const name of untracked.split("\0").filter((file) => file !== "").sort()) {
-    hash.update(name);
-    hash.update(readFileSync(join(root, name)));
-  }
+  const walk = (dir: string): void => {
+    for (const name of readdirSync(dir).sort()) {
+      if (stampSkip.has(name)) continue;
+      const file = join(dir, name);
+      const stat = statSync(file);
+      const rel = relative(root, file);
+      if (stat.isDirectory()) {
+        walk(file);
+        continue;
+      }
+      if (!stat.isFile()) continue;
+      hash.update(rel);
+      hash.update(String(stat.mode & 0o777));
+      hash.update(readFileSync(file));
+    }
+  };
+  walk(root);
   return hash.digest("hex");
 }
 

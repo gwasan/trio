@@ -322,7 +322,7 @@ trio add-team billing --stack nestjs
 trio add team payments --web-stack nextjs --api-stack nestjs
 ```
 
-`trio add team <name>` and `trio add-team <name>` write `apps/<team>/api/`, `apps/<team>/web/`, `specs/<team>/`, and `config/teams/<team>/`, CODEOWNERS lines for that team folder, the spec, and the team config, a portal link, and the secret reference. `--stack` defaults to `plain`. `nextjs` copies `config/stacks/nextjs` onto `apps/<team>/web`. `nestjs` copies `config/stacks/nestjs` onto `apps/<team>/api`. The other package stays the plain scaffold. `--web-stack` and `--api-stack` set one profile per area, so one team can use both. Passing `--stack` more than once is an error.
+`trio add team <name>` and `trio add-team <name>` write `apps/<team>/api/`, `apps/<team>/web/`, `specs/<team>/`, and `config/teams/<team>/`, CODEOWNERS lines for that team folder, the spec, and the team config, a portal link, and the secret reference. `--stack` defaults to `plain`. `nextjs` copies `config/stacks/nextjs` onto `apps/<team>/web`. `nestjs` copies `config/stacks/nestjs` onto `apps/<team>/api`. The other package stays the plain scaffold. `--web-stack` and `--api-stack` set one profile per area, so one team can use both. Passing `--stack` more than once is an error. When the new package.json files declare dependencies, `trio add team` records them in `pnpm-lock.yaml`. `pnpm install` after that installs those packages, including under CI where the lockfile is frozen.
 
 ## Add a stack
 
