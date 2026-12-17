@@ -110,14 +110,16 @@ if [[ "$cmd" == "deploy" ]]; then
   node "$HERE/git-preflight.mjs" "$CONFIG"
 fi
 
-mkdir -p .generated
-node "$HERE/read-config.mjs" "$CONFIG" > .generated/terraform.tfvars.json
+GENERATED="${TRIO_GENERATED_DIR:-$HERE/.generated}"
+mkdir -p "$GENERATED"
+export TRIO_TFVARS="$GENERATED/terraform.tfvars.json"
+node "$HERE/read-config.mjs" "$CONFIG" > "$TRIO_TFVARS"
 
 if [[ "$cmd" == "deploy" ]]; then
   node --input-type=module -e '
 import { readFileSync } from "node:fs";
 import { shapeProblems } from "'"$ROOT"'/template/app/deploy/app-stack.mjs";
-const config = JSON.parse(readFileSync(".generated/terraform.tfvars.json", "utf8"));
+const config = JSON.parse(readFileSync(process.env.TRIO_TFVARS, "utf8"));
 const problems = shapeProblems(config);
 if (problems.length > 0) {
   for (const problem of problems) console.error(problem);
@@ -139,14 +141,14 @@ mkdir -p "$(dirname "$STATE")"
 "$TOFU" init -input=false -no-color
 
 if [[ "$cmd" == "deploy" ]]; then
-  stop="$(node -e 'const fs=require("fs"); const config=JSON.parse(fs.readFileSync(".generated/terraform.tfvars.json","utf8")); process.stdout.write(String(config.auto_stop ?? ""))')"
+  stop="$(node -e 'const fs=require("fs"); const config=JSON.parse(fs.readFileSync(process.env.TRIO_TFVARS,"utf8")); process.stdout.write(String(config.auto_stop ?? ""))')"
   if [[ -n "$stop" ]]; then
     echo "The instance stops on this UTC schedule: $stop"
   else
     echo "Auto-stop is disabled. The instance keeps running until you destroy it."
   fi
   echo "Applying. This creates billable resources: one t4g.medium and its 30 GB disk."
-  "$TOFU" apply -input=false -auto-approve -lock-timeout=30s -state="$STATE" -var-file=.generated/terraform.tfvars.json -no-color
+  "$TOFU" apply -input=false -auto-approve -lock-timeout=30s -state="$STATE" -var-file="$TRIO_TFVARS" -no-color
   echo
   echo "Passwords were not printed. Run one password_commands entry to read a single team password."
   echo "Then run: pnpm exec trio deploy smoke"
@@ -167,8 +169,8 @@ if [[ "$cmd" == "smoke" ]]; then
   exit 0
 fi
 
-app="$(node -e 'const fs=require("fs"); process.stdout.write(JSON.parse(fs.readFileSync(".generated/terraform.tfvars.json","utf8")).app_name)')"
+app="$(node -e 'const fs=require("fs"); process.stdout.write(JSON.parse(fs.readFileSync(process.env.TRIO_TFVARS,"utf8")).app_name)')"
 echo "Destroying $app. This deletes the instance, disk, elastic IP, secrets, log group, and schedule."
-"$TOFU" destroy -input=false -auto-approve -lock-timeout=30s -state="$STATE" -var-file=.generated/terraform.tfvars.json -no-color
+"$TOFU" destroy -input=false -auto-approve -lock-timeout=30s -state="$STATE" -var-file="$TRIO_TFVARS" -no-color
 rm -f "${STATE}.backup" "$HERE/terraform.tfstate.backup"
 echo "Destroy finished. A stopped instance is not enough: destroy is what leaves nothing billable."

@@ -12,7 +12,7 @@ import fc from "fast-check";
 
 import { credentialProblem } from "./aws-credentials.mjs";
 import { destroyDecision } from "./destroy-confirm.mjs";
-import { gitPreflightHolds, reservedGitUrl } from "./git-preflight.mjs";
+import { deployGitUrlHonored, reservedGitUrl } from "./git-preflight.mjs";
 import { loadConfig } from "./read-config.mjs";
 import { startAgent } from "../../template/app/deploy/agent.mjs";
 import {
@@ -685,6 +685,7 @@ exit ${gitExit}
       GIT_LOG: gitLog,
       TOFU_LOG: tofuLog,
       TRIO_TOFU: tofu,
+      TRIO_GENERATED_DIR: dir,
       TRIO_STATE_FILE: join(dir, "terraform.tfstate"),
       PATH: `${join(dir, "bin")}:${process.env.PATH ?? ""}`,
     },
@@ -710,14 +711,13 @@ test("property: a placeholder or unreachable git.url is refused before tofu", as
     .filter((name) => !reservedGitUrl(`https://${name}.com/a.git`))
     .chain((name) => slug.map((repo) => `https://${name}.com/${repo}.git`));
   await fc.assert(
-    fc.asyncProperty(
+    fc.property(
       fc.oneof(
         fc.record({ url: reservedUrl, reachable: fc.boolean() }),
         fc.record({ url: openUrl, reachable: fc.constant(false) }),
-        fc.record({ url: openUrl, reachable: fc.constant(true) }),
       ),
-      async (sample) => {
-        assert.equal(gitPreflightHolds(sample.url, sample.reachable), true);
+      (sample) => {
+        assert.equal(deployGitUrlHonored(sample.url, sample.reachable), true);
         return true;
       },
     ),

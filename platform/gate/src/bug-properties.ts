@@ -12,7 +12,7 @@ import { runInNewContext } from "node:vm";
 import fc from "fast-check";
 import ts from "typescript";
 
-import { gitPreflightHolds, oldGitPreflightHolds, reservedGitUrl } from "../../../deploy/aws/git-preflight.mjs";
+import { deployGitUrlHonored, oldGitPreflightHolds, reservedGitUrl } from "../../../deploy/aws/git-preflight.mjs";
 import { forget, openMemory, recall, remember } from "../../../deploy/aws/memory.mjs";
 import {
   GATE_PACK_ENV,
@@ -1357,7 +1357,7 @@ export const bugCases: readonly BugCase[] = [
     "issue #119",
     100,
     gitUrlSample,
-    (sample: { url: string; reachable: boolean }) => gitPreflightHolds(sample.url, sample.reachable),
+    (sample: { url: string; reachable: boolean }) => deployGitUrlHonored(sample.url, sample.reachable),
     (sample: { url: string; reachable: boolean }) => oldGitPreflightHolds(sample.url, sample.reachable),
   ),
 ];

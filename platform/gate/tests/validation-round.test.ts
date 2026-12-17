@@ -106,13 +106,37 @@ test("deploy fails when the AWS profile round-test is missing and does not skip"
   const bin = createTempDir("trio-round-deploy-");
   const awsCalled = join(bin, "aws-called");
   const evidencePath = join(root, "evidence/round-3.json");
+  const bare = join(bin, "repo.git");
+  const work = join(bin, "seed");
+  const url = "https://github.com/gwasan/trio.git";
   try {
+    mkdirSync(work, { recursive: true });
+    const git = (args: string[], cwd?: string) => {
+      const seeded = spawnSync("git", args, { cwd, encoding: "utf8" });
+      assert.equal(seeded.status, 0, seeded.stderr);
+    };
+    git(["init", "--bare", "-b", "main", bare]);
+    git(["init", "-b", "main", work]);
+    git(["config", "user.email", "dev@example.invalid"], work);
+    git(["config", "user.name", "dev"], work);
+    git(["commit", "--allow-empty", "-m", "init"], work);
+    git(["remote", "add", "origin", bare], work);
+    git(["push", "origin", "HEAD:refs/heads/main"], work);
     stub(bin, "aws", awsCalled);
     stub(bin, "docker", join(bin, "docker-called"));
     const result = spawnSync("bash", [script, "3"], {
       cwd: root,
       encoding: "utf8",
-      env: { ...process.env, PATH: `${bin}:${process.env.PATH ?? ""}`, TRIO_AWS_PROFILE: "round-test" },
+      env: {
+        ...process.env,
+        PATH: `${bin}:${process.env.PATH ?? ""}`,
+        TRIO_AWS_PROFILE: "round-test",
+        TRIO_GIT_URL: url,
+        GIT_CONFIG_COUNT: "1",
+        GIT_CONFIG_KEY_0: `url.${bare}/.insteadOf`,
+        GIT_CONFIG_VALUE_0: url,
+        GIT_TERMINAL_PROMPT: "0",
+      },
     });
     assert.notEqual(result.status, 0, result.stderr);
     const evidence = JSON.parse(readFileSync(evidencePath, "utf8")) as {
