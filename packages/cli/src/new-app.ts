@@ -1,6 +1,7 @@
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
+import { gatePackEnabled, sourceCheckout, useCommitTarball } from "./gate-pack.ts";
 import { applyAllowBuilds, missingPnpmMessage, pnpmVersion, supportedPnpm, unsupportedPnpmMessage } from "./git-build.ts";
 import { trioRootFrom, trioVersion } from "./version.ts";
 
@@ -88,6 +89,8 @@ export function createApp(dir: string | undefined, env: NodeJS.ProcessEnv = proc
   const spec = releaseTrioSpec(cwd);
   if (spec !== undefined && pkg.dependencies !== undefined) pkg.dependencies.trio = spec;
   writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
+  // The gate installs this commit. A user keeps the github pin, or the release tarball copied above.
+  if (spec === undefined && gatePackEnabled(env) && sourceCheckout(trio) && useCommitTarball(dir, trio) !== 0) return 1;
   console.log(`created ${dir} on trio ${version}`);
   return 0;
 }

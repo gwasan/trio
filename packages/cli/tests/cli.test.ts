@@ -10,6 +10,7 @@ import { parse, stringify } from "yaml";
 import { migrate } from "../../../migrations/0.1.0.ts";
 import { addTeam } from "../src/add-team.ts";
 import { appOverlayProblems, check } from "../src/check.ts";
+import { tarballPackageVersion } from "../src/gate-pack.ts";
 import { createApp } from "../src/new-app.ts";
 import { missingReadmePaths } from "../src/readme-paths.ts";
 import { upgrade } from "../src/upgrade.ts";
@@ -686,7 +687,9 @@ test("a create-trio app installs the tag on pnpm 12", { timeout: 300_000 }, () =
   const fake = tempDir();
   try {
     writeFileSync(join(fake, "pnpm"), "#!/bin/sh\nif [ \"$1\" = \"-v\" ]; then printf '%s\\n' 12.29.0; exit 0; fi\nexit 1\n", { mode: 0o755 });
-    assert.equal(createApp(dir, { ...process.env, PATH: `${fake}:${process.env.PATH ?? ""}` }), 0);
+    const created: NodeJS.ProcessEnv = { ...process.env, PATH: `${fake}:${process.env.PATH ?? ""}` };
+    delete created.TRIO_GATE_PACK;
+    assert.equal(createApp(dir, created), 0);
     assert.match(readFileSync(join(dir, "pnpm-workspace.yaml"), "utf8"), /"trio@git\+https:\/\/github\.com\/gwasan\/trio\.git": true/);
     const install = spawnSync("pnpm", ["install"], {
       cwd: dir,
@@ -708,30 +711,30 @@ test("a create-trio app installs the tag on pnpm 12", { timeout: 300_000 }, () =
   }
 });
 
-test("a fresh app installs the pinned ref and passes trio check", { timeout: 300_000 }, () => {
+test("a fresh app installs the commit under test and passes trio check", { timeout: 300_000 }, () => {
   const version = (JSON.parse(readFileSync(join(trio, "package.json"), "utf8")) as { version: string }).version;
-  const pin = `github:gwasan/trio#v${version}`;
   const app = tempDir();
-  const mirror = tempDir();
   try {
     const created = spawnSync(process.execPath, [join(trio, "packages/cli/bin/trio.js"), "new", app], {
       cwd: trio,
       encoding: "utf8",
+      env: { ...process.env, TRIO_GATE_PACK: "1" },
     });
     assert.equal(created.status, 0, `${created.stdout ?? ""}\n${created.stderr ?? ""}`);
     const pkg = JSON.parse(readFileSync(join(app, "package.json"), "utf8")) as {
       dependencies: Record<string, string>;
     };
-    assert.equal(pkg.dependencies.trio, pin);
-    assert.equal(version, "0.2.1");
-    // The tag is not on GitHub yet. Git resolves the pin to this commit; pnpm then downloads that commit.
-    const env = pinnedRefEnv(mirror);
-    const install = spawnSync("pnpm", ["install"], { cwd: app, encoding: "utf8", env, timeout: 240_000 });
+    const spec = pkg.dependencies.trio ?? "";
+    assert.equal(spec.startsWith("file:"), true, spec);
+    assert.equal(spec.includes("github:gwasan/trio"), false, spec);
+    assert.equal(tarballPackageVersion(spec), version);
+    const install = spawnSync("pnpm", ["install", "--no-frozen-lockfile"], {
+      cwd: app,
+      encoding: "utf8",
+      env: process.env,
+      timeout: 240_000,
+    });
     assert.equal(install.status, 0, `${install.stdout ?? ""}\n${install.stderr ?? ""}`);
-    const after = JSON.parse(readFileSync(join(app, "package.json"), "utf8")) as {
-      dependencies: Record<string, string>;
-    };
-    assert.equal(after.dependencies.trio, pin);
     const installedRoot = realpathSync(join(app, "node_modules/trio"));
     const modules = realpathSync(join(app, "node_modules"));
     assert.ok(installedRoot.startsWith(`${modules}/`), installedRoot);
@@ -752,7 +755,6 @@ test("a fresh app installs the pinned ref and passes trio check", { timeout: 300
   } finally {
     unlinkInstalledTrio(app);
     rmSync(app, { recursive: true, force: true });
-    rmSync(mirror, { recursive: true, force: true });
   }
 });
 
