@@ -7,7 +7,7 @@ import { SpendMeter, isSpendCapError, isUnmeteredCallError } from "../model/spen
 import type { BedrockConverseClient } from "../model/types.js";
 import { claimsWrittenSpec, nextCron, specAttemptOutcome, specFileReady, startRuntime } from "@trio/runtime";
 
-import { appendFileSync, DueScheduler, fileURLToPath, mkdirSync, nodeSchedule, path, readAt, runCommand, type ScheduleFn } from "../scheduler.js";
+import { appendFileSync, DueScheduler, fileURLToPath, mkdirSync, nodeSchedule, path, readAt, rmSync, runCommand, type ScheduleFn } from "../scheduler.js";
 import {
   IllegalMoveError,
   markStalled,
@@ -22,6 +22,29 @@ import type { EngineerResult, EngineerTask, TesterResult } from "../a2a/stub-ser
 import { reportTesterVerdict } from "../tester-status.js";
 import { specRelativePath, validateChecks, writeWorkItem, type AcceptanceCheck } from "../work-item.js";
 import { createChiefAgent, runChiefTurn, type DraftBox } from "./agent.js";
+
+function eventText(event: WakeEvent): string {
+  if (event.kind === "github") return "";
+  return event.text;
+}
+
+/** The provider's own first line. The request text is left out. */
+function diagnosis(error: unknown, request: string): string {
+  const parts: string[] = [];
+  const push = (value: string): void => {
+    const line = value.split("\n")[0] ?? "";
+    if (line === "" || (request !== "" && line.includes(request)) || parts.includes(line)) return;
+    parts.push(line);
+  };
+  if (error instanceof Error) {
+    push(error.message);
+    if (error.cause instanceof Error) push(error.cause.message);
+  }
+  const detail = parts.join(" ");
+  if (detail.startsWith("Fix:")) return detail;
+  if (detail) return `Fix: Bedrock did not answer. ${detail}`;
+  return "Fix: Bedrock did not answer.";
+}
 
 export type WakeEvent =
   | { id: string; kind: "chat"; team: string; text: string }
@@ -257,8 +280,8 @@ export class ChiefRuntime {
     } catch (error) {
       this.seen.delete(event.id);
       if (isBedrockCredentialsError(error)) throw error;
-      if (isModelCallError(error) || isSpendCapError(error) || isUnmeteredCallError(error) || (error instanceof Error && error.name === "ModelCallError")) {
-        return this.stall();
+      if (isModelCallError(error) || isSpendCapError(error) || isUnmeteredCallError(error) || error instanceof Error) {
+        return this.stall(diagnosis(error, eventText(event)));
       }
       throw error;
     }
@@ -302,10 +325,7 @@ export class ChiefRuntime {
         reply = await runChiefTurn(agent, this.team, text);
       } catch (error) {
         if (isBedrockCredentialsError(error)) throw error;
-        if (isModelCallError(error) || isSpendCapError(error) || isUnmeteredCallError(error) || (error instanceof Error && /Model call failed/.test(error.message))) {
-          return this.stall();
-        }
-        throw error;
+        return this.stall(diagnosis(error, text));
       }
       const draft = this.drafts.drafts.length > before ? this.drafts.drafts.at(-1) : undefined;
       if (draft) {
@@ -332,21 +352,11 @@ export class ChiefRuntime {
         continue;
       }
       if (outcome === "escalate") {
-        const stalled = this.stall();
-        return {
-          ...stalled,
-          accepted: false,
-          error: "The model claimed the spec was written, but the spec file is missing.",
-        };
+        return this.stall("Fix: the model claimed the spec was written, but the spec file is missing.");
       }
-      return this.stall();
+      return this.stall("Fix: the model replied without writing the spec file.");
     }
-    const stalled = this.stall();
-    return {
-      ...stalled,
-      accepted: false,
-      error: "The model claimed the spec was written, but the spec file is missing.",
-    };
+    return this.stall("Fix: the model claimed the spec was written, but the spec file is missing.");
   }
 
   private async applyGithub(identifier: string, trigger: Trigger): Promise<AcceptResult> {
@@ -502,12 +512,23 @@ export class ChiefRuntime {
     appendFileSync(logPath, line + "\n", "utf8");
   }
 
-  private stall(): AcceptResult {
+  private stall(error?: string): AcceptResult {
     if (this.item) {
       this.item = markStalled(this.item);
-      this.write(this.item);
+      if (specFileReady(this.options.workRoot, this.item.team, this.item.identifier)) this.write(this.item);
+      else this.erase(this.item);
     }
-    return { accepted: true, duplicate: false, stalled: true, state: this.item?.state };
+    return {
+      accepted: error === undefined,
+      duplicate: false,
+      stalled: true,
+      state: this.item?.state,
+      ...(error === undefined ? {} : { error }),
+    };
+  }
+
+  private erase(item: WorkItem): void {
+    rmSync(path.join(this.options.workRoot, "specs", item.team, `${item.identifier}.md`), { force: true });
   }
 
   private write(item: WorkItem): void {

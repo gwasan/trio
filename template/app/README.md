@@ -20,7 +20,7 @@ TRIO_DEV_SECRETS=1 TRIO_SECRETS_FILE=$PWD/test-results/portal.secret pnpm dev
 
 The team page password is the `team-<name>-password` value in `TRIO_SECRETS_FILE`. `TRIO_DEV_SECRETS=1` creates that file. The 401 page names a variable that is missing. It does not print the password.
 
-Run one work item on the real Bedrock model. `pnpm exec trio` is the release CLI from the install block. The engineer needs Docker:
+Run one work item on the real Bedrock model. `pnpm exec trio` is the release CLI from the install block. This command does not need Docker. It prints the measured spend and stops at WaitingOwnerYes:
 
 ```sh
 export PATH="$PWD/bin:$PATH"
@@ -28,7 +28,7 @@ export AWS_PROFILE=your-profile
 TRIO_PROVIDER=bedrock TRIO_BEDROCK_MODE=aws pnpm exec trio run payments "add GET /refunds/:id"
 ```
 
-`run.spend_cap_usd` in `trio.config.yaml` is the spend cap. When that key is omitted, the cap is the runtime default of 5. Calls go through the adapter registry. `TRIO_BEDROCK_MODE=aws` uses the real Bedrock client and the AWS profile (`AWS_PROFILE`, or `bedrock.profile` when that variable is unset). `fake` is the only mode that uses the scripted client. If Docker is not running, the command prints one Fix line and exits 1. `trio run` stops at WaitingOwnerYes. It does not move the item to Building, GateChecks, or Testing. There is no local approve command. The owner approves by merging the spec pull request on GitHub.
+`run.spend_cap_usd` in `trio.config.yaml` is the spend cap. When that key is omitted, the cap is the runtime default of 5. Calls go through the adapter registry. `TRIO_BEDROCK_MODE=aws` uses the real Bedrock client and the AWS profile (`AWS_PROFILE`, or `bedrock.profile` when that variable is unset). `fake` is the only mode that uses the scripted client. A Bedrock error prints one Fix line with the provider's message. `trio run` stops at WaitingOwnerYes and does not call `docker info`. It does not move the item to Building, GateChecks, or Testing. There is no local approve command. The owner approves by merging the spec pull request on GitHub.
 
 `pnpm gate` runs the same gate as `.github/workflows/gate.yml`. This app is a Turborepo workspace. The gate runs each package's `build`, `test`, `lint`, and `typecheck` through Turborepo and keeps the cache local.
 

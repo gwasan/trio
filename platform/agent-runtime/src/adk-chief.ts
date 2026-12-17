@@ -104,7 +104,8 @@ export async function runChiefTurn(agent: LlmAgent, team: string, text: string):
         missing.name = "BedrockCredentialsError";
         throw missing;
       }
-      chunks.push(event.errorMessage);
+      if (line.startsWith("Fix:")) throw new Error(line);
+      throw new Error(line === "" ? "Fix: Bedrock did not answer." : `Fix: Bedrock did not answer. ${line}`);
     }
     if (isFinalResponse(event)) {
       const textPart = event.content?.parts?.map((part) => part.text ?? "").join("") ?? "";

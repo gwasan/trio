@@ -1,4 +1,4 @@
-import { openHandsLaunch, requireDocker, specFileReady, type OpenHandsLaunch } from "@trio/runtime";
+import { openHandsLaunch, specFileReady, type OpenHandsLaunch } from "@trio/runtime";
 
 import { ChiefRuntime } from "./chief/runtime.js";
 import { loadConfig, type RuntimeConfig } from "./config.js";
@@ -6,7 +6,7 @@ import { SqliteTeamMemory } from "./memory.js";
 import { createBedrockClient, isBedrockCredentialsError } from "./model/aws-client.js";
 import { ScriptedBedrockClient, chiefDraftResponse } from "./model/fake-client.js";
 import type { BedrockConverseClient } from "./model/types.js";
-import { createHash, envValue, fileURLToPath, path, runProcess } from "./scheduler.js";
+import { createHash, envValue, fileURLToPath, path, rmSync, runProcess } from "./scheduler.js";
 
 export function runtimeConfigDir(): string {
   const here = path.dirname(fileURLToPath(import.meta.url));
@@ -56,7 +56,6 @@ export async function runLocalWorkItem(options: {
   bedrock?: BedrockConverseClient;
   spawnEngineer?: EngineerSpawn;
 }): Promise<WorkRun> {
-  requireDocker(options.dockerPresent);
   const loaded = loadConfig(options.configDir ?? runtimeConfigDir(), options.team);
   const config: RuntimeConfig =
     options.spendCapUsd === undefined ? loaded : { ...loaded, spendCapUsd: options.spendCapUsd };
@@ -92,13 +91,16 @@ export async function runLocalWorkItem(options: {
     const ready = item !== undefined && specFileReady(options.workRoot, item.team, item.identifier);
     const specPath = item === undefined ? undefined : path.join(options.workRoot, "specs", item.team, `${item.identifier}.md`);
     if (!ready || result.accepted !== true || result.stalled === true || item === undefined || specPath === undefined) {
+      if (specPath !== undefined && !ready) rmSync(specPath, { force: true });
       return {
         ok: false,
-        ...(specPath === undefined ? {} : { specPath }),
         ...(result.state === undefined ? {} : { state: result.state }),
         spentUsd: runtime.spentUsd(),
-        error: result.error ?? "The spec file was not written.",
+        error: result.error ?? "Fix: the model replied without writing the spec file.",
       };
+    }
+    if (item.state === "WaitingOwnerYes") {
+      return { ok: true, specPath, state: item.state, spentUsd: runtime.spentUsd() };
     }
     const launch = openHandsLaunch({
       model: runtime.modelId("engineer"),

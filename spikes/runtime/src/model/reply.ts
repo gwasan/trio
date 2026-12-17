@@ -92,10 +92,9 @@ function liftToolCall(text: string): ConverseToolUse | undefined {
 
 function textBlocks(text: string): ConverseBlock[] {
   if (text === "") return [{ text: "" }];
-  const visible = stripReasoning(text);
-  const lifted = liftToolCall(visible);
+  const lifted = liftToolCall(text) ?? liftToolCall(stripReasoning(text));
   if (lifted !== undefined) return [{ toolUse: lifted }];
-  return [{ text: visible }];
+  return [{ text: stripReasoning(text) }];
 }
 
 function blocksFrom(block: unknown): ConverseBlock[] {

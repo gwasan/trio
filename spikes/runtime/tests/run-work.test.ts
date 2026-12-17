@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -74,7 +74,7 @@ test("a model that claims a spec without a file is not success and steps the lad
   }
 });
 
-test("the fake provider writes a spec file and launches OpenHands headless", async () => {
+test("the fake provider writes a spec and stops at WaitingOwnerYes without Docker", async () => {
   const workRoot = mkdtempSync(path.join(tmpdir(), "trio-run-fake-"));
   const bedrock = new ScriptedBedrockClient(chiefDraftResponse);
   const launched: string[][] = [];
@@ -83,7 +83,7 @@ test("the fake provider writes a spec file and launches OpenHands headless", asy
     request: "add GET /refunds/:id",
     workRoot,
     configDir,
-    dockerPresent: true,
+    dockerPresent: false,
     bedrock,
     spawnEngineer: (launch) => {
       launched.push([launch.command, ...launch.args]);
@@ -94,9 +94,7 @@ test("the fake provider writes a spec file and launches OpenHands headless", asy
   assert.ok(result.specPath);
   assert.equal(result.state, "WaitingOwnerYes");
   assert.ok(result.spentUsd > 0);
-  assert.equal(launched.length, 1);
-  assert.equal(launched[0]?.[0], "docker");
-  assert.ok(launched[0]?.includes("--headless"));
+  assert.equal(launched.length, 0);
   assert.ok(bedrock.calls.length > 0);
   assert.ok(bedrock.calls.every((call) => call.provider === "bedrock"));
 });
@@ -146,22 +144,49 @@ test("aws mode fails closed on a missing profile and an injected client still re
   }
 });
 
-test("a missing Docker daemon fails before a model call", async () => {
+test("a missing Docker daemon does not block the spec draft", async () => {
   const workRoot = mkdtempSync(path.join(tmpdir(), "trio-run-docker-"));
-  const bedrock = new ScriptedBedrockClient(() => {
-    throw new Error("the model must not be called");
+  const bedrock = new ScriptedBedrockClient(chiefDraftResponse);
+  const result = await runLocalWorkItem({
+    team: "payments",
+    request: "add GET /refunds/:id",
+    workRoot,
+    configDir,
+    dockerPresent: false,
+    bedrock,
+    spawnEngineer: () => {
+      throw new Error("the engineer must not start");
+    },
   });
-  await assert.rejects(
-    () =>
-      runLocalWorkItem({
-        team: "payments",
-        request: "add GET /refunds/:id",
-        workRoot,
-        configDir,
-        dockerPresent: false,
-        bedrock,
-      }),
-    /Docker is required/,
-  );
-  assert.equal(bedrock.calls.length, 0);
+  assert.equal(result.ok, true);
+  assert.equal(result.state, "WaitingOwnerYes");
+  assert.ok(bedrock.calls.length > 0);
+});
+
+test("a ValidationException is the Fix line, with spend, and leaves no spec", async () => {
+  const workRoot = mkdtempSync(path.join(tmpdir(), "trio-run-validation-"));
+  const request = "add GET /refunds/:id";
+  const result = await runLocalWorkItem({
+    team: "payments",
+    request,
+    workRoot,
+    configDir,
+    dockerPresent: false,
+    bedrock: new ScriptedBedrockClient(() => {
+      throw new Error("ValidationException: the model id is not allowed");
+    }),
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error ?? "", /^Fix: Bedrock did not answer\./);
+  assert.match(result.error ?? "", /ValidationException: the model id is not allowed/);
+  assert.equal((result.error ?? "").includes(request), false);
+  assert.equal(typeof result.spentUsd, "number");
+  const specs = path.join(workRoot, "specs", "payments");
+  let files: string[] = [];
+  try {
+    files = readdirSync(specs);
+  } catch {
+    files = [];
+  }
+  assert.deepEqual(files, []);
 });

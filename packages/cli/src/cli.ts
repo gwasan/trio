@@ -2,7 +2,6 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 
-import { DOCKER_FIX, dockerDaemonRunning } from "../../../platform/agent-runtime/src/docker-required.ts";
 import { devPortsFile, packagesFromApp, planDev, portalPort, readDevPorts, spendCapFrom, startDev } from "./dev-ports.ts";
 
 import { addTeam, type AreaStacks } from "./add-team.ts";
@@ -163,10 +162,6 @@ export async function main(argv: readonly string[]): Promise<number> {
       }
       const configFile = join(dir, "trio.config.yaml");
       const spendCapUsd = existsSync(configFile) ? spendCapFrom(readFileSync(configFile, "utf8")) : undefined;
-      if (!dockerDaemonRunning()) {
-        console.error(DOCKER_FIX);
-        return 1;
-      }
       const trio = trioRootFrom(import.meta.url);
       const runner = await loadWorkRunner(trio);
       const result = await runner.runLocalWorkItem({
@@ -176,6 +171,7 @@ export async function main(argv: readonly string[]): Promise<number> {
         dockerPresent: true,
         ...(spendCapUsd === undefined ? {} : { spendCapUsd }),
       });
+      if (typeof result.spentUsd === "number") console.log(`spent $${result.spentUsd.toFixed(4)}`);
       if (!result.ok) {
         console.error(result.error ?? "Fix: the work item did not finish.");
         return 1;
@@ -212,7 +208,7 @@ async function loadWorkRunner(trioRoot: string): Promise<{
     workRoot: string;
     dockerPresent: boolean;
     spendCapUsd?: number;
-  }) => Promise<{ ok: boolean; specPath?: string; state?: string; error?: string }>;
+  }) => Promise<{ ok: boolean; specPath?: string; state?: string; spentUsd?: number; error?: string }>;
 }> {
   const compiled = join(trioRoot, "spikes/runtime/dist/src/run-work.js");
   const packed = "@trio/runtime/agent";
