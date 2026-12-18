@@ -152,21 +152,27 @@ test("the rendered stack publishes only 80 and 443 and routes every team's web a
   assert.deepEqual(publishedPorts(rendered.compose), ["80:80", "443:443"]);
   assert.deepEqual(
     serviceNames(rendered.compose).sort(),
-    [...teams.flatMap((team) => [`${team}-api`, `${team}-web`]), "agent", "caddy"].sort(),
+    [...teams.flatMap((team) => [`${team}-api`, `${team}-web`]), "agent", "caddy", "portal"].sort(),
   );
   assert.equal(rendered.compose.includes("AWS_ACCESS_KEY_ID"), false);
   assert.equal(rendered.compose.includes("AWS_SECRET_ACCESS_KEY"), false);
   assert.equal(rendered.compose.includes("docker.io"), false);
   assert.equal(rendered.compose.includes(caddyImage), true);
   for (const team of teams) {
+    const matcher = `@team_${team.replaceAll("-", "_")}`;
     const apiAt = rendered.caddyfile.indexOf(`handle_path /${team}/api/*`);
-    const webAt = rendered.caddyfile.indexOf(`handle /${team}/*`);
-    assert.ok(apiAt >= 0 && webAt > apiAt);
+    const pathAt = rendered.caddyfile.indexOf(`${matcher} path /${team} /${team}/*`);
+    const webAt = rendered.caddyfile.indexOf(`handle ${matcher} {`);
+    assert.ok(apiAt >= 0 && pathAt > apiAt && webAt > pathAt);
     assert.equal(rendered.compose.includes(`http://127.0.0.1:3000/${team}/health`), true);
   }
-  assert.deepEqual(smokeChecklist(teams).slice(1, 3), [
+  assert.equal(rendered.caddyfile.includes("reverse_proxy portal:8080"), true);
+  assert.deepEqual(smokeChecklist(teams).slice(1, 6), [
+    "GET / for the portal home page (HTML)",
     "GET /payments/health for the payments web",
     "GET /payments/api/health for the payments api",
+    "GET /payments/ for the payments page (HTML)",
+    "GET /team/payments for the payments login gate (HTTP 401)",
   ]);
   assert.equal(smokeChecklist(teams).at(-1)?.includes("Bedrock round trip"), true);
 });
@@ -213,7 +219,7 @@ test("app images use the pinned no-login node mirror and user-data renders that 
   assert.equal(userData.includes(nodeImage), true);
   assert.equal(userData.includes("deploy/render-stack.mjs"), true);
   assert.equal(userData.includes("deploy/stack.compose.yaml"), true);
-  for (const name of ["web.Dockerfile", "api.Dockerfile", "agent.Dockerfile"]) {
+  for (const name of ["web.Dockerfile", "api.Dockerfile", "agent.Dockerfile", "portal.Dockerfile"]) {
     const text = readFileSync(join(deployDir, name), "utf8");
     assert.equal(text.startsWith(`FROM ${nodeImage}\n`), true);
     assert.equal(text.includes("docker.io"), false);
@@ -275,15 +281,18 @@ test("property: ssh CIDRs, the instance shape, and the rendered ports", async ()
       assert.deepEqual(publishedPorts(rendered.compose), ["80:80", "443:443"]);
       assert.deepEqual(
         serviceNames(rendered.compose).sort(),
-        [...names.flatMap((team) => [`${team}-api`, `${team}-web`]), "agent", "caddy"].sort(),
+        [...names.flatMap((team) => [`${team}-api`, `${team}-web`]), "agent", "caddy", "portal"].sort(),
       );
       assert.equal(rendered.compose.includes("AWS_ACCESS_KEY_ID"), false);
       assert.equal(rendered.compose.includes("AWS_SECRET_ACCESS_KEY"), false);
       for (const team of names) {
+        const matcher = `@team_${team.replaceAll("-", "_")}`;
         const apiAt = rendered.caddyfile.indexOf(`handle_path /${team}/api/*`);
-        const webAt = rendered.caddyfile.indexOf(`handle /${team}/*`);
-        assert.ok(apiAt >= 0 && webAt > apiAt);
+        const pathAt = rendered.caddyfile.indexOf(`${matcher} path /${team} /${team}/*`);
+        const webAt = rendered.caddyfile.indexOf(`handle ${matcher} {`);
+        assert.ok(apiAt >= 0 && pathAt > apiAt && webAt > pathAt);
       }
+      assert.equal(rendered.caddyfile.includes("reverse_proxy portal:8080"), true);
       return true;
     }),
     { seed: SEED, numRuns: RUNS },
@@ -317,9 +326,21 @@ test("property: smoke reports the failed web, api, and round trip and does not e
             status: 500,
             text: async () => body,
           };
+          const htmlPage = (title) => ({
+            ok: true,
+            status: 200,
+            headers: new Headers({ "content-type": "text/html; charset=utf-8" }),
+            text: async () =>
+              `<!doctype html><html><head><title>${title}</title></head><body><main><h1>${title}</h1><p>Rendered page content for smoke verification.</p></main></body></html>`,
+          });
+          if (path === "/") return htmlPage("portal");
           if (path === "/agent/round-trip") {
             if (!value.tripOk) return failed;
             return { ok: true, status: 200, text: async () => JSON.stringify({ status: "ok", reply: "ready" }) };
+          }
+          if (value.names.some((team) => path === `/${team}/` || path === `/${team}`)) return htmlPage(path);
+          if (value.names.some((team) => path === `/team/${team}`)) {
+            return { ok: false, status: 401, text: async () => "Unauthorized" };
           }
           const web = value.names.find((team) => path === `/${team}/health`);
           const api = value.names.find((team) => path === `/${team}/api/health`);
@@ -456,6 +477,23 @@ test("smoke against a local server checks every team and does not call tofu", { 
     if (request.method === "POST" && request.url === "/agent/round-trip") {
       response.writeHead(200, { "content-type": "application/json" });
       response.end(JSON.stringify({ status: "ok", reply: "ready" }));
+      return;
+    }
+    if (request.url?.startsWith("/team/")) {
+      response.writeHead(401, { "content-type": "text/html; charset=utf-8", "www-authenticate": 'Basic realm="trio"' });
+      response.end("<!doctype html><html><body><h1>Sign in</h1></body></html>");
+      return;
+    }
+    if (request.url === "/" || /^\/[a-z0-9-]+\/?$/.test(request.url ?? "")) {
+      if (request.url !== "/" && request.url?.endsWith("/")) {
+        response.writeHead(308, { location: request.url.slice(0, -1) });
+        response.end();
+        return;
+      }
+      response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      response.end(
+        "<!doctype html><html><head><title>Trio</title></head><body><main><h1>Trio</h1><p>Rendered HTML page for smoke verification.</p></main></body></html>",
+      );
       return;
     }
     response.writeHead(200, { "content-type": "application/json" });

@@ -23,11 +23,29 @@ function listen(handler) {
 }
 
 function healthy(request, response) {
-  response.writeHead(200, { "content-type": "application/json" });
   if (request.method === "POST" && request.url === "/agent/round-trip") {
+    response.writeHead(200, { "content-type": "application/json" });
     response.end(JSON.stringify({ status: "ok", reply: "ready" }));
     return;
   }
+  if (request.url?.startsWith("/team/")) {
+    response.writeHead(401, { "content-type": "text/html; charset=utf-8", "www-authenticate": 'Basic realm="trio"' });
+    response.end("<!doctype html><html><body><h1>Sign in</h1></body></html>");
+    return;
+  }
+  if (request.url === "/" || /^\/[a-z0-9-]+\/?$/.test(request.url ?? "")) {
+    if (request.url !== "/" && request.url?.endsWith("/")) {
+      response.writeHead(308, { location: request.url.slice(0, -1) });
+      response.end();
+      return;
+    }
+    response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    response.end(
+      "<!doctype html><html><head><title>Trio</title></head><body><main><h1>Trio</h1><p>Rendered HTML page for smoke verification.</p></main></body></html>",
+    );
+    return;
+  }
+  response.writeHead(200, { "content-type": "application/json" });
   response.end(JSON.stringify({ status: "ok" }));
 }
 
@@ -187,6 +205,6 @@ test("a connection reset during the TLS handshake is reported as a TLS error", a
   });
   assert.deepEqual(
     checks.map((check) => check.detail),
-    ["TLS error", "TLS error", "TLS error"],
+    ["TLS error", "TLS error", "TLS error", "TLS error", "TLS error", "TLS error"],
   );
 });

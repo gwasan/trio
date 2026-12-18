@@ -73,6 +73,7 @@ import {
 } from "./team-install.ts";
 import { checkoutReadableHolds, oldCheckoutReadableHolds, umaskSample, type UmaskSample } from "./umask-checkout.ts";
 import { bedrockSignatureHolds, oldBedrockSignatureHolds, sigv4Sample, type Sigv4Sample } from "./bedrock-sigv4.ts";
+import { oldPortalCaddySmokeHolds, portalCaddySmokeHolds, portalCaddySmokeSample, type PortalCaddySmokeSample } from "./portal-caddy-smoke.ts";
 import { buildxDeployHolds, buildxSample, oldBuildxDeployHolds, type BuildxSample } from "./buildx-deploy.ts";
 import { devStopLeavesNoServer, oldDevStopLeavesNoServer, type DevStopSample } from "./dev-stop.ts";
 import { oldSpendCapSchemaHolds, spendCapSample, spendCapSchemaHolds, type SpendCapSample } from "./spend-cap-schema.ts";
@@ -1417,6 +1418,14 @@ export const bugCases: readonly BugCase[] = [
     (sample: Sigv4Sample) => bedrockSignatureHolds(sample),
     (sample: Sigv4Sample) => oldBedrockSignatureHolds(sample),
   ),
+  make(
+    "bug: issue 140 live stack serves portal at / and routes /<team> without blank pages",
+    "issue #140",
+    100,
+    portalCaddySmokeSample,
+    (sample: PortalCaddySmokeSample) => portalCaddySmokeHolds(sample),
+    (sample: PortalCaddySmokeSample) => oldPortalCaddySmokeHolds(sample),
+  ),
 ];
 
 type NextDevConfig = {
@@ -1607,6 +1616,7 @@ const stackDockerfiles = [
   "template/app/deploy/web.Dockerfile",
   "template/app/deploy/api.Dockerfile",
   "template/app/deploy/agent.Dockerfile",
+  "template/app/deploy/portal.Dockerfile",
 ];
 
 let helmEmail: RegExp | undefined;

@@ -91,6 +91,7 @@ export const counterexamples: Record<string, string> = {
   "bug: issue 124 a spend cap passes the app schema": '[{"kind":"positive","cents":1}]',
   "bug: issue 126 live deploy installs buildx 0.17.0 or later":
     '[{"machine":"aarch64","reported":"github.com/docker/buildx v0.0.0 abc","stock":"0.12.2"}]',
+  "bug: issue 140 live stack serves portal at / and routes /<team> without blank pages": '[{"teams":["a0"]}]',
 };
 
 export const parallelPropertyFiles: Record<string, readonly string[]> = {
@@ -140,6 +141,7 @@ export const parallelPropertyFiles: Record<string, readonly string[]> = {
   "bug-properties-smoke-stream.test.ts": ["bug: issue 127 smoke streams each check result"],
   "bug-properties-umask.test.ts": ["bug: issue 132 a umask 077 checkout stays readable by containers"],
   "bug-properties-sigv4.test.ts": ["bug: issue 136 Bedrock signature double-encodes the canonical path"],
+  "bug-properties-portal.test.ts": ["bug: issue 140 live stack serves portal at / and routes /<team> without blank pages"],
 };
 
 // Linux records waited children in /proc/self/stat. Userland CLK_TCK is 100.
