@@ -76,29 +76,60 @@ if [[ ! -f "$CONFIG" ]]; then
   exit 1
 fi
 
+whole_number() {
+  [[ "$1" =~ ^(0|[1-9][0-9]*)$ ]]
+}
+
 run_smoke() {
   local base="$1"
   local attempts="${TRIO_SMOKE_ATTEMPTS:-60}"
   local interval="${TRIO_SMOKE_INTERVAL:-10}"
-  local log attempt ok
-  log="$(mktemp)"
-  ok=0
+  local limit="${TRIO_SMOKE_TIMEOUT:-540}"
+  if ! whole_number "$attempts" || ((attempts < 1)) || ! whole_number "$interval" || ! whole_number "$limit" || ((limit < 1)); then
+    echo "Fix: TRIO_SMOKE_ATTEMPTS, TRIO_SMOKE_INTERVAL, and TRIO_SMOKE_TIMEOUT must be whole numbers, and attempts and timeout at least 1." >&2
+    exit 2
+  fi
+  local deadline=$((SECONDS + limit))
+  local attempt=0 status remaining pause timed_out=0 ran=0
+  echo "smoke: checking ${base}"
   for ((attempt = 1; attempt <= attempts; attempt++)); do
-    if node "$HERE/smoke-run.mjs" --config "$CONFIG" --base-url "$base" >"$log" 2>&1; then
-      ok=1
+    remaining=$((deadline - SECONDS))
+    if ((remaining <= 0)); then
+      timed_out=1
+      break
+    fi
+    ran=$attempt
+    echo "smoke: attempt ${attempt} of ${attempts}"
+    status=0
+    timeout -k 2 "$remaining" node "$HERE/smoke-run.mjs" --config "$CONFIG" --base-url "$base" || status=$?
+    if ((status == 0)); then
+      echo "smoke: ok"
+      return 0
+    fi
+    if ((status == 124 || status == 137)) || ((SECONDS >= deadline)); then
+      timed_out=1
       break
     fi
     if ((attempt < attempts)); then
-      sleep "$interval"
+      remaining=$((deadline - SECONDS))
+      if ((remaining <= 0)); then
+        timed_out=1
+        break
+      fi
+      pause="$interval"
+      if ((pause > remaining)); then pause="$remaining"; fi
+      echo "smoke: attempt ${attempt} failed. Retrying in ${pause}s."
+      sleep "$pause"
     fi
   done
-  cat "$log"
-  rm -f "$log"
-  if ((ok == 0)); then
-    echo "Fix: the smoke test failed." >&2
+  if ((timed_out == 1)); then
+    echo "smoke: failed. The checks did not pass within ${limit}s." >&2
+    echo "Fix: the smoke test timed out. Check that the server is running, then run trio deploy smoke again." >&2
     exit 1
   fi
-  echo "smoke: ok"
+  echo "smoke: failed after ${ran} of ${attempts} attempts." >&2
+  echo "Fix: the smoke test failed. Read the fail lines above, fix the server, then run trio deploy smoke again." >&2
+  exit 1
 }
 
 if [[ "$cmd" == "smoke" && -n "$BASE_URL" ]]; then

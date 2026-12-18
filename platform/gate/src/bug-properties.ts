@@ -74,6 +74,7 @@ import {
 import { buildxDeployHolds, buildxSample, oldBuildxDeployHolds, type BuildxSample } from "./buildx-deploy.ts";
 import { devStopLeavesNoServer, oldDevStopLeavesNoServer, type DevStopSample } from "./dev-stop.ts";
 import { oldSpendCapSchemaHolds, spendCapSample, spendCapSchemaHolds, type SpendCapSample } from "./spend-cap-schema.ts";
+import { oldSmokeStreamsResults, smokeStreamSample, smokeStreamsResults, type SmokeStreamSample } from "./smoke-stream.ts";
 import { repoRoot } from "./repo-root.ts";
 import { classify, stackProfiles } from "./stack-profile.ts";
 import { gateStatus } from "./fail-on-skip-reporter.ts";
@@ -1389,6 +1390,14 @@ export const bugCases: readonly BugCase[] = [
     buildxSample,
     (sample: BuildxSample) => buildxDeployHolds(sample),
     (sample: BuildxSample) => oldBuildxDeployHolds(sample),
+  ),
+  make(
+    "bug: issue 127 smoke streams each check result",
+    "issue #127",
+    100,
+    smokeStreamSample,
+    (sample: SmokeStreamSample) => smokeStreamsResults(sample),
+    (sample: SmokeStreamSample) => oldSmokeStreamsResults(sample),
   ),
 ];
 
