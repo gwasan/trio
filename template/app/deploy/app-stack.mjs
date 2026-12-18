@@ -2,7 +2,7 @@ import { caddyImage } from "./images.mjs";
 import { redact } from "./bedrock.mjs";
 
 const teamName = /^[a-z][a-z0-9-]{0,31}$/;
-const reserved = new Set(["agent", "caddy"]);
+const reserved = new Set(["agent", "caddy", "portal", "team"]);
 const dnsName =
   /^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?)+$/;
 const regionName = /^[a-z]{2}-[a-z]+-[0-9]$/;
@@ -186,6 +186,19 @@ export function renderStack({ appName, teams, host, region, modelId: model, acme
     );
   }
   blocks.push(
+    "  portal:",
+    "    build:",
+    "      context: .",
+    "      dockerfile: portal.Dockerfile",
+    "    environment:",
+    '      PORT: "8080"',
+    `      TRIO_APP: ${appName}`,
+    `      TRIO_TEAMS: ${teams.join(",")}`,
+    "      TRIO_TEAM_PASSWORDS_FILE: /run/trio/passwords.json",
+    "    volumes:",
+    "      - /var/lib/trio/passwords.json:/run/trio/passwords.json:ro",
+    "    restart: unless-stopped",
+    healthcheck("http://127.0.0.1:8080/health"),
     "  agent:",
     "    build:",
     "      context: .",
@@ -211,30 +224,34 @@ export function renderStack({ appName, teams, host, region, modelId: model, acme
   for (const team of teams) {
     blocks.push(`      ${team}-web:`, "        condition: service_healthy", `      ${team}-api:`, "        condition: service_healthy");
   }
-  blocks.push("      agent:", "        condition: service_healthy", "    restart: unless-stopped", "", "volumes:", "  caddy-data:", "  caddy-config:", "");
+  blocks.push("      portal:", "        condition: service_healthy", "      agent:", "        condition: service_healthy", "    restart: unless-stopped", "", "volumes:", "  caddy-data:", "  caddy-config:", "");
 
   const caddy = [];
   if (acme !== "") caddy.push("{", `\temail ${acme}`, "}", "");
   caddy.push(`${host} {`, "\thandle /agent/* {", "\t\treverse_proxy agent:8090", "\t}");
   for (const team of teams) {
+    const matcher = `@team_${team.replaceAll("-", "_")}`;
     caddy.push(
       `\thandle_path /${team}/api/* {`,
       `\t\treverse_proxy ${team}-api:3000`,
       "\t}",
-      `\thandle /${team}/* {`,
+      `\t${matcher} path /${team} /${team}/*`,
+      `\thandle ${matcher} {`,
       `\t\treverse_proxy ${team}-web:3000`,
       "\t}",
     );
   }
-  caddy.push("}", "");
+  caddy.push("\thandle {", "\t\treverse_proxy portal:8080", "\t}", "}", "");
   return { compose: `${blocks.join("\n")}\n`, caddyfile: `${caddy.join("\n")}\n` };
 }
 
 export function smokeChecklist(teams) {
-  const lines = ["Smoke checks:"];
+  const lines = ["Smoke checks:", "GET / for the portal home page (HTML)"];
   for (const team of teams) {
     lines.push(`GET /${team}/health for the ${team} web`);
     lines.push(`GET /${team}/api/health for the ${team} api`);
+    lines.push(`GET /${team}/ for the ${team} page (HTML)`);
+    lines.push(`GET /team/${team} for the ${team} login gate (HTTP 401)`);
   }
   lines.push("POST /agent/round-trip for one Bedrock round trip through the instance role");
   return lines;
@@ -253,9 +270,9 @@ async function readJsonMessage(response) {
   }
 }
 
-function requestOptions(timeoutMs) {
-  if (timeoutMs === undefined) return { redirect: "manual" };
-  return { redirect: "manual", signal: AbortSignal.timeout(timeoutMs) };
+function requestOptions(timeoutMs, redirect = "manual") {
+  if (timeoutMs === undefined) return { redirect };
+  return { redirect, signal: AbortSignal.timeout(timeoutMs) };
 }
 
 function requestFailure(error) {
@@ -287,6 +304,37 @@ async function probeOne(url, label, fetchImpl, timeoutMs) {
     }
     if (parsed?.status !== "ok") return { label, ok: false, detail: "health status was not ok" };
     return { label, ok: true, detail: "ok" };
+  } catch (error) {
+    return { label, ok: false, detail: requestFailure(error) };
+  }
+}
+
+async function probeHtmlPage(url, label, fetchImpl, timeoutMs) {
+  try {
+    const response = await fetchImpl(url, requestOptions(timeoutMs, "follow"));
+    if (!response.ok) return { label, ok: false, detail: `HTTP ${response.status}` };
+    const contentType = response.headers?.get?.("content-type") ?? "";
+    const body = await response.text();
+    if (!contentType.toLowerCase().includes("text/html")) {
+      return { label, ok: false, detail: "expected text/html" };
+    }
+    if (body.trim().length === 0) {
+      return { label, ok: false, detail: "empty HTML body" };
+    }
+    if (body.length <= 100 || (!/<html\b/i.test(body) && !/<!doctype\s+html/i.test(body))) {
+      return { label, ok: false, detail: "HTML body too short or missing document" };
+    }
+    return { label, ok: true, detail: "ok" };
+  } catch (error) {
+    return { label, ok: false, detail: requestFailure(error) };
+  }
+}
+
+async function probeLoginGate(url, label, fetchImpl, timeoutMs) {
+  try {
+    const response = await fetchImpl(url, requestOptions(timeoutMs, "manual"));
+    if (response.status === 401) return { label, ok: true, detail: "ok" };
+    return { label, ok: false, detail: `HTTP ${response.status} (expected 401)` };
   } catch (error) {
     return { label, ok: false, detail: requestFailure(error) };
   }
@@ -337,9 +385,12 @@ export async function probeDeployment({
     checks.push(check);
     if (onCheck !== undefined) onCheck(check);
   };
+  record(await probeHtmlPage(`${base}/`, "portal home", fetchImpl, timeoutMs));
   for (const team of teams) {
     record(await probeOne(`${base}/${team}/health`, `${team} web`, fetchImpl, timeoutMs));
     record(await probeOne(`${base}/${team}/api/health`, `${team} api`, fetchImpl, timeoutMs));
+    record(await probeHtmlPage(`${base}/${team}/`, `${team} page`, fetchImpl, timeoutMs));
+    record(await probeLoginGate(`${base}/team/${team}`, `${team} login`, fetchImpl, timeoutMs));
   }
   record(await probeRoundTrip(`${base}/agent/round-trip`, fetchImpl, message, timeoutMs));
   return checks;
