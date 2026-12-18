@@ -262,6 +262,9 @@ function requestFailure(error) {
   if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) return "timed out";
   const cause = error instanceof Error ? error.cause : undefined;
   const code = typeof cause === "object" && cause !== null && "code" in cause ? String(cause.code) : "";
+  const causeMessage = typeof cause === "object" && cause !== null && "message" in cause ? String(cause.message) : "";
+  const message = `${error instanceof Error ? error.message : ""} ${causeMessage}`;
+  if (message.includes("before secure TLS connection was established")) return "TLS error";
   if (code === "ECONNREFUSED") return "connection refused";
   if (code === "ENOTFOUND" || code === "EAI_AGAIN") return "host not found";
   if (code.includes("CERT") || code.startsWith("ERR_TLS") || code === "UNABLE_TO_VERIFY_LEAF_SIGNATURE") return "TLS error";

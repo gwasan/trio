@@ -71,6 +71,7 @@ import {
   teamInstallStackChoices,
   type TeamInstallSample,
 } from "./team-install.ts";
+import { buildxDeployHolds, buildxSample, oldBuildxDeployHolds, type BuildxSample } from "./buildx-deploy.ts";
 import { devStopLeavesNoServer, oldDevStopLeavesNoServer, type DevStopSample } from "./dev-stop.ts";
 import { oldSpendCapSchemaHolds, spendCapSample, spendCapSchemaHolds, type SpendCapSample } from "./spend-cap-schema.ts";
 import { oldSmokeStreamsResults, smokeStreamSample, smokeStreamsResults, type SmokeStreamSample } from "./smoke-stream.ts";
@@ -1381,6 +1382,14 @@ export const bugCases: readonly BugCase[] = [
     spendCapSample,
     (sample: SpendCapSample) => spendCapSchemaHolds(sample),
     (sample: SpendCapSample) => oldSpendCapSchemaHolds(sample),
+  ),
+  make(
+    "bug: issue 126 live deploy installs buildx 0.17.0 or later",
+    "issue #126",
+    100,
+    buildxSample,
+    (sample: BuildxSample) => buildxDeployHolds(sample),
+    (sample: BuildxSample) => oldBuildxDeployHolds(sample),
   ),
   make(
     "bug: issue 127 smoke streams each check result",

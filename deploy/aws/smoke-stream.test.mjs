@@ -3,6 +3,8 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { dirname, join } from "node:path";
+
+import { probeDeployment } from "../../template/app/deploy/app-stack.mjs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -168,4 +170,23 @@ test("a request that never answers fails that check as timed out", { timeout: 20
     hung.server.closeAllConnections();
     hung.server.close();
   }
+});
+
+test("a connection reset during the TLS handshake is reported as a TLS error", async () => {
+  const reset = Object.assign(new TypeError("fetch failed"), {
+    cause: Object.assign(new Error("Client network socket disconnected before secure TLS connection was established"), {
+      code: "ECONNRESET",
+    }),
+  });
+  const checks = await probeDeployment({
+    baseUrl: "https://127.0.0.1:9",
+    teams: ["payments"],
+    fetchImpl: async () => {
+      throw reset;
+    },
+  });
+  assert.deepEqual(
+    checks.map((check) => check.detail),
+    ["TLS error", "TLS error", "TLS error"],
+  );
 });

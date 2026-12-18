@@ -2,6 +2,9 @@ locals {
   compose_version = "5.8.1"
   compose_sha_arm = "e169103deb35aa6633a78eca0a2a0658275d573dd689a33c839c71badfa00cce"
   compose_sha_amd = "cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359"
+  buildx_version  = "0.39.1"
+  buildx_sha_arm  = "05c88e0f9152825e609a1cdb391faf14d5f94d23d071eaecb87bae69d98da8b8"
+  buildx_sha_amd  = "903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4"
   ami_parameter = (
     var.architecture == "arm64"
     ? "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64"
@@ -47,6 +50,9 @@ resource "aws_instance" "app" {
     compose_version = local.compose_version
     compose_sha_arm = local.compose_sha_arm
     compose_sha_amd = local.compose_sha_amd
+    buildx_version  = local.buildx_version
+    buildx_sha_arm  = local.buildx_sha_arm
+    buildx_sha_amd  = local.buildx_sha_amd
   })
 
   # Hop limit 2 so containers can read the instance role through IMDSv2.
