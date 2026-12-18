@@ -9,7 +9,7 @@ importers:
   .:
     dependencies:
       trio:
-        specifier: github:gwasan/trio#v0.2.7
+        specifier: github:gwasan/trio#v0.2.8
         version: https://codeload.github.com/gwasan/trio/tar.gz/f4cfd33c8d1b50c2dcfb64e110a1c2756236a9e2
     devDependencies:
       '@types/node':
@@ -1230,7 +1230,7 @@ packages:
 
   trio@https://codeload.github.com/gwasan/trio/tar.gz/f4cfd33c8d1b50c2dcfb64e110a1c2756236a9e2:
     resolution: {gitHosted: true, tarball: https://codeload.github.com/gwasan/trio/tar.gz/f4cfd33c8d1b50c2dcfb64e110a1c2756236a9e2}
-    version: 0.2.7
+    version: 0.2.8
     engines: {node: '>=22.18.0'}
     hasBin: true
 
