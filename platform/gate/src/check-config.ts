@@ -244,6 +244,8 @@ function ruleText(message: string, patterns: readonly string[], pointer = ""): s
     return "must match the schema type";
   }
   if (message.includes("Additional properties are not allowed")) return "must not include an unknown key";
+  if (message.includes("less than or equal to the minimum")) return "must be greater than its minimum";
+  if (message.includes("less than the minimum")) return "must be at least its minimum";
   const required = /^'([^']*)' is a required property$/.exec(message);
   if (required?.[1] !== undefined && /^[A-Za-z0-9_.:-]+$/.test(required[1])) return `is missing ${required[1]}`;
   return "does not match its schema";

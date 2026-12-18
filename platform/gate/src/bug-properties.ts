@@ -72,6 +72,7 @@ import {
   type TeamInstallSample,
 } from "./team-install.ts";
 import { devStopLeavesNoServer, oldDevStopLeavesNoServer, type DevStopSample } from "./dev-stop.ts";
+import { oldSpendCapSchemaHolds, spendCapSample, spendCapSchemaHolds, type SpendCapSample } from "./spend-cap-schema.ts";
 import { repoRoot } from "./repo-root.ts";
 import { classify, stackProfiles } from "./stack-profile.ts";
 import { gateStatus } from "./fail-on-skip-reporter.ts";
@@ -1371,6 +1372,14 @@ export const bugCases: readonly BugCase[] = [
     gitUrlSample,
     (sample: { url: string; reachable: boolean }) => deployGitUrlHonored(sample.url, sample.reachable),
     (sample: { url: string; reachable: boolean }) => oldGitPreflightHolds(sample.url, sample.reachable),
+  ),
+  make(
+    "bug: issue 124 a spend cap passes the app schema",
+    "issue #124",
+    100,
+    spendCapSample,
+    (sample: SpendCapSample) => spendCapSchemaHolds(sample),
+    (sample: SpendCapSample) => oldSpendCapSchemaHolds(sample),
   ),
 ];
 

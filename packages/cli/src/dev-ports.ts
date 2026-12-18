@@ -133,8 +133,8 @@ export function spendCapFrom(configText: string): number | undefined {
   const run = document.run;
   if (!isRecord(run) || !("spend_cap_usd" in run)) return undefined;
   const cap = run.spend_cap_usd;
-  if (typeof cap !== "number" || !Number.isFinite(cap) || cap < 0) {
-    throw new Error("Fix: run.spend_cap_usd must be a non-negative number.");
+  if (typeof cap !== "number" || !Number.isFinite(cap) || cap <= 0) {
+    throw new Error("Fix: run.spend_cap_usd must be a number greater than 0.");
   }
   return cap;
 }

@@ -38,20 +38,32 @@ import { trioRootFrom, trioVersion } from "./version.ts";
 
 const require = createRequire(import.meta.url);
 
-const allowedKeys = new Set([
-  "trio",
-  "extends",
-  "identities",
-  "secrets",
-  "app",
-  "region",
-  "git",
-  "teams",
-  "models",
-  "aws",
-  "run",
-  "ui",
-]);
+type AppSchemaNode = {
+  properties?: Record<string, AppSchemaNode>;
+};
+
+let appSchemaCache: AppSchemaNode | undefined;
+
+function appSchema(): AppSchemaNode {
+  if (appSchemaCache !== undefined) return appSchemaCache;
+  const file = join(trioRootFrom(import.meta.url), "config/schema/app.schema.json");
+  appSchemaCache = JSON.parse(readFileSync(file, "utf8")) as AppSchemaNode;
+  return appSchemaCache;
+}
+
+function namesFrom(node: AppSchemaNode | undefined): Set<string> {
+  return new Set(Object.keys(node?.properties ?? {}));
+}
+
+/** Top-level keys `trio.config.yaml` may set. The app schema is the list. */
+export function appDocumentKeys(): ReadonlySet<string> {
+  return namesFrom(appSchema());
+}
+
+/** Keys allowed under one object in `trio.config.yaml`. The app schema is the list. */
+export function appNestedKeys(section: string): ReadonlySet<string> {
+  return namesFrom(appSchema().properties?.[section]);
+}
 
 const awsRegion = /^[a-z]{2}(-[a-z0-9]+)+$/;
 const secretText = /AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|github_pat_|sk-[A-Za-z0-9]{10,}|BEGIN [A-Z ]*PRIVATE KEY/;
@@ -74,10 +86,10 @@ function readYaml(file: string): YamlRecord {
 }
 
 function appKeyProblems(file: string, text: string, node: ReturnType<typeof parseConfigText>["node"]): string[] {
-  const problems = unknownKeyErrors(file, text, node, allowedKeys, "the document", appRule);
+  const problems = unknownKeyErrors(file, text, node, appDocumentKeys(), "the document", appRule);
   problems.push(
-    ...unknownKeyErrors(file, text, mapChild(node, "secrets"), new Set(["team_passwords"]), "secrets", appRule),
-    ...unknownKeyErrors(file, text, mapChild(node, "run"), new Set(["spend_cap_usd"]), "run", appRule),
+    ...unknownKeyErrors(file, text, mapChild(node, "secrets"), appNestedKeys("secrets"), "secrets", appRule),
+    ...unknownKeyErrors(file, text, mapChild(node, "run"), appNestedKeys("run"), "run", appRule),
   );
   return problems;
 }
@@ -168,11 +180,6 @@ function deployProblems(overlay: YamlRecord): string[] {
     const run = overlay.run;
     if (typeof run !== "object" || run === null || Array.isArray(run)) {
       problems.push("Fix: run in trio.config.yaml must be a mapping.");
-    } else if ("spend_cap_usd" in run) {
-      const cap = (run as YamlRecord).spend_cap_usd;
-      if (typeof cap !== "number" || !Number.isFinite(cap) || cap < 0) {
-        problems.push("Fix: run.spend_cap_usd must be a non-negative number.");
-      }
     }
   }
   if ("aws" in overlay) {

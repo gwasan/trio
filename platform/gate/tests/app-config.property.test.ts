@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { globSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import fc from "fast-check";
 import { parse, stringify } from "yaml";
 
-import { appOverlayProblems } from "../../../packages/cli/src/check.ts";
+import { appDocumentKeys, appNestedKeys, appOverlayProblems } from "../../../packages/cli/src/check.ts";
 import { graphicalSettings, readGraphicalConfig } from "../../graphical-answers/src/config.ts";
 import { unknownSchemaKeys } from "../src/check-config.ts";
 import { repoRoot } from "../src/repo-root.ts";
@@ -23,6 +23,25 @@ function appYaml(uiLine?: string): string {
   if (uiLine === undefined) return base;
   return base.replace("identities:", `ui:\n  ${uiLine}\nidentities:`);
 }
+
+test("trio.config.yaml keys are the properties in app.schema.json", () => {
+  const copies = globSync("**/app.schema.json", { cwd: root, exclude: ["**/node_modules/**"] }).sort();
+  assert.deepEqual(copies, ["config/schema/app.schema.json"]);
+  const packed = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { files?: readonly string[] };
+  assert.equal(packed.files?.includes("config/schema"), true);
+  const document = JSON.parse(readFileSync(schema, "utf8")) as {
+    required?: readonly string[];
+    properties: Record<string, { additionalProperties?: unknown; properties?: Record<string, { type?: string; exclusiveMinimum?: number }> }>;
+  };
+  assert.deepEqual([...appDocumentKeys()].sort(), Object.keys(document.properties).sort());
+  assert.equal(document.required?.includes("run"), false);
+  const run = document.properties.run;
+  assert.equal(run?.additionalProperties, false);
+  assert.deepEqual([...appNestedKeys("run")].sort(), Object.keys(run?.properties ?? {}).sort());
+  assert.deepEqual([...appNestedKeys("secrets")].sort(), Object.keys(document.properties.secrets?.properties ?? {}).sort());
+  assert.equal(run?.properties?.spend_cap_usd?.type, "number");
+  assert.equal(run?.properties?.spend_cap_usd?.exclusiveMinimum, 0);
+});
 
 test("property: the app flag drives graphical answers and a raw token is not adopted", () => {
   fc.assert(
