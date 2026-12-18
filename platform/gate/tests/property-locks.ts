@@ -87,6 +87,7 @@ export const counterexamples: Record<string, string> = {
     '[{"url":"https://example.invalid/a.git","reachable":false}]',
   "bug: issue 127 smoke streams each check result": '[{"failed":0,"status":500}]',
   "bug: issue 132 a umask 077 checkout stays readable by containers": '[{"files":[{"path":"a","executable":false},{"path":"deploy/aws/keep.txt"}],"renderUmask":18}]',
+  "bug: issue 136 Bedrock signature double-encodes the canonical path": '[{"modelId":"openai.gpt-oss-20b-1:0","text":"","seconds":0}]',
   "bug: issue 124 a spend cap passes the app schema": '[{"kind":"positive","cents":1}]',
   "bug: issue 126 live deploy installs buildx 0.17.0 or later":
     '[{"machine":"aarch64","reported":"github.com/docker/buildx v0.0.0 abc","stock":"0.12.2"}]',
@@ -138,6 +139,7 @@ export const parallelPropertyFiles: Record<string, readonly string[]> = {
   "bug-properties-buildx.test.ts": ["bug: issue 126 live deploy installs buildx 0.17.0 or later"],
   "bug-properties-smoke-stream.test.ts": ["bug: issue 127 smoke streams each check result"],
   "bug-properties-umask.test.ts": ["bug: issue 132 a umask 077 checkout stays readable by containers"],
+  "bug-properties-sigv4.test.ts": ["bug: issue 136 Bedrock signature double-encodes the canonical path"],
 };
 
 // Linux records waited children in /proc/self/stat. Userland CLK_TCK is 100.

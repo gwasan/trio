@@ -72,6 +72,7 @@ import {
   type TeamInstallSample,
 } from "./team-install.ts";
 import { checkoutReadableHolds, oldCheckoutReadableHolds, umaskSample, type UmaskSample } from "./umask-checkout.ts";
+import { bedrockSignatureHolds, oldBedrockSignatureHolds, sigv4Sample, type Sigv4Sample } from "./bedrock-sigv4.ts";
 import { buildxDeployHolds, buildxSample, oldBuildxDeployHolds, type BuildxSample } from "./buildx-deploy.ts";
 import { devStopLeavesNoServer, oldDevStopLeavesNoServer, type DevStopSample } from "./dev-stop.ts";
 import { oldSpendCapSchemaHolds, spendCapSample, spendCapSchemaHolds, type SpendCapSample } from "./spend-cap-schema.ts";
@@ -1407,6 +1408,14 @@ export const bugCases: readonly BugCase[] = [
     umaskSample,
     (sample: UmaskSample) => checkoutReadableHolds(sample),
     (sample: UmaskSample) => oldCheckoutReadableHolds(sample),
+  ),
+  make(
+    "bug: issue 136 Bedrock signature double-encodes the canonical path",
+    "issue #136",
+    100,
+    sigv4Sample,
+    (sample: Sigv4Sample) => bedrockSignatureHolds(sample),
+    (sample: Sigv4Sample) => oldBedrockSignatureHolds(sample),
   ),
 ];
 
