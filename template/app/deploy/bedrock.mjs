@@ -62,7 +62,8 @@ export function signBedrockRequest({ region, modelId, body, credentials, now }) 
   const names = Object.keys(headers).sort();
   const canonicalHeaders = names.map((name) => `${name}:${headers[name].trim()}\n`).join("");
   const signedHeaders = names.join(";");
-  const canonical = `POST\n${path}\n\n${canonicalHeaders}${signedHeaders}\n${payloadHash}`;
+  const canonicalPath = encodePath(path);
+  const canonical = `POST\n${canonicalPath}\n\n${canonicalHeaders}\n${signedHeaders}\n${payloadHash}`;
   const scope = `${dateStamp}/${region}/bedrock/aws4_request`;
   const stringToSign = `AWS4-HMAC-SHA256\n${stamp}\n${scope}\n${sha256Hex(canonical)}`;
   const signature = createHmac("sha256", signingKey(credentials.secretAccessKey, dateStamp, region, "bedrock"))
