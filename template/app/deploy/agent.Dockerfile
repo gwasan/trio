@@ -2,7 +2,7 @@ FROM public.ecr.aws/docker/library/node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb4
 
 WORKDIR /srv
 
-COPY agent.mjs bedrock.mjs /srv/
+COPY --chmod=644 agent.mjs bedrock.mjs /srv/
 
 ENV PORT=8090
 EXPOSE 8090

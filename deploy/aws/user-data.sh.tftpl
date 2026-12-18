@@ -182,6 +182,7 @@ run(["git", "init"], cwd=root)
 run(["git", "remote", "add", "origin", git_url], cwd=root)
 run(["git", "fetch", "--depth", "1", "origin", git_ref], cwd=root)
 run(["git", "checkout", "--detach", "FETCH_HEAD"], cwd=root)
+run(["chmod", "-R", "a+rX", str(root)])
 
 passwords = {}
 for team in teams:
@@ -235,6 +236,7 @@ if (root / "deploy/render-stack.mjs").exists():
             "deploy/render-stack.mjs",
         ]
     )
+    run(["chmod", "-R", "a+rX", str(root)])
     require_buildx()
     run(["docker", "compose", "-f", "deploy/stack.compose.yaml", "up", "-d", "--build"], cwd=root)
 else:
@@ -242,7 +244,9 @@ else:
     if acme:
         caddy_lines.extend(["{", f"\temail {acme}", "}", ""])
     caddy_lines.extend([f"{host} {{", "\treverse_proxy portal:8080", "}", ""])
-    (state_dir / "Caddyfile").write_text("\n".join(caddy_lines), encoding="utf-8")
+    caddy_file = state_dir / "Caddyfile"
+    caddy_file.write_text("\n".join(caddy_lines), encoding="utf-8")
+    os.chmod(caddy_file, 0o644)
     runtime = root / "deploy/aws/runtime.env"
     runtime.write_text(
         f"TRIO_APP={app}\nTRIO_HOST={host}\nAWS_REGION={region}\nAWS_DEFAULT_REGION={region}\n",
