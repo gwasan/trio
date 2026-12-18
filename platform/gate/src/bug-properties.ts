@@ -71,6 +71,7 @@ import {
   teamInstallStackChoices,
   type TeamInstallSample,
 } from "./team-install.ts";
+import { checkoutReadableHolds, oldCheckoutReadableHolds, umaskSample, type UmaskSample } from "./umask-checkout.ts";
 import { buildxDeployHolds, buildxSample, oldBuildxDeployHolds, type BuildxSample } from "./buildx-deploy.ts";
 import { devStopLeavesNoServer, oldDevStopLeavesNoServer, type DevStopSample } from "./dev-stop.ts";
 import { oldSpendCapSchemaHolds, spendCapSample, spendCapSchemaHolds, type SpendCapSample } from "./spend-cap-schema.ts";
@@ -1398,6 +1399,14 @@ export const bugCases: readonly BugCase[] = [
     smokeStreamSample,
     (sample: SmokeStreamSample) => smokeStreamsResults(sample),
     (sample: SmokeStreamSample) => oldSmokeStreamsResults(sample),
+  ),
+  make(
+    "bug: issue 132 a umask 077 checkout stays readable by containers",
+    "issue #132",
+    100,
+    umaskSample,
+    (sample: UmaskSample) => checkoutReadableHolds(sample),
+    (sample: UmaskSample) => oldCheckoutReadableHolds(sample),
   ),
 ];
 

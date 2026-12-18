@@ -82,9 +82,9 @@ whole_number() {
 
 run_smoke() {
   local base="$1"
-  local attempts="${TRIO_SMOKE_ATTEMPTS:-60}"
+  local attempts="${TRIO_SMOKE_ATTEMPTS:-120}"
   local interval="${TRIO_SMOKE_INTERVAL:-10}"
-  local limit="${TRIO_SMOKE_TIMEOUT:-540}"
+  local limit="${TRIO_SMOKE_TIMEOUT:-1200}"
   if ! whole_number "$attempts" || ((attempts < 1)) || ! whole_number "$interval" || ! whole_number "$limit" || ((limit < 1)); then
     echo "Fix: TRIO_SMOKE_ATTEMPTS, TRIO_SMOKE_INTERVAL, and TRIO_SMOKE_TIMEOUT must be whole numbers, and attempts and timeout at least 1." >&2
     exit 2

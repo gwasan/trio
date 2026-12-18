@@ -86,6 +86,7 @@ export const counterexamples: Record<string, string> = {
   "bug: issue 119 a placeholder git url is refused before tofu":
     '[{"url":"https://example.invalid/a.git","reachable":false}]',
   "bug: issue 127 smoke streams each check result": '[{"failed":0,"status":500}]',
+  "bug: issue 132 a umask 077 checkout stays readable by containers": '[{"files":[{"path":"a","executable":false},{"path":"deploy/aws/keep.txt"}],"renderUmask":18}]',
   "bug: issue 124 a spend cap passes the app schema": '[{"kind":"positive","cents":1}]',
   "bug: issue 126 live deploy installs buildx 0.17.0 or later":
     '[{"machine":"aarch64","reported":"github.com/docker/buildx v0.0.0 abc","stock":"0.12.2"}]',
@@ -136,6 +137,7 @@ export const parallelPropertyFiles: Record<string, readonly string[]> = {
   "bug-properties-spend-cap.test.ts": ["bug: issue 124 a spend cap passes the app schema"],
   "bug-properties-buildx.test.ts": ["bug: issue 126 live deploy installs buildx 0.17.0 or later"],
   "bug-properties-smoke-stream.test.ts": ["bug: issue 127 smoke streams each check result"],
+  "bug-properties-umask.test.ts": ["bug: issue 132 a umask 077 checkout stays readable by containers"],
 };
 
 // Linux records waited children in /proc/self/stat. Userland CLK_TCK is 100.
