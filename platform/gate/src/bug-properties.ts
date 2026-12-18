@@ -12,6 +12,7 @@ import { runInNewContext } from "node:vm";
 import fc from "fast-check";
 import ts from "typescript";
 
+import { deployGitUrlHonored, oldGitPreflightHolds, reservedGitUrl } from "../../../deploy/aws/git-preflight.mjs";
 import { forget, openMemory, recall, remember } from "../../../deploy/aws/memory.mjs";
 import {
   GATE_PACK_ENV,
@@ -490,6 +491,28 @@ const spendArbitrary = fc.record({
   cap: fc.integer({ min: 1, max: 5 }),
   tokens: fc.integer({ min: 1, max: 5 }),
 });
+
+const gitSlug = fc.string({ minLength: 1, maxLength: 8, unit: fc.constantFrom(..."abcdefghijklmnopqrstuvwxyz") });
+const reservedGitHost = fc.oneof(
+  fc.constant("example.invalid"),
+  fc.constant("example.com"),
+  fc.constant("example.org"),
+  fc.constant("example.net"),
+  gitSlug.map((name) => `${name}.invalid`),
+  gitSlug.map((name) => `${name}.example`),
+  gitSlug.map((name) => `${name}.test`),
+  gitSlug.chain((name) => fc.constantFrom("example.com", "example.org", "example.net").map((parent) => `${name}.${parent}`)),
+);
+const reservedGitUrlSample = reservedGitHost.chain((host) => gitSlug.map((name) => `https://${host}/${name}.git`));
+const openGitUrlSample = gitSlug
+  .filter((name) => !reservedGitUrl(`https://${name}.com/a.git`))
+  .chain((name) => gitSlug.map((repo) => `https://${name}.com/${repo}.git`));
+const gitUrlSample = fc.oneof(
+  fc.constant({ url: "https://example.invalid/a.git", reachable: false }),
+  fc.record({ url: reservedGitUrlSample, reachable: fc.boolean() }),
+  fc.record({ url: openGitUrlSample, reachable: fc.constant(false) }),
+  fc.record({ url: openGitUrlSample, reachable: fc.constant(true) }),
+);
 
 export const bugCases: readonly BugCase[] = [
   make("bug: PR2 retries stay within the bound", "PR 2", 12, fc.integer({ min: 0, max: 8 }), bounded, (fails) => fails <= 2),
@@ -1340,6 +1363,14 @@ export const bugCases: readonly BugCase[] = [
     }),
     (sample: DevStopSample) => devStopLeavesNoServer(sample),
     (sample: DevStopSample) => oldDevStopLeavesNoServer(sample),
+  ),
+  make(
+    "bug: issue 119 a placeholder git url is refused before tofu",
+    "issue #119",
+    100,
+    gitUrlSample,
+    (sample: { url: string; reachable: boolean }) => deployGitUrlHonored(sample.url, sample.reachable),
+    (sample: { url: string; reachable: boolean }) => oldGitPreflightHolds(sample.url, sample.reachable),
   ),
 ];
 
