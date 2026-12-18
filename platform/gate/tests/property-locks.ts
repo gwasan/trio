@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { after, test } from "node:test";
 
 import { bugCases } from "../src/bug-properties.ts";
+import { schemaWorkerCpuMicros } from "../src/schema-check.ts";
 
 export const counterexamples: Record<string, string> = {
   "bug: PR2 retries stay within the bound": "[3]",
@@ -149,7 +150,7 @@ function waitedChildCpuMicros(): number {
 
 function propertyCpuMicros(): number {
   const usage = process.cpuUsage();
-  return usage.user + usage.system + waitedChildCpuMicros();
+  return usage.user + usage.system + waitedChildCpuMicros() + schemaWorkerCpuMicros();
 }
 
 /** Waiting inflates the clock. Parallel children inflate the CPU sum. The file's own cost is the lesser. */

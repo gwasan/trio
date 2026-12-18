@@ -11,7 +11,7 @@ import fc from "fast-check";
 import { appOverlayProblems } from "../../../packages/cli/src/check.ts";
 import { unknownSchemaKeys } from "./check-config.ts";
 import { repoRoot } from "./repo-root.ts";
-import { createTempDir } from "./temp-dir.ts";
+import { createTempDir, deleteTempDir } from "./temp-dir.ts";
 
 const root = repoRoot(import.meta.url);
 const letters = fc.constantFrom(..."abcdefghij");
@@ -109,4 +109,14 @@ export function oldSpendCapSchemaHolds(sample: SpendCapSample): boolean {
   const text = problems.join("\n");
   const rejected = problems.length > 0 && text.includes("Fix:") && text.includes("unknown key");
   return !rejected;
+}
+
+/** Remove the scratch directory created for the spend-cap samples. */
+export function deleteSpendCapScratch(): string | undefined {
+  const dir = scratch;
+  if (dir === undefined) return undefined;
+  scratch = undefined;
+  oldSchema = undefined;
+  deleteTempDir(dir);
+  return dir;
 }

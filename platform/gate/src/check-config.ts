@@ -2,6 +2,8 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { runCheckJsonschema } from "./schema-check.ts";
+
 import {
   asConfigMap,
   formatConfigError,
@@ -75,11 +77,7 @@ export function validateSchema(bin: string, schema: string, file: string): Schem
     parsed.text === undefined
       ? []
       : schemaKeyProblems(file, parsed.text, parsed.node, schemaNode, schemaNode, "the document");
-  const result = spawnSync(
-    bin,
-    ["--schemafile", schema, "--output-format", "json", "--color", "never", "--verbose", file],
-    { encoding: "utf8" },
-  );
+  const result = runCheckJsonschema(bin, schema, file);
   if (result.status === 0 && positional.length === 0) return { ok: true, message: "" };
   const lines = schemaLines(file, schemaNode, result.stdout ?? "").filter(
     (line) => !line.includes("must not include an unknown key"),
