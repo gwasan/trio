@@ -2,7 +2,7 @@ packages:
   - "apps/*/*"
 peerDependencyRules:
   allowedVersions:
-    "@trio/runtime": "0.2.8"
+    "@trio/runtime": "0.2.9"
 allowBuilds:
   trio: true
   esbuild: true
