@@ -2,6 +2,8 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { runCheckJsonschema } from "./schema-check.ts";
+
 import {
   asConfigMap,
   formatConfigError,
@@ -75,11 +77,7 @@ export function validateSchema(bin: string, schema: string, file: string): Schem
     parsed.text === undefined
       ? []
       : schemaKeyProblems(file, parsed.text, parsed.node, schemaNode, schemaNode, "the document");
-  const result = spawnSync(
-    bin,
-    ["--schemafile", schema, "--output-format", "json", "--color", "never", "--verbose", file],
-    { encoding: "utf8" },
-  );
+  const result = runCheckJsonschema(bin, schema, file);
   if (result.status === 0 && positional.length === 0) return { ok: true, message: "" };
   const lines = schemaLines(file, schemaNode, result.stdout ?? "").filter(
     (line) => !line.includes("must not include an unknown key"),
@@ -244,6 +242,8 @@ function ruleText(message: string, patterns: readonly string[], pointer = ""): s
     return "must match the schema type";
   }
   if (message.includes("Additional properties are not allowed")) return "must not include an unknown key";
+  if (message.includes("less than or equal to the minimum")) return "must be greater than its minimum";
+  if (message.includes("less than the minimum")) return "must be at least its minimum";
   const required = /^'([^']*)' is a required property$/.exec(message);
   if (required?.[1] !== undefined && /^[A-Za-z0-9_.:-]+$/.test(required[1])) return `is missing ${required[1]}`;
   return "does not match its schema";
