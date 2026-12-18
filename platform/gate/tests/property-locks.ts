@@ -85,6 +85,7 @@ export const counterexamples: Record<string, string> = {
   "bug: issue 117 stopping dev leaves no server": '[{"pnpm":"10.33.4","area":"api"}]',
   "bug: issue 119 a placeholder git url is refused before tofu":
     '[{"url":"https://example.invalid/a.git","reachable":false}]',
+  "bug: issue 127 smoke streams each check result": '[{"failed":0,"status":500}]',
   "bug: issue 124 a spend cap passes the app schema": '[{"kind":"positive","cents":1}]',
 };
 
@@ -131,6 +132,7 @@ export const parallelPropertyFiles: Record<string, readonly string[]> = {
   "bug-properties-team-install.test.ts": ["bug: issue 112 add team installs declared dependencies"],
   "bug-properties-dev-stop.test.ts": ["bug: issue 117 stopping dev leaves no server"],
   "bug-properties-spend-cap.test.ts": ["bug: issue 124 a spend cap passes the app schema"],
+  "bug-properties-smoke-stream.test.ts": ["bug: issue 127 smoke streams each check result"],
 };
 
 // Linux records waited children in /proc/self/stat. Userland CLK_TCK is 100.

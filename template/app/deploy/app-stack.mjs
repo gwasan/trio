@@ -253,9 +253,24 @@ async function readJsonMessage(response) {
   }
 }
 
-async function probeOne(url, label, fetchImpl) {
+function requestOptions(timeoutMs) {
+  if (timeoutMs === undefined) return { redirect: "manual" };
+  return { redirect: "manual", signal: AbortSignal.timeout(timeoutMs) };
+}
+
+function requestFailure(error) {
+  if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) return "timed out";
+  const cause = error instanceof Error ? error.cause : undefined;
+  const code = typeof cause === "object" && cause !== null && "code" in cause ? String(cause.code) : "";
+  if (code === "ECONNREFUSED") return "connection refused";
+  if (code === "ENOTFOUND" || code === "EAI_AGAIN") return "host not found";
+  if (code.includes("CERT") || code.startsWith("ERR_TLS") || code === "UNABLE_TO_VERIFY_LEAF_SIGNATURE") return "TLS error";
+  return "request failed";
+}
+
+async function probeOne(url, label, fetchImpl, timeoutMs) {
   try {
-    const response = await fetchImpl(url, { redirect: "manual" });
+    const response = await fetchImpl(url, requestOptions(timeoutMs));
     if (response.status >= 300 && response.status < 400) return { label, ok: false, detail: `HTTP ${response.status}` };
     if (!response.ok) {
       const message = await readJsonMessage(response);
@@ -269,19 +284,19 @@ async function probeOne(url, label, fetchImpl) {
     }
     if (parsed?.status !== "ok") return { label, ok: false, detail: "health status was not ok" };
     return { label, ok: true, detail: "ok" };
-  } catch {
-    return { label, ok: false, detail: "request failed" };
+  } catch (error) {
+    return { label, ok: false, detail: requestFailure(error) };
   }
 }
 
-async function probeRoundTrip(url, fetchImpl, message) {
+async function probeRoundTrip(url, fetchImpl, message, timeoutMs) {
   const label = "agent round trip";
   try {
     const response = await fetchImpl(url, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ message }),
-      redirect: "manual",
+      ...requestOptions(timeoutMs),
     });
     if (!response.ok) {
       const note = await readJsonMessage(response);
@@ -300,19 +315,30 @@ async function probeRoundTrip(url, fetchImpl, message) {
       return { label, ok: false, detail: "round trip echoed a credential" };
     }
     return { label, ok: true, detail: "ok" };
-  } catch {
-    return { label, ok: false, detail: "request failed" };
+  } catch (error) {
+    return { label, ok: false, detail: requestFailure(error) };
   }
 }
 
-export async function probeDeployment({ baseUrl, teams, fetchImpl, message = "Reply with the word ready." }) {
+export async function probeDeployment({
+  baseUrl,
+  teams,
+  fetchImpl,
+  message = "Reply with the word ready.",
+  timeoutMs,
+  onCheck,
+}) {
   const base = baseUrl.replace(/\/$/, "");
   const checks = [];
+  const record = (check) => {
+    checks.push(check);
+    if (onCheck !== undefined) onCheck(check);
+  };
   for (const team of teams) {
-    checks.push(await probeOne(`${base}/${team}/health`, `${team} web`, fetchImpl));
-    checks.push(await probeOne(`${base}/${team}/api/health`, `${team} api`, fetchImpl));
+    record(await probeOne(`${base}/${team}/health`, `${team} web`, fetchImpl, timeoutMs));
+    record(await probeOne(`${base}/${team}/api/health`, `${team} api`, fetchImpl, timeoutMs));
   }
-  checks.push(await probeRoundTrip(`${base}/agent/round-trip`, fetchImpl, message));
+  record(await probeRoundTrip(`${base}/agent/round-trip`, fetchImpl, message, timeoutMs));
   return checks;
 }
 
