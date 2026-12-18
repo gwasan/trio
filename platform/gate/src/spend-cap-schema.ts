@@ -3,8 +3,7 @@
  * The schema from before that key existed rejects the same document.
  */
 
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import fc from "fast-check";
@@ -12,6 +11,7 @@ import fc from "fast-check";
 import { appOverlayProblems } from "../../../packages/cli/src/check.ts";
 import { unknownSchemaKeys } from "./check-config.ts";
 import { repoRoot } from "./repo-root.ts";
+import { createTempDir } from "./temp-dir.ts";
 
 const root = repoRoot(import.meta.url);
 const letters = fc.constantFrom(..."abcdefghij");
@@ -44,7 +44,7 @@ export const spendCapSample: fc.Arbitrary<SpendCapSample> = fc.oneof(
 let scratch: string | undefined;
 
 function scratchDir(): string {
-  scratch ??= mkdtempSync(join(tmpdir(), "trio-spend-cap-"));
+  scratch ??= createTempDir("trio-spend-cap-");
   return scratch;
 }
 
