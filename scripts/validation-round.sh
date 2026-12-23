@@ -165,10 +165,10 @@ cleanup_known() {
       aws_cli ec2 delete-security-group --region "$REGION" --group-id "$group" >/dev/null
     done
   fi
-  secrets="$(aws_cli secretsmanager list-secrets --region "$REGION" --filters "Key=name,Values=${APP_NAME}/team/" --query 'SecretList[].Name' --output text)"
+  secrets="$(aws_cli ssm describe-parameters --region "$REGION" --parameter-filters "Key=Name,Option=BeginsWith,Values=/${APP_NAME}/team/" --query 'Parameters[].Name' --output text)"
   if [[ -n "$secrets" && "$secrets" != "None" ]]; then
     for name in $secrets; do
-      aws_cli secretsmanager delete-secret --region "$REGION" --secret-id "$name" --force-delete-without-recovery >/dev/null
+      aws_cli ssm delete-parameter --region "$REGION" --name "$name" >/dev/null
     done
   fi
   aws_cli logs delete-log-group --region "$REGION" --log-group-name "$APP_NAME" >/dev/null 2>&1 || true
@@ -210,8 +210,8 @@ verify_clear() {
   if [[ -n "$allocs" && "$allocs" != "None" ]]; then problems+=("addresses: $allocs"); fi
   gid="$(aws_cli ec2 describe-security-groups --region "$REGION" --filters "Name=group-name,Values=${APP_NAME}-https" --query 'SecurityGroups[].GroupId' --output text)"
   if [[ -n "$gid" && "$gid" != "None" ]]; then problems+=("security groups: $gid"); fi
-  secrets="$(aws_cli secretsmanager list-secrets --region "$REGION" --filters "Key=name,Values=${APP_NAME}/team/" --query 'SecretList[].Name' --output text)"
-  if [[ -n "$secrets" && "$secrets" != "None" ]]; then problems+=("secrets: $secrets"); fi
+  secrets="$(aws_cli ssm describe-parameters --region "$REGION" --parameter-filters "Key=Name,Option=BeginsWith,Values=/${APP_NAME}/team/" --query 'Parameters[].Name' --output text)"
+  if [[ -n "$secrets" && "$secrets" != "None" ]]; then problems+=("parameters: $secrets"); fi
   logs="$(aws_cli logs describe-log-groups --region "$REGION" --log-group-name-prefix "$APP_NAME" --query 'logGroups[].logGroupName' --output text)"
   if [[ "$logs" == "$APP_NAME" || "$logs" == *$'\t'"$APP_NAME"* || "$logs" == "$APP_NAME"* ]]; then
     problems+=("log groups: $logs")

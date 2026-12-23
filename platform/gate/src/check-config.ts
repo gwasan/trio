@@ -33,7 +33,7 @@ import { repoRoot } from "./repo-root.ts";
 import { teamStackProblems } from "./stack-profile.ts";
 import { approvedTeams } from "./teams.ts";
 
-const overlayKeys = new Set(["team", "extra_checks", "tools", "model_ladders", "stack"]);
+const overlayKeys = new Set(["team", "extra_checks", "tools", "model_ladders", "stack", "targetRepos"]);
 
 const defaultLadder = [
   "openai.gpt-oss-20b-1:0",
@@ -474,8 +474,32 @@ export function teamFolderProblems(root: string): string[] {
       problems.push(`Fix: config/teams/${team}/team.yaml must set team: ${team}. The folder name is the team name.`);
     }
     problems.push(...overlayProblems(teamFile));
+    problems.push(...targetRepoProblems(teamFile, team));
   }
   problems.push(...teamStackProblems(root));
+  return problems;
+}
+
+export function targetRepoProblems(file: string, team: string): string[] {
+  const parsed = readConfig(file);
+  if (parsed.errors.length > 0) return [];
+  const document = parsed.value;
+  if (typeof document !== "object" || document === null || Array.isArray(document) || !("targetRepos" in document)) {
+    return [`Fix: config/teams/${team}/team.yaml must list one or more targetRepos.`];
+  }
+  const repos = document.targetRepos;
+  if (!Array.isArray(repos) || repos.length === 0) {
+    return [`Fix: config/teams/${team}/team.yaml must list one or more targetRepos.`];
+  }
+  const names = new Set<string>();
+  const problems: string[] = [];
+  for (const entry of repos) {
+    if (typeof entry !== "object" || entry === null || !("name" in entry) || typeof entry.name !== "string") continue;
+    if (names.has(entry.name)) {
+      problems.push(`Fix: config/teams/${team}/team.yaml targetRepos name ${entry.name} is listed twice.`);
+    }
+    names.add(entry.name);
+  }
   return problems;
 }
 

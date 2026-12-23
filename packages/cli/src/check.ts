@@ -14,7 +14,7 @@ import {
   unknownKeyErrors,
 } from "../../../platform/agent-runtime/src/config-error.ts";
 
-import { overlayProblems, secretProblems, unregisteredProviderProblems, validateSchema } from "../../../platform/gate/src/check-config.ts";
+import { overlayProblems, secretProblems, targetRepoProblems, unregisteredProviderProblems, validateSchema } from "../../../platform/gate/src/check-config.ts";
 import { specFrontMatterProblems } from "../../../platform/gate/src/check-spec.ts";
 import { commentProblems } from "../../../platform/gate/src/check-comments.ts";
 import { dynamicBypassProblems } from "../../../platform/gate/src/check-dynamic.ts";
@@ -321,7 +321,7 @@ export function configGate(trioRoot: string, appRoot: string): number {
       if (!teamResult.ok) problems.push(teamResult.message);
       const routinesResult = validateSchema(bin, join(trioRoot, "config/schema/routines.schema.json"), routinesFile);
       if (!routinesResult.ok) problems.push(routinesResult.message);
-      problems.push(...secretProblems(teamFile), ...overlayProblems(teamFile), ...secretProblems(routinesFile));
+      problems.push(...secretProblems(teamFile), ...overlayProblems(teamFile), ...targetRepoProblems(teamFile, team), ...secretProblems(routinesFile));
       try {
         problems.push(...unregisteredProviderProblems(readYaml(teamFile), providers.names).problems);
       } catch (error) {

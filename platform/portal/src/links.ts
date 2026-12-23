@@ -52,7 +52,7 @@ export function portalLinkProblems(root: string): readonly string[] {
     const expected = `secret://team-${link.team}-password`;
     if (link.passwordSecret !== expected) {
       problems.push(
-        `Fix: set the ${link.team} password_secret to ${expected}. The password stays in AWS Secrets Manager, not in git.`,
+        `Fix: set the ${link.team} password_secret to ${expected}. The password stays in AWS Parameter Store, not in git.`,
       );
     }
   }

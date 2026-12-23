@@ -103,11 +103,14 @@ test("portal serves /, /health, and enforces team password login on /team/<team>
     assert.match(homeHtml, /href="\/team\/payments"/);
     assert.equal(homeHtml.includes(secret), false);
 
-    // Unauthenticated /team/payments -> 401
+    // Unauthenticated browser GET /team/payments -> 200 login form, no console 401
     const unauth = await fetch(base + "/team/payments", { redirect: "manual" });
-    assert.equal(unauth.status, 401);
-    assert.match(unauth.headers.get("www-authenticate") ?? "", /Basic/);
-    assert.equal((await unauth.text()).includes(secret), false);
+    assert.equal(unauth.status, 200);
+    const unauthHtml = await unauth.text();
+    assert.match(unauthHtml, /<form/i);
+    assert.match(unauthHtml, /password/i);
+    assert.equal(unauthHtml.includes(secret), false);
+    assert.equal(unauth.headers.get("www-authenticate"), null);
 
     // Wrong Basic Auth -> 401
     const wrongBasic = await fetch(base + "/team/payments", {
@@ -202,8 +205,14 @@ test("probeDeployment rejects HTTP 200 empty content-length: 0 pages and follows
       return;
     }
     if (request.url === "/team/accounts") {
-      response.writeHead(401, { "content-type": "text/html; charset=utf-8" });
-      response.end("<!doctype html><html><body>Sign in</body></html>");
+      const authorization = request.headers.authorization ?? "";
+      if (authorization.startsWith("Basic ")) {
+        response.writeHead(401, { "content-type": "text/plain; charset=utf-8", "www-authenticate": 'Basic realm="trio"' });
+        response.end("Unauthorized");
+        return;
+      }
+      response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      response.end("<!doctype html><html><body><form method=\"post\"><input name=\"password\" type=\"password\"></form></body></html>");
       return;
     }
     response.writeHead(404);
@@ -220,7 +229,7 @@ test("probeDeployment rejects HTTP 200 empty content-length: 0 pages and follows
     assert.deepEqual(smokeProblems(fixedChecks), []);
     assert.ok(smokeChecklist(["accounts"]).some((line) => line.includes("GET / for the portal home page")));
     assert.ok(smokeChecklist(["accounts"]).some((line) => line.includes("GET /accounts/ for the accounts page")));
-    assert.ok(smokeChecklist(["accounts"]).some((line) => line.includes("GET /team/accounts for the accounts login gate")));
+    assert.ok(smokeChecklist(["accounts"]).some((line) => line.includes("GET /team/accounts for the accounts login page")));
   } finally {
     blank.server.close();
     fixed.server.close();

@@ -10,3 +10,7 @@ tools:
   tester:
     - name: remote
       url: http://127.0.0.1:9/mcp
+targetRepos:
+  - name: payments
+    repo: example/payments
+    defaultBranch: main

@@ -195,9 +195,15 @@ export function startPortal(port = 8080, options = {}) {
       const authed =
         sameSecret(expected, presented) || sameSecret(sessionToken(team, expected), cookie);
       if (!authed) {
-        send(res, 401, "text/html; charset=utf-8", renderLogin(appName, team, teams), {
-          "www-authenticate": 'Basic realm="trio"',
-        });
+        const authorization = req.headers.authorization;
+        const basicAttempt = typeof authorization === "string" && authorization.startsWith("Basic ");
+        if (basicAttempt || method === "POST") {
+          send(res, 401, basicAttempt ? "text/plain; charset=utf-8" : "text/html; charset=utf-8", basicAttempt ? "Unauthorized" : renderLogin(appName, team, teams), {
+            "www-authenticate": 'Basic realm="trio"',
+          });
+          return;
+        }
+        send(res, 200, "text/html; charset=utf-8", renderLogin(appName, team, teams));
         return;
       }
       const extra = {};

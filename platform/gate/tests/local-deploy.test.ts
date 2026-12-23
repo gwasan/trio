@@ -15,6 +15,10 @@ test("tflint plugin install uses the gate token", () => {
   const forward = script.indexOf('export GITHUB_TOKEN="$GH_TOKEN"');
   const init = script.indexOf('"$TFLINT" --init');
   assert.ok(forward > 0 && init > forward);
+  const release = readFileSync(join(root, ".github/workflows/release.yml"), "utf8");
+  const gate = release.slice(release.indexOf("- name: Gate"), release.indexOf("- name: Check the tag"));
+  assert.match(gate, /GITHUB_TOKEN:\s*\$\{\{\s*github\.token\s*\}\}/);
+  assert.match(gate, /GH_TOKEN:\s*\$\{\{\s*github\.token\s*\}\}/);
 });
 
 test("a digest pin is not an email address", () => {

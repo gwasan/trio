@@ -211,7 +211,7 @@ export AWS_PROFILE=your-profile
 TRIO_PROVIDER=bedrock TRIO_BEDROCK_MODE=aws pnpm exec trio run payments "add GET /refunds/:id"
 ```
 
-`trio add team <name>` creates the four team folders, the CODEOWNERS lines, the portal link, and `secret://team-<name>-password`. The password is stored in AWS Secrets Manager at deploy time. Helm values store the secret id only. Nothing in git is the password.
+`trio add team <name>` creates the four team folders, the CODEOWNERS lines, the portal link, and `secret://team-<name>-password`. The password is stored in AWS Systems Manager Parameter Store at deploy time. Helm values store the secret id only. Nothing in git is the password.
 
 `trio check` runs the same checks CI runs. `trio upgrade [version]` moves the pin and applies files in `migrations/`.
 
@@ -441,4 +441,4 @@ These are not open-source libraries, and this repository does not call them:
 - The gate downloads TLA+ tools (`tla2tools.jar`, MIT) at the pinned release v1.8.0 and runs TLC on Eclipse Temurin (GPLv2 with the Classpath Exception). Those are check tools, not runtime dependencies.
 - The gate downloads gitleaks 8.30.1 (MIT) as a pinned linux x64 archive, checks its SHA-256, and scans the pull request diff. It is a check tool, not a runtime dependency.
 - Amazon Bedrock is named in configuration as the later model host. It is a hosted service. The model ids are data. The generated app signs one `Converse` request with Node's `node:crypto` (the Node.js licence). That signer is in this repository. It adds no package. The gate does not call Bedrock.
-- AWS Secrets Manager is the deploy-time store for a team's portal password. Helm and Compose record a secret id. The released runtime package declares `@aws-sdk/client-bedrock-runtime` for the agent runtime. The instance agent does not use that package. The gate does not call Secrets Manager.
+- AWS Systems Manager Parameter Store (standard-tier `SecureString`) is the deploy-time store for a team's portal password. Helm and Compose record a secret id. The released runtime package declares `@aws-sdk/client-bedrock-runtime` for the agent runtime. The instance agent does not use that package. The gate does not call Parameter Store.

@@ -253,7 +253,18 @@ async function handlePasswords(req: IncomingMessage, res: ServerResponse, passwo
     send(res, 404, "text/plain; charset=utf-8", "Not found");
     return;
   }
-  if (denyBasic(team, req, res, passwords)) return;
+  const expected = passwords[team];
+  const presented = presentedPassword(req.headers.authorization);
+  if (expected === undefined || !passwordMatches(expected, presented)) {
+    const authorization = req.headers.authorization;
+    const basicAttempt = typeof authorization === "string" && authorization.startsWith("Basic ");
+    if (basicAttempt) {
+      denyBasic(team, req, res, passwords);
+      return;
+    }
+    send(res, 200, "text/html; charset=utf-8", renderPassword(team, teams));
+    return;
+  }
   const main = await screenHtml(demoRoot(), team);
   send(res, 200, "text/html; charset=utf-8", renderPage(team, main, teams));
 }
@@ -401,7 +412,15 @@ async function handle(
   }
   const cookie = cookieValue(req.headers.cookie, `trio_${team}`);
   if (!allowed(team, link, secrets, presented, cookie)) {
-    send(res, 401, "text/html; charset=utf-8", renderPassword(team, teams, missing));
+    const authorization = req.headers.authorization;
+    const basicAttempt = typeof authorization === "string" && authorization.startsWith("Basic ");
+    const browserPage =
+      listed === undefined && req.method !== "POST" && bearer(authorization) === undefined && !basicAttempt;
+    if (!browserPage) {
+      send(res, 401, listed !== undefined ? "text/plain; charset=utf-8" : "text/html; charset=utf-8", listed !== undefined ? unauthorized(missing) : renderPassword(team, teams, missing));
+      return;
+    }
+    send(res, 200, "text/html; charset=utf-8", renderPassword(team, teams, missing));
     return;
   }
   if (listed !== undefined) {

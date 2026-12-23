@@ -48,7 +48,7 @@ function smokeProbeRejectsBlankAndAcceptsHtml(teams: readonly string[]): boolean
         const path = new URL(url).pathname;
         if (path === "/agent/round-trip") return { ok: true, status: 200, text: async () => JSON.stringify({ status: "ok", reply: "ready" }) };
         if (teams.some((t) => path === "/"+t+"/health" || path === "/"+t+"/api/health")) return { ok: true, status: 200, text: async () => JSON.stringify({ status: "ok" }) };
-        if (teams.some((t) => path === "/team/"+t)) return { ok: false, status: 401, text: async () => "Unauthorized" };
+        if (teams.some((t) => path === "/team/"+t)) return { ok: true, status: 200, headers: new Headers({ "content-type": "text/html; charset=utf-8" }), text: async () => "<!doctype html><html><body><form><input name=password type=password></form></body></html>" };
         return { ok: true, status: 200, headers: new Headers({ "content-length": "0" }), text: async () => "" };
       },
     });
@@ -62,7 +62,11 @@ function smokeProbeRejectsBlankAndAcceptsHtml(teams: readonly string[]): boolean
         const path = new URL(url).pathname;
         if (path === "/agent/round-trip") return { ok: true, status: 200, text: async () => JSON.stringify({ status: "ok", reply: "ready" }) };
         if (teams.some((t) => path === "/"+t+"/health" || path === "/"+t+"/api/health")) return { ok: true, status: 200, text: async () => JSON.stringify({ status: "ok" }) };
-        if (teams.some((t) => path === "/team/"+t)) return { ok: false, status: 401, text: async () => "Unauthorized" };
+        if (teams.some((t) => path === "/team/"+t)) {
+          const authorization = init?.headers?.authorization ?? "";
+          if (String(authorization).startsWith("Basic ")) return { ok: false, status: 401, text: async () => "Unauthorized" };
+          return { ok: true, status: 200, headers: new Headers({ "content-type": "text/html; charset=utf-8" }), text: async () => "<!doctype html><html><body><form><input name=password type=password></form></body></html>" };
+        }
         if (path === "/" || (init?.redirect === "follow" && teams.some((t) => path === "/"+t+"/"))) {
           return { ok: true, status: 200, headers: new Headers({ "content-type": "text/html; charset=utf-8" }), text: async () => html };
         }
@@ -95,7 +99,7 @@ export function portalCaddySmokeHolds(sample: PortalCaddySmokeSample): boolean {
   for (const team of sample.teams) {
     if (!caddyMatchesTeam(rendered.caddyfile, team)) return false;
     if (!checklist.some((line) => line.includes(`GET /${team}/ for the ${team} page`))) return false;
-    if (!checklist.some((line) => line.includes(`GET /team/${team} for the ${team} login gate`))) return false;
+    if (!checklist.some((line) => line.includes(`GET /team/${team} for the ${team} login page`))) return false;
   }
   const portalDockerfile = readFileSync(join(root, "template/app/deploy/portal.Dockerfile"), "utf8");
   if (!portalDockerfile.includes("portal.mjs")) return false;

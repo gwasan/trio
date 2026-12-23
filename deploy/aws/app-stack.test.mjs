@@ -167,12 +167,13 @@ test("the rendered stack publishes only 80 and 443 and routes every team's web a
     assert.equal(rendered.compose.includes(`http://127.0.0.1:3000/${team}/health`), true);
   }
   assert.equal(rendered.caddyfile.includes("reverse_proxy portal:8080"), true);
-  assert.deepEqual(smokeChecklist(teams).slice(1, 6), [
+  assert.deepEqual(smokeChecklist(teams).slice(1, 7), [
     "GET / for the portal home page (HTML)",
     "GET /payments/health for the payments web",
     "GET /payments/api/health for the payments api",
     "GET /payments/ for the payments page (HTML)",
-    "GET /team/payments for the payments login gate (HTTP 401)",
+    "GET /team/payments for the payments login page (HTTP 200)",
+    "GET /team/payments with Basic Auth for the payments login gate (HTTP 401)",
   ]);
   assert.equal(smokeChecklist(teams).at(-1)?.includes("Bedrock round trip"), true);
 });
@@ -318,7 +319,7 @@ test("property: smoke reports the failed web, api, and round trip and does not e
       async (value) => {
         const downWeb = new Set(value.downWeb);
         const downApi = new Set(value.downApi);
-        const fetchImpl = async (url) => {
+        const fetchImpl = async (url, init) => {
           const path = new URL(url).pathname;
           const body = value.asJson ? JSON.stringify({ message: value.secret }) : value.secret;
           const failed = {
@@ -340,7 +341,16 @@ test("property: smoke reports the failed web, api, and round trip and does not e
           }
           if (value.names.some((team) => path === `/${team}/` || path === `/${team}`)) return htmlPage(path);
           if (value.names.some((team) => path === `/team/${team}`)) {
-            return { ok: false, status: 401, text: async () => "Unauthorized" };
+            const authorization = init?.headers?.authorization ?? "";
+            if (String(authorization).startsWith("Basic ")) {
+              return { ok: false, status: 401, text: async () => "Unauthorized" };
+            }
+            return {
+              ok: true,
+              status: 200,
+              headers: new Headers({ "content-type": "text/html; charset=utf-8" }),
+              text: async () => "<!doctype html><html><body><form><input name=\"password\" type=\"password\"></form></body></html>",
+            };
           }
           const web = value.names.find((team) => path === `/${team}/health`);
           const api = value.names.find((team) => path === `/${team}/api/health`);
@@ -480,8 +490,14 @@ test("smoke against a local server checks every team and does not call tofu", { 
       return;
     }
     if (request.url?.startsWith("/team/")) {
-      response.writeHead(401, { "content-type": "text/html; charset=utf-8", "www-authenticate": 'Basic realm="trio"' });
-      response.end("<!doctype html><html><body><h1>Sign in</h1></body></html>");
+      const authorization = request.headers.authorization ?? "";
+      if (authorization.startsWith("Basic ")) {
+        response.writeHead(401, { "content-type": "text/plain; charset=utf-8", "www-authenticate": 'Basic realm="trio"' });
+        response.end("Unauthorized");
+        return;
+      }
+      response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      response.end("<!doctype html><html><body><form method=\"post\"><input id=\"password\" name=\"password\" type=\"password\"></form></body></html>");
       return;
     }
     if (request.url === "/" || /^\/[a-z0-9-]+\/?$/.test(request.url ?? "")) {
@@ -549,7 +565,6 @@ test("deploy refuses to start OpenTofu when AWS credentials are missing", async 
     AWS_CONTAINER_CREDENTIALS_FULL_URI: "",
     AWS_SHARED_CREDENTIALS_FILE: credentials,
     AWS_CONFIG_FILE: config,
-    HOME: dir,
   });
   assert.equal(result.status, 1);
   const output = `${result.stdout}${result.stderr}`;

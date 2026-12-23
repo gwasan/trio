@@ -1,3 +1,7 @@
 team: catalog
 extra_checks: []
 tools: []
+targetRepos:
+  - name: catalog
+    repo: example/catalog
+    defaultBranch: main

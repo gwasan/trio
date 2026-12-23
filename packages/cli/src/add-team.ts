@@ -50,8 +50,8 @@ function ownerLogin(root: string): string | undefined {
   return undefined;
 }
 
-function teamYaml(name: string, stack: string | AreaStacks): string {
-  const tail = `extra_checks: []\ntools: []\n`;
+function teamYaml(name: string, stack: string | AreaStacks, repo: string): string {
+  const tail = `extra_checks: []\ntools: []\ntargetRepos:\n  - name: ${name}\n    repo: ${repo}\n    defaultBranch: main\n`;
   if (typeof stack === "string") {
     return stack === "plain" ? `team: ${name}\n${tail}` : `team: ${name}\nstack: ${stack}\n${tail}`;
   }
@@ -62,7 +62,16 @@ function teamYaml(name: string, stack: string | AreaStacks): string {
   return `team: ${name}\nstack:\n${lines.join("\n")}\n${tail}`;
 }
 
-function teamFiles(name: string, stack: string | AreaStacks): ReadonlyArray<readonly [string, string]> {
+function appRepo(root: string, name: string): string {
+  const document = readYaml(join(root, "trio.config.yaml"));
+  const git = asRecord(document.git);
+  const url = typeof git.url === "string" ? git.url : "";
+  const match = /github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?$/.exec(url);
+  if (match?.[1] !== undefined) return match[1];
+  return `example/${name}`;
+}
+
+function teamFiles(name: string, stack: string | AreaStacks, repo: string): ReadonlyArray<readonly [string, string]> {
   const title = name;
   return [
     [
@@ -119,7 +128,7 @@ function teamFiles(name: string, stack: string | AreaStacks): ReadonlyArray<read
     [`specs/${name}/.gitkeep`, ""],
     [
       `config/teams/${name}/team.yaml`,
-      teamYaml(name, stack),
+      teamYaml(name, stack, repo),
     ],
     [`config/teams/${name}/routines.yaml`, `team: ${name}\nroutines: []\n`],
   ];
@@ -219,7 +228,7 @@ export function addTeam(name: string | undefined, root: string, stack: string | 
     console.error(`Fix: team ${name} already exists.`);
     return 1;
   }
-  for (const [relative, contents] of teamFiles(name, stack)) {
+  for (const [relative, contents] of teamFiles(name, stack, appRepo(root, name))) {
     const path = join(root, relative);
     mkdirSync(join(path, ".."), { recursive: true });
     writeFileSync(path, contents);
@@ -242,7 +251,7 @@ export function addTeam(name: string | undefined, root: string, stack: string | 
   addLink(root, name);
   addHelm(root, name);
   addDevPorts(root, name);
-  console.log(`added team ${name}; password reference secret://team-${name}-password (AWS Secrets Manager at deploy, not git)`);
+  console.log(`added team ${name}; password reference secret://team-${name}-password (AWS Parameter Store at deploy, not git)`);
   return 0;
 }
 

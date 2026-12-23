@@ -805,7 +805,7 @@ test("trio check rejects an unregistered provider in defaults and in a team conf
     mkdirSync(folder, { recursive: true });
     writeFileSync(
       join(folder, "team.yaml"),
-      `team: payments\nextra_checks: []\ntools: []\nmodel_ladders:\n  chief_of_staff:\n${ladder(provider)}\n`,
+      `team: payments\nextra_checks: []\ntools: []\ntargetRepos:\n  - name: payments\n    repo: example/payments\n    defaultBranch: main\nmodel_ladders:\n  chief_of_staff:\n${ladder(provider)}\n`,
     );
     writeFileSync(join(folder, "routines.yaml"), "team: payments\nroutines: []\n");
   }

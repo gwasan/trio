@@ -2,3 +2,7 @@ team: payments
 extra_checks: []
 tools: []
 gateway: litellm
+targetRepos:
+  - name: payments
+    repo: example/payments
+    defaultBranch: main

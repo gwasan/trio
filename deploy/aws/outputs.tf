@@ -18,7 +18,7 @@ output "team_urls" {
 output "password_commands" {
   description = "Shell commands that print one team's password. The password is not in this output."
   value = {
-    for team in var.teams : team => "aws secretsmanager get-secret-value --region ${var.region} --secret-id ${var.app_name}/team/${team}/password --query SecretString --output text"
+    for team in var.teams : team => "aws ssm get-parameter --region ${var.region} --name /${var.app_name}/team/${team}/password --with-decryption --query Parameter.Value --output text"
   }
 }
 

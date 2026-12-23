@@ -6,3 +6,7 @@ tools:
       command: node
       env:
         TOKEN: raw-token
+targetRepos:
+  - name: payments
+    repo: example/payments
+    defaultBranch: main

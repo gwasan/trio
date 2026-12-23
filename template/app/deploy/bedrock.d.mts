@@ -14,3 +14,12 @@ export function signBedrockRequest(input: {
   credentials: { accessKeyId?: string; secretAccessKey?: string; sessionToken?: string | undefined };
   now: Date;
 }): SignedBedrockRequest;
+export function visibleReplyText(parsed: unknown): string;
+export function converse(input: {
+  region: string;
+  modelId: string;
+  message: string;
+  credentials: { accessKeyId?: string; secretAccessKey?: string; sessionToken?: string | undefined };
+  fetchImpl: typeof fetch;
+  now?: Date;
+}): Promise<string>;
