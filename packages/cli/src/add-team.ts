@@ -1,11 +1,12 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { parse, stringify } from "yaml";
 
 import { assignTeamPorts, devPortsFile, readDevPorts, writeDevPorts } from "./dev-ports.ts";
 
+import { externalRepoOnlyWorkspace } from "../../../platform/gate/src/external-workspace.ts";
 import {
   areaRules,
   expectedScripts,
@@ -14,8 +15,9 @@ import {
   stacksDirectory,
   type PackageArea,
 } from "../../../platform/gate/src/stack-profile.ts";
-import { TEAM_NAME } from "../../../platform/gate/src/teams.ts";
+import { approvedTeams, TEAM_NAME } from "../../../platform/gate/src/teams.ts";
 import { gatePackEnabled, sourceCheckout, useCommitTarball } from "./gate-pack.ts";
+import { targetRepoYaml, type TargetRepo } from "./target-repo.ts";
 import { trioRootFrom } from "./version.ts";
 
 const reserved = new Set(["platform", "fixtures", "node_modules", "dist"]);
@@ -23,6 +25,10 @@ const reserved = new Set(["platform", "fixtures", "node_modules", "dist"]);
 export type AreaStacks = {
   readonly web?: string;
   readonly api?: string;
+};
+
+export type AddTeamOptions = {
+  readonly targetRepos?: readonly TargetRepo[];
 };
 
 type ResolvedAreas = {
@@ -50,8 +56,8 @@ function ownerLogin(root: string): string | undefined {
   return undefined;
 }
 
-function teamYaml(name: string, stack: string | AreaStacks, repo: string): string {
-  const tail = `extra_checks: []\ntools: []\ntargetRepos:\n  - name: ${name}\n    repo: ${repo}\n    defaultBranch: main\n`;
+function teamYaml(name: string, stack: string | AreaStacks, repos: readonly TargetRepo[]): string {
+  const tail = `extra_checks: []\ntools: []\ntargetRepos:\n${targetRepoYaml(repos)}\n`;
   if (typeof stack === "string") {
     return stack === "plain" ? `team: ${name}\n${tail}` : `team: ${name}\nstack: ${stack}\n${tail}`;
   }
@@ -71,8 +77,19 @@ function appRepo(root: string, name: string): string {
   return `example/${name}`;
 }
 
-function teamFiles(name: string, stack: string | AreaStacks, repo: string): ReadonlyArray<readonly [string, string]> {
+function teamFiles(
+  name: string,
+  stack: string | AreaStacks,
+  repos: readonly TargetRepo[],
+  external: boolean,
+): ReadonlyArray<readonly [string, string]> {
   const title = name;
+  const config: Array<readonly [string, string]> = [
+    [`specs/${name}/.gitkeep`, ""],
+    [`config/teams/${name}/team.yaml`, teamYaml(name, stack, repos)],
+    [`config/teams/${name}/routines.yaml`, `team: ${name}\nroutines: []\n`],
+  ];
+  if (external) return config;
   return [
     [
       `apps/${name}/api/package.json`,
@@ -125,12 +142,7 @@ function teamFiles(name: string, stack: string | AreaStacks, repo: string): Read
       `apps/${name}/web/tests/entry.test.ts`,
       `import assert from "node:assert/strict";\nimport { test } from "node:test";\n\nimport { renderScreen, team } from "../src/index.ts";\n\ntest("the screen names the team", () => {\n  assert.equal(team, "${name}");\n  assert.match(renderScreen(), /No screen in this step/);\n});\n`,
     ],
-    [`specs/${name}/.gitkeep`, ""],
-    [
-      `config/teams/${name}/team.yaml`,
-      teamYaml(name, stack, repo),
-    ],
-    [`config/teams/${name}/routines.yaml`, `team: ${name}\nroutines: []\n`],
+    ...config,
   ];
 }
 
@@ -212,14 +224,84 @@ function addHelm(root: string, name: string): void {
   writeFileSync(file, stringify(document));
 }
 
-export function addTeam(name: string | undefined, root: string, stack: string | AreaStacks = "plain"): number {
+function readTargetRepos(root: string, team: string): TargetRepo[] | undefined {
+  const file = join(root, "config/teams", team, "team.yaml");
+  if (!existsSync(file)) return undefined;
+  const document = parse(readFileSync(file, "utf8")) as { targetRepos?: unknown };
+  if (!Array.isArray(document.targetRepos) || document.targetRepos.length === 0) return undefined;
+  const repos: TargetRepo[] = [];
+  for (const entry of document.targetRepos) {
+    if (typeof entry !== "object" || entry === null) return undefined;
+    const record = entry as { name?: unknown; repo?: unknown; defaultBranch?: unknown };
+    if (typeof record.name !== "string" || typeof record.repo !== "string" || typeof record.defaultBranch !== "string") {
+      return undefined;
+    }
+    repos.push({ name: record.name, repo: record.repo, defaultBranch: record.defaultBranch });
+  }
+  return repos;
+}
+
+function sameRepos(left: readonly TargetRepo[], right: readonly TargetRepo[]): boolean {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
+function inheritedTargetRepos(root: string): readonly TargetRepo[] | undefined {
+  const teams = approvedTeams(root);
+  if (teams.length === 0) return undefined;
+  const first = readTargetRepos(root, teams[0] ?? "");
+  if (first === undefined) return undefined;
+  for (const team of teams.slice(1)) {
+    const next = readTargetRepos(root, team);
+    if (next === undefined || !sameRepos(first, next)) return undefined;
+  }
+  return first;
+}
+
+function localTeamApps(root: string): boolean {
+  const apps = join(root, "apps");
+  if (!existsSync(apps)) return false;
+  for (const name of readdirSync(apps)) {
+    if (name.startsWith(".") || name === "node_modules" || name === "platform") continue;
+    if (existsSync(join(apps, name, "api")) || existsSync(join(apps, name, "web"))) return true;
+  }
+  return false;
+}
+
+function externalAdd(root: string, requested: readonly TargetRepo[] | undefined): readonly TargetRepo[] | undefined | false {
+  if (requested !== undefined) {
+    if (localTeamApps(root)) {
+      console.error("Fix: --target-repo needs a workspace with no local apps/<team> folders.");
+      return false;
+    }
+    return requested;
+  }
+  if (existsSync(join(root, "apps"))) return undefined;
+  if (approvedTeams(root).length === 0) {
+    console.error("Fix: --target-repo is required when the workspace has no apps/ directory.");
+    return false;
+  }
+  if (!externalRepoOnlyWorkspace(root)) {
+    console.error("Fix: --target-repo is required when the workspace has no apps/ directory.");
+    return false;
+  }
+  const inherited = inheritedTargetRepos(root);
+  if (inherited === undefined) {
+    console.error("Fix: --target-repo is required because existing teams do not share one targetRepos list.");
+    return false;
+  }
+  return inherited;
+}
+
+export function addTeam(
+  name: string | undefined,
+  root: string,
+  stack: string | AreaStacks = "plain",
+  options: AddTeamOptions = {},
+): number {
   if (name === undefined || !TEAM_NAME.test(name) || reserved.has(name)) {
     console.error("Fix: team name must match [a-z][a-z0-9-]{0,31} and must not be platform, fixtures, node_modules, or dist.");
     return 1;
   }
-  const areas = resolveAreas(stack);
-  if (areas === undefined) return 1;
-  if (!scaffoldsReady(areas)) return 1;
   if (!existsSync(join(root, "trio.config.yaml"))) {
     console.error("Fix: run trio add team inside an app created by create-trio.");
     return 1;
@@ -228,19 +310,36 @@ export function addTeam(name: string | undefined, root: string, stack: string | 
     console.error(`Fix: team ${name} already exists.`);
     return 1;
   }
-  for (const [relative, contents] of teamFiles(name, stack, appRepo(root, name))) {
-    const path = join(root, relative);
-    mkdirSync(join(path, ".."), { recursive: true });
-    writeFileSync(path, contents);
+  const external = externalAdd(root, options.targetRepos);
+  if (external === false) return 1;
+  const repos = external ?? [{ name, repo: appRepo(root, name), defaultBranch: "main" }];
+  if (external === undefined) {
+    const areas = resolveAreas(stack);
+    if (areas === undefined) return 1;
+    if (!scaffoldsReady(areas)) return 1;
+    for (const [relative, contents] of teamFiles(name, stack, repos, false)) {
+      const path = join(root, relative);
+      mkdirSync(join(path, ".."), { recursive: true });
+      writeFileSync(path, contents);
+    }
+    for (const area of ["web", "api"] as const) {
+      const id = areas[area];
+      if (id === "plain") continue;
+      copyScaffold(join(stacksDirectory(), id), join(root, "apps", name, area), name);
+    }
+    applyScripts(root, name, areas);
+    if (ensureTurbo(root) !== 0) return 1;
+    if (recordLockfile(root, name) !== 0) return 1;
+  } else {
+    for (const [relative, contents] of teamFiles(name, "plain", repos, true)) {
+      const path = join(root, relative);
+      mkdirSync(join(path, ".."), { recursive: true });
+      writeFileSync(path, contents);
+    }
+    const apps = join(root, "apps");
+    if (existsSync(apps) && !localTeamApps(root)) rmSync(apps, { recursive: true, force: true });
+    if (ensureTurbo(root) !== 0) return 1;
   }
-  for (const area of ["web", "api"] as const) {
-    const id = areas[area];
-    if (id === "plain") continue;
-    copyScaffold(join(stacksDirectory(), id), join(root, "apps", name, area), name);
-  }
-  applyScripts(root, name, areas);
-  if (ensureTurbo(root) !== 0) return 1;
-  if (recordLockfile(root, name) !== 0) return 1;
   const login = ownerLogin(root);
   if (login === undefined) {
     console.error("Fix: set identities[0].login in trio.config.yaml. create-trio --owner <login> writes it.");

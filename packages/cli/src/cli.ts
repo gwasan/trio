@@ -7,7 +7,9 @@ import { devPortsFile, packagesFromApp, planDev, portalPort, readDevPorts, spend
 
 import { addTeam, type AreaStacks } from "./add-team.ts";
 import { check } from "./check.ts";
+import { initWorkspace } from "./init.ts";
 import { createApp, type CreateAppIdentity } from "./new-app.ts";
+import { parseTargetRepoList, type TargetRepo } from "./target-repo.ts";
 import { upgrade } from "./upgrade.ts";
 import { trioRootFrom } from "./version.ts";
 
@@ -63,14 +65,26 @@ function flagValue(args: readonly string[], index: number, flag: string): string
   return value;
 }
 
-function nameAndStack(args: readonly string[]): { readonly name: string | undefined; readonly stack: string | AreaStacks } {
+function nameAndStack(args: readonly string[]): {
+  readonly name: string | undefined;
+  readonly stack: string | AreaStacks;
+  readonly targetRepos: readonly TargetRepo[] | undefined;
+} {
   const cleaned = withoutDir(args);
   let stack: string | undefined;
   let web: string | undefined;
   let api: string | undefined;
   const names: string[] = [];
+  const targetRepoSpecs: string[] = [];
   for (let index = 0; index < cleaned.length; index += 1) {
     const token = cleaned[index];
+    if (token === "--target-repo") {
+      const value = cleaned[index + 1];
+      if (value === undefined || value.startsWith("--")) throw new Error("Fix: --target-repo needs owner/repo or name=owner/repo:branch.");
+      targetRepoSpecs.push(value);
+      index += 1;
+      continue;
+    }
     if (token === "--stack") {
       if (stack !== undefined) {
         throw new Error("Fix: --stack was given more than once. Set one profile with --stack, or one profile per area with --web-stack and --api-stack.");
@@ -101,9 +115,17 @@ function nameAndStack(args: readonly string[]): { readonly name: string | undefi
       ...(web !== undefined ? { web } : {}),
       ...(api !== undefined ? { api } : {}),
     };
-    return { name: names[0], stack: areas };
+    return {
+      name: names[0],
+      stack: areas,
+      targetRepos: targetRepoSpecs.length === 0 ? undefined : parseTargetRepoList(targetRepoSpecs),
+    };
   }
-  return { name: names[0], stack: stack ?? "plain" };
+  return {
+    name: names[0],
+    stack: stack ?? "plain",
+    targetRepos: targetRepoSpecs.length === 0 ? undefined : parseTargetRepoList(targetRepoSpecs),
+  };
 }
 
 function newAppRequest(args: readonly string[]): { readonly dir: string | undefined; readonly identity: CreateAppIdentity } {
@@ -145,12 +167,15 @@ export async function main(argv: readonly string[]): Promise<number> {
       return 1;
     }
   }
+  if (command === "init") return initWorkspace(rest);
   const teamArgs = teamRequest(command, rest);
   if (teamArgs !== undefined) {
     const parsed = nameAndStack(teamArgs);
-    return addTeam(parsed.name, directory(teamArgs), parsed.stack);
+    return addTeam(parsed.name, directory(teamArgs), parsed.stack, {
+      ...(parsed.targetRepos === undefined ? {} : { targetRepos: parsed.targetRepos }),
+    });
   }
-  if (command === "check") return check(directory(rest));
+  if (command === "check" || command === "gate") return check(directory(rest));
   if (command === "upgrade") return upgrade(withoutDir(rest)[0], directory(rest));
   if (command === "deploy" || command === "destroy") return runAws(command, rest);
   if (command === "dev") {
@@ -215,7 +240,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     printVersion();
     return 0;
   }
-  console.error("Fix: use trio new <dir> [--repo <url>] [--owner <login>], trio add team <name> [--stack <id> | --web-stack <id> --api-stack <id>], trio add-team <name> [--stack <id> | --web-stack <id> --api-stack <id>], trio check, trio upgrade [version], trio dev, trio run <team> \"<request>\", trio deploy aws, trio deploy smoke, or trio destroy aws.");
+  console.error("Fix: use trio init <dir> [--teams <list>] [--target-repo <repo>] [--region <region>] [--models <list>] [--git-url <url>] [--app <name>], trio new <dir> [--repo <url>] [--owner <login>], trio add team <name> [--stack <id> | --web-stack <id> --api-stack <id>] [--target-repo <repo>], trio add-team <name> [--stack <id> | --web-stack <id> --api-stack <id>] [--target-repo <repo>], trio check, trio gate, trio upgrade [version], trio dev, trio run <team> \"<request>\", trio deploy aws, trio deploy smoke, or trio destroy aws.");
   return 1;
 }
 
