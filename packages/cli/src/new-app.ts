@@ -1,4 +1,5 @@
-import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
 import { parse } from "yaml";
@@ -84,6 +85,42 @@ function replaceTokens(dir: string, replacements: ReadonlyMap<string, string>): 
     }
     if (next !== text) writeFileSync(path, next);
   }
+}
+
+const TRIO_GIT_COMMIT = /github\.com\/gwasan\/trio\.git#([0-9a-f]{40})/;
+const COMMIT = /^[0-9a-f]{40}$/;
+
+function gitHead(root: string): string | undefined {
+  if (!existsSync(join(root, ".git"))) return undefined;
+  try {
+    const sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+    return COMMIT.test(sha) ? sha : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function pathCommit(root: string): string | undefined {
+  const match = /(?:git\+|\/)([0-9a-f]{40})(?:\/|$)/.exec(realpathSync(root));
+  return match?.[1];
+}
+
+function installedTrioCommit(root: string): string | undefined {
+  const head = gitHead(root);
+  if (head !== undefined) return head;
+  const fromPath = pathCommit(root);
+  if (fromPath !== undefined) return fromPath;
+  const envSha = process.env.GITHUB_SHA;
+  return envSha !== undefined && COMMIT.test(envSha) ? envSha : undefined;
+}
+
+function retargetLockfile(dir: string, commit: string): void {
+  const file = join(dir, "pnpm-lock.yaml");
+  if (!existsSync(file)) return;
+  const text = readFileSync(file, "utf8");
+  const current = TRIO_GIT_COMMIT.exec(text)?.[1];
+  if (current === undefined || current === commit) return;
+  writeFileSync(file, text.replaceAll(current, commit));
 }
 
 function writeIdentity(dir: string, app: string, repo: string, owner: string, region?: string, models?: readonly string[]): void {
@@ -217,6 +254,8 @@ export function createApp(
     }
   }
   writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
+  const commit = installedTrioCommit(trio);
+  if (commit !== undefined) retargetLockfile(dir, commit);
   console.log(`created ${dir} on trio ${version}`);
   return 0;
 }

@@ -714,9 +714,15 @@ test("a create-trio app installs the tag on pnpm 12", { timeout: 300_000 }, () =
     delete created.TRIO_GATE_PACK;
     assert.equal(createApp(dir, created), 0);
     assert.match(readFileSync(join(dir, "pnpm-workspace.yaml"), "utf8"), /"trio@git\+https:\/\/github\.com\/gwasan\/trio\.git": true/);
+    const templateLock = readFileSync(join(trio, "template/app/pnpm-lock.yaml"), "utf8");
+    assert.equal(templateLock.includes("91f74c3157bad2b5e4d634c844c2cbe6c39c5a02"), true);
+    assert.equal(templateLock.includes("e9782df9e06a7086fa08fecda7f8001777348553"), false);
     const createdLock = readFileSync(join(dir, "pnpm-lock.yaml"), "utf8");
     assert.equal(createdLock.includes("codeload.github.com/gwasan/trio"), false);
     assert.match(createdLock, /repo: https:\/\/github\.com\/gwasan\/trio\.git/);
+    assert.equal(createdLock.includes(headCommit(trio)), true);
+    assert.equal(createdLock.includes("e9782df9e06a7086fa08fecda7f8001777348553"), false);
+    assert.equal(createdLock.includes("91f74c3157bad2b5e4d634c844c2cbe6c39c5a02"), false);
     const install = spawnSync("pnpm", ["install"], {
       cwd: dir,
       encoding: "utf8",
