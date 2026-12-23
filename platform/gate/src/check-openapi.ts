@@ -13,6 +13,7 @@ import {
 import { homedir } from "node:os";
 import { dirname, join, relative } from "node:path";
 
+import { externalRepoOnlyWorkspace } from "./external-workspace.ts";
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
 import { createTempDir, deleteTempDir } from "./temp-dir.ts";
@@ -78,11 +79,14 @@ function display(root: string, base: string, rest: string): string {
 export function specFileProblems(root: string): string[] {
   const bases = apiBases(root);
   if (bases.length === 0) {
+    if (externalRepoOnlyWorkspace(root)) return [];
     return ["Fix: apps/ is missing. The OpenAPI check fails closed."];
   }
   const problems: string[] = [];
   for (const base of bases) {
+    const external = externalRepoOnlyWorkspace(base);
     for (const team of teamNames(base)) {
+      if (external && !existsSync(join(base, "apps", team, "api"))) continue;
       const yaml = display(root, base, `apps/${team}/api/openapi.yaml`);
       if (!existsSync(join(base, "apps", team, "api", "openapi.yaml"))) {
         problems.push(`Fix: add ${yaml}. Deleting a team's OpenAPI document fails the gate.`);

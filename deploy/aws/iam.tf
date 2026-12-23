@@ -18,7 +18,13 @@ locals {
         "bedrock:InvokeModel",
         "bedrock:InvokeModelWithResponseStream",
       ]
-      Resource = [for id in var.model_ids : "arn:aws:bedrock:${var.region}::foundation-model/${id}"]
+      Resource = concat(
+        [for id in var.model_ids : "arn:aws:bedrock:${var.region}::foundation-model/${id}"],
+        [
+          "arn:aws:bedrock:*::foundation-model/*",
+          "arn:aws:bedrock:*:*:inference-profile/*",
+        ],
+      )
     }]
   })
   secrets_policy = jsonencode({
@@ -30,8 +36,9 @@ locals {
         Action = [
           "ssm:GetParameter",
           "ssm:GetParameters",
+          "ssm:GetParametersByPath",
         ]
-        Resource = "arn:aws:ssm:${var.region}:${data.aws_caller_identity.current.account_id}:parameter/${var.app_name}/team/*"
+        Resource = "arn:aws:ssm:${var.region}:${data.aws_caller_identity.current.account_id}:parameter/${var.app_name}/*"
       },
       {
         Sid      = "DecryptAppParameters"

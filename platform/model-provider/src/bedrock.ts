@@ -1,4 +1,4 @@
-import { converse } from "../../../template/app/deploy/bedrock.mjs";
+import { converse, credentialsFromDefaultChain } from "../../../template/app/deploy/bedrock.mjs";
 
 import type { BedrockSettings, ModelProvider, ModelRequest } from "./types.ts";
 
@@ -15,12 +15,14 @@ export function createBedrockProvider(settings: BedrockSettings): ModelProvider 
     async complete(request: ModelRequest): Promise<string> {
       const message = request.message.trim();
       if (message === "") throw new Error("Fix: the message must be a short non-empty string.");
+      const fetchImpl = settings.fetchImpl ?? fetch;
+      const credentials = settings.credentials ?? (await credentialsFromDefaultChain(fetchImpl));
       return converse({
         region: settings.region,
         modelId: settings.modelId,
         message,
-        credentials: settings.credentials,
-        fetchImpl: settings.fetchImpl ?? fetch,
+        credentials,
+        fetchImpl,
         now: settings.now ?? new Date(),
       });
     },

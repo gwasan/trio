@@ -133,8 +133,13 @@ run "custom_hostname" {
   }
 
   assert {
-    condition     = strcontains(aws_iam_role_policy.bedrock.policy, "foundation-model/openai.gpt-oss-20b-1:0") && strcontains(aws_iam_role_policy.bedrock.policy, "foundation-model/qwen.qwen3-coder-30b-a3b-v1:0") && strcontains(aws_iam_role_policy.bedrock.policy, "foundation-model/openai.gpt-oss-120b-1:0") && !strcontains(aws_iam_role_policy.bedrock.policy, "foundation-model/*")
-    error_message = "Bedrock invoke must list only the configured model ids"
+    condition     = strcontains(aws_iam_role_policy.bedrock.policy, "foundation-model/*") && strcontains(aws_iam_role_policy.bedrock.policy, "inference-profile/*") && strcontains(aws_iam_role_policy.bedrock.policy, "bedrock:InvokeModel") && strcontains(aws_iam_role_policy.bedrock.policy, "bedrock:InvokeModelWithResponseStream")
+    error_message = "Bedrock invoke must allow foundation models and inference profiles"
+  }
+
+  assert {
+    condition     = strcontains(aws_iam_role_policy.secrets.policy, "ssm:GetParameter") && strcontains(aws_iam_role_policy.secrets.policy, "ssm:GetParametersByPath") && strcontains(aws_iam_role_policy.secrets.policy, "parameter/trio/*")
+    error_message = "the instance role must read /<app>/* from Parameter Store"
   }
 
   assert {

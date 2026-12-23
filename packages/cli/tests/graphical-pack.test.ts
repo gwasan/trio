@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
 import { lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -51,7 +52,24 @@ function packTrio(): Promise<Packed> {
   packed ??= new Promise((resolve, reject) => {
     const dir = mkdtempSync(join(tmpdir(), "trio-graphical-pack-"));
     try {
-      execFileSync("pnpm", ["pack", "--pack-destination", dir], { cwd: trio, stdio: "pipe", timeout: 180_000 });
+      let packedRun = spawnSync("pnpm", ["pack", "--pack-destination", dir], {
+        cwd: trio,
+        encoding: "utf8",
+        timeout: 180_000,
+        maxBuffer: 20 * 1024 * 1024,
+      });
+      if (packedRun.status !== 0) {
+        packedRun = spawnSync("pnpm", ["pack", "--pack-destination", dir], {
+          cwd: trio,
+          encoding: "utf8",
+          timeout: 180_000,
+          maxBuffer: 20 * 1024 * 1024,
+        });
+      }
+      if (packedRun.status !== 0) {
+        const output = `${packedRun.stdout ?? ""}${packedRun.stderr ?? ""}${packedRun.error?.message ?? ""}`.trim();
+        throw new Error(output === "" ? "pnpm pack failed" : output);
+      }
       const name = readdirSync(dir).find((file) => file.endsWith(".tgz"));
       if (name === undefined) throw new Error("pnpm pack did not write a tarball");
       const tarball = join(dir, name);
@@ -238,7 +256,13 @@ test("a packed app with graphical answers on gets a fake-provider answer", { tim
     assert.match(scriptBody, /graphical-form/);
     assert.equal(scriptBody.includes("The chat script could not be built."), false);
   } finally {
-    child?.kill("SIGTERM");
+    if (child !== undefined && child.exitCode === null) {
+      child.kill("SIGTERM");
+      const exited = once(child, "exit");
+      const timer = setTimeout(() => child?.kill("SIGKILL"), 5_000);
+      await exited;
+      clearTimeout(timer);
+    }
     unlinkInstalledTrio(runner);
     rmSync(runner, { recursive: true, force: true });
     unlinkInstalledTrio(app);

@@ -22,6 +22,7 @@ import { platformDriftProblems } from "../../../platform/gate/src/platform-drift
 import { scriptDriftProblems } from "../../../platform/gate/src/script-drift.ts";
 import { duplicateSpecProblems, evidenceProblems } from "../../../platform/gate/src/check-evidence.ts";
 import { checkOwnership } from "../../../platform/gate/src/check-ownership.ts";
+import { externalRepoOnlyWorkspace } from "../../../platform/gate/src/external-workspace.ts";
 import { checkStrict } from "../../../platform/gate/src/check-strict.ts";
 import { isDirectRun } from "../../../platform/gate/src/is-main.ts";
 import { runScopeCheck } from "../../../platform/gate/src/check-scope-cli.ts";
@@ -385,10 +386,12 @@ function checkApp(appRoot: string): number {
   const tsc = packageBin("typescript", "tsc");
   const projects = [
     join(appRoot, "tsconfig.json"),
-    ...approvedTeams(appRoot).flatMap((team) => [
-      join(appRoot, "apps", team, "api", "tsconfig.json"),
-      join(appRoot, "apps", team, "web", "tsconfig.json"),
-    ]),
+    ...(externalRepoOnlyWorkspace(appRoot)
+      ? []
+      : approvedTeams(appRoot).flatMap((team) => [
+          join(appRoot, "apps", team, "api", "tsconfig.json"),
+          join(appRoot, "apps", team, "web", "tsconfig.json"),
+        ])),
   ];
   for (const project of projects) {
     console.log(`typecheck ${project.slice(appRoot.length + 1)}`);

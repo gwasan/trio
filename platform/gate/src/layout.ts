@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
+import { externalRepoOnlyWorkspace } from "./external-workspace.ts";
 import { areaRules, readTeamStack } from "./stack-profile.ts";
 import { approvedTeams } from "./teams.ts";
 
@@ -17,17 +18,25 @@ const required = [
   "specs/{team}/.gitkeep",
 ];
 
+const workspaceRequired = [
+  "config/teams/{team}/team.yaml",
+  "config/teams/{team}/routines.yaml",
+  "specs/{team}/.gitkeep",
+];
+
 const packages = ["api", "web"] as const;
 
 export function layoutProblems(root: string): string[] {
   const problems: string[] = [...legacyLayoutProblems(root)];
+  const external = externalRepoOnlyWorkspace(root);
   for (const team of approvedTeams(root)) {
-    for (const pattern of required) {
+    for (const pattern of external ? workspaceRequired : required) {
       const relative = pattern.replaceAll("{team}", team);
       if (!existsSync(join(root, relative))) {
         problems.push(`Fix: ${relative} is missing. Run trio add team ${team}.`);
       }
     }
+    if (external) continue;
     for (const area of packages) {
       const stack = readTeamStack(root, team, area);
       const rules = areaRules(stack, area);

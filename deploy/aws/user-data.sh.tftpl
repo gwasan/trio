@@ -52,11 +52,11 @@ buildx_asset_by_arch = {
 BUILDX_MINIMUM = (0, 17, 0)
 
 
-def run(cmd, cwd=None, attempts=8):
+def run(cmd, cwd=None, attempts=8, env=None):
     last = None
     for _ in range(attempts):
         try:
-            subprocess.check_call(cmd, cwd=cwd)
+            subprocess.check_call(cmd, cwd=cwd, env=env)
             return
         except subprocess.CalledProcessError as exc:
             last = exc
@@ -174,15 +174,99 @@ for _ in range(60):
 else:
     raise SystemExit("Fix: the public address did not become the elastic IP.")
 
+def github_token():
+    try:
+        value = subprocess.check_output(
+            [
+                "aws",
+                "ssm",
+                "get-parameter",
+                "--region",
+                region,
+                "--name",
+                f"/{app}/github/token",
+                "--with-decryption",
+                "--query",
+                "Parameter.Value",
+                "--output",
+                "text",
+            ],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return ""
+    if value in ("", "None"):
+        return ""
+    return value
+
+
+def config_models(path):
+    models = []
+    in_models = False
+    if not path.exists():
+        return models
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("models:"):
+            in_models = True
+            continue
+        if not in_models:
+            continue
+        if line.startswith("  - "):
+            models.append(line[4:].strip().strip("\"'"))
+            continue
+        if line and not line.startswith(" ") and not line.startswith("\t"):
+            break
+    return models
+
+
+github = github_token()
+git_env = os.environ.copy()
+git_env["GIT_TERMINAL_PROMPT"] = "0"
+askpass = None
+if github:
+    askpass = pathlib.Path("/run/trio-git-askpass")
+    askpass.write_text(
+        "#!/bin/sh\n"
+        "case \"$1\" in\n"
+        "*Username*) printf '%s\\n' 'x-access-token' ;;\n"
+        "*) printf '%s\\n' \"$TRIO_GITHUB_TOKEN\" ;;\n"
+        "esac\n",
+        encoding="utf-8",
+    )
+    askpass.chmod(0o700)
+    git_env["GIT_ASKPASS"] = str(askpass)
+    git_env["TRIO_GITHUB_TOKEN"] = github
+
 root = pathlib.Path("/opt/trio")
 if root.exists():
     shutil.rmtree(root)
 root.mkdir(parents=True)
-run(["git", "init"], cwd=root)
-run(["git", "remote", "add", "origin", git_url], cwd=root)
-run(["git", "fetch", "--depth", "1", "origin", git_ref], cwd=root)
-run(["git", "checkout", "--detach", "FETCH_HEAD"], cwd=root)
+run(["git", "init"], cwd=root, env=git_env)
+run(["git", "remote", "add", "origin", git_url], cwd=root, env=git_env)
+run(["git", "fetch", "--depth", "1", "origin", git_ref], cwd=root, env=git_env)
+run(["git", "checkout", "--detach", "FETCH_HEAD"], cwd=root, env=git_env)
+run(["git", "remote", "set-url", "origin", git_url], cwd=root, env=git_env)
+if askpass is not None and askpass.exists():
+    askpass.unlink()
+git_env.pop("TRIO_GITHUB_TOKEN", None)
+git_env.pop("GIT_ASKPASS", None)
 run(["chmod", "-R", "a+rX", str(root)])
+
+models = config_models(root / "trio.config.yaml")
+os.environ["TRIO_PROVIDER"] = "bedrock"
+os.environ["TRIO_TARGET_ROOT"] = "/opt/trio"
+os.environ["AWS_REGION"] = region
+os.environ["AWS_DEFAULT_REGION"] = region
+if models:
+    os.environ["TRIO_MODEL"] = models[0]
+    os.environ["TRIO_MODELS"] = ",".join(models)
+if github:
+    os.environ["GITHUB_TOKEN"] = github
+    os.environ["TRIO_DELIVERY_MODE"] = "github"
+else:
+    os.environ.pop("GITHUB_TOKEN", None)
+    os.environ["TRIO_DELIVERY_MODE"] = "local"
 
 passwords = {}
 for team in teams:
@@ -256,10 +340,21 @@ else:
     caddy_file.write_text("\n".join(caddy_lines), encoding="utf-8")
     os.chmod(caddy_file, 0o644)
     runtime = root / "deploy/aws/runtime.env"
-    runtime.write_text(
-        f"TRIO_APP={app}\nTRIO_HOST={host}\nAWS_REGION={region}\nAWS_DEFAULT_REGION={region}\n",
-        encoding="utf-8",
-    )
+    runtime_lines = [
+        f"TRIO_APP={app}",
+        f"TRIO_HOST={host}",
+        f"AWS_REGION={region}",
+        f"AWS_DEFAULT_REGION={region}",
+        "TRIO_PROVIDER=bedrock",
+        "TRIO_TARGET_ROOT=/opt/trio",
+        f"TRIO_DELIVERY_MODE={os.environ['TRIO_DELIVERY_MODE']}",
+    ]
+    if models:
+        runtime_lines.append(f"TRIO_MODEL={models[0]}")
+        runtime_lines.append(f"TRIO_MODELS={','.join(models)}")
+    if github:
+        runtime_lines.append(f"GITHUB_TOKEN={github}")
+    runtime.write_text("\n".join(runtime_lines) + "\n", encoding="utf-8")
     os.chmod(runtime, 0o600)
     require_buildx()
     run(

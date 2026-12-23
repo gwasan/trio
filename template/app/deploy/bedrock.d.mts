@@ -23,3 +23,16 @@ export function converse(input: {
   fetchImpl: typeof fetch;
   now?: Date;
 }): Promise<string>;
+export function credentialsFromImds(fetchImpl: typeof fetch): Promise<{
+  accessKeyId: string;
+  secretAccessKey: string;
+  sessionToken: string;
+}>;
+export function credentialsFromDefaultChain(
+  fetchImpl: typeof fetch,
+  env?: NodeJS.ProcessEnv,
+): Promise<{
+  accessKeyId: string;
+  secretAccessKey: string;
+  sessionToken?: string;
+}>;
