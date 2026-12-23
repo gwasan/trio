@@ -101,11 +101,9 @@ const requiredAppKeys = [
   "trio",
   "extends",
   "app",
-  "region",
   "git",
   "teams",
   "models",
-  "aws",
   "identities",
   "secrets",
 ] as const;

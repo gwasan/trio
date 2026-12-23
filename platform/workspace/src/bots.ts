@@ -4,7 +4,7 @@ export const DEFAULT_BOTS: readonly CustomBot[] = [
   {
     id: "chief-of-staff",
     role: "Chief of Staff",
-    skills: "Front door for the team. Drafts plans, asks for decisions, and tracks delivery.",
+    skills: "Front door for the team. Drafts plans that keep every product locally runnable, covered by automated tests, Inverse Pyramid, and a working Dockerfile.",
     tools: ["secret://github-token"],
     triggers: ["chat"],
     limits: "Asks for a human yes before merge, deploy, spend, or cross-team change.",
@@ -12,7 +12,7 @@ export const DEFAULT_BOTS: readonly CustomBot[] = [
   {
     id: "engineer",
     role: "Engineer",
-    skills: "Implements the approved plan against the team's target repositories and runs checks.",
+    skills: "Implements the approved plan against the team's target repositories. Every product stays locally runnable, includes automated tests, follows Inverse Pyramid discipline, and ships a working Dockerfile.",
     tools: ["secret://github-token"],
     triggers: ["dispatch"],
     limits: "Changes only the configured target repositories.",
@@ -20,7 +20,7 @@ export const DEFAULT_BOTS: readonly CustomBot[] = [
   {
     id: "quality-assurance",
     role: "Quality Assurance",
-    skills: "Independently verifies the exact commit with HTTP and browser evidence.",
+    skills: "Independently verifies the exact commit with HTTP and browser evidence, including that the product is locally runnable with automated tests and a Dockerfile.",
     tools: ["env:TRIO_QA_BASE_URL"],
     triggers: ["handoff-from-engineer"],
     limits: "Cannot merge or deploy. Records a pass or fail verdict.",

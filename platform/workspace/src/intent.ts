@@ -28,6 +28,10 @@ export function classifyIntent(message: string): Intent {
 export function acceptanceCriteria(request: string): string[] {
   return [
     `The change matches this request: ${request.slice(0, 180)}`,
+    "The product is locally runnable.",
+    "Automated tests cover the change.",
+    "The change follows Inverse Pyramid discipline: deterministic code, strict schemas, and minimal prose.",
+    "A working Dockerfile builds the product.",
     "Automated checks pass on the exact commit.",
     "Quality Assurance records HTTP evidence before merge or deploy.",
   ];
