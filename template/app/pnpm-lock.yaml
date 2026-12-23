@@ -10,7 +10,7 @@ importers:
     dependencies:
       trio:
         specifier: github:gwasan/trio#v0.3.0
-        version: git+https://github.com/gwasan/trio.git#ea146e0e0b7f9e6d44b0a03567e16b4432a1fbc0
+        version: git+https://github.com/gwasan/trio.git#afd5759cfa19d44e574e12193221d16ee52ce073
     devDependencies:
       '@types/node':
         specifier: 22.19.3
@@ -1228,8 +1228,8 @@ packages:
     resolution: {integrity: sha512-o5sSPKEkg/DIQNmH43V0/uerLrpzVedkUh8tGNvaeXpfpuwjKenlSox/2O/BTlZUtEe+JG7s5YhEz608PlAHRA==}
     engines: {node: '>=0.6'}
 
-  trio@git+https://github.com/gwasan/trio.git#ea146e0e0b7f9e6d44b0a03567e16b4432a1fbc0:
-    resolution: {commit: ea146e0e0b7f9e6d44b0a03567e16b4432a1fbc0, repo: https://github.com/gwasan/trio.git, type: git}
+  trio@git+https://github.com/gwasan/trio.git#afd5759cfa19d44e574e12193221d16ee52ce073:
+    resolution: {commit: afd5759cfa19d44e574e12193221d16ee52ce073, repo: https://github.com/gwasan/trio.git, type: git}
     version: 0.3.0
     engines: {node: '>=22.18.0'}
     hasBin: true
@@ -2524,7 +2524,7 @@ snapshots:
 
   toidentifier@1.0.1: {}
 
-  trio@git+https://github.com/gwasan/trio.git#ea146e0e0b7f9e6d44b0a03567e16b4432a1fbc0:
+  trio@git+https://github.com/gwasan/trio.git#afd5759cfa19d44e574e12193221d16ee52ce073:
     dependencies:
       '@a2ui/react': 0.17.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@3.25.76)
       '@a2ui/web_core': 0.18.0
