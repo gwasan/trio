@@ -276,10 +276,7 @@ function externalAdd(root: string, requested: readonly TargetRepo[] | undefined)
     return requested;
   }
   if (existsSync(join(root, "apps"))) return undefined;
-  if (approvedTeams(root).length === 0) {
-    console.error("Fix: --target-repo is required when the workspace has no apps/ directory.");
-    return false;
-  }
+  if (approvedTeams(root).length === 0) return undefined;
   if (!externalRepoOnlyWorkspace(root)) {
     console.error("Fix: --target-repo is required when the workspace has no apps/ directory.");
     return false;
