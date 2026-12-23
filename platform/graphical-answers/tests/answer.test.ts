@@ -201,6 +201,7 @@ test("the chat panel stays with the chief of staff when graphical answers are of
     });
     const html = await page.text();
     assert.match(html, /Message the chief of staff for payments/);
+    assert.match(html, /payments workspace/);
     assert.equal(html.includes("graphical-form"), false);
     const chat = await fetch(`http://127.0.0.1:${address.port}/team/payments/chat`, {
       method: "POST",

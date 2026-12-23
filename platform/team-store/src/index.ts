@@ -31,6 +31,7 @@ export type ConversationMessage = {
 
 export type MemoryEntry = {
   readonly id: string;
+  readonly bot: string;
   readonly text: string;
   readonly createdAt: string;
 };
@@ -61,7 +62,21 @@ export type HandoffRecord = {
   readonly sourceTeam: string;
   readonly targetTeam: string;
   readonly status: string;
+  readonly summary?: string;
   readonly createdAt: string;
+};
+
+export type UsageEntry = {
+  readonly id: string;
+  readonly bot: string;
+  readonly units: number;
+  readonly createdAt: string;
+};
+
+export type GraphState = {
+  readonly collapsed: readonly string[];
+  readonly hiddenConnections: readonly string[];
+  readonly graph: unknown;
 };
 
 export type ApprovalRecord = {
@@ -77,8 +92,9 @@ export type TeamStore = {
   readonly file: string;
   appendMessage(input: Omit<ConversationMessage, "id" | "createdAt"> & { id?: string; createdAt?: string }): ConversationMessage;
   listMessages(bot?: string): ConversationMessage[];
-  remember(text: string): MemoryEntry;
-  recall(query: string): MemoryEntry[];
+  remember(text: string, bot?: string): MemoryEntry;
+  recall(query: string, bot?: string): MemoryEntry[];
+  listMemory(bot?: string): MemoryEntry[];
   upsertTask(task: Omit<TrackedTask, "updatedAt"> & { updatedAt?: string }): TrackedTask;
   listTasks(): TrackedTask[];
   upsertBot(bot: CustomBot): CustomBot;
@@ -87,6 +103,10 @@ export type TeamStore = {
   listHandoffs(): HandoffRecord[];
   recordApproval(input: Omit<ApprovalRecord, "id" | "createdAt"> & { id?: string; createdAt?: string }): ApprovalRecord;
   listApprovals(): ApprovalRecord[];
+  recordUsage(bot: string, units: number): UsageEntry;
+  listUsage(): UsageEntry[];
+  saveGraphState(state: GraphState): GraphState;
+  loadGraphState(): GraphState | undefined;
   close(): void;
 };
 
@@ -156,6 +176,7 @@ export function openTeamStore(options: { readonly team: string; readonly dataDir
     );
     CREATE TABLE IF NOT EXISTS memory (
       id TEXT PRIMARY KEY,
+      bot TEXT NOT NULL DEFAULT 'team',
       text TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
@@ -183,6 +204,7 @@ export function openTeamStore(options: { readonly team: string; readonly dataDir
       source_team TEXT NOT NULL,
       target_team TEXT NOT NULL,
       status TEXT NOT NULL,
+      summary TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS approvals (
@@ -192,7 +214,27 @@ export function openTeamStore(options: { readonly team: string; readonly dataDir
       actor TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS usage (
+      id TEXT PRIMARY KEY,
+      bot TEXT NOT NULL,
+      units INTEGER NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS kv (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
   `);
+  try {
+    db.exec("ALTER TABLE memory ADD COLUMN bot TEXT NOT NULL DEFAULT 'team'");
+  } catch {
+    /* column already exists */
+  }
+  try {
+    db.exec("ALTER TABLE handoffs ADD COLUMN summary TEXT NOT NULL DEFAULT ''");
+  } catch {
+    /* column already exists */
+  }
 
   return {
     team,
@@ -239,22 +281,55 @@ export function openTeamStore(options: { readonly team: string; readonly dataDir
         };
       });
     },
-    remember(text) {
+    remember(text, bot = "team") {
       const trimmed = text.trim();
       if (trimmed === "") throw new Error("Fix: memory text is empty.");
-      const entry = { id: randomUUID(), text: trimmed, createdAt: new Date().toISOString() };
-      db.prepare("INSERT INTO memory (id, text, created_at) VALUES (?, ?, ?)").run(entry.id, entry.text, entry.createdAt);
+      const owner = bot.trim() === "" ? "team" : bot.trim();
+      const entry = { id: randomUUID(), bot: owner, text: trimmed, createdAt: new Date().toISOString() };
+      db.prepare("INSERT INTO memory (id, bot, text, created_at) VALUES (?, ?, ?, ?)").run(
+        entry.id,
+        entry.bot,
+        entry.text,
+        entry.createdAt,
+      );
       return entry;
     },
-    recall(query) {
+    recall(query, bot) {
       const needle = query.trim().toLowerCase();
       if (needle === "") return [];
-      return db
-        .prepare("SELECT id, text, created_at FROM memory WHERE instr(lower(text), ?) > 0 ORDER BY created_at, id")
-      .all(needle)
-      .map((raw) => {
+      const rows =
+        bot === undefined
+          ? db
+              .prepare("SELECT id, bot, text, created_at FROM memory WHERE instr(lower(text), ?) > 0 ORDER BY created_at, id")
+              .all(needle)
+          : db
+              .prepare(
+                "SELECT id, bot, text, created_at FROM memory WHERE bot = ? AND instr(lower(text), ?) > 0 ORDER BY created_at, id",
+              )
+              .all(bot, needle);
+      return rows.map((raw) => {
         const row = asRow(raw);
-        return { id: String(row.id), text: String(row.text), createdAt: String(row.created_at) };
+        return {
+          id: String(row.id),
+          bot: String(row.bot ?? "team"),
+          text: String(row.text),
+          createdAt: String(row.created_at),
+        };
+      });
+    },
+    listMemory(bot) {
+      const rows =
+        bot === undefined
+          ? db.prepare("SELECT id, bot, text, created_at FROM memory ORDER BY created_at, id").all()
+          : db.prepare("SELECT id, bot, text, created_at FROM memory WHERE bot = ? ORDER BY created_at, id").all(bot);
+      return rows.map((raw) => {
+        const row = asRow(raw);
+        return {
+          id: String(row.id),
+          bot: String(row.bot ?? "team"),
+          text: String(row.text),
+          createdAt: String(row.created_at),
+        };
       });
     },
     upsertTask(task) {
@@ -344,11 +419,20 @@ export function openTeamStore(options: { readonly team: string; readonly dataDir
         sourceTeam: input.sourceTeam,
         targetTeam: input.targetTeam,
         status: input.status,
+        summary: input.summary ?? "",
         createdAt: nowIso(input.createdAt),
       };
       db.prepare(
-        "INSERT INTO handoffs (id, issue_url, source_team, target_team, status, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-      ).run(record.id, record.issueUrl, record.sourceTeam, record.targetTeam, record.status, record.createdAt);
+        "INSERT INTO handoffs (id, issue_url, source_team, target_team, status, summary, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      ).run(
+        record.id,
+        record.issueUrl,
+        record.sourceTeam,
+        record.targetTeam,
+        record.status,
+        record.summary ?? "",
+        record.createdAt,
+      );
       return record;
     },
     listHandoffs() {
@@ -360,6 +444,7 @@ export function openTeamStore(options: { readonly team: string; readonly dataDir
           sourceTeam: String(row.source_team),
           targetTeam: String(row.target_team),
           status: String(row.status),
+          summary: String(row.summary ?? ""),
           createdAt: String(row.created_at),
         };
       });
@@ -392,6 +477,44 @@ export function openTeamStore(options: { readonly team: string; readonly dataDir
           createdAt: String(row.created_at),
         };
       });
+    },
+    recordUsage(bot, units) {
+      const entry: UsageEntry = {
+        id: randomUUID(),
+        bot,
+        units: Number.isFinite(units) && units > 0 ? Math.trunc(units) : 1,
+        createdAt: new Date().toISOString(),
+      };
+      db.prepare("INSERT INTO usage (id, bot, units, created_at) VALUES (?, ?, ?, ?)").run(
+        entry.id,
+        entry.bot,
+        entry.units,
+        entry.createdAt,
+      );
+      return entry;
+    },
+    listUsage() {
+      return db.prepare("SELECT * FROM usage ORDER BY created_at, id").all().map((raw) => {
+        const row = asRow(raw);
+        return {
+          id: String(row.id),
+          bot: String(row.bot),
+          units: Number(row.units),
+          createdAt: String(row.created_at),
+        };
+      });
+    },
+    saveGraphState(state) {
+      db.prepare("INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(
+        "graph-state",
+        JSON.stringify(state),
+      );
+      return state;
+    },
+    loadGraphState() {
+      const row = db.prepare("SELECT value FROM kv WHERE key = ?").get("graph-state");
+      if (row === undefined) return undefined;
+      return parseJson<GraphState | undefined>(String(asRow(row).value), undefined);
     },
     close() {
       db.close();

@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import { imageProblems, imageReferenceProblem, imageToken } from "../src/check-images.ts";
@@ -8,6 +10,11 @@ const root = repoRoot(import.meta.url);
 
 test("the repository pins base images and does not log in to a registry", () => {
   assert.deepEqual(imageProblems(root), []);
+});
+
+test("the portal image copies the Bedrock module the workspace model provider imports", () => {
+  const dockerfile = readFileSync(join(root, "deploy/Dockerfile"), "utf8");
+  assert.match(dockerfile, /COPY template\/app\/deploy\/bedrock\.mjs \.\/template\/app\/deploy\/bedrock\.mjs/);
 });
 
 test("a docker.io or unpinned image fails with a Fix message", () => {

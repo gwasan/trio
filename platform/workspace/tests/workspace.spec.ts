@@ -1,0 +1,74 @@
+import { readFileSync } from "node:fs";
+
+import { expect, test } from "@playwright/test";
+
+function password(team: string): string {
+  const text = readFileSync("test-results/portal.secret", "utf8");
+  const line = text.split("\n").find((entry) => entry.startsWith(`team-${team}-password=`));
+  const value = line?.slice(`team-${team}-password=`.length);
+  if (value === undefined || value === "") {
+    throw new Error(`Fix: test-results/portal.secret is missing team-${team}-password.`);
+  }
+  return value;
+}
+
+async function signIn(page: import("@playwright/test").Page, team: string): Promise<void> {
+  await page.goto(`/team/${team}`);
+  await page.getByLabel("Password").fill(password(team));
+  await page.getByRole("button", { name: "Open" }).click();
+  await expect(page.getByRole("heading", { name: `${team} workspace` })).toBeVisible();
+}
+
+test("ranked option cards persist across reload and custom bots stay on this team", async ({ page }) => {
+  await signIn(page, "payments");
+  await page.getByLabel("Message").fill("Add a receipt note on the fare");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByRole("button", { name: /Approve and build/ }).first()).toBeVisible();
+  await expect(page.getByText("Primary / Recommended").first()).toBeVisible();
+  await page.getByRole("button", { name: /Approve and build/ }).last().click();
+  await expect(page.getByText("Selected: Approve and build").first()).toBeVisible();
+  await expect(page.getByText("approve-build", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Merge and deploy/ }).first()).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("Selected: Approve and build").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: /Merge and deploy/ }).first()).toBeVisible();
+
+  await page.getByLabel("Message").fill("add a site reliability bot that watches incidents");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByRole("button", { name: /Approve and add bot/ }).last()).toBeVisible();
+  await page.getByRole("button", { name: /Approve and add bot/ }).last().click();
+  await expect(page.getByRole("button", { name: /reliability/i }).first()).toBeVisible();
+});
+
+test("flow graph starts at Customer and supports expand, collapse, and connection toggles", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page, "payments");
+  await page.getByRole("button", { name: "Flow Graph", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Expand all" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Collapse all" })).toBeVisible();
+  const customer = page.locator("[data-node='customer']");
+  await customer.scrollIntoViewIfNeeded();
+  await expect(customer).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Customer" })).toBeVisible();
+  const hide = page.getByRole("button", { name: "Hide connections" }).first();
+  await hide.scrollIntoViewIfNeeded();
+  await hide.click();
+  await expect(page.getByRole("button", { name: "Show connections" }).first()).toBeVisible();
+  await page.getByRole("button", { name: "Collapse all" }).click();
+  await expect(page.locator("[data-node='customer']")).toBeVisible();
+  await page.getByRole("button", { name: "Expand all" }).click();
+  await expect(page.locator(".gnode").nth(1)).toBeVisible();
+});
+
+test("written handoff appears on the customer-first graph", async ({ page }) => {
+  await signIn(page, "payments");
+  await page.getByLabel("Message").fill("Need a cross-team handoff to orders for the receipt contract");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await page.getByRole("button", { name: /Create written handoff/ }).last().click();
+  await expect(page.getByText("Wrote the cross-team handoff issue.").first()).toBeVisible();
+  await page.getByRole("button", { name: "Flow Graph", exact: true }).click();
+  const customer = page.locator("[data-node='customer']");
+  await customer.scrollIntoViewIfNeeded();
+  await expect(customer).toBeVisible();
+  await expect(page.getByRole("heading", { name: "payments to orders" }).first()).toBeVisible();
+});

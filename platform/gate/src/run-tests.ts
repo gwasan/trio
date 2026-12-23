@@ -107,10 +107,14 @@ function playwrightRunFiles(root: string): string[] {
   const configPath = join(root, "playwright.config.ts");
   if (!existsSync(configPath)) return [];
   const text = readFileSync(configPath, "utf8");
-  const dir = /testDir:\s*["']([^"']+)["']/.exec(text)?.[1]?.replace(/^\.\//, "");
-  const match = /testMatch:\s*["']([^"']+)["']/.exec(text)?.[1];
-  if (dir === undefined || match === undefined) return [];
-  return globSync(join(dir, match), { cwd: root });
+  const dir = /testDir:\s*["']([^"']+)["']/.exec(text)?.[1]?.replace(/^\.\//, "") ?? ".";
+  const single = /testMatch:\s*["']([^"']+)["']/.exec(text)?.[1];
+  const listed = [...text.matchAll(/testMatch:\s*\[([\s\S]*?)\]/g)].flatMap((block) =>
+    [...(block[1] ?? "").matchAll(/["']([^"']+)["']/g)].map((item) => item[1] ?? ""),
+  );
+  const matches = listed.length > 0 ? listed : single === undefined ? [] : [single];
+  if (matches.length === 0) return [];
+  return matches.flatMap((match) => globSync(dir === "." || dir === "" ? match : join(dir, match), { cwd: root }));
 }
 
 function teamTestFiles(root: string): string[] {

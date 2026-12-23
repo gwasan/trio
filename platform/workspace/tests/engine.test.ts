@@ -1,0 +1,152 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { openTeamStore } from "../../team-store/src/index.ts";
+import { handleChat, handleSelect, snapshot } from "../src/engine.ts";
+import { classifyIntent } from "../src/intent.ts";
+import { optionCardSchema } from "../src/schema.ts";
+
+process.env.TRIO_DELIVERY_MODE = "local";
+
+function open(team: string) {
+  const dataDir = mkdtempSync(join(tmpdir(), `trio-ws-${team}-`));
+  const store = openTeamStore({ team, dataDir });
+  return { dataDir, store };
+}
+
+test("plain-English feature requests produce a ranked plan card and persist the tap", async () => {
+  const { dataDir, store } = open("payments");
+  try {
+    const ctx = {
+      team: "payments",
+      store,
+      targetRepos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
+    };
+    await handleChat(ctx, "chief-of-staff", "Add a receipt note on the fare");
+    const messages = store.listMessages("chief-of-staff");
+    const cardBlock = messages.flatMap((message) => message.blocks).find((block) => block.kind === "option-card");
+    assert.ok(cardBlock !== undefined);
+    const card = optionCardSchema.parse(cardBlock.payload);
+    assert.equal(card.options[0]?.id, "approve-build");
+    assert.equal(card.options[0]?.recommended, true);
+    assert.equal(card.options[0]?.rank, 1);
+    await handleSelect(ctx, "chief-of-staff", { cardId: card.id, optionIds: ["approve-build"] });
+    const after = snapshot(ctx, "chief-of-staff");
+    assert.equal(after.approvals[0]?.optionIds[0], "approve-build");
+    assert.equal(after.tasks.length > 0, true);
+    assert.equal(after.tasks[0]?.qaVerdict, "pass");
+    const deploy = after.messages.flatMap((message) => message.blocks).find((block) => block.kind === "option-card" && optionCardSchema.parse(block.payload).purpose === "deploy");
+    assert.ok(deploy !== undefined);
+    const deployCard = optionCardSchema.parse(deploy.payload);
+    await handleSelect(ctx, "chief-of-staff", { cardId: deployCard.id, optionIds: ["merge-deploy"] });
+    const done = snapshot(ctx, "chief-of-staff");
+    assert.equal(done.tasks[0]?.status, "deployed");
+    assert.equal(done.messages.some((message) => message.blocks.some((block) => block.kind === "completion")), true);
+    const reopened = openTeamStore({ team: "payments", dataDir });
+    try {
+      assert.equal(reopened.listMessages("chief-of-staff").length, done.messages.length);
+      assert.equal(reopened.listApprovals().length >= 2, true);
+    } finally {
+      reopened.close();
+    }
+  } finally {
+    store.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("plain language custom bot setup persists only in that team store", async () => {
+  const payments = open("payments");
+  const orders = open("orders");
+  try {
+    const ctx = {
+      team: "payments",
+      store: payments.store,
+      targetRepos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
+    };
+    assert.equal(classifyIntent("add a site reliability bot that watches incidents").kind, "custom-bot");
+    await handleChat(ctx, "chief-of-staff", "add a site reliability bot that watches incidents");
+    const cardBlock = payments.store.listMessages("chief-of-staff").flatMap((message) => message.blocks).find((block) => block.kind === "option-card");
+    const card = optionCardSchema.parse(cardBlock?.payload);
+    assert.equal(card.purpose, "custom-bot");
+    await handleSelect(ctx, "chief-of-staff", { cardId: card.id, optionIds: ["approve-bot"] });
+    const custom = payments.store.listBots().filter((bot) => !["chief-of-staff", "engineer", "quality-assurance"].includes(bot.id));
+    assert.equal(custom.length, 1);
+    assert.match(custom[0]?.role ?? "", /reliability/i);
+    assert.equal(orders.store.listBots().length, 0);
+  } finally {
+    payments.store.close();
+    orders.store.close();
+    rmSync(payments.dataDir, { recursive: true, force: true });
+    rmSync(orders.dataDir, { recursive: true, force: true });
+  }
+});
+
+test("written handoff approval records an issue and stays out of the other team chat", async () => {
+  const payments = open("payments");
+  const orders = open("orders");
+  try {
+    const ctx = {
+      team: "payments",
+      store: payments.store,
+      targetRepos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
+    };
+    await handleChat(ctx, "chief-of-staff", "Need a cross-team handoff to orders for the receipt contract");
+    const card = optionCardSchema.parse(
+      payments.store.listMessages("chief-of-staff").flatMap((message) => message.blocks).find((block) => block.kind === "option-card")?.payload,
+    );
+    await handleSelect(ctx, "chief-of-staff", { cardId: card.id, optionIds: ["approve-handoff"] });
+    assert.equal(payments.store.listHandoffs()[0]?.targetTeam, "orders");
+    assert.match(payments.store.listHandoffs()[0]?.issueUrl ?? "", /handoff|github|local/);
+    assert.equal(orders.store.listMessages().length, 0);
+    const graph = snapshot(ctx).graph;
+    assert.equal(graph.nodes[0]?.id, "customer");
+    assert.equal(graph.nodes.some((node) => node.type === "handoff"), true);
+  } finally {
+    payments.store.close();
+    orders.store.close();
+    rmSync(payments.dataDir, { recursive: true, force: true });
+    rmSync(orders.dataDir, { recursive: true, force: true });
+  }
+});
+
+test("adjust scope presents a stepped ranked card and returns a new plan", async () => {
+  const { dataDir, store } = open("payments");
+  try {
+    const ctx = {
+      team: "payments",
+      store,
+      targetRepos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
+    };
+    await handleChat(ctx, "chief-of-staff", "Add a receipt note on the fare");
+    const plan = optionCardSchema.parse(
+      store.listMessages("chief-of-staff").flatMap((message) => message.blocks).find((block) => block.kind === "option-card")?.payload,
+    );
+    await handleSelect(ctx, "chief-of-staff", { cardId: plan.id, optionIds: ["adjust-scope"] });
+    const stepped = optionCardSchema.parse(
+      store
+        .listMessages("chief-of-staff")
+        .flatMap((message) => message.blocks)
+        .filter((block) => block.kind === "option-card")
+        .at(-1)?.payload,
+    );
+    assert.equal(stepped.mode, "stepped");
+    assert.equal((stepped.steps ?? []).length, 2);
+    await handleSelect(ctx, "chief-of-staff", { cardId: stepped.id, optionIds: ["customer", "safe"] });
+    const nextPlan = optionCardSchema.parse(
+      store
+        .listMessages("chief-of-staff")
+        .flatMap((message) => message.blocks)
+        .filter((block) => block.kind === "option-card")
+        .at(-1)?.payload,
+    );
+    assert.equal(nextPlan.purpose, "plan");
+    assert.equal(nextPlan.options[0]?.recommended, true);
+  } finally {
+    store.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});

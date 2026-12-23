@@ -119,6 +119,7 @@ test("the payments spec marks AC1 screen-facing", () => {
         { kind: "role", role: "cell", name: "pay_test_1001" },
         { kind: "text", text: "Test fare, harbour ferry" },
         { kind: "text", text: "AUD 25.00" },
+        { kind: "role", role: "heading", name: "payments workspace" },
         { kind: "role", role: "complementary", name: "Chat with the chief of staff" },
         { kind: "text", text: "Message the chief of staff for payments." },
       ],

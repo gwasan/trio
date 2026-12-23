@@ -10,8 +10,11 @@ const appRoot = join(process.cwd(), "template/fixtures/demo");
 const secretsFile = join(process.cwd(), "test-results/portal.secret");
 
 export default defineConfig({
-  testDir: "./template/fixtures/demo/apps/payments/web/tests",
-  testMatch: "*.spec.ts",
+  testDir: ".",
+  testMatch: [
+    "template/fixtures/demo/apps/payments/web/tests/*.spec.ts",
+    "platform/workspace/tests/*.spec.ts",
+  ],
   outputDir: `test-results/${sha}`,
   fullyParallel: false,
   forbidOnly: true,
@@ -26,15 +29,17 @@ export default defineConfig({
   use: { baseURL, screenshot: "on", trace: "on" },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {
-    command: "pnpm dev",
+    command: "rm -rf test-results/trio-data && pnpm dev",
     url: `${baseURL}/health`,
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: false,
     timeout: 120_000,
     env: {
       PORT: String(port),
       TRIO_APP_ROOT: appRoot,
       TRIO_DEV_SECRETS: "1",
       TRIO_SECRETS_FILE: secretsFile,
+      TRIO_DATA_DIR: join(process.cwd(), "test-results/trio-data"),
+      TRIO_DELIVERY_MODE: "local",
     },
   },
 });
