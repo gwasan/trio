@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { TargetRepo } from "./schema.ts";
@@ -37,6 +37,63 @@ function localId(team: string, title: string): string {
   return createHash("sha256").update(`${team}:${title}`).digest("hex").slice(0, 12);
 }
 
+function hasTestFile(root: string): boolean {
+  const stack = [root];
+  while (stack.length > 0) {
+    const dir = stack.pop();
+    if (dir === undefined) continue;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === "node_modules" || entry.name === ".git" || entry.name === "dist") continue;
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        stack.push(path);
+        continue;
+      }
+      if (entry.name.endsWith(".test.ts") || entry.name.endsWith(".test.js") || entry.name.endsWith(".spec.ts")) return true;
+    }
+  }
+  return false;
+}
+
+function trioOwnedCheckout(root: string): boolean {
+  if (existsSync(join(root, "trio.config.yaml"))) return true;
+  return existsSync(join(root, "api", "package.json")) && existsSync(join(root, "web", "package.json"));
+}
+
+function productStandardChecks(root: string): { name: string; ok: boolean; detail: string }[] {
+  const dockerfile = existsSync(join(root, "Dockerfile"));
+  const tests = hasTestFile(root) || existsSync(join(root, "tests"));
+  let local = dockerfile;
+  const pkgFile = join(root, "package.json");
+  if (existsSync(pkgFile)) {
+    try {
+      const pkg = JSON.parse(readFileSync(pkgFile, "utf8")) as { scripts?: Record<string, string> };
+      if (typeof pkg.scripts?.start === "string" || typeof pkg.scripts?.dev === "string" || typeof pkg.scripts?.test === "string") {
+        local = true;
+      }
+    } catch {
+      local = dockerfile;
+    }
+  }
+  return [
+    {
+      name: "dockerfile",
+      ok: dockerfile,
+      detail: dockerfile ? "Target checkout has a Dockerfile." : "Fix: add a working Dockerfile so the product can run locally.",
+    },
+    {
+      name: "tests",
+      ok: tests,
+      detail: tests ? "Target checkout has automated tests." : "Fix: add automated tests for the product.",
+    },
+    {
+      name: "local-run",
+      ok: local,
+      detail: local ? "Target checkout can run locally." : "Fix: make the product locally runnable with a start script or Dockerfile.",
+    },
+  ];
+}
+
 function run(command: string, args: readonly string[], cwd?: string): { ok: boolean; out: string } {
   const result = spawnSync(command, [...args], {
     encoding: "utf8",
@@ -67,6 +124,7 @@ export function runEngineer(input: {
       ok: listed.ok,
       detail: listed.ok ? "Target checkout is a git work tree." : listed.out || "Target checkout is missing git.",
     });
+    if (!trioOwnedCheckout(input.targetRoot)) checks.push(...productStandardChecks(input.targetRoot));
   } else {
     checks.push({ name: "target-root", ok: true, detail: "Local mode uses a recorded commit without a remote checkout." });
   }

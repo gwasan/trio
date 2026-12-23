@@ -478,6 +478,21 @@ function checkApp(appRoot: string): number {
   }
   console.log("workflow: ok");
 
+  if (externalRepoOnlyWorkspace(appRoot)) {
+    const boot = spawnSync(
+      process.execPath,
+      ["--experimental-strip-types", join(trioRoot, "platform/gate/src/workspace-boot.ts"), appRoot],
+      { cwd: appRoot, encoding: "utf8", timeout: 30_000, maxBuffer: 20 * 1024 * 1024 },
+    );
+    if (boot.status !== 0) {
+      const output = `${boot.stdout ?? ""}${boot.stderr ?? ""}`.trim();
+      if (output !== "") console.error(output);
+      else console.error("Fix: the local workspace boot check failed.");
+      return 1;
+    }
+    console.log("workspace boot: ok");
+  }
+
   const specs = globSync(["apps/*/web/tests/*.spec.ts"], { cwd: appRoot });
   if (specs.length === 0) {
     console.log("playwright: no screen specs");

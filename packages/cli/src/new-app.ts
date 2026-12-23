@@ -1,4 +1,5 @@
-import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
 import { parse } from "yaml";
@@ -21,7 +22,13 @@ export const NEUTRAL_OWNER = "app-owner";
 export type CreateAppIdentity = {
   readonly repo?: string;
   readonly owner?: string;
+  readonly app?: string;
+  readonly region?: string;
+  readonly models?: readonly string[];
 };
+
+const REGION = /^[a-z]{2}(-[a-z0-9]+)+$/;
+const MODEL = /^[a-z0-9][a-z0-9._:-]{0,127}$/;
 
 export function appNameFromDirectory(dir: string): string | undefined {
   const cleaned = basename(dir)
@@ -80,12 +87,52 @@ function replaceTokens(dir: string, replacements: ReadonlyMap<string, string>): 
   }
 }
 
-function writeIdentity(dir: string, app: string, repo: string, owner: string): void {
+const TRIO_GIT_COMMIT = /github\.com\/gwasan\/trio\.git#([0-9a-f]{40})/;
+const COMMIT = /^[0-9a-f]{40}$/;
+
+function gitHead(root: string): string | undefined {
+  if (!existsSync(join(root, ".git"))) return undefined;
+  try {
+    const sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+    return COMMIT.test(sha) ? sha : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function pathCommit(root: string): string | undefined {
+  const match = /(?:git\+|\/)([0-9a-f]{40})(?:\/|$)/.exec(realpathSync(root));
+  return match?.[1];
+}
+
+function installedTrioCommit(root: string): string | undefined {
+  const head = gitHead(root);
+  if (head !== undefined) return head;
+  const fromPath = pathCommit(root);
+  if (fromPath !== undefined) return fromPath;
+  const envSha = process.env.GITHUB_SHA;
+  return envSha !== undefined && COMMIT.test(envSha) ? envSha : undefined;
+}
+
+function retargetLockfile(dir: string, commit: string): void {
+  const file = join(dir, "pnpm-lock.yaml");
+  if (!existsSync(file)) return;
+  const text = readFileSync(file, "utf8");
+  const current = TRIO_GIT_COMMIT.exec(text)?.[1];
+  if (current === undefined || current === commit) return;
+  writeFileSync(file, text.replaceAll(current, commit));
+}
+
+function writeIdentity(dir: string, app: string, repo: string, owner: string, region?: string, models?: readonly string[]): void {
   const configPath = join(dir, "trio.config.yaml");
-  const config = readFileSync(configPath, "utf8")
+  let config = readFileSync(configPath, "utf8")
     .replace(/^app: .+$/m, `app: ${app}`)
     .replace(/^ {2}url: .+$/m, `  url: "${repo}"`)
     .replace(/^ {4}login: .+$/m, `    login: ${owner}`);
+  if (region !== undefined) config = config.replace(/^region: .+$/m, `region: ${region}`);
+  if (models !== undefined) {
+    config = config.replace(/^models:\n(?:  - .+\n)+/m, `models:\n${models.map((id) => `  - ${id}`).join("\n")}\n`);
+  }
   writeFileSync(configPath, config);
   const ownersPath = join(dir, "CODEOWNERS");
   writeFileSync(ownersPath, readFileSync(ownersPath, "utf8").replaceAll("@app-owner", `@${owner}`));
@@ -131,8 +178,9 @@ export function createApp(
     console.error(`Fix: ${dir} already exists and is not empty.`);
     return 1;
   }
-  const app = appNameFromDirectory(dir);
-  if (app === undefined) {
+  const named = filled(identity.app);
+  const app = named ?? appNameFromDirectory(dir);
+  if (app === undefined || !APP_NAME.test(app)) {
     console.error("Fix: the directory name must be a lowercase app name: a letter, then letters, digits, or hyphens, at most 32 characters.");
     return 1;
   }
@@ -144,6 +192,16 @@ export function createApp(
   }
   if (!OWNER.test(owner)) {
     console.error("Fix: --owner must be a GitHub login: letters, digits, and hyphens, at most 39 characters. TRIO_OWNER is the same value.");
+    return 1;
+  }
+  const region = filled(identity.region);
+  if (region !== undefined && !REGION.test(region)) {
+    console.error("Fix: --region must look like ap-southeast-2.");
+    return 1;
+  }
+  const models = identity.models;
+  if (models !== undefined && (models.length === 0 || models.some((id) => !MODEL.test(id)))) {
+    console.error("Fix: --models must be a comma-separated list of Bedrock model ids.");
     return 1;
   }
   const pnpm = pnpmVersion(env);
@@ -160,7 +218,7 @@ export function createApp(
   const launcher = join(dir, "bin", "pnpm");
   if (existsSync(launcher)) chmodSync(launcher, 0o755);
   replaceTokens(dir, new Map([["__TRIO_VERSION__", version]]));
-  writeIdentity(dir, app, repo, owner);
+  writeIdentity(dir, app, repo, owner, region, models);
   const npmrc = join(dir, ".npmrc");
   if (!existsSync(npmrc)) writeFileSync(npmrc, "engine-strict=true\n");
   writeFileSync(join(dir, ".gitignore"), appGitignore);
@@ -196,6 +254,8 @@ export function createApp(
     }
   }
   writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
+  const commit = installedTrioCommit(trio);
+  if (commit !== undefined) retargetLockfile(dir, commit);
   console.log(`created ${dir} on trio ${version}`);
   return 0;
 }
