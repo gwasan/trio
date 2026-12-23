@@ -142,16 +142,24 @@ function withLock(outDir, body) {
 function publish(staging, outDir) {
   const files = filesUnder(staging);
   const keep = new Set(files);
+  const scratch = `${outDir}.publish-${process.pid}`;
   withLock(outDir, () => {
     mkdirSync(outDir, { recursive: true });
-    for (const rel of files) {
-      const dest = join(outDir, rel);
-      mkdirSync(dirname(dest), { recursive: true });
-      const tmp = join(dirname(dest), `.${basename(dest)}.${process.pid}.tmp`);
-      cpSync(join(staging, rel), tmp);
-      renameSync(tmp, dest);
+    rmSync(scratch, { recursive: true, force: true });
+    mkdirSync(scratch, { recursive: true });
+    try {
+      for (const rel of files) {
+        const dest = join(outDir, rel);
+        mkdirSync(dirname(dest), { recursive: true });
+        const tmp = join(scratch, `${rel.replaceAll("/", "_")}.${basename(dest)}`);
+        mkdirSync(dirname(tmp), { recursive: true });
+        cpSync(join(staging, rel), tmp);
+        renameSync(tmp, dest);
+      }
+      prune(outDir, keep, "");
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
     }
-    prune(outDir, keep, "");
   });
   rmSync(staging, { recursive: true, force: true });
 }
@@ -184,10 +192,13 @@ function spikeModulesReady() {
 function ensureSpikeModules() {
   if (spikeModulesReady()) return;
   const live = join(repo, "spikes/runtime");
-  const result = spawnSync("npm", ["ci", "--prefix", live], { stdio: "inherit" });
-  if (result.status !== 0) throw new Error("npm ci in spikes/runtime failed");
-  const hash = createHash("sha256").update(readFileSync(join(live, "package-lock.json"))).digest("hex");
-  writeFileSync(join(live, "node_modules/.trio-lock-hash"), hash);
+  withLock(join(live, "node_modules"), () => {
+    if (spikeModulesReady()) return;
+    const result = spawnSync("npm", ["ci", "--prefix", live], { stdio: "inherit" });
+    if (result.status !== 0) throw new Error("npm ci in spikes/runtime failed");
+    const hash = createHash("sha256").update(readFileSync(join(live, "package-lock.json"))).digest("hex");
+    writeFileSync(join(live, "node_modules/.trio-lock-hash"), hash);
+  });
 }
 
 export function buildDist(outDir = join(repo, "dist")) {

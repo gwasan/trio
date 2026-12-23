@@ -387,7 +387,7 @@ function pnpmEnv(): NodeJS.ProcessEnv {
   };
   delete env.PORT;
   // A private store does not separate pnpm 12: that version uses store/v11 and
-  // ignores npm_config_store_dir. Copying v10 also blows the 30s file budget.
+  // ignores npm_config_store_dir. Copying v10 also blows the property file budget.
   delete env.npm_config_store_dir;
   return env;
 }

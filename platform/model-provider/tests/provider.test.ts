@@ -71,6 +71,70 @@ test("the OpenAI-compatible provider posts to the configured gateway", async () 
   assert.equal(auth, "Bearer gateway-key");
 });
 
+test("the Bedrock provider reads instance-role credentials when static keys are absent", async () => {
+  const previous = {
+    AWS_ACCESS_KEY_ID: process.env.AWS_ACCESS_KEY_ID,
+    AWS_SECRET_ACCESS_KEY: process.env.AWS_SECRET_ACCESS_KEY,
+    AWS_SESSION_TOKEN: process.env.AWS_SESSION_TOKEN,
+    AWS_PROFILE: process.env.AWS_PROFILE,
+    AWS_SHARED_CREDENTIALS_FILE: process.env.AWS_SHARED_CREDENTIALS_FILE,
+  };
+  delete process.env.AWS_ACCESS_KEY_ID;
+  delete process.env.AWS_SECRET_ACCESS_KEY;
+  delete process.env.AWS_SESSION_TOKEN;
+  delete process.env.AWS_PROFILE;
+  process.env.AWS_SHARED_CREDENTIALS_FILE = "/tmp/trio-missing-aws-credentials";
+  try {
+    let signed = "";
+    const provider = createModelProvider({
+      provider: "bedrock",
+      settings: {
+        region: "ap-southeast-2",
+        modelId: "openai.gpt-oss-20b-1:0",
+        now: new Date("2026-12-17T00:00:00.000Z"),
+        fetchImpl: (async (input, init) => {
+          const url = String(input);
+          if (url.endsWith("/latest/api/token")) {
+            return { ok: true, status: 200, text: async () => "imds-token" } as Response;
+          }
+          if (url.endsWith("/iam/security-credentials/")) {
+            return { ok: true, status: 200, text: async () => "trio-instance" } as Response;
+          }
+          if (url.endsWith("/iam/security-credentials/trio-instance")) {
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({
+                Code: "Success",
+                AccessKeyId: "ASIAEXAMPLE",
+                SecretAccessKey: "secret",
+                Token: "session",
+              }),
+            } as Response;
+          }
+          signed = String((init?.headers as Record<string, string> | undefined)?.authorization ?? "");
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                output: { message: { content: [{ text: "Hello from the instance role." }] } },
+              }),
+          } as Response;
+        }) as typeof fetch,
+      },
+    });
+    const reply = await provider.complete({ message: "Say hello from the instance role." });
+    assert.equal(reply, "Hello from the instance role.");
+    assert.match(signed, /Credential=ASIAEXAMPLE\//);
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
 test("visibleReplyText ignores a reasoning-only block", () => {
   assert.equal(
     visibleReplyText({

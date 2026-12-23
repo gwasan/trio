@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -54,10 +54,41 @@ test("parallel dist builds do not share a staging directory", async () => {
     assert.equal(existsSync(file), true);
     assert.equal(existsSync(`${out}.next`), false);
     assert.equal(existsSync(`${out}.lock`), false);
+    assert.equal(existsSync(`${out}.publish-${process.pid}`), false);
   } finally {
     stop = true;
     rmSync(root, { recursive: true, force: true });
     rmSync(`${out}.next`, { recursive: true, force: true });
     rmSync(`${out}.lock`, { force: true });
+    rmSync(`${out}.publish-${process.pid}`, { recursive: true, force: true });
+  }
+});
+
+test("concurrent packs do not race on dist publish temp files", async () => {
+  const built = spawnSync(process.execPath, ["scripts/build-dist.js"], { cwd: repo, encoding: "utf8" });
+  assert.equal(built.status, 0, built.stderr);
+  const dirs = [0, 1, 2, 3].map(() => mkdtempSync(join(tmpdir(), "trio-pack-race-")));
+  try {
+    const results = await Promise.all(
+      dirs.map(
+        (dir) =>
+          new Promise<{ status: number; output: string }>((resolve) => {
+            const child = spawn("pnpm", ["pack", "--pack-destination", dir], { cwd: repo });
+            let output = "";
+            child.stdout.on("data", (chunk: Buffer) => {
+              output += chunk.toString();
+            });
+            child.stderr.on("data", (chunk: Buffer) => {
+              output += chunk.toString();
+            });
+            child.on("close", (status) => resolve({ status: status ?? 1, output }));
+          }),
+      ),
+    );
+    for (const result of results) {
+      assert.equal(result.status, 0, result.output);
+    }
+  } finally {
+    for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
   }
 });

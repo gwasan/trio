@@ -1,4 +1,7 @@
 import { createHash, createHmac } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 
 export function sha256Hex(data) {
   return createHash("sha256").update(data).digest("hex");
@@ -159,6 +162,53 @@ export async function converse({ region, modelId, message, credentials, fetchImp
     throw new Error(`Fix: Bedrock returned no text.${stop}`);
   }
   return text;
+}
+
+function credentialsFromEnv(env) {
+  const accessKeyId = env.AWS_ACCESS_KEY_ID ?? "";
+  const secretAccessKey = env.AWS_SECRET_ACCESS_KEY ?? "";
+  if (accessKeyId === "" || secretAccessKey === "") return undefined;
+  const sessionToken = env.AWS_SESSION_TOKEN ?? "";
+  return {
+    accessKeyId,
+    secretAccessKey,
+    ...(sessionToken === "" ? {} : { sessionToken }),
+  };
+}
+
+function credentialsFromSharedFile(env) {
+  const file = env.AWS_SHARED_CREDENTIALS_FILE || join(env.HOME || homedir(), ".aws", "credentials");
+  if (!existsSync(file)) return undefined;
+  const profile = env.AWS_PROFILE || env.AWS_DEFAULT_PROFILE || "default";
+  const text = readFileSync(file, "utf8");
+  let current = "";
+  const values = {};
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line === "" || line.startsWith("#") || line.startsWith(";")) continue;
+    const section = /^\[([^\]]+)\]$/.exec(line);
+    if (section?.[1] !== undefined) {
+      current = section[1];
+      continue;
+    }
+    if (current !== profile) continue;
+    const split = line.indexOf("=");
+    if (split < 0) continue;
+    values[line.slice(0, split).trim()] = line.slice(split + 1).trim();
+  }
+  const accessKeyId = values.aws_access_key_id ?? "";
+  const secretAccessKey = values.aws_secret_access_key ?? "";
+  if (accessKeyId === "" || secretAccessKey === "") return undefined;
+  const sessionToken = values.aws_session_token ?? "";
+  return {
+    accessKeyId,
+    secretAccessKey,
+    ...(sessionToken === "" ? {} : { sessionToken }),
+  };
+}
+
+export async function credentialsFromDefaultChain(fetchImpl, env = process.env) {
+  return credentialsFromEnv(env) ?? credentialsFromSharedFile(env) ?? (await credentialsFromImds(fetchImpl));
 }
 
 export async function credentialsFromImds(fetchImpl) {
