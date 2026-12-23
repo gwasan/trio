@@ -177,10 +177,10 @@ function propertyFileLabel(): string {
   return "property-locks.ts";
 }
 
-// Seed 20261216 and 100 runs: the scanner file is about 7s and the main
-// property file is about 5s. 30s is more than twice that cost. The same
-// budget covers the property files beside it. A caller can tighten it, not raise it.
-export const PROPERTY_FILE_BUDGET_MS = 30_000;
+// The README install property is about 17s locally and 32-34s on a contended
+// GitHub Actions runner. 60s keeps that variance inside the budget. A caller
+// can tighten it, not raise it.
+export const PROPERTY_FILE_BUDGET_MS = 60_000;
 
 export function watchPropertyFile(budgetMs = PROPERTY_FILE_BUDGET_MS): void {
   if (!Number.isInteger(budgetMs) || budgetMs < 1 || budgetMs > PROPERTY_FILE_BUDGET_MS) {
