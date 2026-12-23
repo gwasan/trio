@@ -11,7 +11,7 @@ An organisation that adopts trio accepts the conditions below. Each one is marke
 - **Repository: one repository per app. Hard limit.** Each app is one repository made with `create-trio`. Teams are folders inside it: `apps/<team>/api/`, `apps/<team>/web/`, `specs/<team>/` and `config/teams/<team>/`. `stack` is a field in that same repository, not a second repository. Teams in separate repositories are not supported ([issue 52](https://github.com/gwasan/trio/issues/52)).
 - **Turborepo monorepo. Default you can change.** Turborepo monorepos are supported. A generated app is a pnpm workspace: each `apps/<team>/api` and `apps/<team>/web` stays a package. `create-trio` and `trio add team` write a root `turbo.json` with `build`, `test`, `lint`, and `typecheck`, and leave an existing `turbo.json` in place. Each package's scripts are generated from its stack profile. A hand edit of those scripts fails the gate. A hand edit of the root turbo.json, pnpm-workspace.yaml, or a vendored config/stacks fails the gate with a Fix message. When `turbo.json` is present, the gate runs those four tasks through Turborepo with telemetry off. On a pull request the run is filtered to the teams whose files changed and to packages that depend on them. The cache is local. An app with no `turbo.json` still runs its test command directly. Structural, boundary, and comment checks always cover the whole repository. The root `turbo.json`, `pnpm-workspace.yaml`, and `config/stacks` are platform-owned.
 - **GitHub and GitHub Actions. Hard limit.** The gate runs as a GitHub Actions workflow that the app cannot replace. The cross-team check reads pull request reviews through the GitHub command line tool. Branch protection on `main` should require the `gate` check.
-- **Operating system and tools.** Use Node.js 22.18 or newer and pnpm 10.33.4 or pnpm 12.x. The gate also needs Python 3 for check-jsonschema. The GitHub checks run on Ubuntu Linux. The framework gate also needs Java 21 for TLC (the TLA+ model checker) and Docker with Compose, and its secrets scan runs only on Linux x64.
+- **Operating system and tools.** Use Node.js 22.18 or newer and pnpm 10.x (>= 10.33.4) or pnpm 12.x. The gate also needs Python 3 for check-jsonschema. The GitHub checks run on Ubuntu Linux. The framework gate also needs Java 21 for TLC (the TLA+ model checker) and Docker with Compose, and its secrets scan runs only on Linux x64.
 - **Docker for the engineer. Hard limit.** The engineer runs OpenHands headless (`docker run ... --headless`) after the owner approves the spec. `trio run` stops at WaitingOwnerYes and does not call `docker info`. Install Docker and start the daemon before that later engineer step.
 - **Workflow and approvals are fixed. Hard limit.** `config/transitions.yaml` is the only list of states and moves: eleven states and twenty-four moves, with a retry limit of 2. An app cannot ship its own copy or change approvals, the state machine, the checks or the model ladder. Approving a spec, a deploy, a cross-team change and spending is always done by an owner.
 - **Teams. Default you can change.** Team names are not fixed. They come from `config/teams/*/team.yaml` or the `teams` list in `trio.config.yaml`. A name is lowercase letters, digits and hyphens, up to 32 characters. There is no fixed number of teams.
@@ -34,7 +34,7 @@ An organisation that adopts trio accepts the conditions below. Each one is marke
 
 ## Install
 
-Node.js 22.18 or newer and pnpm 10.33.4 or pnpm 12.x.
+Node.js 22.18 or newer and pnpm 10.x (>= 10.33.4) or pnpm 12.x.
 
 ## How work moves
 
@@ -78,7 +78,7 @@ There are eleven states and twenty-four moves. The retry limit is 2. A failed ga
 From a GitHub release tarball (no npm publish):
 
 ```sh
-pnpm add https://github.com/gwasan/trio/releases/download/v0.3.1/trio-0.3.1.tgz
+pnpm add https://github.com/gwasan/trio/releases/download/v0.3.2/trio-0.3.2.tgz
 ```
 
 Or from the tag, after that tag exists. pnpm runs a git dependency's prepare script only when `pnpm-workspace.yaml` allows that artifact. pnpm 10.33.4 allows the package name `trio`. pnpm 12 allows the repository URL `trio@git+https://github.com/gwasan/trio.git`, which also covers a `github:` tarball from codeload. pnpm 10.33.4 rejects that URL key (`ERR_PNPM_INVALID_VERSION_UNION`), so one file cannot list both. pnpm 12 also requires `esbuild: true` because esbuild ships an install script. The command writes the block for the pnpm that is running, then installs the tag. Any other pnpm version stops before the install and names the supported versions.
@@ -86,42 +86,46 @@ Or from the tag, after that tag exists. pnpm runs a git dependency's prepare scr
 ```sh
 pnpm_version=$(pnpm -v)
 dots=$(printf '%s' "$pnpm_version" | tr -cd '.')
+pnpm_ok=0
 case "$pnpm_version" in
-  10.33.4)
-    cat > pnpm-workspace.yaml << 'EOF'
+  *[!0-9.]*)
+    ;;
+  10.*)
+    if [ "$dots" = ".." ]; then
+      pnpm_minor=${pnpm_version#10.}
+      pnpm_minor=${pnpm_minor%%.*}
+      pnpm_patch=${pnpm_version##*.}
+      if [ "$pnpm_minor" -gt 33 ] || { [ "$pnpm_minor" -eq 33 ] && [ "$pnpm_patch" -ge 4 ]; }; then
+        cat > pnpm-workspace.yaml << 'EOF'
 allowBuilds:
   trio: true
   esbuild: true
 EOF
+        pnpm_ok=1
+      fi
+    fi
     ;;
   12.[0-9]*.[0-9]*)
-    case "$pnpm_version" in
-      *[!0-9.]*)
-        echo "Fix: trio needs pnpm 10.33.4 or pnpm 12.x. This pnpm is ${pnpm_version}." >&2
-        exit 1
-        ;;
-    esac
-    if [ "$dots" != ".." ]; then
-      echo "Fix: trio needs pnpm 10.33.4 or pnpm 12.x. This pnpm is ${pnpm_version}." >&2
-      exit 1
-    fi
-    cat > pnpm-workspace.yaml << 'EOF'
+    if [ "$dots" = ".." ]; then
+      cat > pnpm-workspace.yaml << 'EOF'
 allowBuilds:
   "trio@git+https://github.com/gwasan/trio.git": true
   esbuild: true
 EOF
-    ;;
-  *)
-    echo "Fix: trio needs pnpm 10.33.4 or pnpm 12.x. This pnpm is ${pnpm_version}." >&2
-    exit 1
+      pnpm_ok=1
+    fi
     ;;
 esac
-pnpm add github:gwasan/trio#v0.3.1
+if [ "$pnpm_ok" -ne 1 ]; then
+  echo "Fix: trio needs pnpm 10.x (>= 10.33.4) or pnpm 12.x. This pnpm is ${pnpm_version}." >&2
+  exit 1
+fi
+pnpm add github:gwasan/trio#v0.3.2
 ```
 
-Pushing the tag `v0.3.1` runs `.github/workflows/release.yml`. That job runs `pnpm gate` before it builds `dist/` and publishes three GitHub Release assets. It does not publish to npm. `dist/` is not committed. Tag `v0.2.0` was pushed, but that release was not published: the gate failed because the install tests tried to create a tag the checkout already had.
+Pushing the tag `v0.3.2` runs `.github/workflows/release.yml`. That job runs `pnpm gate` before it builds `dist/` and publishes three GitHub Release assets. It does not publish to npm. `dist/` is not committed. Tag `v0.2.0` was pushed, but that release was not published: the gate failed because the install tests tried to create a tag the checkout already had.
 
-Apps install the `trio` package for the CLI, the starter, and `deploy/aws`. The `trio` package does not include the agent runtime. The agent runtime is `@trio/runtime`, attached to the same release as `trio-runtime-0.3.1.tgz`, and it also contains the state machine. Install that tarball only when the app runs agents. `@trio/gate` is `trio-gate-0.3.1.tgz` on the same release.
+Apps install the `trio` package for the CLI, the starter, and `deploy/aws`. The `trio` package does not include the agent runtime. The agent runtime is `@trio/runtime`, attached to the same release as `trio-runtime-0.3.2.tgz`, and it also contains the state machine. Install that tarball only when the app runs agents. `@trio/gate` is `trio-gate-0.3.2.tgz` on the same release.
 
 ## New application
 
@@ -129,7 +133,7 @@ Install the release tarballs into an empty folder, then generate the app. The po
 
 `create-trio <dir> --repo <url> --owner <login>` writes that url and login into `trio.config.yaml`. `TRIO_GIT_URL` and `TRIO_OWNER` do the same when the flags are omitted. The directory name is the app name. With neither a flag nor the variable, the url is `https://example.invalid/<app>.git` and the login is `app-owner`.
 
-The tarballs are already built, so this block does not approve a `trio` prepare script. Approving the name `trio` matches a git install only, and pnpm then warns that the permission matched no dependency. `ssh2` builds an optional native crypto binding and falls back to JavaScript when that binding is absent. `cpu-features` is that binding's optional module. The block sets `ssh2: false` and `cpu-features: false`, so pnpm does not run node-gyp. `@trio/gate` lists `@trio/runtime` as a peer, and this block installs that tarball directly. pnpm 10.33.4 reports that URL peer unmet when version 0.3.1 is installed. The workspace allows that exact version. A missing runtime, or any other version, still warns.
+The tarballs are already built, so this block does not approve a `trio` prepare script. Approving the name `trio` matches a git install only, and pnpm then warns that the permission matched no dependency. `ssh2` builds an optional native crypto binding and falls back to JavaScript when that binding is absent. `cpu-features` is that binding's optional module. The block sets `ssh2: false` and `cpu-features: false`, so pnpm does not run node-gyp. `@trio/gate` lists `@trio/runtime` as a peer, and this block installs that tarball directly. pnpm 10.33.4 reports that URL peer unmet when version 0.3.2 is installed. The workspace allows that exact version. A missing runtime, or any other version, still warns.
 
 ```sh
 set -eu
@@ -137,10 +141,10 @@ mkdir -p runner
 cd runner
 cat > pnpm-workspace.yaml << 'EOF'
 overrides:
-  "@trio/runtime": "https://github.com/gwasan/trio/releases/download/v0.3.1/trio-runtime-0.3.1.tgz"
+  "@trio/runtime": "https://github.com/gwasan/trio/releases/download/v0.3.2/trio-runtime-0.3.2.tgz"
 peerDependencyRules:
   allowedVersions:
-    "@trio/runtime": "0.3.1"
+    "@trio/runtime": "0.3.2"
 allowBuilds:
   esbuild: true
   "@google/genai": true
@@ -149,14 +153,14 @@ allowBuilds:
   ssh2: false
 EOF
 pnpm add \
-  https://github.com/gwasan/trio/releases/download/v0.3.1/trio-0.3.1.tgz \
-  https://github.com/gwasan/trio/releases/download/v0.3.1/trio-runtime-0.3.1.tgz \
-  https://github.com/gwasan/trio/releases/download/v0.3.1/trio-gate-0.3.1.tgz
+  https://github.com/gwasan/trio/releases/download/v0.3.2/trio-0.3.2.tgz \
+  https://github.com/gwasan/trio/releases/download/v0.3.2/trio-runtime-0.3.2.tgz \
+  https://github.com/gwasan/trio/releases/download/v0.3.2/trio-gate-0.3.2.tgz
 pnpm exec create-trio ../trio-demo
 cd ../trio-demo
 # create-trio points trio at the tarball above, so this install updates that one lockfile entry.
 pnpm install --no-frozen-lockfile
-pnpm add -w https://github.com/gwasan/trio/releases/download/v0.3.1/trio-runtime-0.3.1.tgz
+pnpm add -w https://github.com/gwasan/trio/releases/download/v0.3.2/trio-runtime-0.3.2.tgz
 pnpm exec trio add team payments --web-stack nextjs --api-stack nestjs
 # One area only: pnpm exec trio add team ledger --stack nextjs
 # Corepack's pnpm 12 file has no shebang. Turbo execs pnpm, so the app launcher has to come first.
@@ -184,11 +188,11 @@ exit "$code"
 
 `trio new <dir>` is the same generator. The template writes `trio.config.yaml` with `extends` set to the platform defaults, empty `specs/` and `config/teams/`, `CODEOWNERS`, Docker Compose, Helm values, and `.github/workflows/gate.yml`. Team packages are added under `apps/<team>/`. That workflow calls `gwasan/trio/.github/workflows/gate-reusable.yml` pinned to the trio version. An application cannot replace the gate steps.
 
-`trio init <dir> --teams <list> --target-repo <owner/repo>` writes a workspace whose teams point at external repositories and creates no `apps/` tree. `--target-repo` accepts `owner/repo` or `name=owner/repo:branch`, and it is repeatable or comma-separated. `--region`, `--models`, `--git-url`, and `--app` fill `trio.config.yaml`. `trio add-team <name> --target-repo <repo>` adds a team to that workspace. On a workspace with no `apps/` directory, `trio add-team` inherits the existing teams' `targetRepos`. `trio gate` runs `trio check`.
+`trio init <dir> --teams <list> --target-repo <owner/repo>` writes a workspace whose teams point at external repositories and creates no `apps/` tree. `--target-repo` accepts `owner/repo` or `name=owner/repo:branch`, and it is repeatable or comma-separated. `--region`, `--models`, `--git-url`, and `--app` fill `trio.config.yaml`. `--tgz-dir <dir>` copies `trio-<version>.tgz` and any sibling `trio-*.tgz` files into `<dir>/tgz` and pins those local tarballs, so `pnpm install` can run offline. Without `--tgz-dir`, the generated `package.json` keeps `github:gwasan/trio#v<version>` and matches `pnpm-lock.yaml`. `trio add-team <name> --target-repo <repo>` adds a team to that workspace. On a workspace with no `apps/` directory, `trio add-team` inherits the existing teams' `targetRepos`. `trio gate` runs `trio check`.
 
 The portal chat panel posts to that team's chief of staff. The reply comes from the chief of staff agent. The portal uses the fake provider and does not call a paid model.
 
-In `trio-demo`, the app that block created, these three commands use the release just installed: [trio-0.3.1.tgz](https://github.com/gwasan/trio/releases/download/v0.3.1/trio-0.3.1.tgz), [trio-runtime-0.3.1.tgz](https://github.com/gwasan/trio/releases/download/v0.3.1/trio-runtime-0.3.1.tgz), and [trio-gate-0.3.1.tgz](https://github.com/gwasan/trio/releases/download/v0.3.1/trio-gate-0.3.1.tgz). `pnpm exec trio` is that CLI.
+In `trio-demo`, the app that block created, these three commands use the release just installed: [trio-0.3.2.tgz](https://github.com/gwasan/trio/releases/download/v0.3.2/trio-0.3.2.tgz), [trio-runtime-0.3.2.tgz](https://github.com/gwasan/trio/releases/download/v0.3.2/trio-runtime-0.3.2.tgz), and [trio-gate-0.3.2.tgz](https://github.com/gwasan/trio/releases/download/v0.3.2/trio-gate-0.3.2.tgz). `pnpm exec trio` is that CLI.
 
 Start the portal, the payments web app, and the payments API, and leave them running. Ports are in `config/dev-ports.yaml`. `trio add team` fills `teams.payments.web` and `teams.payments.api`. Next.js and the NestJS API read `PORT`.
 

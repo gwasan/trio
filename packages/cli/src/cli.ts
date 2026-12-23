@@ -240,7 +240,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     printVersion();
     return 0;
   }
-  console.error("Fix: use trio init <dir> [--teams <list>] [--target-repo <repo>] [--region <region>] [--models <list>] [--git-url <url>] [--app <name>], trio new <dir> [--repo <url>] [--owner <login>], trio add team <name> [--stack <id> | --web-stack <id> --api-stack <id>] [--target-repo <repo>], trio add-team <name> [--stack <id> | --web-stack <id> --api-stack <id>] [--target-repo <repo>], trio check, trio gate, trio upgrade [version], trio dev, trio run <team> \"<request>\", trio deploy aws, trio deploy smoke, or trio destroy aws.");
+  console.error("Fix: use trio init <dir> [--teams <list>] [--target-repo <repo>] [--tgz-dir <dir>] [--region <region>] [--models <list>] [--git-url <url>] [--app <name>], trio new <dir> [--repo <url>] [--owner <login>], trio add team <name> [--stack <id> | --web-stack <id> --api-stack <id>] [--target-repo <repo>], trio add-team <name> [--stack <id> | --web-stack <id> --api-stack <id>] [--target-repo <repo>], trio check, trio gate, trio upgrade [version], trio dev, trio run <team> \"<request>\", trio deploy aws, trio deploy smoke, or trio destroy aws.");
   return 1;
 }
 

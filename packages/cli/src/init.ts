@@ -1,4 +1,4 @@
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { TEAM_NAME } from "../../../platform/gate/src/teams.ts";
@@ -11,6 +11,7 @@ export type InitRequest = {
   readonly identity: CreateAppIdentity;
   readonly teams: readonly string[];
   readonly targetRepos: readonly TargetRepo[] | undefined;
+  readonly tgzDir: string | undefined;
 };
 
 function flagValue(args: readonly string[], index: number, flag: string): string {
@@ -33,6 +34,7 @@ export function parseInitRequest(args: readonly string[]): InitRequest {
   let app: string | undefined;
   let region: string | undefined;
   let models: string[] | undefined;
+  let tgzDir: string | undefined;
   const teams: string[] = [];
   const targetRepoSpecs: string[] = [];
   for (let index = 0; index < args.length; index += 1) {
@@ -46,6 +48,7 @@ export function parseInitRequest(args: readonly string[]): InitRequest {
       token === "--models" ||
       token === "--teams" ||
       token === "--target-repo" ||
+      token === "--tgz-dir" ||
       token === "--dir"
     ) {
       const value = flagValue(args, index, token);
@@ -68,6 +71,9 @@ export function parseInitRequest(args: readonly string[]): InitRequest {
         teams.push(...splitList(value));
       } else if (token === "--target-repo") {
         targetRepoSpecs.push(value);
+      } else if (token === "--tgz-dir") {
+        if (tgzDir !== undefined) throw new Error("Fix: --tgz-dir was given more than once.");
+        tgzDir = value;
       } else {
         if (dir !== undefined) throw new Error("Fix: trio init takes one directory.");
         dir = value;
@@ -77,7 +83,7 @@ export function parseInitRequest(args: readonly string[]): InitRequest {
     }
     if (token !== undefined && token.startsWith("--")) {
       throw new Error(
-        `Fix: ${token} is not a trio init option. Pass the directory, --teams, --target-repo, --region, --models, --git-url, --app, --repo, and --owner.`,
+        `Fix: ${token} is not a trio init option. Pass the directory, --teams, --target-repo, --tgz-dir, --region, --models, --git-url, --app, --repo, and --owner.`,
       );
     }
     if (dir !== undefined) throw new Error("Fix: trio init takes one directory.");
@@ -105,7 +111,14 @@ export function parseInitRequest(args: readonly string[]): InitRequest {
     },
     teams: uniqueTeams,
     targetRepos: targetRepoSpecs.length === 0 ? undefined : parseTargetRepoList(targetRepoSpecs),
+    tgzDir,
   };
+}
+
+function writeReadmeTeam(dir: string, team: string): void {
+  const file = join(dir, "README.md");
+  if (!existsSync(file) || team === "payments") return;
+  writeFileSync(file, readFileSync(file, "utf8").replaceAll("payments", team));
 }
 
 export function initWorkspace(args: readonly string[], env: NodeJS.ProcessEnv = process.env, cwd: string = process.cwd()): number {
@@ -116,7 +129,7 @@ export function initWorkspace(args: readonly string[], env: NodeJS.ProcessEnv = 
     console.error(error instanceof Error ? error.message : "trio failed");
     return 1;
   }
-  const created = createApp(request.dir, env, cwd, request.identity);
+  const created = createApp(request.dir, env, cwd, request.identity, request.tgzDir);
   if (created !== 0) return created;
   const root = request.dir;
   if (root === undefined) return 1;
@@ -128,5 +141,7 @@ export function initWorkspace(args: readonly string[], env: NodeJS.ProcessEnv = 
     const added = addTeam(team, root, "plain", request.targetRepos === undefined ? {} : { targetRepos: request.targetRepos });
     if (added !== 0) return added;
   }
+  const firstTeam = request.teams[0];
+  if (firstTeam !== undefined) writeReadmeTeam(root, firstTeam);
   return 0;
 }
