@@ -91,11 +91,16 @@ function safeMessage(error, secrets) {
   return redact(raw, secrets);
 }
 
-function replyText(parsed) {
+function stripReasoningTags(text) {
+  return text.replace(/<reasoning>[\s\S]*?<\/reasoning>/gi, "").replace(/<reasoning>[\s\S]*$/gi, "");
+}
+
+/** Visible assistant text from a Converse response. Reasoning blocks are not the reply. */
+export function visibleReplyText(parsed) {
   const content = parsed?.output?.message?.content;
   if (!Array.isArray(content)) return "";
   return content
-    .map((part) => (typeof part?.text === "string" ? part.text : ""))
+    .map((part) => (typeof part?.text === "string" ? stripReasoningTags(part.text) : ""))
     .join("")
     .trim();
 }
@@ -106,7 +111,7 @@ export async function converse({ region, modelId, message, credentials, fetchImp
   );
   const body = JSON.stringify({
     messages: [{ role: "user", content: [{ text: message }] }],
-    inferenceConfig: { maxTokens: 32, temperature: 0 },
+    inferenceConfig: { maxTokens: 512, temperature: 0 },
   });
   let signed;
   try {
@@ -148,8 +153,11 @@ export async function converse({ region, modelId, message, credentials, fetchImp
   } catch {
     throw new Error("Fix: Bedrock returned a response that was not JSON.");
   }
-  const text = replyText(parsed);
-  if (text === "") throw new Error("Fix: Bedrock returned no text.");
+  const text = visibleReplyText(parsed);
+  if (text === "") {
+    const stop = typeof parsed?.stopReason === "string" && parsed.stopReason !== "" ? ` (${parsed.stopReason})` : "";
+    throw new Error(`Fix: Bedrock returned no text.${stop}`);
+  }
   return text;
 }
 

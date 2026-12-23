@@ -26,9 +26,11 @@ test("a team page asks for that team's password when a password file is loaded",
     assert.equal(health.status, 200);
 
     const locked = await fetch(`${base}/team/payments`);
-    assert.equal(locked.status, 401);
-    assert.match(locked.headers.get("www-authenticate") ?? "", /Basic/);
-    assert.equal(await locked.text(), "Unauthorized");
+    assert.equal(locked.status, 200);
+    assert.equal(locked.headers.get("www-authenticate"), null);
+    const lockedHtml = await locked.text();
+    assert.match(lockedHtml, /Password/);
+    assert.doesNotMatch(lockedHtml, /pay_test_1001/);
 
     const wrong = await fetch(`${base}/team/payments`, {
       headers: { authorization: basic("payments", "other-team") },

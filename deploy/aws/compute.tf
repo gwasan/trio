@@ -86,7 +86,7 @@ resource "aws_instance" "app" {
 
   depends_on = [
     aws_cloudwatch_log_group.app,
-    aws_secretsmanager_secret_version.team,
+    aws_ssm_parameter.team,
   ]
 }
 

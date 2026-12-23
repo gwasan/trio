@@ -57,6 +57,8 @@ jobs:
       - name: Gate
         env:
           CI: "true"
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: pnpm gate
 
       - name: Check the tag

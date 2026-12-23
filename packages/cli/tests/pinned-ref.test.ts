@@ -6,13 +6,28 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { trioRootFrom } from "../src/version.ts";
-import { ensureTempVersionTag, headCommit, packageVersion, tagCommit } from "./pinned-ref.ts";
+import { ensureTempVersionTag, headCommit, packageVersion, pinnedRefEnv, tagCommit } from "./pinned-ref.ts";
 
 const trio = trioRootFrom(import.meta.url);
 
 function tempDir(): string {
   return mkdtempSync(join(tmpdir(), "trio-pin-"));
 }
+
+test("the temporary tag resolves through the mirror even when GitHub URLs are rewritten", () => {
+  const sha = headCommit(trio);
+  const mirror = tempDir();
+  try {
+    const env = pinnedRefEnv(mirror);
+    const resolved = execFileSync("git", ["ls-remote", "https://github.com/gwasan/trio.git", "HEAD"], {
+      encoding: "utf8",
+      env,
+    }).trim();
+    assert.equal(resolved.startsWith(sha), true, resolved);
+  } finally {
+    rmSync(mirror, { recursive: true, force: true });
+  }
+});
 
 test("a checkout that already has the version tag still pins that commit", () => {
   const version = packageVersion(trio);

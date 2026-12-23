@@ -195,8 +195,10 @@ export function renderStack({ appName, teams, host, region, modelId: model, acme
     `      TRIO_APP: ${appName}`,
     `      TRIO_TEAMS: ${teams.join(",")}`,
     "      TRIO_TEAM_PASSWORDS_FILE: /run/trio/passwords.json",
+    "      TRIO_DATA_DIR: /var/lib/trio",
     "    volumes:",
     "      - /var/lib/trio/passwords.json:/run/trio/passwords.json:ro",
+    "      - /var/lib/trio/teams:/var/lib/trio/teams",
     "    restart: unless-stopped",
     healthcheck("http://127.0.0.1:8080/health"),
     "  agent:",
@@ -251,7 +253,8 @@ export function smokeChecklist(teams) {
     lines.push(`GET /${team}/health for the ${team} web`);
     lines.push(`GET /${team}/api/health for the ${team} api`);
     lines.push(`GET /${team}/ for the ${team} page (HTML)`);
-    lines.push(`GET /team/${team} for the ${team} login gate (HTTP 401)`);
+    lines.push(`GET /team/${team} for the ${team} login page (HTTP 200)`);
+    lines.push(`GET /team/${team} with Basic Auth for the ${team} login gate (HTTP 401)`);
   }
   lines.push("POST /agent/round-trip for one Bedrock round trip through the instance role");
   return lines;
@@ -330,13 +333,40 @@ async function probeHtmlPage(url, label, fetchImpl, timeoutMs) {
   }
 }
 
-async function probeLoginGate(url, label, fetchImpl, timeoutMs) {
+async function probeLoginGate(url, team, fetchImpl, timeoutMs) {
+  const pageLabel = `${team} login`;
+  const basicLabel = `${team} login basic`;
   try {
-    const response = await fetchImpl(url, requestOptions(timeoutMs, "manual"));
-    if (response.status === 401) return { label, ok: true, detail: "ok" };
-    return { label, ok: false, detail: `HTTP ${response.status} (expected 401)` };
+    const page = await fetchImpl(url, requestOptions(timeoutMs, "manual"));
+    if (page.status !== 200) {
+      return [
+        { label: pageLabel, ok: false, detail: `HTTP ${page.status} (expected 200)` },
+        { label: basicLabel, ok: false, detail: "login page did not load" },
+      ];
+    }
+    const html = await page.text();
+    if (!/<form\b/i.test(html) || !/password/i.test(html)) {
+      return [
+        { label: pageLabel, ok: false, detail: "login page missing the password form" },
+        { label: basicLabel, ok: false, detail: "login page did not load" },
+      ];
+    }
+    const basic = await fetchImpl(url, {
+      ...requestOptions(timeoutMs, "manual"),
+      headers: { authorization: "Basic dHJpbzp3cm9uZw==" },
+    });
+    return [
+      { label: pageLabel, ok: true, detail: "ok" },
+      basic.status === 401
+        ? { label: basicLabel, ok: true, detail: "ok" }
+        : { label: basicLabel, ok: false, detail: `HTTP ${basic.status} (expected 401)` },
+    ];
   } catch (error) {
-    return { label, ok: false, detail: requestFailure(error) };
+    const detail = requestFailure(error);
+    return [
+      { label: pageLabel, ok: false, detail },
+      { label: basicLabel, ok: false, detail },
+    ];
   }
 }
 
@@ -390,7 +420,7 @@ export async function probeDeployment({
     record(await probeOne(`${base}/${team}/health`, `${team} web`, fetchImpl, timeoutMs));
     record(await probeOne(`${base}/${team}/api/health`, `${team} api`, fetchImpl, timeoutMs));
     record(await probeHtmlPage(`${base}/${team}/`, `${team} page`, fetchImpl, timeoutMs));
-    record(await probeLoginGate(`${base}/team/${team}`, `${team} login`, fetchImpl, timeoutMs));
+    for (const check of await probeLoginGate(`${base}/team/${team}`, team, fetchImpl, timeoutMs)) record(check);
   }
   record(await probeRoundTrip(`${base}/agent/round-trip`, fetchImpl, message, timeoutMs));
   return checks;

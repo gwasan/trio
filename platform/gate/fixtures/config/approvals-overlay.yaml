@@ -1,3 +1,7 @@
 team: payments
 approvals:
   spec: nobody
+targetRepos:
+  - name: payments
+    repo: example/payments
+    defaultBranch: main

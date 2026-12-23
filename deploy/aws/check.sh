@@ -20,7 +20,7 @@ unset AWS_PROFILE AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN \
   AWS_WEB_IDENTITY_TOKEN_FILE AWS_CONTAINER_CREDENTIALS_RELATIVE_URI AWS_ROLE_ARN || true
 
 echo "node"
-node --test ./read-config.test.mjs ./memory.test.mjs ./runtime.test.mjs ./compose.test.mjs ./app-stack.test.mjs ./buildx.test.mjs ./smoke-stream.test.mjs ./umask-smoke.test.mjs ./bedrock-sigv4.test.mjs ./portal-caddy-smoke.test.mjs
+node --test ./read-config.test.mjs ./memory.test.mjs ./runtime.test.mjs ./compose.test.mjs ./app-stack.test.mjs ./buildx.test.mjs ./smoke-stream.test.mjs ./umask-smoke.test.mjs ./bedrock-sigv4.test.mjs ./bedrock-reply.test.mjs ./portal-caddy-smoke.test.mjs
 
 echo "static"
 if grep -nE 'key_name' ./*.tf; then
@@ -37,6 +37,10 @@ if awk '/resource "aws_vpc_security_group_ingress_rule" "ssh"/,/^}/' ./network.t
 fi
 if grep -nE 'random_password|secret_string' ./outputs.tf; then
   echo "Fix: outputs must not include generated passwords." >&2
+  exit 1
+fi
+if grep -nE 'secretsmanager|aws_secretsmanager' ./*.tf ./user-data.sh.tftpl ./outputs.tf; then
+  echo "Fix: team passwords belong in Parameter Store, not Secrets Manager." >&2
   exit 1
 fi
 if grep -nE '(^|[^0-9A-Fa-f])[0-9]{12}([^0-9A-Fa-f]|$)' ./*.tf ./user-data.sh.tftpl "$ROOT/trio.config.yaml"; then

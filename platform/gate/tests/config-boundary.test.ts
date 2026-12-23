@@ -93,7 +93,7 @@ test("config errors never print a planted key, value, or parser line", async () 
       const dir = createTempDir("trio-boundary-");
       try {
         const teamFile = join(dir, "team.yaml");
-        writeFileSync(teamFile, `team: payments\nextra_checks: []\ntools: []\n${token}: 1\n`);
+        writeFileSync(teamFile, `team: payments\nextra_checks: []\ntools: []\ntargetRepos:\n  - name: payments\n    repo: example/payments\n    defaultBranch: main\n${token}: 1\n`);
         const schema = validateSchema(bin, join(root, "config/schema/team.schema.json"), teamFile);
         hidden(token, schema.message);
         assert.match(schema.message, /unknown key #\d+ under the document/);

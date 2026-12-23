@@ -10,7 +10,7 @@ variable "app_name" {
 
 variable "region" {
   type        = string
-  description = "Region for the instance, secrets, and logs. Default in trio.config.yaml is ap-southeast-2."
+  description = "Region for the instance, parameters, and logs. Default in trio.config.yaml is ap-southeast-2."
 
   validation {
     condition     = can(regex("^[a-z]{2}-[a-z]+-[0-9]$", var.region))
@@ -40,7 +40,7 @@ variable "git_ref" {
 
 variable "teams" {
   type        = list(string)
-  description = "Team names. Each one gets a Secrets Manager password and a /team/<team> URL."
+  description = "Team names. Each one gets a Parameter Store password and a /team/<team> URL."
 
   validation {
     condition     = length(var.teams) > 0 && length(toset(var.teams)) == length(var.teams) && alltrue([for team in var.teams : can(regex("^[a-z][a-z0-9-]{0,31}$", team))])

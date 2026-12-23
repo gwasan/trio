@@ -52,6 +52,12 @@ mock_provider "aws" {
       arn = "arn:aws:logs:ap-southeast-2:000000000000:log-group:trio"
     }
   }
+
+  mock_resource "aws_ssm_parameter" {
+    defaults = {
+      arn = "arn:aws:ssm:ap-southeast-2:000000000000:parameter/trio/team/payments/password"
+    }
+  }
 }
 
 mock_provider "aws" {
@@ -122,8 +128,8 @@ run "custom_hostname" {
   }
 
   assert {
-    condition     = aws_secretsmanager_secret.team["payments"].name == "trio/team/payments/password" && aws_secretsmanager_secret.team["payments"].recovery_window_in_days == 0
-    error_message = "each team secret is <app>/team/<team>/password and is deleted immediately"
+    condition     = aws_ssm_parameter.team["payments"].name == "/trio/team/payments/password" && aws_ssm_parameter.team["payments"].type == "SecureString" && aws_ssm_parameter.team["payments"].tier == "Standard"
+    error_message = "each team password is a standard SecureString parameter /<app>/team/<team>/password"
   }
 
   assert {
@@ -153,7 +159,7 @@ run "custom_hostname" {
   }
 
   assert {
-    condition     = output.team_urls["payments"] == "https://demo.example.com/team/payments" && strcontains(output.password_commands["payments"], "trio/team/payments/password") && !strcontains(output.password_commands["payments"], "secret_string")
+    condition     = output.team_urls["payments"] == "https://demo.example.com/team/payments" && strcontains(output.password_commands["payments"], "/trio/team/payments/password") && strcontains(output.password_commands["payments"], "ssm get-parameter") && !strcontains(output.password_commands["payments"], "secret_string")
     error_message = "outputs must be team URLs and a command to read a password"
   }
 }

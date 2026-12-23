@@ -186,18 +186,19 @@ run(["chmod", "-R", "a+rX", str(root)])
 
 passwords = {}
 for team in teams:
-    secret_id = f"{app}/team/{team}/password"
+    parameter_name = f"/{app}/team/{team}/password"
     passwords[team] = subprocess.check_output(
         [
             "aws",
-            "secretsmanager",
-            "get-secret-value",
+            "ssm",
+            "get-parameter",
             "--region",
             region,
-            "--secret-id",
-            secret_id,
+            "--name",
+            parameter_name,
+            "--with-decryption",
             "--query",
-            "SecretString",
+            "Parameter.Value",
             "--output",
             "text",
         ],
@@ -207,6 +208,13 @@ for team in teams:
 state_dir = pathlib.Path("/var/lib/trio")
 state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
 os.chmod(state_dir, 0o700)
+teams_dir = state_dir / "teams"
+teams_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+os.chmod(teams_dir, 0o700)
+for team in teams:
+    team_dir = teams_dir / team
+    team_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(team_dir, 0o700)
 secret_file = state_dir / "passwords.json"
 secret_file.write_text(json.dumps(passwords) + "\n", encoding="utf-8")
 os.chmod(secret_file, 0o600)

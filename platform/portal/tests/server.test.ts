@@ -29,8 +29,18 @@ test("the portal serves seeded payments and the chat panel", async () => {
     assert.deepEqual(await health.json(), { status: "ok" });
 
     const locked = await fetch(`http://127.0.0.1:${port}/team/payments`);
-    assert.equal(locked.status, 401);
-    assert.doesNotMatch(await locked.text(), /pay_test_1001/);
+    assert.equal(locked.status, 200);
+    const lockedHtml = await locked.text();
+    assert.match(lockedHtml, /Password/);
+    assert.doesNotMatch(lockedHtml, /pay_test_1001/);
+    const lockedBearer = await fetch(`http://127.0.0.1:${port}/team/payments`, {
+      headers: { authorization: "Bearer wrong-horse" },
+    });
+    assert.equal(lockedBearer.status, 401);
+    const lockedBasic = await fetch(`http://127.0.0.1:${port}/team/payments`, {
+      headers: { authorization: `Basic ${Buffer.from("payments:wrong-horse", "utf8").toString("base64")}` },
+    });
+    assert.equal(lockedBasic.status, 401);
 
     const wrong = await fetch(`http://127.0.0.1:${port}/v1/payments`, {
       headers: { authorization: "Bearer wrong-horse" },
@@ -136,6 +146,9 @@ test("a secrets file inside the app tree is ignored", async () => {
     });
     assert.equal(page.status, 401);
     assert.doesNotMatch(await page.text(), /pay_test_1001/);
+    const unsigned = await fetch(`http://127.0.0.1:${address.port}/team/payments`);
+    assert.equal(unsigned.status, 200);
+    assert.match(await unsigned.text(), /Password/);
   } finally {
     server.close();
     await once(server, "close");

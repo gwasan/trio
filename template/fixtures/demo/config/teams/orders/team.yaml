@@ -1,3 +1,7 @@
 team: orders
 extra_checks: []
 tools: []
+targetRepos:
+  - name: orders
+    repo: example/orders
+    defaultBranch: main

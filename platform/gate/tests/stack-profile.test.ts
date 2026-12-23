@@ -120,7 +120,7 @@ test("a mapping names one profile per area and a string still applies to its are
     mkdirSync(folder, { recursive: true });
     writeFileSync(
       join(folder, "team.yaml"),
-      "team: payments\nstack:\n  web: nextjs\n  api: nestjs\nextra_checks: []\ntools: []\n",
+      "team: payments\nstack:\n  web: nextjs\n  api: nestjs\nextra_checks: []\ntools: []\ntargetRepos:\n  - name: payments\n    repo: example/payments\n    defaultBranch: main\n",
     );
     assert.equal(readTeamStack(dir, "payments", "web"), "nextjs");
     assert.equal(readTeamStack(dir, "payments", "api"), "nestjs");
@@ -153,10 +153,10 @@ test("a mapping names one profile per area and a string still applies to its are
     assert.match(mismatch.join("\n"), /Fix: config\/teams\/payments\/team\.yaml stack\.web is nestjs, which applies to api/);
     const bin = checkJsonschemaBin(root);
     const schema = join(root, "config/schema/team.schema.json");
-    writeFileSync(join(folder, "team.yaml"), "team: payments\nstack:\n  web: nextjs\n  api: nestjs\nextra_checks: []\ntools: []\n");
+    writeFileSync(join(folder, "team.yaml"), "team: payments\nstack:\n  web: nextjs\n  api: nestjs\nextra_checks: []\ntools: []\ntargetRepos:\n  - name: payments\n    repo: example/payments\n    defaultBranch: main\n");
     const matched = validateSchema(bin, schema, join(folder, "team.yaml"));
     assert.equal(matched.ok, true, matched.message);
-    writeFileSync(join(folder, "team.yaml"), "team: payments\nstack:\n  screen: nextjs\nextra_checks: []\ntools: []\n");
+    writeFileSync(join(folder, "team.yaml"), "team: payments\nstack:\n  screen: nextjs\nextra_checks: []\ntools: []\ntargetRepos:\n  - name: payments\n    repo: example/payments\n    defaultBranch: main\n");
     const rejected = validateSchema(bin, schema, join(folder, "team.yaml"));
     assert.equal(rejected.ok, false, rejected.message);
   } finally {

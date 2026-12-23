@@ -96,7 +96,27 @@ test("a team overlay cannot name the 480b model", () => {
   assert.equal(result.ok, false, result.message);
   assert.equal(result.message.includes("480b"), false);
   assert.match(result.message, /model_ladders\.engineer\[0\]\.name/);
-  assert.match(result.message, /allowed values/);
+  assert.match(result.message, /Fix:/);
+});
+
+test("a team overlay must list at least one target repository", () => {
+  const schema = join(root, "config/schema/team.schema.json");
+  const dir = createTempDir("trio-target-repos-");
+  try {
+    const missing = join(dir, "missing.yaml");
+    writeFileSync(missing, "team: payments\nextra_checks: []\ntools: []\n");
+    const rejected = validateSchema(bin, schema, missing);
+    assert.equal(rejected.ok, false, rejected.message);
+    assert.match(rejected.message, /targetRepos/);
+    const accepted = validateSchema(
+      bin,
+      schema,
+      join(root, "template/fixtures/demo/config/teams/payments/team.yaml"),
+    );
+    assert.equal(accepted.ok, true, accepted.message);
+  } finally {
+    deleteTempDir(dir);
+  }
 });
 
 test("a reordered overlay ladder is rejected", () => {
@@ -127,7 +147,7 @@ test("a schema error for a secret-like key does not echo the rejected literal", 
     const team = join(dir, "team.yaml");
     writeFileSync(
       team,
-      `team: payments\nextra_checks: []\ntools:\n  engineer:\n    - name: leak\n      command: node\n      env:\n        TOKEN: ${literal}\n`,
+      `team: payments\nextra_checks: []\ntools:\n  engineer:\n    - name: leak\n      command: node\n      env:\n        TOKEN: ${literal}\ntargetRepos:\n  - name: payments\n    repo: example/payments\n    defaultBranch: main\n`,
     );
     const token = validateSchema(bin, join(root, "config/schema/team.schema.json"), team);
     assert.equal(token.ok, false);
@@ -261,7 +281,7 @@ const secretNames = ["password", "passwd", "secret", "token", "api_key", "apikey
 
 function teamTools(env: Record<string, string>): string {
   const lines = Object.entries(env).map(([key, value]) => `        ${key}: ${JSON.stringify(value)}`);
-  return `team: payments\nextra_checks: []\ntools:\n  engineer:\n    - name: docs\n      command: node\n      env:\n${lines.join("\n")}\n`;
+  return `team: payments\nextra_checks: []\ntools:\n  engineer:\n    - name: docs\n      command: node\n      env:\n${lines.join("\n")}\ntargetRepos:\n  - name: payments\n    repo: example/payments\n    defaultBranch: main\n`;
 }
 
 function assertHidden(result: { ok: boolean; message: string }, value: string, path: string): void {

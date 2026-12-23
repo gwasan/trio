@@ -16,7 +16,7 @@ import { appGitignore, createApp, NEUTRAL_OWNER } from "../src/new-app.ts";
 import { missingReadmePaths } from "../src/readme-paths.ts";
 import { upgrade } from "../src/upgrade.ts";
 import { trioRootFrom } from "../src/version.ts";
-import { pinnedRefEnv } from "./pinned-ref.ts";
+import { headCommit, pinnedRefEnv } from "./pinned-ref.ts";
 
 const trio = trioRootFrom(import.meta.url);
 
@@ -657,6 +657,12 @@ function pnpmBinDir(version: string, dir: string): string {
   return join(dir, "node_modules/.bin");
 }
 
+/** pnpm 12 keeps the github: pin. pnpm 10 records a private GitHub repo as the git URL. */
+function recordedTrioPin(spec: string | undefined, version: string): boolean {
+  if (spec === `github:gwasan/trio#v${version}`) return true;
+  return spec === "git+https://github.com/gwasan/trio.git" || spec === `git+https://github.com/gwasan/trio.git#v${version}`;
+}
+
 test("the README tag install works on pnpm 10.33.4 and pnpm 12", { timeout: 600_000 }, () => {
   const { script, version: pinned } = readmeTagInstall();
   const version = (JSON.parse(readFileSync(join(trio, "package.json"), "utf8")) as { version: string }).version;
@@ -681,7 +687,10 @@ test("the README tag install works on pnpm 10.33.4 and pnpm 12", { timeout: 600_
       const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as {
         dependencies: Record<string, string>;
       };
-      assert.equal(pkg.dependencies.trio, `github:gwasan/trio#v${version}`);
+      assert.equal(recordedTrioPin(pkg.dependencies.trio, version), true, `${pnpmVersion} ${pkg.dependencies.trio ?? ""}`);
+      const lock = readFileSync(join(dir, "pnpm-lock.yaml"), "utf8");
+      assert.equal(lock.includes("codeload.github.com/gwasan/trio"), false, pnpmVersion);
+      assert.equal(lock.includes(headCommit(trio)), true, pnpmVersion);
       const installed = JSON.parse(readFileSync(join(dir, "node_modules/trio/package.json"), "utf8")) as { version: string };
       assert.equal(installed.version, version);
       assert.equal(existsSync(join(dir, "node_modules/trio/dist/packages/cli/src/cli.js")), true, pnpmVersion);
@@ -705,6 +714,9 @@ test("a create-trio app installs the tag on pnpm 12", { timeout: 300_000 }, () =
     delete created.TRIO_GATE_PACK;
     assert.equal(createApp(dir, created), 0);
     assert.match(readFileSync(join(dir, "pnpm-workspace.yaml"), "utf8"), /"trio@git\+https:\/\/github\.com\/gwasan\/trio\.git": true/);
+    const createdLock = readFileSync(join(dir, "pnpm-lock.yaml"), "utf8");
+    assert.equal(createdLock.includes("codeload.github.com/gwasan/trio"), false);
+    assert.match(createdLock, /repo: https:\/\/github\.com\/gwasan\/trio\.git/);
     const install = spawnSync("pnpm", ["install"], {
       cwd: dir,
       encoding: "utf8",
@@ -715,6 +727,10 @@ test("a create-trio app installs the tag on pnpm 12", { timeout: 300_000 }, () =
     const output = `${install.stdout ?? ""}\n${install.stderr ?? ""}`;
     assert.equal(install.status, 0, output);
     assert.equal(output.includes("ERR_PNPM_GIT_DEP_PREPARE_NOT_ALLOWED"), false);
+    assert.equal(output.includes("codeload.github.com/gwasan/trio"), false);
+    const version = (JSON.parse(readFileSync(join(trio, "package.json"), "utf8")) as { version: string }).version;
+    const installed = JSON.parse(readFileSync(join(dir, "node_modules/trio/package.json"), "utf8")) as { version: string };
+    assert.equal(installed.version, version);
     assert.equal(existsSync(join(dir, "node_modules/trio/dist/packages/cli/src/cli.js")), true);
   } finally {
     unlinkInstalledTrio(dir);
@@ -805,7 +821,7 @@ test("trio check rejects an unregistered provider in defaults and in a team conf
     mkdirSync(folder, { recursive: true });
     writeFileSync(
       join(folder, "team.yaml"),
-      `team: payments\nextra_checks: []\ntools: []\nmodel_ladders:\n  chief_of_staff:\n${ladder(provider)}\n`,
+      `team: payments\nextra_checks: []\ntools: []\ntargetRepos:\n  - name: payments\n    repo: example/payments\n    defaultBranch: main\nmodel_ladders:\n  chief_of_staff:\n${ladder(provider)}\n`,
     );
     writeFileSync(join(folder, "routines.yaml"), "team: payments\nroutines: []\n");
   }

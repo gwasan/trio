@@ -29,8 +29,14 @@ function healthy(request, response) {
     return;
   }
   if (request.url?.startsWith("/team/")) {
-    response.writeHead(401, { "content-type": "text/html; charset=utf-8", "www-authenticate": 'Basic realm="trio"' });
-    response.end("<!doctype html><html><body><h1>Sign in</h1></body></html>");
+    const authorization = request.headers.authorization ?? "";
+    if (authorization.startsWith("Basic ")) {
+      response.writeHead(401, { "content-type": "text/plain; charset=utf-8", "www-authenticate": 'Basic realm="trio"' });
+      response.end("Unauthorized");
+      return;
+    }
+    response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    response.end("<!doctype html><html><body><form method=\"post\"><input id=\"password\" name=\"password\" type=\"password\"></form></body></html>");
     return;
   }
   if (request.url === "/" || /^\/[a-z0-9-]+\/?$/.test(request.url ?? "")) {
@@ -205,6 +211,6 @@ test("a connection reset during the TLS handshake is reported as a TLS error", a
   });
   assert.deepEqual(
     checks.map((check) => check.detail),
-    ["TLS error", "TLS error", "TLS error", "TLS error", "TLS error", "TLS error"],
+    ["TLS error", "TLS error", "TLS error", "TLS error", "TLS error", "TLS error", "TLS error"],
   );
 });

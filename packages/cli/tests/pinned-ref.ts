@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { trioRootFrom } from "../src/version.ts";
@@ -40,10 +40,27 @@ export function pinnedRefEnv(mirror: string, source = trioRootFrom(import.meta.u
   const repo = join(mirror, "repo.git");
   execFileSync("git", ["clone", "--bare", "--shared", source, repo], { stdio: "pipe" });
   ensureTempVersionTag(repo, version, headCommit(source));
-  return {
+  // A machine-level GitHub URL rewrite must not hide this mirror. The install
+  // under test has to resolve the temporary v<version> tag to this commit.
+  const config = join(mirror, "gitconfig");
+  writeFileSync(
+    config,
+    [
+      `[url "${repo}"]`,
+      "\tinsteadOf = https://github.com/gwasan/trio.git",
+      "\tinsteadOf = git@github.com:gwasan/trio.git",
+      "\tinsteadOf = ssh://git@github.com/gwasan/trio.git",
+      "",
+    ].join("\n"),
+  );
+  const env: NodeJS.ProcessEnv = {
     ...process.env,
-    GIT_CONFIG_COUNT: "1",
-    GIT_CONFIG_KEY_0: `url.${repo}.insteadOf`,
-    GIT_CONFIG_VALUE_0: "https://github.com/gwasan/trio.git",
+    GIT_CONFIG_GLOBAL: config,
+    GIT_CONFIG_NOSYSTEM: "1",
   };
+  delete env.GIT_CONFIG_COUNT;
+  for (const key of Object.keys(env)) {
+    if (key.startsWith("GIT_CONFIG_KEY_") || key.startsWith("GIT_CONFIG_VALUE_")) delete env[key];
+  }
+  return env;
 }

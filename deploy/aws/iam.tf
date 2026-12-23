@@ -23,15 +23,28 @@ locals {
   })
   secrets_policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [{
-      Sid    = "ReadAppSecrets"
-      Effect = "Allow"
-      Action = [
-        "secretsmanager:GetSecretValue",
-        "secretsmanager:DescribeSecret",
-      ]
-      Resource = "arn:aws:secretsmanager:${var.region}:${data.aws_caller_identity.current.account_id}:secret:${var.app_name}/*"
-    }]
+    Statement = [
+      {
+        Sid    = "ReadAppParameters"
+        Effect = "Allow"
+        Action = [
+          "ssm:GetParameter",
+          "ssm:GetParameters",
+        ]
+        Resource = "arn:aws:ssm:${var.region}:${data.aws_caller_identity.current.account_id}:parameter/${var.app_name}/team/*"
+      },
+      {
+        Sid      = "DecryptAppParameters"
+        Effect   = "Allow"
+        Action   = ["kms:Decrypt"]
+        Resource = "*"
+        Condition = {
+          StringEquals = {
+            "kms:ViaService" = "ssm.${var.region}.amazonaws.com"
+          }
+        }
+      },
+    ]
   })
   logs_policy = jsonencode({
     Version = "2012-10-17"
