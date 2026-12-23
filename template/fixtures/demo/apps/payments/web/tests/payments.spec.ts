@@ -25,12 +25,14 @@ test("AC1", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Password" })).toBeVisible();
   await page.getByLabel("Password").fill(secret);
   await page.getByRole("button", { name: "Open" }).click();
-  await expect(page.getByRole("heading", { name: "Payments" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "payments workspace" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Payments", exact: true })).toBeVisible();
   await expect(page.getByRole("cell", { name: "pay_test_1001" })).toBeVisible();
   await expect(page.getByText("Test fare, harbour ferry")).toBeVisible();
   await expect(page.getByText("AUD 25.00")).toBeVisible();
   await expect(page.getByLabel("Chat with the chief of staff")).toBeVisible();
-  await page.getByLabel("Message").fill("Refund the fare");
-  await page.getByRole("button", { name: "Send" }).click();
-  await expect(page.getByText("The chief of staff will take this to the team.")).toBeVisible();
+  await expect(page.getByText("Message the chief of staff for payments.")).toBeVisible();
+  await page.getByLabel("Message").fill("Add a receipt note on the fare");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByRole("button", { name: /Approve and build/ }).first()).toBeVisible();
 });

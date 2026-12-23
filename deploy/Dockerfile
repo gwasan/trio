@@ -9,6 +9,7 @@ COPY platform ./platform
 COPY packages ./packages
 COPY config ./config
 COPY migrations ./migrations
+COPY template/app/deploy/bedrock.mjs ./template/app/deploy/bedrock.mjs
 
 RUN pnpm install --frozen-lockfile --ignore-scripts --prod
 

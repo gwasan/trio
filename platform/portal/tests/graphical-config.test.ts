@@ -62,15 +62,16 @@ test("ui.graphical_answers in trio.config.yaml turns JSON chat on, and omitting 
     assert.equal(chief.status, 200);
     assert.match(chiefBody, /The chief of staff will take this to the team/);
 
-    const ignored = await fetch(`http://127.0.0.1:${offPort}/team/payments/chat`, {
+    const workspace = await fetch(`http://127.0.0.1:${offPort}/team/payments/chat`, {
       method: "POST",
       headers: { authorization: "Bearer correct-horse", "content-type": "application/json" },
-      body: JSON.stringify({ text: "hello" }),
+      body: JSON.stringify({ message: "hello" }),
     });
-    const ignoredType = ignored.headers.get("content-type") ?? "";
-    const ignoredBody = await ignored.text();
-    assert.equal(ignoredType.includes("application/json"), false);
-    assert.equal(ignoredBody.includes("\"messages\""), false);
+    const workspaceType = workspace.headers.get("content-type") ?? "";
+    const workspaceBody = await workspace.text();
+    assert.equal(workspace.status, 200);
+    assert.match(workspaceType, /application\/json/);
+    assert.match(workspaceBody, /chief-of-staff/);
   } finally {
     onServer.closeAllConnections();
     offServer.closeAllConnections();

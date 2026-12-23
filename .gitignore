@@ -1,4 +1,5 @@
 node_modules/
+.trio-data/
 evidence/round-*.json
 dist/
 dist.lock

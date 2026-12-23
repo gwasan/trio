@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 
 import { answerTurn, clientSource, liveModel, readGraphicalConfig, type GraphicalConfig } from "../../graphical-answers/src/index.ts";
+import { handleWorkspaceRequest, renderWorkspace } from "../../workspace/src/index.ts";
 import { missingPortalSettings } from "./access.ts";
 import { portalLinks, type PortalLink } from "./links.ts";
 import { loadPasswordFile, passwordMatches, presentedPassword, type TeamPasswords } from "./passwords.ts";
@@ -17,6 +18,7 @@ export type PortalOptions = {
   readonly graphicalFixtures?: boolean;
   readonly graphicalModel?: "catalog";
   readonly now?: string;
+  readonly dataDir?: string;
 };
 
 type ScreenModule = {
@@ -181,6 +183,7 @@ function asPortalOptions(value: PortalOptions | TeamPasswords): PortalOptions | 
     "graphicalFixtures" in value ||
     "graphicalModel" in value ||
     "now" in value ||
+    "dataDir" in value ||
     Object.keys(value).length === 0
   ) {
     return value;
@@ -227,8 +230,25 @@ function startWithTeamPasswords(port: number, passwords: TeamPasswords): Server 
   return server;
 }
 
+function passwordTeamAuthed(team: string, req: IncomingMessage, passwords: TeamPasswords): boolean {
+  const expected = passwords[team];
+  if (expected === undefined) return false;
+  const presented = presentedPassword(req.headers.authorization);
+  if (passwordMatches(expected, presented)) return true;
+  const cookie = cookieValue(req.headers.cookie, `trio_${team}`);
+  return cookie !== undefined && cookie !== "" && passwordMatches(sessionValue(team, expected), cookie);
+}
+
+function foreignPasswordAuth(team: string, req: IncomingMessage, passwords: TeamPasswords): boolean {
+  for (const other of Object.keys(passwords)) {
+    if (other === team) continue;
+    if (passwordTeamAuthed(other, req, passwords)) return true;
+  }
+  return false;
+}
+
 async function handlePasswords(req: IncomingMessage, res: ServerResponse, passwords: TeamPasswords): Promise<void> {
-  if (req.method !== "GET" && req.method !== "HEAD") {
+  if (req.method !== "GET" && req.method !== "HEAD" && req.method !== "POST") {
     send(res, 405, "text/plain; charset=utf-8", "Method not allowed");
     return;
   }
@@ -248,25 +268,53 @@ async function handlePasswords(req: IncomingMessage, res: ServerResponse, passwo
     send(res, 200, "text/html; charset=utf-8", renderIndex(teams));
     return;
   }
-  const team = /^\/team\/([a-z][a-z0-9-]{0,31})$/.exec(path)?.[1];
+  const nested = /^\/team\/([a-z][a-z0-9-]{0,31})(\/.*)?$/.exec(path);
+  const team = nested?.[1];
   if (team === undefined || passwords[team] === undefined) {
     send(res, 404, "text/plain; charset=utf-8", "Not found");
     return;
   }
   const expected = passwords[team];
-  const presented = presentedPassword(req.headers.authorization);
-  if (expected === undefined || !passwordMatches(expected, presented)) {
+  let presented = presentedPassword(req.headers.authorization);
+  if (req.method === "POST" && (nested?.[2] === undefined || nested[2] === "")) {
+    const body = await readBody(req);
+    presented = new URLSearchParams(body).get("password") ?? presented;
+  }
+  const cookie = cookieValue(req.headers.cookie, `trio_${team}`);
+  const authed =
+    (expected !== undefined && passwordMatches(expected, presented)) ||
+    (expected !== undefined && cookie !== undefined && cookie !== "" && passwordMatches(sessionValue(team, expected), cookie));
+  if (nested?.[2] !== undefined && nested[2] !== "") {
+    const handled = await handleWorkspaceRequest({
+      req,
+      res,
+      team,
+      root: demoRoot(),
+      authed,
+      foreignAuth: foreignPasswordAuth(team, req, passwords),
+    });
+    if (handled) return;
+  }
+  if (!authed) {
     const authorization = req.headers.authorization;
     const basicAttempt = typeof authorization === "string" && authorization.startsWith("Basic ");
     if (basicAttempt) {
       denyBasic(team, req, res, passwords);
       return;
     }
+    if (req.method === "POST") {
+      send(res, 401, "text/html; charset=utf-8", renderPassword(team, teams));
+      return;
+    }
     send(res, 200, "text/html; charset=utf-8", renderPassword(team, teams));
     return;
   }
+  const extra: Record<string, string> = {};
+  if (req.method === "POST" && expected !== undefined) {
+    extra["set-cookie"] = `trio_${team}=${sessionValue(team, expected)}; HttpOnly; SameSite=Lax; Path=/`;
+  }
   const main = await screenHtml(demoRoot(), team);
-  send(res, 200, "text/html; charset=utf-8", renderPage(team, main, teams));
+  send(res, 200, "text/html; charset=utf-8", renderWorkspace({ team, teams, screenHtml: main }), extra);
 }
 
 function isTeamPasswords(value: PortalOptions | TeamPasswords): value is TeamPasswords {
@@ -293,7 +341,7 @@ export function start(port = 8080, options: PortalOptions | TeamPasswords | null
     });
   }
   const server = createServer((req, res) => {
-    void handle(req, res, root, secrets, session, missing).catch((error: unknown) => {
+    void handle(req, res, root, secrets, session, missing, portal.dataDir).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : "portal failed";
       if (!res.headersSent) send(res, 500, "text/plain; charset=utf-8", message);
     });
@@ -337,6 +385,27 @@ function unauthorized(missing: readonly string[]): string {
   return `Unauthorized. Set ${missing.join(" and ")}.`;
 }
 
+function teamAuthed(
+  team: string,
+  root: string,
+  secrets: ReadonlyMap<string, string>,
+  req: IncomingMessage,
+): boolean {
+  const link = linkFor(root, team);
+  if (link === undefined) return false;
+  const presented = bearer(req.headers.authorization);
+  const cookie = cookieValue(req.headers.cookie, `trio_${team}`);
+  return allowed(team, link, secrets, presented, cookie);
+}
+
+function foreignTeamAuth(team: string, root: string, secrets: ReadonlyMap<string, string>, req: IncomingMessage): boolean {
+  for (const link of portalLinks(root)) {
+    if (link.team === team) continue;
+    if (teamAuthed(link.team, root, secrets, req)) return true;
+  }
+  return false;
+}
+
 async function handle(
   req: IncomingMessage,
   res: ServerResponse,
@@ -344,6 +413,7 @@ async function handle(
   secrets: ReadonlyMap<string, string>,
   session: GraphicalSession,
   missing: readonly string[],
+  dataDir: string | undefined,
 ): Promise<void> {
   if (req.method !== "GET" && req.method !== "HEAD" && req.method !== "POST") {
     send(res, 405, "text/plain; charset=utf-8", "Method not allowed");
@@ -363,11 +433,46 @@ async function handle(
     await serveScript(req, res, session);
     return;
   }
+  const nestedTeam = /^\/team\/([a-z][a-z0-9-]{0,31})\/(.+)$/.exec(path);
+  if (nestedTeam?.[1] !== undefined && nestedTeam[2] !== undefined && nestedTeam[2] !== "chat") {
+    const teamName = nestedTeam[1];
+    if (linkFor(root, teamName) === undefined) {
+      send(res, 404, "text/plain; charset=utf-8", "Not found");
+      return;
+    }
+    const handled = await handleWorkspaceRequest({
+      req,
+      res,
+      team: teamName,
+      root,
+      authed: teamAuthed(teamName, root, secrets, req),
+      foreignAuth: foreignTeamAuth(teamName, root, secrets, req),
+      ...(dataDir === undefined ? {} : { dataDir }),
+    });
+    if (handled) return;
+  }
   const chatTeam = /^\/team\/([a-z][a-z0-9-]{0,31})\/chat$/.exec(path)?.[1];
   if (chatTeam !== undefined) {
     if (session.settings.enabled) {
       await serveChat(req, res, root, secrets, session, chatTeam, missing);
       return;
+    }
+    const contentType = req.headers["content-type"] ?? "";
+    if (contentType.includes("application/json")) {
+      if (linkFor(root, chatTeam) === undefined) {
+        send(res, 404, "text/plain; charset=utf-8", "Not found");
+        return;
+      }
+      const handled = await handleWorkspaceRequest({
+        req,
+        res,
+        team: chatTeam,
+        root,
+        authed: teamAuthed(chatTeam, root, secrets, req),
+        foreignAuth: foreignTeamAuth(chatTeam, root, secrets, req),
+        ...(dataDir === undefined ? {} : { dataDir }),
+      });
+      if (handled) return;
     }
     if (req.method !== "POST") {
       send(res, 405, "text/plain; charset=utf-8", "Method not allowed");
@@ -432,7 +537,9 @@ async function handle(
     send(res, 200, "application/json; charset=utf-8", json);
     return;
   }
-  const html = renderPage(team, await screenHtml(root, team), teams, "", true, session.settings.enabled);
+  const html = session.settings.enabled
+    ? renderPage(team, await screenHtml(root, team), teams, "", true, true)
+    : renderWorkspace({ team, teams, screenHtml: await screenHtml(root, team) });
   const extra: Record<string, string> = {};
   if (req.method === "POST") {
     const expected = passwordFor(link, secrets) ?? "";

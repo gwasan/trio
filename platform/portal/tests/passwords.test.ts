@@ -41,7 +41,9 @@ test("a team page asks for that team's password when a password file is loaded",
       headers: { authorization: basic("payments", password) },
     });
     assert.equal(opened.status, 200);
-    assert.match(await opened.text(), /pay_test_1001/);
+    const openedHtml = await opened.text();
+    assert.match(openedHtml, /pay_test_1001/);
+    assert.match(openedHtml, /payments workspace/);
 
     const api = await fetch(`${base}/v1/payments`);
     assert.equal(api.status, 401);

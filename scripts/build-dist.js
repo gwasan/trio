@@ -14,6 +14,9 @@ const roots = [
   "platform/portal/src",
   "platform/graphical-answers/src",
   "platform/agent-runtime/src",
+  "platform/team-store/src",
+  "platform/model-provider/src",
+  "platform/workspace/src",
   "migrations",
 ];
 
@@ -26,7 +29,7 @@ const extraFiles = [
   "spikes/runtime/src/check-timers-cli.ts",
 ];
 // The schema worker spawns this script beside the compiled thread.
-const copiedFiles = ["platform/gate/src/spec-schema-worker.py"];
+const copiedFiles = ["platform/gate/src/spec-schema-worker.py", "template/app/deploy/bedrock.mjs"];
 // The packed portal loads this beside the compiled module. Fixtures and eval are not read on that path.
 const copiedTrees = ["platform/graphical-answers/catalog"];
 
