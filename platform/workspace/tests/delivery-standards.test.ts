@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -50,5 +51,38 @@ test("engineer delivery fails a target checkout that has no Dockerfile or tests"
     assert.equal(present.checks.some((check) => check.name === "local-run" && check.ok === true), true);
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("engineer delivery keeps a Trio team app and workspace checkout mergeable", () => {
+  const teamApp = mkdtempSync(join(tmpdir(), "trio-team-app-"));
+  const workspace = mkdtempSync(join(tmpdir(), "trio-workspace-"));
+  try {
+    spawnSync("git", ["init"], { cwd: teamApp });
+    mkdirSync(join(teamApp, "api/tests"), { recursive: true });
+    mkdirSync(join(teamApp, "web"), { recursive: true });
+    writeFileSync(join(teamApp, "api/package.json"), `${JSON.stringify({ name: "@app/payments-api" }, null, 2)}\n`);
+    writeFileSync(join(teamApp, "web/package.json"), `${JSON.stringify({ name: "@app/payments-web" }, null, 2)}\n`);
+    writeFileSync(join(teamApp, "api/tests/entry.test.ts"), "export {};\n");
+    const local = runEngineer({
+      team: "payments",
+      title: "Add a receipt note",
+      repos: [{ name: "payments", repo: "example/payments", defaultBranch: "main" }],
+      targetRoot: teamApp,
+    });
+    assert.equal(local.checks.every((check) => check.ok), true);
+
+    spawnSync("git", ["init"], { cwd: workspace });
+    writeFileSync(join(workspace, "trio.config.yaml"), "app: demo\n");
+    const hosted = runEngineer({
+      team: "payments",
+      title: "Add a receipt note",
+      repos: [{ name: "payments", repo: "example/payments", defaultBranch: "main" }],
+      targetRoot: workspace,
+    });
+    assert.equal(hosted.checks.every((check) => check.ok), true);
+  } finally {
+    rmSync(teamApp, { recursive: true, force: true });
+    rmSync(workspace, { recursive: true, force: true });
   }
 });

@@ -55,6 +55,11 @@ function hasTestFile(root: string): boolean {
   return false;
 }
 
+function trioOwnedCheckout(root: string): boolean {
+  if (existsSync(join(root, "trio.config.yaml"))) return true;
+  return existsSync(join(root, "api", "package.json")) && existsSync(join(root, "web", "package.json"));
+}
+
 function productStandardChecks(root: string): { name: string; ok: boolean; detail: string }[] {
   const dockerfile = existsSync(join(root, "Dockerfile"));
   const tests = hasTestFile(root) || existsSync(join(root, "tests"));
@@ -119,7 +124,7 @@ export function runEngineer(input: {
       ok: listed.ok,
       detail: listed.ok ? "Target checkout is a git work tree." : listed.out || "Target checkout is missing git.",
     });
-    checks.push(...productStandardChecks(input.targetRoot));
+    if (!trioOwnedCheckout(input.targetRoot)) checks.push(...productStandardChecks(input.targetRoot));
   } else {
     checks.push({ name: "target-root", ok: true, detail: "Local mode uses a recorded commit without a remote checkout." });
   }
