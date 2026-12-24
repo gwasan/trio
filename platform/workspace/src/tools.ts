@@ -1,3 +1,5 @@
+import { dirname } from "node:path";
+
 import { z } from "zod";
 
 import { openTeamStore } from "../../team-store/src/index.ts";
@@ -40,7 +42,7 @@ export const workspaceSnapshotToolSchema = workspaceToolTeamSchema
 function contextFor(input: z.infer<typeof workspaceToolTeamSchema>): EngineContext {
   const repos = loadTargetRepos(input.root, input.team);
   const store = openTeamStore({ team: input.team, dataDir: resolveDataDir(input.dataDir, input.root) });
-  const targetRoot = resolveTargetRoot(input.team, repos, input.root);
+  const targetRoot = resolveTargetRoot(input.team, repos, input.root, dirname(store.file));
   const provider = createWorkspaceProvider();
   return {
     team: input.team,

@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { dirname } from "node:path";
 
 import { openTeamStore } from "../../team-store/src/index.ts";
 import { workspaceClientSource } from "./client.ts";
@@ -35,7 +36,7 @@ function readBody(req: IncomingMessage, limit = 32768): Promise<string> {
 function contextFor(team: string, root: string, dataDir: string | undefined): EngineContext {
   const repos = loadTargetRepos(root, team);
   const store = openTeamStore({ team, dataDir: resolveDataDir(dataDir, root) });
-  const targetRoot = resolveTargetRoot(team, repos, root);
+  const targetRoot = resolveTargetRoot(team, repos, root, dirname(store.file));
   const provider = createWorkspaceProvider();
   const qaUrls = [
     ...(process.env.TRIO_QA_BASE_URL === undefined || process.env.TRIO_QA_BASE_URL === ""

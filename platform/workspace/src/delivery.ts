@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { checkoutPath } from "./config.ts";
 import type { TargetRepo } from "./schema.ts";
 
 export type DeliveryMode = "github" | "local";
@@ -94,29 +95,146 @@ function productStandardChecks(root: string): { name: string; ok: boolean; detai
   ];
 }
 
-function run(command: string, args: readonly string[], cwd?: string): { ok: boolean; out: string } {
+function run(command: string, args: readonly string[], timeout = 30_000): { ok: boolean; out: string } {
   const result = spawnSync(command, [...args], {
     encoding: "utf8",
-    cwd,
-    env: process.env,
-    timeout: 30_000,
+    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    timeout,
   });
   const out = `${result.stdout ?? ""}${result.stderr ?? ""}`.trim();
   return { ok: result.status === 0, out };
+}
+
+// gh reads GITHUB_TOKEN or GH_TOKEN on each call, so the token is never written into the checkout.
+const CREDENTIAL = "credential.helper=!gh auth git-credential";
+
+/** Leaves `dir` on `branch`, starting from the published branch or else the default branch. */
+function prepareCheckout(repo: TargetRepo, dir: string, branch: string): { ok: boolean; out: string } {
+  const url = `https://github.com/${repo.repo}.git`;
+  const synced = existsSync(join(dir, ".git"))
+    ? run("git", ["-C", dir, "fetch", "--prune", "--depth", "1", "origin"], 120_000)
+    : run("git", ["clone", "--depth", "1", "--no-single-branch", "-c", CREDENTIAL, url, dir], 120_000);
+  if (!synced.ok) return synced;
+  const published = run("git", ["-C", dir, "rev-parse", "--verify", "--quiet", `origin/${branch}`]);
+  const base = `origin/${published.ok ? branch : repo.defaultBranch}`;
+  return run("git", ["-C", dir, "checkout", "--force", "-B", branch, base]);
+}
+
+function deliverOnGitHub(input: {
+  readonly team: string;
+  readonly title: string;
+  readonly repo: TargetRepo;
+  readonly checkout: string;
+  readonly id: string;
+  readonly branch: string;
+  readonly commit: string;
+}): EngineerResult {
+  const { repo, checkout, id, branch } = input;
+  const checks: { name: string; ok: boolean; detail: string }[] = [];
+  const prepared = prepareCheckout(repo, checkout, branch);
+  checks.push({
+    name: "github-branch",
+    ok: prepared.ok,
+    detail: prepared.ok ? `Checked out ${branch} of ${repo.repo}.` : prepared.out,
+  });
+  if (prepared.ok && !trioOwnedCheckout(checkout)) checks.push(...productStandardChecks(checkout));
+
+  const issue = run("gh", [
+    "issue",
+    "create",
+    "--repo",
+    repo.repo,
+    "--title",
+    input.title.slice(0, 80),
+    "--body",
+    `Team ${input.team} requested: ${input.title}`,
+  ]);
+  const issueUrl = issue.ok ? (issue.out.split("\n").at(-1) ?? `https://github.com/${repo.repo}/issues`) : "";
+  checks.push({ name: "github-issue", ok: issue.ok, detail: issue.ok ? issueUrl : issue.out });
+
+  let recordedCommit = input.commit;
+  let pullUrl = `https://github.com/${repo.repo}/pulls`;
+  if (prepared.ok) {
+    const deliveryDir = join(checkout, ".trio-delivery");
+    mkdirSync(deliveryDir, { recursive: true });
+    writeFileSync(
+      join(deliveryDir, `${id}.json`),
+      `${JSON.stringify({ team: input.team, title: input.title, branch, issueUrl }, null, 2)}\n`,
+    );
+    run("git", ["-C", checkout, "add", ".trio-delivery"]);
+    const committed = run("git", [
+      "-C",
+      checkout,
+      "-c",
+      "user.name=Trio Engineer",
+      "-c",
+      "user.email=trio@localhost",
+      "commit",
+      "-m",
+      input.title.slice(0, 72),
+    ]);
+    const head = run("git", ["-C", checkout, "rev-parse", "HEAD"]);
+    if (head.ok) recordedCommit = head.out.split("\n")[0] ?? recordedCommit;
+    checks.push({
+      name: "github-commit",
+      ok: committed.ok || /nothing to commit/i.test(committed.out),
+      detail: committed.ok ? recordedCommit : committed.out,
+    });
+    const pushed = run("git", ["-C", checkout, "push", "-u", "origin", branch], 120_000);
+    checks.push({ name: "github-push", ok: pushed.ok, detail: pushed.ok ? branch : pushed.out });
+    if (pushed.ok) {
+      const pull = run("gh", [
+        "pr",
+        "create",
+        "--repo",
+        repo.repo,
+        "--head",
+        branch,
+        "--base",
+        repo.defaultBranch,
+        "--title",
+        input.title.slice(0, 80),
+        "--body",
+        `Team ${input.team} delivery for: ${input.title}\n\nIssue: ${issueUrl}`,
+      ]);
+      // A retried request reuses its branch, whose pull request may still be open.
+      const open = /already exists:\s*(https:\/\/\S+)/.exec(pull.out)?.[1];
+      if (pull.ok) pullUrl = pull.out.split("\n").at(-1) ?? pullUrl;
+      else if (open !== undefined) pullUrl = open;
+      const ok = pull.ok || open !== undefined;
+      checks.push({ name: "github-pr", ok, detail: ok ? pullUrl : pull.out });
+    }
+  }
+
+  return {
+    mode: "github",
+    issueUrl: issueUrl === "" ? `https://github.com/${repo.repo}/issues` : issueUrl,
+    pullUrl,
+    branch,
+    commit: recordedCommit,
+    checks,
+  };
 }
 
 export function runEngineer(input: {
   readonly team: string;
   readonly title: string;
   readonly repos: readonly TargetRepo[];
+  readonly teamDir: string;
   readonly targetRoot?: string;
 }): EngineerResult {
   const repo = input.repos[0];
   const id = localId(input.team, input.title);
   const branch = `trio/${input.team}/${id}`;
   const commit = createHash("sha256").update(`${branch}:${input.title}`).digest("hex");
-  const checks: { name: string; ok: boolean; detail: string }[] = [];
 
+  if (deliveryMode(input.repos) === "github" && repo !== undefined) {
+    // Delivery switches branches and pushes, so it never works in targetRoot.
+    const checkout = checkoutPath(input.teamDir, repo);
+    return deliverOnGitHub({ team: input.team, title: input.title, repo, checkout, id, branch, commit });
+  }
+
+  const checks: { name: string; ok: boolean; detail: string }[] = [];
   if (input.targetRoot !== undefined && existsSync(input.targetRoot)) {
     const listed = run("git", ["-C", input.targetRoot, "rev-parse", "--is-inside-work-tree"]);
     checks.push({
@@ -127,94 +245,6 @@ export function runEngineer(input: {
     if (!trioOwnedCheckout(input.targetRoot)) checks.push(...productStandardChecks(input.targetRoot));
   } else {
     checks.push({ name: "target-root", ok: true, detail: "Local mode uses a recorded commit without a remote checkout." });
-  }
-
-  if (deliveryMode(input.repos) === "github" && repo !== undefined) {
-    const issue = run("gh", [
-      "issue",
-      "create",
-      "--repo",
-      repo.repo,
-      "--title",
-      input.title.slice(0, 80),
-      "--body",
-      `Team ${input.team} requested: ${input.title}`,
-    ]);
-    const issueUrl = issue.ok ? (issue.out.split("\n").at(-1) ?? `https://github.com/${repo.repo}/issues`) : "";
-    checks.push({ name: "github-issue", ok: issue.ok, detail: issue.ok ? issueUrl : issue.out });
-
-    let recordedCommit = commit;
-    let pullUrl = `https://github.com/${repo.repo}/pulls`;
-    if (input.targetRoot !== undefined && existsSync(input.targetRoot)) {
-      const branchCreate = run("git", ["-C", input.targetRoot, "checkout", "-B", branch]);
-      checks.push({
-        name: "github-branch",
-        ok: branchCreate.ok,
-        detail: branchCreate.ok ? `Checked out ${branch}.` : branchCreate.out,
-      });
-      if (branchCreate.ok) {
-        const deliveryDir = join(input.targetRoot, ".trio-delivery");
-        mkdirSync(deliveryDir, { recursive: true });
-        writeFileSync(
-          join(deliveryDir, `${id}.json`),
-          `${JSON.stringify({ team: input.team, title: input.title, branch, issueUrl }, null, 2)}\n`,
-        );
-        run("git", ["-C", input.targetRoot, "add", ".trio-delivery"]);
-        const committed = run("git", [
-          "-C",
-          input.targetRoot,
-          "-c",
-          "user.name=Trio Engineer",
-          "-c",
-          "user.email=trio@localhost",
-          "commit",
-          "-m",
-          input.title.slice(0, 72),
-        ]);
-        const head = run("git", ["-C", input.targetRoot, "rev-parse", "HEAD"]);
-        if (head.ok) recordedCommit = head.out.split("\n")[0] ?? recordedCommit;
-        checks.push({
-          name: "github-commit",
-          ok: committed.ok || /nothing to commit/i.test(committed.out),
-          detail: committed.ok ? recordedCommit : committed.out,
-        });
-        const pushed = run("git", ["-C", input.targetRoot, "push", "-u", "origin", branch]);
-        checks.push({ name: "github-push", ok: pushed.ok, detail: pushed.ok ? branch : pushed.out });
-        if (pushed.ok) {
-          const pull = run("gh", [
-            "pr",
-            "create",
-            "--repo",
-            repo.repo,
-            "--head",
-            branch,
-            "--base",
-            repo.defaultBranch,
-            "--title",
-            input.title.slice(0, 80),
-            "--body",
-            `Team ${input.team} delivery for: ${input.title}\n\nIssue: ${issueUrl}`,
-          ]);
-          if (pull.ok) pullUrl = pull.out.split("\n").at(-1) ?? pullUrl;
-          checks.push({ name: "github-pr", ok: pull.ok, detail: pull.ok ? pullUrl : pull.out });
-        }
-      }
-    } else {
-      checks.push({
-        name: "github-branch",
-        ok: false,
-        detail: "GitHub delivery needs TRIO_TARGET_ROOT pointing at the target product checkout.",
-      });
-    }
-
-    return {
-      mode: "github",
-      issueUrl: issueUrl === "" ? `https://github.com/${repo.repo}/issues` : issueUrl,
-      pullUrl,
-      branch,
-      commit: recordedCommit,
-      checks,
-    };
   }
 
   const repoName = repo?.repo ?? `local/${input.team}`;

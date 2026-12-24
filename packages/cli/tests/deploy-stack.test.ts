@@ -146,6 +146,7 @@ test("a workspace with local apps keeps its web and api services and copies tgz/
       "portal",
     ]);
     assert.equal(stack.services.portal?.environment?.TRIO_EXTERNAL_TEAMS, undefined);
+    assert.equal(stack.services.portal?.environment?.TRIO_TARGET_ROOT, "${TRIO_TARGET_ROOT:-/opt/trio}");
     assert.deepEqual(dockerfileProblems(join(dir, "deploy/stack.compose.yaml"), stack.services), []);
     const local = localCompose(dir);
     assert.deepEqual(dockerfileProblems(local.file, local.services), []);
@@ -200,7 +201,6 @@ test("the external-repo portal serves each team workspace, and trio deploy smoke
       TRIO_TEAM_PASSWORDS_FILE: passwordsFile,
       TRIO_APP_ROOT: dir,
       TRIO_DATA_DIR: join(parent, "data"),
-      TRIO_TARGET_ROOT: dir,
     });
     const { startAgent } = await import(pathToFileURL(join(dir, "deploy/agent.mjs")).href);
     const portal = start(0, Object.fromEntries(externalTeams.map((team) => [team, `pw-${team}`])));
@@ -242,7 +242,10 @@ test("the external-repo portal serves each team workspace, and trio deploy smoke
     assert.match(reply, /gwasan\/trio-demo-truecontact/);
     const graph = await fetch(`${base}/team/lookup/graph-state`, { headers: { cookie } });
     assert.equal(graph.status, 200);
-    assert.equal(((await graph.json()) as { team: string }).team, "lookup");
+    const flow = (await graph.json()) as { team: string; graph: { nodes: { type: string; path: string }[] } };
+    assert.equal(flow.team, "lookup");
+    const modules = flow.graph.nodes.filter((node) => node.type !== "customer" && node.type !== "agent");
+    assert.deepEqual(modules.map((node) => node.path), ["trio-demo-truecontact"], "the graph shows the workspace folders");
 
     const smoke = spawn(process.execPath, [
       join(trio, "deploy/aws/smoke-run.mjs"),

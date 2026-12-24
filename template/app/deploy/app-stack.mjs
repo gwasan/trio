@@ -216,11 +216,11 @@ export function renderStack({ appName, teams, appTeams = teams, host, region, mo
     `      TRIO_MODELS: ${model}`,
     "      GITHUB_TOKEN: ${GITHUB_TOKEN:-}",
     "      TRIO_DELIVERY_MODE: ${TRIO_DELIVERY_MODE:-local}",
-    "      TRIO_TARGET_ROOT: ${TRIO_TARGET_ROOT:-/opt/trio}",
+    // An external team's code is not in the workspace, so the workspace is not its target.
+    ...(external.length > 0 ? [] : ["      TRIO_TARGET_ROOT: ${TRIO_TARGET_ROOT:-/opt/trio}"]),
     "    volumes:",
     "      - /var/lib/trio/passwords.json:/run/trio/passwords.json:ro",
     "      - /var/lib/trio/teams:/var/lib/trio/teams",
-    // Read-only: GitHub delivery must not switch the branch of the deployed checkout.
     "      - /opt/trio:/opt/trio:ro",
     "    restart: unless-stopped",
     healthcheck("http://127.0.0.1:8080/health"),
