@@ -93,6 +93,7 @@ test("written handoff approval records an issue and stays out of the other team 
       team: "payments",
       store: payments.store,
       targetRepos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
+      teams: ["payments", "orders"],
     };
     await handleChat(ctx, "chief-of-staff", "Need a cross-team handoff to orders for the receipt contract");
     const card = optionCardSchema.parse(

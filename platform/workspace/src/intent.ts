@@ -8,15 +8,34 @@ export type Intent =
 
 const FEATURE = /\b(add|build|create|implement|fix|change|ship|feature|update)\b/i;
 const CUSTOM_BOT = /\b(add|create|set up|setup)\b[\s\S]{0,80}\b(bot|specialist|agent)\b/i;
-const HANDOFF = /\b(handoff|hand off|cross[- ]team|dependenc)/i;
 const REMEMBER = /^(remember|note that|keep in mind)\b/i;
 const STATUS = /\b(status|progress|what.?s going on|tasks?)\b/i;
+const EXPLICIT_HANDOFF =
+  /\b(?:write|create|send|raise|open|make|need)\b[\s\S]{0,80}\b(?:cross[- ]team\s+)?(?:handoff|hand[- ]off)\b|\bcross[- ]team handoff\b|^(?:please\s+)?(?:handoff|hand off)\b/i;
+const LATER_HANDOFF = /\b(?:later|afterwards|after that)\b/i;
 
-export function classifyIntent(message: string): Intent {
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+export function configuredHandoffTarget(text: string, teams: readonly string[]): string | undefined {
+  const ranked = [...teams].sort((left, right) => right.length - left.length);
+  for (const team of ranked) {
+    if (new RegExp(`\\b(?:to|for|with)\\s+${escapeRegExp(team)}\\b`, "i").test(text)) return team;
+  }
+  return undefined;
+}
+
+function explicitHandoff(text: string): boolean {
+  if (FEATURE.test(text) && LATER_HANDOFF.test(text) && /\b(?:handoff|hand off)\b/i.test(text)) return false;
+  return EXPLICIT_HANDOFF.test(text);
+}
+
+export function classifyIntent(message: string, teams: readonly string[] = []): Intent {
   const text = message.trim();
   if (CUSTOM_BOT.test(text)) return { kind: "custom-bot", request: text };
-  if (HANDOFF.test(text)) {
-    const target = /\b(?:to|for|with)\s+([a-z][a-z0-9-]{0,31})\b/.exec(text)?.[1];
+  if (explicitHandoff(text)) {
+    const target = configuredHandoffTarget(text, teams);
     return target === undefined ? { kind: "handoff", request: text } : { kind: "handoff", request: text, targetTeam: target };
   }
   if (REMEMBER.test(text)) return { kind: "remember", text: text.replace(REMEMBER, "").trim() || text };

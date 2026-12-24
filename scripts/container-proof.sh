@@ -16,7 +16,9 @@ stack=(docker compose -p "trio-proof-$$-stack" -f "$external/deploy/stack.compos
 dev=(docker compose -p "trio-proof-$$-dev" -f "$external/deploy/compose.yaml" -f "$work/dev.yaml")
 apps=(docker compose -p "trio-proof-$$-apps" -f "$local_app/deploy/stack.compose.yaml" -f "$work/apps.yaml")
 
+mock_pid=""
 cleanup() {
+  if [[ -n "$mock_pid" ]]; then kill "$mock_pid" >/dev/null 2>&1 || true; fi
   "${stack[@]}" down -v --remove-orphans --rmi local >/dev/null 2>&1 || true
   "${dev[@]}" down -v --remove-orphans --rmi local >/dev/null 2>&1 || true
   "${apps[@]}" down -v --remove-orphans --rmi local >/dev/null 2>&1 || true
@@ -159,12 +161,74 @@ refuses directory "TRIO_TEAM_PASSWORDS_FILE is not a file."
 refuses partial.json "add a password for alerts"
 
 # The remote is a bare repository inside the container and gh is a stand-in, so nothing reaches GitHub.
+# A local OpenAI-compatible mock proves model-driven generation inside the deployed portal.
 echo "proof: an approved build reaches the target repository in GitHub delivery mode"
 target=gwasan/trio-demo-truecontact
+cat > "$work/mock-model.mjs" <<'EOF'
+import { createServer } from "node:http";
+
+const manifest = JSON.stringify({
+  files: [
+    {
+      path: "src/generated-proof.js",
+      content: "export const generated = true;\n",
+    },
+    {
+      path: "tests/generated-proof.test.js",
+      content: 'import assert from "node:assert/strict";\nimport { test } from "node:test";\ntest("generated proof", () => { assert.equal(true, true); });\n',
+    },
+    {
+      path: "Dockerfile",
+      content: "FROM scratch\n",
+    },
+  ],
+  summary: "Add a generated proof file, tests, and keep the Dockerfile.",
+  testCommand: "node --test",
+  dockerfilePath: "Dockerfile",
+});
+const chat = JSON.stringify({
+  reply: "Lookup can add the requested change.",
+  options: [
+    { id: "approve-build", label: "Approve and build", detail: "Recommended." },
+    { id: "adjust-scope", label: "Adjust scope", detail: "Narrow the request." },
+    { id: "hold", label: "Hold", detail: "Save the plan without starting work." },
+  ],
+});
+
+const server = createServer((req, res) => {
+  const chunks = [];
+  req.on("data", (chunk) => chunks.push(chunk));
+  req.on("end", () => {
+    let message = "";
+    try {
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      message = body?.messages?.[0]?.content ?? "";
+    } catch {
+      message = "";
+    }
+    const text = message.includes("You are the Trio Engineer") ? manifest : chat;
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ choices: [{ message: { content: text } }] }));
+  });
+});
+server.listen(0, "0.0.0.0", () => {
+  const address = server.address();
+  process.stdout.write(String(typeof address === "object" && address !== null ? address.port : ""));
+});
+EOF
+node "$work/mock-model.mjs" > "$work/mock.port" &
+mock_pid=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  [[ -s "$work/mock.port" ]] && break
+  sleep 0.1
+done
+mock_port=$(cat "$work/mock.port")
+[[ "$mock_port" =~ ^[0-9]+$ ]] || { echo "Fix: the mock model server did not start." >&2; exit 1; }
 cat > "$work/gh" <<SH
 #!/bin/sh
 case "\$1 \$2" in
   "issue create") echo https://github.com/$target/issues/1 ;;
+  "issue list") echo '[]' ;;
   "pr create") echo https://github.com/$target/pull/2 ;;
   *) exit 1 ;;
 esac
@@ -173,9 +237,15 @@ chmod 755 "$work/gh"
 cat > "$work/delivery.yaml" <<YAML
 services:
   portal:
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       TRIO_DELIVERY_MODE: github
       GITHUB_TOKEN: proof-token
+      TRIO_PROVIDER: openai-compatible
+      TRIO_BASE_URL: http://host.docker.internal:$mock_port
+      TRIO_MODEL: proof-model
+      TRIO_API_KEY: proof-key
       GIT_CONFIG_COUNT: "1"
       GIT_CONFIG_KEY_0: url.file:///srv/remotes/.insteadOf
       GIT_CONFIG_VALUE_0: https://github.com/
@@ -205,7 +275,12 @@ console.log(JSON.stringify({ bot: "chief-of-staff", cardId: card.payload.id, opt
 ' "$work/body")
 expect_page /team/lookup/select "https://github.com/$target/pull/2" "${json[@]}" --data "$select_body"
 grep -qF '"status":"qa-passed"' "$work/body" || { echo "Fix: delivery did not pass QA: $(head -c 2000 "$work/body")" >&2; exit 1; }
-"${delivery[@]}" exec -T portal git -C "/srv/remotes/$target.git" branch --list 'trio/lookup/*' | grep -F trio/lookup/
+branch=$("${delivery[@]}" exec -T portal git -C "/srv/remotes/$target.git" branch --list 'trio/lookup/*' | awk '{print $NF}')
+[[ "$branch" == trio/lookup/* ]] || { echo "Fix: delivery did not publish a lookup branch." >&2; exit 1; }
+"${delivery[@]}" exec -T portal git -C "/srv/remotes/$target.git" cat-file -e "$branch:src/generated-proof.js" \
+  || { echo "Fix: the approved build did not commit generated product code." >&2; exit 1; }
+"${delivery[@]}" exec -T portal git -C "/srv/remotes/$target.git" cat-file -e "$branch:Dockerfile" \
+  || { echo "Fix: the approved build did not commit a Dockerfile." >&2; exit 1; }
 expect_page /team/lookup/graph-state '"path":"src"' -b "$jar"
 
 echo "proof: the image's own gh gives git the token"

@@ -112,6 +112,10 @@ test("an external-repo workspace renders no app services, and every COPY source 
     assert.equal(existsSync(join(dir, "apps")), false);
     assert.equal(existsSync(join(dir, "tgz", `trio-${version}.tgz`)), true);
     const stack = renderStack(dir);
+    const models = (parse(readFileSync(join(dir, "trio.config.yaml"), "utf8")) as { models: string[] }).models;
+    assert.equal(models.length > 1, true);
+    assert.equal(stack.services.portal?.environment?.TRIO_MODEL, models[0]);
+    assert.equal(stack.services.portal?.environment?.TRIO_MODELS, models.join(","));
     assert.deepEqual(Object.keys(stack.services).sort(), ["agent", "caddy", "portal"]);
     assert.deepEqual(upstreams(stack.caddyfile), ["agent", "portal"]);
     assert.deepEqual(Object.keys(stack.services.caddy?.depends_on ?? {}).sort(), ["agent", "portal"]);

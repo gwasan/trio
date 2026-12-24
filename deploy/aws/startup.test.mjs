@@ -61,10 +61,25 @@ test("the rendered app stack passes Bedrock and GitHub delivery into portal and 
   assert.match(rendered.compose, /TRIO_PROVIDER: bedrock/);
   assert.match(rendered.compose, /AWS_REGION: ap-southeast-2/);
   assert.match(rendered.compose, /TRIO_MODEL: openai.gpt-oss-20b-1:0/);
+  assert.match(rendered.compose, /TRIO_MODELS: openai.gpt-oss-20b-1:0/);
   assert.match(rendered.compose, /GITHUB_TOKEN: \$\{GITHUB_TOKEN:-\}/);
   assert.match(rendered.compose, /TRIO_DELIVERY_MODE: \$\{TRIO_DELIVERY_MODE:-local\}/);
   assert.match(rendered.compose, /TRIO_TARGET_ROOT: \$\{TRIO_TARGET_ROOT:-\/opt\/trio\}/);
   assert.equal(rendered.compose.includes("AWS_ACCESS_KEY_ID"), false);
+});
+
+test("the rendered stack propagates every configured model into TRIO_MODELS", () => {
+  const rendered = renderStack({
+    appName: "trio-app",
+    teams: ["lookup"],
+    appTeams: [],
+    host: "203-0-113-10.sslip.io",
+    region: "ap-southeast-2",
+    modelId: "openai.gpt-oss-20b-1:0",
+    modelIds: ["openai.gpt-oss-20b-1:0", "amazon.nova-lite-v1:0"],
+  });
+  assert.match(rendered.compose, /TRIO_MODEL: openai.gpt-oss-20b-1:0/);
+  assert.match(rendered.compose, /TRIO_MODELS: openai.gpt-oss-20b-1:0,amazon.nova-lite-v1:0/);
 });
 
 test("the portal image installs git and gh for GitHub delivery", () => {

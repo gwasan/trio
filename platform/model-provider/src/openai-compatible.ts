@@ -38,6 +38,7 @@ export function createOpenAiCompatibleProvider(settings: OpenAiCompatibleSetting
           max_tokens: request.maxTokens ?? 512,
           temperature: 0,
         }),
+        signal: AbortSignal.timeout(request.timeoutMs ?? 30_000),
       });
       const raw = await response.text();
       if (!response.ok) {

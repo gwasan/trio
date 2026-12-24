@@ -150,7 +150,7 @@ function healthcheck(url) {
       start_period: 20s`;
 }
 
-export function renderStack({ appName, teams, appTeams = teams, host, region, modelId: model, acme = "" }) {
+export function renderStack({ appName, teams, appTeams = teams, host, region, modelId: model, modelIds, acme = "" }) {
   if (!appNamePattern.test(appName)) fail("app must be a lowercase name.");
   if (!Array.isArray(teams) || teams.length === 0) fail("teams must list at least one team. Add a team before deploying.");
   const seen = new Set();
@@ -161,7 +161,10 @@ export function renderStack({ appName, teams, appTeams = teams, host, region, mo
   }
   if (!dnsName.test(host)) fail("hostname must be a DNS name.");
   if (!regionName.test(region)) fail("region must look like ap-southeast-2.");
-  if (!modelPattern.test(model)) fail("the model id must be a Bedrock model id.");
+  const models = (Array.isArray(modelIds) ? modelIds : []).filter((id) => typeof id === "string" && modelPattern.test(id));
+  const primary = modelPattern.test(model) ? model : (models[0] ?? "");
+  if (!modelPattern.test(primary)) fail("the model id must be a Bedrock model id.");
+  const listed = models.length === 0 ? [primary] : models.includes(primary) ? models : [primary, ...models];
   if (acme !== "" && !/^[^\s@{}]+@[^\s@{}]+$/.test(acme)) fail("acme email must be a single address.");
 
   const local = teams.filter((team) => appTeams.includes(team));
@@ -212,8 +215,8 @@ export function renderStack({ appName, teams, appTeams = teams, host, region, mo
     "      TRIO_PROVIDER: bedrock",
     `      AWS_REGION: ${region}`,
     `      AWS_DEFAULT_REGION: ${region}`,
-    `      TRIO_MODEL: ${model}`,
-    `      TRIO_MODELS: ${model}`,
+    `      TRIO_MODEL: ${primary}`,
+    `      TRIO_MODELS: ${listed.join(",")}`,
     "      GITHUB_TOKEN: ${GITHUB_TOKEN:-}",
     "      TRIO_DELIVERY_MODE: ${TRIO_DELIVERY_MODE:-local}",
     // An external team's code is not in the workspace, so the workspace is not its target.
@@ -233,7 +236,8 @@ export function renderStack({ appName, teams, appTeams = teams, host, region, mo
     `      AWS_REGION: ${region}`,
     `      AWS_DEFAULT_REGION: ${region}`,
     "      TRIO_PROVIDER: bedrock",
-    `      TRIO_MODEL: ${model}`,
+    `      TRIO_MODEL: ${primary}`,
+    `      TRIO_MODELS: ${listed.join(",")}`,
     "      GITHUB_TOKEN: ${GITHUB_TOKEN:-}",
     "      TRIO_DELIVERY_MODE: ${TRIO_DELIVERY_MODE:-local}",
     "      TRIO_TARGET_ROOT: ${TRIO_TARGET_ROOT:-/opt/trio}",

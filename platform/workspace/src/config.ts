@@ -1,9 +1,43 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { parse } from "yaml";
 
 import { targetRepoSchema, type TargetRepo } from "./schema.ts";
+
+function envList(name: string): string[] {
+  return (process.env[name] ?? "")
+    .split(",")
+    .map((part) => part.trim())
+    .filter((part) => part !== "");
+}
+
+function teamDirs(root: string): string[] {
+  const names: string[] = [];
+  for (const dir of [join(root, "config/teams"), join(root, "template/fixtures/demo/config/teams")]) {
+    if (!existsSync(dir)) continue;
+    for (const name of readdirSync(dir)) {
+      if (/^[a-z][a-z0-9-]{0,31}$/.test(name) && existsSync(join(dir, name, "team.yaml"))) names.push(name);
+    }
+  }
+  return names;
+}
+
+export function loadConfiguredTeams(root: string): string[] {
+  const fromEnv = [...new Set([...envList("TRIO_TEAMS"), ...envList("TRIO_EXTERNAL_TEAMS")])];
+  if (fromEnv.length > 0) return fromEnv;
+  const names = new Set<string>(teamDirs(root));
+  const configFile = join(root, "trio.config.yaml");
+  if (existsSync(configFile)) {
+    const document = parse(readFileSync(configFile, "utf8")) as { teams?: unknown };
+    if (Array.isArray(document.teams)) {
+      for (const team of document.teams) {
+        if (typeof team === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(team)) names.add(team);
+      }
+    }
+  }
+  return [...names];
+}
 
 export function loadTargetRepos(root: string, team: string): TargetRepo[] {
   const candidates = [

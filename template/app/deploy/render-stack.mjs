@@ -14,6 +14,7 @@ const rendered = renderStack({
   host,
   region: region || inputs.region,
   modelId: model || inputs.models[0] || "",
+  modelIds: inputs.models,
   acme: acme || inputs.acme,
 });
 writeFileSync("deploy/stack.compose.yaml", rendered.compose);
