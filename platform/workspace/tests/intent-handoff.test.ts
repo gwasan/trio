@@ -1,0 +1,35 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { classifyIntent } from "../src/intent.ts";
+
+const teams = ["lookup", "verification", "alerts", "operations", "architecture", "compliance-sre"] as const;
+
+test("a feature brief that mentions a later handoff stays a feature for the current team", () => {
+  const intent = classifyIntent(
+    "for the lookup team itself to build a contact search, also raise a handoff later",
+    teams,
+  );
+  assert.equal(intent.kind, "feature");
+  if (intent.kind === "feature") {
+    assert.match(intent.request, /lookup team itself to build/i);
+  }
+});
+
+test("an explicit handoff names only a configured team", () => {
+  const intent = classifyIntent("Need a cross-team handoff to verification for the lookup contract", teams);
+  assert.equal(intent.kind, "handoff");
+  if (intent.kind === "handoff") assert.equal(intent.targetTeam, "verification");
+});
+
+test("handoff detection never fabricates a team name such as build", () => {
+  const intent = classifyIntent("Write a cross-team handoff to build the contact search", teams);
+  assert.equal(intent.kind, "handoff");
+  if (intent.kind === "handoff") assert.equal(intent.targetTeam, undefined);
+});
+
+test("the scripted gate handoff request still targets the named peer", () => {
+  const intent = classifyIntent("Write a cross-team handoff to orders.", ["payments", "orders"]);
+  assert.equal(intent.kind, "handoff");
+  if (intent.kind === "handoff") assert.equal(intent.targetTeam, "orders");
+});

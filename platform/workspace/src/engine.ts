@@ -5,6 +5,7 @@ import type { ModelProvider } from "../../model-provider/src/index.ts";
 import type { TeamStore, VisualBlock } from "../../team-store/src/index.ts";
 import { DEFAULT_BOTS, knownBotIds, slugBotId } from "./bots.ts";
 import { customBotCard, deployCard, handoffCard, handoffTargetCard, planCard, steppedCard } from "./cards.ts";
+import { extractJsonObject } from "./generate.ts";
 import { createHandoffIssue, runEngineer, runQualityAssurance } from "./delivery.ts";
 import { buildFlowGraph } from "./graph.ts";
 import { acceptanceCriteria, classifyIntent, proposeCustomBot } from "./intent.ts";
@@ -21,6 +22,7 @@ export type EngineContext = {
   readonly team: string;
   readonly store: TeamStore;
   readonly targetRepos: readonly TargetRepo[];
+  readonly teams?: readonly string[];
   readonly targetRoot?: string;
   readonly qaUrls?: readonly string[];
   readonly provider?: ModelProvider;
@@ -126,6 +128,96 @@ function reply(
   ctx.onProgress?.();
 }
 
+function configuredTeams(ctx: EngineContext): readonly string[] {
+  return ctx.teams ?? [];
+}
+
+function historyText(ctx: EngineContext, bot: string): string {
+  return ctx.store
+    .listMessages(bot)
+    .slice(-12)
+    .map((item) => `${item.role}: ${item.text}`)
+    .join("\n");
+}
+
+function chatPrompt(ctx: EngineContext, bot: string, text: string): string {
+  const repos = ctx.targetRepos.map((repo) => `${repo.name}=${repo.repo}@${repo.defaultBranch}`).join(", ");
+  return [
+    `You are the ${bot} bot for the ${ctx.team} team.`,
+    `Configured teams: ${(configuredTeams(ctx).join(", ") || ctx.team)}`,
+    `Target repositories: ${repos || "none"}`,
+    "Reply in plain English. When a decision is useful, include ranked options with the recommended choice at rank 1.",
+    "If a diagram helps, include a mermaid flowchart.",
+    "Prefer JSON with keys reply, diagram, and options. options items use id, label, and detail.",
+    "Conversation:",
+    historyText(ctx, bot),
+    `User: ${text}`,
+  ].join("\n");
+}
+
+type ModelChat = {
+  readonly reply: string;
+  readonly diagram?: string;
+  readonly options?: readonly { id: string; label: string; detail?: string }[];
+};
+
+function parseModelChat(raw: string): ModelChat {
+  try {
+    const parsed = extractJsonObject(raw);
+    if (typeof parsed !== "object" || parsed === null) return { reply: raw };
+    const record = parsed as { reply?: unknown; diagram?: unknown; options?: unknown };
+    const reply = typeof record.reply === "string" && record.reply.trim() !== "" ? record.reply.trim() : raw;
+    const diagram = typeof record.diagram === "string" && record.diagram.trim() !== "" ? record.diagram.trim() : undefined;
+    const options = Array.isArray(record.options)
+      ? record.options.flatMap((item) => {
+          if (typeof item !== "object" || item === null) return [];
+          const option = item as { id?: unknown; label?: unknown; detail?: unknown };
+          if (typeof option.id !== "string" || typeof option.label !== "string") return [];
+          return [
+            {
+              id: option.id,
+              label: option.label,
+              ...(typeof option.detail === "string" ? { detail: option.detail } : {}),
+            },
+          ];
+        })
+      : undefined;
+    return {
+      reply,
+      ...(diagram === undefined ? {} : { diagram }),
+      ...(options === undefined || options.length === 0 ? {} : { options }),
+    };
+  } catch {
+    return { reply: raw };
+  }
+}
+
+function withDiagram(replyText: string, diagram: string | undefined): string {
+  if (diagram === undefined) return replyText;
+  if (replyText.includes(diagram)) return replyText;
+  return `${replyText}\n\n\`\`\`mermaid\n${diagram}\n\`\`\``;
+}
+
+function rankedOptions(
+  items: readonly { id: string; label: string; detail?: string }[],
+): OptionCard["options"] {
+  return items.map((item, index) => ({
+    id: item.id,
+    label: item.label,
+    rank: index + 1,
+    recommended: index === 0,
+    ...(item.detail === undefined ? {} : { detail: item.detail }),
+  }));
+}
+
+function tailoredPlanCard(cardId: string, request: string, criteria: readonly string[], chat: ModelChat | undefined): OptionCard {
+  const base = planCard(cardId, request, criteria);
+  if (chat?.options === undefined) return base;
+  const ids = chat.options.map((option) => option.id);
+  if (ids[0] !== "approve-build" || !ids.includes("adjust-scope") || !ids.includes("hold")) return base;
+  return { ...base, options: rankedOptions(chat.options) };
+}
+
 export async function handleChat(ctx: EngineContext, bot: string, message: string): Promise<TurnResult> {
   assertBot(ctx, bot);
   const text = message.trim();
@@ -133,14 +225,19 @@ export async function handleChat(ctx: EngineContext, bot: string, message: strin
   ctx.store.appendMessage({ bot, role: "user", text, blocks: [] });
   ctx.store.recordUsage(bot, 1);
 
+  const modeled =
+    ctx.provider === undefined
+      ? undefined
+      : parseModelChat(await completeOrFallback(ctx.provider, chatPrompt(ctx, bot, text), ""));
+
   if (bot !== "chief-of-staff") {
     const fallback = `${bot} recorded the request and will report through this team's chat.`;
-    const answer = await completeOrFallback(ctx.provider, text, fallback);
+    const answer = modeled === undefined || modeled.reply === "" ? fallback : withDiagram(modeled.reply, modeled.diagram);
     reply(ctx, bot, answer, blocks({ kind: "status", payload: { state: "noted", bot } }, spendBlock(ctx.store)));
     return { messages: ctx.store.listMessages(bot), snapshot: snapshot(ctx, bot) };
   }
 
-  const intent = classifyIntent(text);
+  const intent = classifyIntent(text, configuredTeams(ctx));
   if (intent.kind === "remember") {
     ctx.store.remember(intent.text, "chief-of-staff");
     reply(
@@ -197,11 +294,13 @@ export async function handleChat(ctx: EngineContext, bot: string, message: strin
     }
   } else if (intent.kind === "feature") {
     const criteria = acceptanceCriteria(intent.request);
-    const card = planCard(cardId("plan"), intent.request, criteria);
+    const card = tailoredPlanCard(cardId("plan"), intent.request, criteria, modeled);
+    const fallback = "I drafted a short plan with acceptance criteria.";
+    const answer = modeled === undefined || modeled.reply === "" ? fallback : withDiagram(modeled.reply, modeled.diagram);
     reply(
       ctx,
       bot,
-      "I drafted a short plan with acceptance criteria.",
+      answer,
       blocks(
         { kind: "plan", payload: { request: intent.request, criteria } },
         { kind: "option-card", payload: card },
@@ -210,8 +309,25 @@ export async function handleChat(ctx: EngineContext, bot: string, message: strin
     );
   } else {
     const fallback = "Tell me the feature to build, a specialist bot to add, or a cross-team handoff to write.";
-    const answer = await completeOrFallback(ctx.provider, text, fallback);
-    reply(ctx, bot, answer, blocks({ kind: "status", payload: { state: "ready" } }, spendBlock(ctx.store)));
+    const answer = modeled === undefined || modeled.reply === "" ? fallback : withDiagram(modeled.reply, modeled.diagram);
+    const visual: VisualBlock[] = [{ kind: "status", payload: { state: "ready" } }];
+    if (modeled?.options !== undefined && modeled.options.length > 0) {
+      visual.push({
+        kind: "option-card",
+        payload: {
+          id: cardId("chat"),
+          title: "Choose a next step",
+          prompt: "Pick the recommended option, or another ranked choice.",
+          mode: "single",
+          skippable: true,
+          openEnded: true,
+          purpose: "generic",
+          options: rankedOptions(modeled.options),
+        },
+      });
+    }
+    visual.push(spendBlock(ctx.store));
+    reply(ctx, bot, answer, visual);
   }
 
   return { messages: ctx.store.listMessages(bot), snapshot: snapshot(ctx, bot) };
@@ -238,12 +354,13 @@ async function runDelivery(ctx: EngineContext, request: string): Promise<void> {
     blocks({ kind: "progress", payload: { taskId, stage: "engineer", live: true } }),
   );
 
-  const engineered = runEngineer({
+  const engineered = await runEngineer({
     team: ctx.team,
     title: request,
     repos: ctx.targetRepos,
     teamDir: dirname(ctx.store.file),
     ...(ctx.targetRoot === undefined ? {} : { targetRoot: ctx.targetRoot }),
+    ...(ctx.provider === undefined ? {} : { provider: ctx.provider }),
   });
   ctx.store.upsertTask({
     id: taskId,

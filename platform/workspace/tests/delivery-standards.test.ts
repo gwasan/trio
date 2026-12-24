@@ -23,12 +23,12 @@ test("feature plans require a local run, automated tests, Inverse Pyramid, and a
   assert.match(qa.skills, /locally runnable|Dockerfile|automated tests/);
 });
 
-test("engineer delivery fails a target checkout that has no Dockerfile or tests", () => {
+test("engineer delivery fails a target checkout that has no Dockerfile or tests", async () => {
   const root = mkdtempSync(join(tmpdir(), "trio-delivery-standards-"));
   try {
     mkdirSync(join(root, ".git"));
     writeFileSync(join(root, "README.md"), "product\n");
-    const missing = runEngineer({
+    const missing = await runEngineer({
       team: "lookup",
       title: "Add a receipt note",
       repos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
@@ -41,7 +41,7 @@ test("engineer delivery fails a target checkout that has no Dockerfile or tests"
     mkdirSync(join(root, "tests"));
     writeFileSync(join(root, "tests/app.test.ts"), "export {};\n");
     writeFileSync(join(root, "package.json"), `${JSON.stringify({ scripts: { test: "node --test", start: "node src/index.ts" } }, null, 2)}\n`);
-    const present = runEngineer({
+    const present = await runEngineer({
       team: "lookup",
       title: "Add a receipt note",
       repos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
@@ -56,7 +56,7 @@ test("engineer delivery fails a target checkout that has no Dockerfile or tests"
   }
 });
 
-test("engineer delivery keeps a Trio team app and workspace checkout mergeable", () => {
+test("engineer delivery keeps a Trio team app and workspace checkout mergeable", async () => {
   const teamApp = mkdtempSync(join(tmpdir(), "trio-team-app-"));
   const workspace = mkdtempSync(join(tmpdir(), "trio-workspace-"));
   try {
@@ -66,7 +66,7 @@ test("engineer delivery keeps a Trio team app and workspace checkout mergeable",
     writeFileSync(join(teamApp, "api/package.json"), `${JSON.stringify({ name: "@app/payments-api" }, null, 2)}\n`);
     writeFileSync(join(teamApp, "web/package.json"), `${JSON.stringify({ name: "@app/payments-web" }, null, 2)}\n`);
     writeFileSync(join(teamApp, "api/tests/entry.test.ts"), "export {};\n");
-    const local = runEngineer({
+    const local = await runEngineer({
       team: "payments",
       title: "Add a receipt note",
       repos: [{ name: "payments", repo: "example/payments", defaultBranch: "main" }],
@@ -77,7 +77,7 @@ test("engineer delivery keeps a Trio team app and workspace checkout mergeable",
 
     spawnSync("git", ["init"], { cwd: workspace });
     writeFileSync(join(workspace, "trio.config.yaml"), "app: demo\n");
-    const hosted = runEngineer({
+    const hosted = await runEngineer({
       team: "payments",
       title: "Add a receipt note",
       repos: [{ name: "payments", repo: "example/payments", defaultBranch: "main" }],

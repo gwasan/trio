@@ -35,7 +35,7 @@ touch "$0.opened"
 echo https://github.com/example/shop/pull/2
 `;
 
-test("GitHub delivery pushes to the target repository from its own checkout, never the workspace", () => {
+test("GitHub delivery pushes to the target repository from its own checkout, never the workspace", async () => {
   const scratch = mkdtempSync(join(tmpdir(), "trio-delivery-github-"));
   const saved = { ...process.env };
   try {
@@ -73,13 +73,13 @@ test("GitHub delivery pushes to the target repository from its own checkout, nev
       targetRoot: workspace,
       teamDir: join(scratch, "data/teams/lookup"),
     };
-    const first = runEngineer(input);
+    const first = await runEngineer(input);
     assert.deepEqual(first.checks.filter((check) => !check.ok), []);
     assert.equal(first.pullUrl, "https://github.com/example/shop/pull/2");
     assert.equal(git(remote, "rev-parse", first.branch), first.commit);
     assert.equal(git(remote, "rev-parse", `${first.branch}~1`), git(remote, "rev-parse", "main"));
 
-    const retried = runEngineer(input);
+    const retried = await runEngineer(input);
     assert.deepEqual(retried.checks.filter((check) => !check.ok), []);
     assert.equal(retried.pullUrl, "https://github.com/example/shop/pull/2");
     assert.equal(git(remote, "rev-parse", retried.branch), retried.commit);
@@ -88,7 +88,7 @@ test("GitHub delivery pushes to the target repository from its own checkout, nev
     assert.equal(git(workspace, "rev-parse", "HEAD"), workspaceHead);
     assert.equal(existsSync(join(workspace, ".trio-delivery")), false);
 
-    const missing = runEngineer({ ...input, repos: [{ name: "gone", repo: "example/gone", defaultBranch: "main" }] });
+    const missing = await runEngineer({ ...input, repos: [{ name: "gone", repo: "example/gone", defaultBranch: "main" }] });
     assert.equal(missing.checks.some((check) => check.name === "github-branch" && !check.ok), true);
     assert.equal(missing.checks.some((check) => check.name === "github-push"), false);
   } finally {

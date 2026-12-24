@@ -3,6 +3,7 @@ export type ModelProviderId = "bedrock" | "openai-compatible";
 export type ModelRequest = {
   readonly message: string;
   readonly maxTokens?: number;
+  readonly timeoutMs?: number;
 };
 
 export type ModelProvider = {

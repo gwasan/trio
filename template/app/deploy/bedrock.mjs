@@ -108,13 +108,13 @@ export function visibleReplyText(parsed) {
     .trim();
 }
 
-export async function converse({ region, modelId, message, credentials, fetchImpl, now }) {
+export async function converse({ region, modelId, message, credentials, fetchImpl, now, maxTokens, timeoutMs }) {
   const secrets = [credentials?.secretAccessKey, credentials?.sessionToken].filter(
     (item) => typeof item === "string" && item !== "",
   );
   const body = JSON.stringify({
     messages: [{ role: "user", content: [{ text: message }] }],
-    inferenceConfig: { maxTokens: 512, temperature: 0 },
+    inferenceConfig: { maxTokens: Number.isInteger(maxTokens) && maxTokens > 0 ? maxTokens : 512, temperature: 0 },
   });
   let signed;
   try {
@@ -134,6 +134,7 @@ export async function converse({ region, modelId, message, credentials, fetchImp
       method: "POST",
       headers: signed.headers,
       body: signed.body,
+      signal: AbortSignal.timeout(Number.isInteger(timeoutMs) && timeoutMs > 0 ? timeoutMs : 30_000),
     });
   } catch (error) {
     throw new Error(`Fix: Bedrock did not answer. ${safeMessage(error, secrets)}`);
@@ -211,6 +212,8 @@ export async function credentialsFromDefaultChain(fetchImpl, env = process.env) 
   return credentialsFromEnv(env) ?? credentialsFromSharedFile(env) ?? (await credentialsFromImds(fetchImpl));
 }
 
+const IMDS_TIMEOUT_MS = 2000;
+
 export async function credentialsFromImds(fetchImpl) {
   const fail = "Fix: the instance role credentials could not be read.";
   let tokenResponse;
@@ -218,6 +221,7 @@ export async function credentialsFromImds(fetchImpl) {
     tokenResponse = await fetchImpl("http://169.254.169.254/latest/api/token", {
       method: "PUT",
       headers: { "X-aws-ec2-metadata-token-ttl-seconds": "21600" },
+      signal: AbortSignal.timeout(IMDS_TIMEOUT_MS),
     });
   } catch {
     throw new Error(fail);
@@ -229,6 +233,7 @@ export async function credentialsFromImds(fetchImpl) {
   try {
     roleResponse = await fetchImpl("http://169.254.169.254/latest/meta-data/iam/security-credentials/", {
       headers: { "X-aws-ec2-metadata-token": token },
+      signal: AbortSignal.timeout(IMDS_TIMEOUT_MS),
     });
   } catch {
     throw new Error(fail);
@@ -240,6 +245,7 @@ export async function credentialsFromImds(fetchImpl) {
   try {
     credResponse = await fetchImpl(`http://169.254.169.254/latest/meta-data/iam/security-credentials/${roleName}`, {
       headers: { "X-aws-ec2-metadata-token": token },
+      signal: AbortSignal.timeout(IMDS_TIMEOUT_MS),
     });
   } catch {
     throw new Error(fail);

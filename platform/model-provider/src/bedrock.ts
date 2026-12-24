@@ -24,6 +24,8 @@ export function createBedrockProvider(settings: BedrockSettings): ModelProvider 
         credentials,
         fetchImpl,
         now: settings.now ?? new Date(),
+        ...(request.maxTokens === undefined ? {} : { maxTokens: request.maxTokens }),
+        ...(request.timeoutMs === undefined ? {} : { timeoutMs: request.timeoutMs }),
       });
     },
   };

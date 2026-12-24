@@ -3,7 +3,7 @@ import { dirname } from "node:path";
 
 import { openTeamStore } from "../../team-store/src/index.ts";
 import { workspaceClientSource } from "./client.ts";
-import { loadTargetRepos, resolveDataDir, resolveTargetRoot } from "./config.ts";
+import { loadConfiguredTeams, loadTargetRepos, resolveDataDir, resolveTargetRoot } from "./config.ts";
 import { handleChat, handleSelect, saveGraphUi, snapshot, type EngineContext } from "./engine.ts";
 import { createWorkspaceProvider } from "./provider.ts";
 import { chatRequestSchema, selectRequestSchema } from "./schema.ts";
@@ -48,6 +48,7 @@ function contextFor(team: string, root: string, dataDir: string | undefined): En
     team,
     store,
     targetRepos: repos,
+    teams: loadConfiguredTeams(root),
     ...(targetRoot === undefined ? {} : { targetRoot }),
     qaUrls,
     ...(provider === undefined ? {} : { provider }),

@@ -3,7 +3,7 @@ import { dirname } from "node:path";
 import { z } from "zod";
 
 import { openTeamStore } from "../../team-store/src/index.ts";
-import { loadTargetRepos, resolveDataDir, resolveTargetRoot } from "./config.ts";
+import { loadConfiguredTeams, loadTargetRepos, resolveDataDir, resolveTargetRoot } from "./config.ts";
 import { handleChat, handleSelect, snapshot, type EngineContext } from "./engine.ts";
 import { createWorkspaceProvider } from "./provider.ts";
 import { BOT_ID, TEAM_NAME, chatRequestSchema, selectRequestSchema } from "./schema.ts";
@@ -48,6 +48,7 @@ function contextFor(input: z.infer<typeof workspaceToolTeamSchema>): EngineConte
     team: input.team,
     store,
     targetRepos: repos,
+    teams: loadConfiguredTeams(input.root),
     ...(targetRoot === undefined ? {} : { targetRoot }),
     ...(provider === undefined ? {} : { provider }),
     actor: input.team,
