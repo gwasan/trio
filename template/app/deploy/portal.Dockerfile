@@ -1,10 +1,22 @@
 FROM public.ecr.aws/docker/library/node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070
 
-WORKDIR /srv
+# Installs only the workspace's own trio pin. trio init --tgz-dir writes file:tgz/, so GitHub is not needed.
+WORKDIR /app
+COPY package.json ./workspace.json
+COPY tg[z] ./tgz/
+RUN node -e 'const fs = require("fs"); const { dependencies } = JSON.parse(fs.readFileSync("workspace.json")); fs.writeFileSync("package.json", JSON.stringify({ private: true, dependencies: { trio: dependencies.trio } }))' \
+ && corepack enable && corepack prepare pnpm@10.33.4 --activate \
+ && pnpm install --prod
 
-COPY --chmod=644 portal.mjs /srv/portal.mjs
+FROM public.ecr.aws/docker/library/node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070
 
+# git and gh serve GitHub delivery mode. Both come from Debian, so no build step reaches GitHub.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates git gh \
+ && rm -rf /var/lib/apt/lists/*
+
+COPY --from=0 /app/node_modules /app/node_modules
+ENV NODE_ENV=production
 ENV PORT=8080
 EXPOSE 8080
-
-CMD ["node", "/srv/portal.mjs"]
+CMD ["node", "/app/node_modules/trio/dist/platform/portal/src/server.js"]

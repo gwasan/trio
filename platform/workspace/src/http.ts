@@ -135,6 +135,10 @@ export async function handleWorkspaceRequest(input: {
       send(input.res, 200, "application/json; charset=utf-8", JSON.stringify(result.snapshot));
       return true;
     }
+    if (rest === "/graph-state" && (input.req.method === "GET" || input.req.method === "HEAD")) {
+      send(input.res, 200, "application/json; charset=utf-8", JSON.stringify(snapshot(ctx)));
+      return true;
+    }
     if (rest === "/graph-state" && input.req.method === "POST") {
       const body = JSON.parse(await readBody(input.req)) as { collapsed?: string[]; hiddenConnections?: string[] };
       const snap = saveGraphUi(ctx, body);

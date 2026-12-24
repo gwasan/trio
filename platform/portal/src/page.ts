@@ -108,9 +108,12 @@ function renderGraphicalPage(team: string, main: string, teams: readonly string[
 </html>`;
 }
 
-export function renderIndex(teams: readonly string[]): string {
+export function renderIndex(teams: readonly string[], webApps: ReadonlySet<string> = new Set()): string {
   const links = teams
-    .map((name) => `<li><a href="/team/${escapeHtml(name)}">${escapeHtml(name)}</a></li>`)
+    .map((name) => {
+      const app = webApps.has(name) ? ` <a href="/${escapeHtml(name)}">Open app</a>` : "";
+      return `<li><a href="/team/${escapeHtml(name)}">${escapeHtml(name)}</a>${app}</li>`;
+    })
     .join("");
   return renderPage("trio", `<h1>Teams</h1><ul>${links}</ul>`, teams, "", false);
 }

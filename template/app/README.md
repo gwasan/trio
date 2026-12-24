@@ -43,6 +43,6 @@ pnpm exec trio deploy smoke
 pnpm exec trio destroy aws --yes
 ```
 
-`smoke` checks the portal, each `GET /team/<team>` login page, and one `POST /agent/round-trip`. For a team with an `apps/<team>/` folder it also checks `GET /<team>/health` and `GET /<team>/api/health`. A team added with `--target-repo` has no folder, so no web or api service is deployed for it. The instance is a t4g.medium with a 30 GB disk. `aws.budget_enabled` stays false so the existing account budget is left in place. `aws.ssh_cidr` empty keeps port 22 closed.
+`smoke` checks the portal, each `GET /team/<team>` login page, each signed-in `GET /team/<team>/workspace`, and one `POST /agent/round-trip`. It reads the team passwords with the AWS CLI, or from the JSON file that `TRIO_TEAM_PASSWORDS_FILE` names. Without them it checks that the signed-out workspace answers HTTP 401. For a team with an `apps/<team>/` folder it also checks `GET /<team>/health` and `GET /<team>/api/health`. A team added with `--target-repo` has no folder, so no web or api service is deployed for it. The instance is a t4g.medium with a 30 GB disk. `aws.budget_enabled` stays false so the existing account budget is left in place. `aws.ssh_cidr` empty keeps port 22 closed.
 
 Team portal passwords are `secret://team-<name>-password`. Put the value in AWS Systems Manager Parameter Store at deploy time. Do not commit it. Helm values record the secret id only.

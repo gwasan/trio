@@ -62,6 +62,7 @@ function smokeProbeRejectsBlankAndAcceptsHtml(teams: readonly string[]): boolean
         const path = new URL(url).pathname;
         if (path === "/agent/round-trip") return { ok: true, status: 200, text: async () => JSON.stringify({ status: "ok", reply: "ready" }) };
         if (teams.some((t) => path === "/"+t+"/health" || path === "/"+t+"/api/health")) return { ok: true, status: 200, text: async () => JSON.stringify({ status: "ok" }) };
+        if (teams.some((t) => path === "/team/"+t+"/workspace")) return { ok: false, status: 401, text: async () => "Unauthorized" };
         if (teams.some((t) => path === "/team/"+t)) {
           const authorization = init?.headers?.authorization ?? "";
           if (String(authorization).startsWith("Basic ")) return { ok: false, status: 401, text: async () => "Unauthorized" };
@@ -90,7 +91,7 @@ export function portalCaddySmokeHolds(sample: PortalCaddySmokeSample): boolean {
     region: "ap-southeast-2",
     modelId: "openai.gpt-oss-20b-1:0",
   });
-  if (!rendered.compose.includes("  portal:") || !rendered.compose.includes("dockerfile: portal.Dockerfile")) return false;
+  if (!rendered.compose.includes("  portal:") || !rendered.compose.includes("dockerfile: deploy/portal.Dockerfile")) return false;
   if (!rendered.compose.includes("/var/lib/trio/passwords.json:/run/trio/passwords.json:ro")) return false;
   if (!rendered.compose.includes("http://127.0.0.1:8080/health")) return false;
   if (!rendered.caddyfile.includes("reverse_proxy portal:8080")) return false;
@@ -102,7 +103,7 @@ export function portalCaddySmokeHolds(sample: PortalCaddySmokeSample): boolean {
     if (!checklist.some((line) => line.includes(`GET /team/${team} for the ${team} login page`))) return false;
   }
   const portalDockerfile = readFileSync(join(root, "template/app/deploy/portal.Dockerfile"), "utf8");
-  if (!portalDockerfile.includes("portal.mjs")) return false;
+  if (!portalDockerfile.includes("dist/platform/portal/src/server.js")) return false;
   return smokeProbeRejectsBlankAndAcceptsHtml(sample.teams);
 }
 

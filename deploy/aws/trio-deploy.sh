@@ -196,6 +196,27 @@ if [[ "$cmd" == "smoke" ]]; then
     echo "Fix: deploy did not publish a hostname." >&2
     exit 1
   fi
+  if [[ -z "${TRIO_TEAM_PASSWORDS_FILE:-}" ]]; then
+    # mktemp creates the file with mode 0600.
+    passwords="$(mktemp)"
+    trap 'rm -f "$passwords"' EXIT
+    if node --input-type=module -e '
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+const { app_name: app, region, teams } = JSON.parse(readFileSync(process.env.TRIO_TFVARS, "utf8"));
+const read = (team) =>
+  execFileSync(
+    "aws",
+    ["ssm", "get-parameter", "--region", region, "--name", `/${app}/team/${team}/password`, "--with-decryption", "--query", "Parameter.Value", "--output", "text"],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+  ).trim();
+process.stdout.write(JSON.stringify(Object.fromEntries(teams.map((team) => [team, read(team)]))));
+' >"$passwords" 2>/dev/null; then
+      export TRIO_TEAM_PASSWORDS_FILE="$passwords"
+    else
+      echo "smoke: the AWS CLI could not read the team passwords, so each workspace is only checked signed out."
+    fi
+  fi
   run_smoke "https://${host}"
   exit 0
 fi

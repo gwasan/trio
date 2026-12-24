@@ -199,14 +199,15 @@ export function renderStack({ appName, teams, appTeams = teams, host, region, mo
   blocks.push(
     "  portal:",
     "    build:",
-    "      context: .",
-    "      dockerfile: portal.Dockerfile",
+    "      context: ..",
+    "      dockerfile: deploy/portal.Dockerfile",
     "    environment:",
     '      PORT: "8080"',
     `      TRIO_APP: ${appName}`,
     `      TRIO_TEAMS: ${teams.join(",")}`,
     ...(external.length > 0 ? [`      TRIO_EXTERNAL_TEAMS: ${external.join(",")}`] : []),
     "      TRIO_TEAM_PASSWORDS_FILE: /run/trio/passwords.json",
+    "      TRIO_APP_ROOT: /opt/trio",
     "      TRIO_DATA_DIR: /var/lib/trio",
     "      TRIO_PROVIDER: bedrock",
     `      AWS_REGION: ${region}`,
@@ -219,7 +220,8 @@ export function renderStack({ appName, teams, appTeams = teams, host, region, mo
     "    volumes:",
     "      - /var/lib/trio/passwords.json:/run/trio/passwords.json:ro",
     "      - /var/lib/trio/teams:/var/lib/trio/teams",
-    "      - /opt/trio:/opt/trio",
+    // Read-only: GitHub delivery must not switch the branch of the deployed checkout.
+    "      - /opt/trio:/opt/trio:ro",
     "    restart: unless-stopped",
     healthcheck("http://127.0.0.1:8080/health"),
     "  agent:",
@@ -274,7 +276,7 @@ export function renderStack({ appName, teams, appTeams = teams, host, region, mo
   return { compose: `${blocks.join("\n")}\n`, caddyfile: `${caddy.join("\n")}\n` };
 }
 
-export function smokeChecklist(teams, appTeams = teams) {
+export function smokeChecklist(teams, appTeams = teams, passwords = {}) {
   const lines = ["Smoke checks:", "GET / for the portal home page (HTML)"];
   if (teams.some((team) => !appTeams.includes(team))) lines.push("GET /health for the portal");
   for (const team of teams) {
@@ -285,6 +287,11 @@ export function smokeChecklist(teams, appTeams = teams) {
     }
     lines.push(`GET /team/${team} for the ${team} login page (HTTP 200)`);
     lines.push(`GET /team/${team} with Basic Auth for the ${team} login gate (HTTP 401)`);
+    lines.push(
+      Object.hasOwn(passwords, team)
+        ? `GET /team/${team}/workspace signed in for the ${team} workspace (HTTP 200)`
+        : `GET /team/${team}/workspace signed out for the ${team} workspace gate (HTTP 401)`,
+    );
   }
   lines.push("POST /agent/round-trip for one Bedrock round trip through the instance role");
   return lines;
@@ -400,6 +407,31 @@ async function probeLoginGate(url, team, fetchImpl, timeoutMs) {
   }
 }
 
+/** A login-only portal has no workspace route, so it fails here whether or not smoke can sign in. */
+async function probeWorkspace(url, team, password, fetchImpl, timeoutMs) {
+  const signedIn = password !== undefined;
+  const label = signedIn ? `${team} workspace` : `${team} workspace gate`;
+  const expected = signedIn ? 200 : 401;
+  try {
+    const response = await fetchImpl(url, {
+      ...requestOptions(timeoutMs, "manual"),
+      ...(signedIn ? { headers: { authorization: `Basic ${Buffer.from(`${team}:${password}`).toString("base64")}` } } : {}),
+    });
+    if (response.status !== expected) return { label, ok: false, detail: `HTTP ${response.status} (expected ${expected})` };
+    if (!signedIn) return { label, ok: true, detail: "ok" };
+    let parsed;
+    try {
+      parsed = JSON.parse(await response.text());
+    } catch {
+      return { label, ok: false, detail: "workspace was not JSON" };
+    }
+    if (parsed?.team !== team || !Array.isArray(parsed.bots)) return { label, ok: false, detail: "workspace has no team bots" };
+    return { label, ok: true, detail: "ok" };
+  } catch (error) {
+    return { label, ok: false, detail: requestFailure(error) };
+  }
+}
+
 async function probeRoundTrip(url, fetchImpl, message, timeoutMs) {
   const label = "agent round trip";
   try {
@@ -435,6 +467,7 @@ export async function probeDeployment({
   baseUrl,
   teams,
   appTeams = teams,
+  passwords = {},
   fetchImpl,
   message = "Reply with the word ready.",
   timeoutMs,
@@ -457,6 +490,8 @@ export async function probeDeployment({
       record(await probeHtmlPage(`${base}/${team}/`, `${team} page`, fetchImpl, timeoutMs));
     }
     for (const check of await probeLoginGate(`${base}/team/${team}`, team, fetchImpl, timeoutMs)) record(check);
+    const password = Object.hasOwn(passwords, team) ? passwords[team] : undefined;
+    record(await probeWorkspace(`${base}/team/${team}/workspace`, team, password, fetchImpl, timeoutMs));
   }
   record(await probeRoundTrip(`${base}/agent/round-trip`, fetchImpl, message, timeoutMs));
   return checks;

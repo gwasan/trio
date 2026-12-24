@@ -69,3 +69,64 @@ test("the password file loader rejects a missing file and an empty password", ()
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("the stack portal serves the home page, app links, and the password login for local teams", async () => {
+  const secret = "s3cr3t-payments-pw-999";
+  process.env.TRIO_TEAMS = "payments,orders";
+  const server = start(0, { payments: secret, orders: "orders-pw-111" });
+  delete process.env.TRIO_TEAMS;
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address !== null && typeof address === "object");
+  const base = `http://127.0.0.1:${(address as AddressInfo).port}`;
+  try {
+    const health = await fetch(`${base}/health`);
+    assert.equal(health.status, 200);
+    assert.deepEqual(await health.json(), { status: "ok", role: "portal" });
+
+    const home = await fetch(`${base}/`);
+    assert.equal(home.status, 200);
+    assert.match(home.headers.get("content-type") ?? "", /text\/html/i);
+    const homeHtml = await home.text();
+    assert.ok(homeHtml.length > 100);
+    assert.match(homeHtml, /href="\/payments"/);
+    assert.match(homeHtml, /href="\/team\/payments"/);
+    assert.equal(homeHtml.includes(secret), false);
+
+    const unauth = await fetch(`${base}/team/payments`, { redirect: "manual" });
+    assert.equal(unauth.status, 200);
+    const unauthHtml = await unauth.text();
+    assert.match(unauthHtml, /<form/i);
+    assert.match(unauthHtml, /password/i);
+    assert.equal(unauthHtml.includes(secret), false);
+    assert.equal(unauth.headers.get("www-authenticate"), null);
+
+    const wrongBasic = await fetch(`${base}/team/payments`, { headers: { authorization: basic("payments", "wrong") } });
+    assert.equal(wrongBasic.status, 401);
+
+    const goodBasic = await fetch(`${base}/team/payments`, { headers: { authorization: basic("payments", secret) } });
+    assert.equal(goodBasic.status, 200);
+    const basicHtml = await goodBasic.text();
+    assert.match(basicHtml, /href="\/payments"/);
+    assert.equal(basicHtml.includes(secret), false);
+
+    const formPost = await fetch(`${base}/team/payments`, {
+      method: "POST",
+      redirect: "manual",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: `password=${encodeURIComponent(secret)}`,
+    });
+    assert.equal(formPost.status, 200);
+    const setCookie = formPost.headers.get("set-cookie") ?? "";
+    assert.match(setCookie, /trio_payments=/);
+    const withCookie = await fetch(`${base}/team/payments`, { headers: { cookie: setCookie.split(";")[0] ?? "" } });
+    assert.equal(withCookie.status, 200);
+    assert.equal((await withCookie.text()).includes(secret), false);
+
+    const unknown = await fetch(`${base}/team/unknown`);
+    assert.equal(unknown.status, 404);
+  } finally {
+    server.close();
+    await once(server, "close");
+  }
+});

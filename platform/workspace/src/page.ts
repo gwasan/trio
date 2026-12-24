@@ -10,11 +10,13 @@ export function renderWorkspace(input: {
   readonly team: string;
   readonly teams: readonly string[];
   readonly screenHtml?: string;
+  readonly appHref?: string;
 }): string {
   const team = escapeHtml(input.team);
+  const app = input.appHref === undefined ? "" : `<a href="${escapeHtml(input.appHref)}">Open ${team} app</a>`;
   const links = input.teams
     .map((name) => `<a href="/team/${escapeHtml(name)}">${escapeHtml(name)}</a>`)
-    .join("");
+    .join("") + app;
   const screen = input.screenHtml === undefined || input.screenHtml === "" ? "" : `<section class="live-product" aria-label="Live product">${input.screenHtml}</section>`;
   return `<!DOCTYPE html>
 <html lang="en">

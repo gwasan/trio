@@ -340,6 +340,7 @@ test("property: smoke reports the failed web, api, and round trip and does not e
             return { ok: true, status: 200, text: async () => JSON.stringify({ status: "ok", reply: "ready" }) };
           }
           if (value.names.some((team) => path === `/${team}/` || path === `/${team}`)) return htmlPage(path);
+          if (value.names.some((team) => path === `/team/${team}/workspace`)) return { ok: false, status: 401, text: async () => "Unauthorized" };
           if (value.names.some((team) => path === `/team/${team}`)) {
             const authorization = init?.headers?.authorization ?? "";
             if (String(authorization).startsWith("Basic ")) {
@@ -487,6 +488,11 @@ test("smoke against a local server checks every team and does not call tofu", { 
     if (request.method === "POST" && request.url === "/agent/round-trip") {
       response.writeHead(200, { "content-type": "application/json" });
       response.end(JSON.stringify({ status: "ok", reply: "ready" }));
+      return;
+    }
+    if (request.url?.startsWith("/team/") && request.url.endsWith("/workspace")) {
+      response.writeHead(401, { "content-type": "application/json" });
+      response.end(JSON.stringify({ error: "Unauthorized" }));
       return;
     }
     if (request.url?.startsWith("/team/")) {

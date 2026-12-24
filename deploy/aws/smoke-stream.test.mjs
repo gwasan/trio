@@ -28,6 +28,11 @@ function healthy(request, response) {
     response.end(JSON.stringify({ status: "ok", reply: "ready" }));
     return;
   }
+  if (request.url?.startsWith("/team/") && request.url.endsWith("/workspace")) {
+    response.writeHead(401, { "content-type": "application/json" });
+    response.end(JSON.stringify({ error: "Unauthorized" }));
+    return;
+  }
   if (request.url?.startsWith("/team/")) {
     const authorization = request.headers.authorization ?? "";
     if (authorization.startsWith("Basic ")) {
@@ -211,6 +216,6 @@ test("a connection reset during the TLS handshake is reported as a TLS error", a
   });
   assert.deepEqual(
     checks.map((check) => check.detail),
-    ["TLS error", "TLS error", "TLS error", "TLS error", "TLS error", "TLS error", "TLS error"],
+    ["TLS error", "TLS error", "TLS error", "TLS error", "TLS error", "TLS error", "TLS error", "TLS error"],
   );
 });
