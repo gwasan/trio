@@ -314,10 +314,43 @@ export function parseModelChat(raw: string): ModelChat {
   return { reply: raw };
 }
 
+export function stripMermaidFences(diagram: string): string {
+  let value = diagram.trim();
+  for (;;) {
+    const next = value
+      .replace(/^```(?:mermaid)?\s*/i, "")
+      .replace(/\s*```$/i, "")
+      .trim();
+    if (next === value) return value;
+    value = next;
+  }
+}
+
 function withDiagram(replyText: string, diagram: string | undefined): string {
   if (diagram === undefined) return replyText;
-  if (replyText.includes(diagram)) return replyText;
-  return `${replyText}\n\n\`\`\`mermaid\n${diagram}\n\`\`\``;
+  const body = stripMermaidFences(diagram);
+  if (body === "") return replyText;
+  const fenced = `\`\`\`mermaid\n${body}\n\`\`\``;
+  if (replyText.includes(fenced)) return replyText;
+  return `${replyText}\n\n${fenced}`;
+}
+
+function withRankedOptions(
+  replyText: string,
+  options: readonly { id: string; label: string; detail?: string }[] | undefined,
+): string {
+  if (options === undefined || options.length === 0) return replyText;
+  if (options.every((option) => replyText.includes(option.label))) return replyText;
+  const lines = options.map((option, index) => {
+    const detail = option.detail === undefined || option.detail.trim() === "" ? "" : `: ${option.detail.trim()}`;
+    return `${index + 1}. ${option.label}${detail}`;
+  });
+  return `${replyText}\n\nRanked plans:\n${lines.join("\n")}`;
+}
+
+function renderModeledReply(modeled: ModelChat | undefined, fallback: string): string {
+  if (modeled === undefined || modeled.reply === "") return fallback;
+  return withRankedOptions(withDiagram(modeled.reply, modeled.diagram), modeled.options);
 }
 
 function rankedOptions(
@@ -354,7 +387,7 @@ export async function handleChat(ctx: EngineContext, bot: string, message: strin
 
   if (bot !== "chief-of-staff") {
     const fallback = `${bot} recorded the request and will report through this team's chat.`;
-    const answer = modeled === undefined || modeled.reply === "" ? fallback : withDiagram(modeled.reply, modeled.diagram);
+    const answer = renderModeledReply(modeled, fallback);
     reply(ctx, bot, answer, blocks({ kind: "status", payload: { state: "noted", bot } }, spendBlock(ctx.store)));
     return { messages: ctx.store.listMessages(bot), snapshot: snapshot(ctx, bot) };
   }
@@ -418,7 +451,7 @@ export async function handleChat(ctx: EngineContext, bot: string, message: strin
     const criteria = acceptanceCriteria(intent.request);
     const card = tailoredPlanCard(cardId("plan"), intent.request, criteria, modeled);
     const fallback = "I drafted a short plan with acceptance criteria.";
-    const answer = modeled === undefined || modeled.reply === "" ? fallback : withDiagram(modeled.reply, modeled.diagram);
+    const answer = renderModeledReply(modeled, fallback);
     reply(
       ctx,
       bot,
@@ -431,7 +464,7 @@ export async function handleChat(ctx: EngineContext, bot: string, message: strin
     );
   } else {
     const fallback = "Tell me the feature to build, a specialist bot to add, or a cross-team handoff to write.";
-    const answer = modeled === undefined || modeled.reply === "" ? fallback : withDiagram(modeled.reply, modeled.diagram);
+    const answer = renderModeledReply(modeled, fallback);
     const visual: VisualBlock[] = [{ kind: "status", payload: { state: "ready" } }];
     if (modeled?.options !== undefined && modeled.options.length > 0) {
       visual.push({

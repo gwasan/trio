@@ -114,6 +114,30 @@ test("written handoff approval records an issue and stays out of the other team 
   }
 });
 
+test("a written handoff to the verification team renders the handoff card on the first turn", async () => {
+  const lookup = open("lookup");
+  try {
+    const ctx = {
+      team: "lookup",
+      store: lookup.store,
+      targetRepos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
+      teams: ["lookup", "verification", "alerts"],
+    };
+    await handleChat(ctx, "chief-of-staff", "Need a written handoff to the verification team for the lookup contract");
+    const card = optionCardSchema.parse(
+      lookup.store.listMessages("chief-of-staff").flatMap((message) => message.blocks).find((block) => block.kind === "option-card")?.payload,
+    );
+    assert.equal(card.purpose, "handoff");
+    assert.equal(card.context?.needsTarget, undefined);
+    assert.equal(card.context?.targetTeam, "verification");
+    const reply = lookup.store.listMessages("chief-of-staff").find((message) => message.role === "assistant");
+    assert.equal(reply?.text.includes("Name the other team"), false);
+  } finally {
+    lookup.store.close();
+    rmSync(lookup.dataDir, { recursive: true, force: true });
+  }
+});
+
 test("a long product brief that mentions handoff still plans, and Skip does not store skip as the target team", async () => {
   const lookup = open("lookup");
   try {

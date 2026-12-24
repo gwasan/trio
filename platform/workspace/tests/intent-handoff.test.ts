@@ -34,6 +34,16 @@ test("the scripted gate handoff request still targets the named peer", () => {
   if (intent.kind === "handoff") assert.equal(intent.targetTeam, "orders");
 });
 
+test("handoff parser matches configured teams named as a team or squad", () => {
+  const verification = classifyIntent("Need a written handoff to the verification team for the lookup contract", teams);
+  assert.equal(verification.kind, "handoff");
+  if (verification.kind === "handoff") assert.equal(verification.targetTeam, "verification");
+
+  const alerts = classifyIntent("Write a cross-team handoff for the alerts squad", teams);
+  assert.equal(alerts.kind, "handoff");
+  if (alerts.kind === "handoff") assert.equal(alerts.targetTeam, "alerts");
+});
+
 test("a long product brief that mentions a written cross-team handoff stays a feature", () => {
   const intent = classifyIntent(
     "Build a mobile-first contact lookup web app for customers. Customers search by phone or email and see verified contact cards. When identity checks are required, the lookup team should use a written cross-team handoff to verification. Include a Dockerfile, automated tests, and a health endpoint.",
