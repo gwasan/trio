@@ -56,6 +56,27 @@ test("engineer delivery fails a target checkout that has no Dockerfile or tests"
   }
 });
 
+test("engineer delivery accepts a root test.js as automated tests", async () => {
+  const root = mkdtempSync(join(tmpdir(), "trio-delivery-testjs-"));
+  try {
+    mkdirSync(join(root, ".git"));
+    writeFileSync(join(root, "README.md"), "product\n");
+    writeFileSync(join(root, "Dockerfile"), "FROM scratch\n");
+    writeFileSync(join(root, "test.js"), "console.log('ok');\n");
+    writeFileSync(join(root, "package.json"), `${JSON.stringify({ scripts: { test: "node test.js", start: "node server.js" } }, null, 2)}\n`);
+    const present = await runEngineer({
+      team: "lookup",
+      title: "Add a receipt note",
+      repos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
+      teamDir: root,
+      targetRoot: root,
+    });
+    assert.equal(present.checks.some((check) => check.name === "tests" && check.ok === true), true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("engineer delivery keeps a Trio team app and workspace checkout mergeable", async () => {
   const teamApp = mkdtempSync(join(tmpdir(), "trio-team-app-"));
   const workspace = mkdtempSync(join(tmpdir(), "trio-workspace-"));

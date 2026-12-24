@@ -83,17 +83,15 @@ export function buildFlowGraph(input: GraphInput): FlowGraph {
     walkDirs(input.targetRoot, input.targetRoot, folders, 0);
   }
 
-  const roots =
-    folders.filter((dir) => !dir.includes("/")).length > 0
-      ? folders.filter((dir) => !dir.includes("/"))
-      : input.targetRepos.map((repo) => repo.name);
-  const fallbackRoots = roots.length > 0 ? roots : [input.team];
+  const productRoots = input.targetRepos.map((repo) => repo.name);
+  const fallbackRoots = productRoots.length > 0 ? productRoots : [input.team];
+  const productPath = fallbackRoots[0] ?? input.team;
 
   for (const path of fallbackRoots) {
     const node: GraphNode = {
       id: nodeId("mod:", path),
-      type: nodeType(path),
-      title: path.split("/").at(-1) ?? path,
+      type: "group",
+      title: path,
       path,
       owner: input.team,
       attributes: [
@@ -112,9 +110,9 @@ export function buildFlowGraph(input: GraphInput): FlowGraph {
     });
   }
 
-  for (const dir of folders.filter((item) => item.includes("/")).slice(0, 12)) {
-    const parentPath = dir.split("/").slice(0, -1).join("/");
-    const parent = nodes.find((node) => node.path === parentPath) ?? nodes.find((node) => node.path === dir.split("/")[0]);
+  for (const dir of folders.slice(0, 16)) {
+    const parentPath = dir.includes("/") ? dir.split("/").slice(0, -1).join("/") : productPath;
+    const parent = nodes.find((node) => node.path === parentPath) ?? nodes.find((node) => node.path === productPath);
     const node: GraphNode = {
       id: nodeId("mod:", dir),
       type: nodeType(dir),

@@ -140,56 +140,178 @@ function historyText(ctx: EngineContext, bot: string): string {
     .join("\n");
 }
 
+export const CHAT_MAX_TOKENS = 4096;
+
 function chatPrompt(ctx: EngineContext, bot: string, text: string): string {
   const repos = ctx.targetRepos.map((repo) => `${repo.name}=${repo.repo}@${repo.defaultBranch}`).join(", ");
+  const chief = bot === "chief-of-staff";
   return [
     `You are the ${bot} bot for the ${ctx.team} team.`,
     `Configured teams: ${(configuredTeams(ctx).join(", ") || ctx.team)}`,
     `Target repositories: ${repos || "none"}`,
-    "Reply in plain English. When a decision is useful, include ranked options with the recommended choice at rank 1.",
-    "If a diagram helps, include a mermaid flowchart.",
-    "Prefer JSON with keys reply, diagram, and options. options items use id, label, and detail.",
+    chief
+      ? "Return only JSON with keys reply, diagram, and options. options items use id, label, and detail."
+      : "Reply in plain English. When a decision is useful, include ranked options with the recommended choice at rank 1.",
+    chief
+      ? "reply is 2-3 concise sentences. diagram is a compact 4-8 node Mermaid flowchart starting with Customer. Each option detail is 1-2 short plain-English sentences under 180 characters."
+      : "If a diagram helps, include a mermaid flowchart.",
+    chief ? "Keep the JSON compact so the full object completes well inside the output token budget." : "Prefer JSON with keys reply, diagram, and options. options items use id, label, and detail.",
     "Conversation:",
     historyText(ctx, bot),
     `User: ${text}`,
   ].join("\n");
 }
 
-type ModelChat = {
+export type ModelChat = {
   readonly reply: string;
   readonly diagram?: string;
   readonly options?: readonly { id: string; label: string; detail?: string }[];
 };
 
-function parseModelChat(raw: string): ModelChat {
+function optionFromUnknown(item: unknown): { id: string; label: string; detail?: string } | undefined {
+  if (typeof item !== "object" || item === null) return undefined;
+  const option = item as { id?: unknown; label?: unknown; detail?: unknown };
+  if (typeof option.id !== "string" || typeof option.label !== "string") return undefined;
+  return {
+    id: option.id,
+    label: option.label,
+    ...(typeof option.detail === "string" ? { detail: option.detail } : {}),
+  };
+}
+
+function chatFromRecord(parsed: unknown): ModelChat | undefined {
+  if (typeof parsed !== "object" || parsed === null) return undefined;
+  const record = parsed as { reply?: unknown; diagram?: unknown; options?: unknown };
+  if (typeof record.reply !== "string" || record.reply.trim() === "") return undefined;
+  const diagram = typeof record.diagram === "string" && record.diagram.trim() !== "" ? record.diagram.trim() : undefined;
+  const options = Array.isArray(record.options) ? record.options.flatMap((item) => {
+    const option = optionFromUnknown(item);
+    return option === undefined ? [] : [option];
+  }) : undefined;
+  return {
+    reply: record.reply.trim(),
+    ...(diagram === undefined ? {} : { diagram }),
+    ...(options === undefined || options.length === 0 ? {} : { options }),
+  };
+}
+
+function looksLikeRawJson(text: string): boolean {
+  const trimmed = text.trim();
+  return trimmed.startsWith("```") || trimmed.startsWith("{") || /```json/i.test(trimmed);
+}
+
+function unescapeJsonFragment(value: string): string {
   try {
-    const parsed = extractJsonObject(raw);
-    if (typeof parsed !== "object" || parsed === null) return { reply: raw };
-    const record = parsed as { reply?: unknown; diagram?: unknown; options?: unknown };
-    const reply = typeof record.reply === "string" && record.reply.trim() !== "" ? record.reply.trim() : raw;
-    const diagram = typeof record.diagram === "string" && record.diagram.trim() !== "" ? record.diagram.trim() : undefined;
-    const options = Array.isArray(record.options)
-      ? record.options.flatMap((item) => {
-          if (typeof item !== "object" || item === null) return [];
-          const option = item as { id?: unknown; label?: unknown; detail?: unknown };
-          if (typeof option.id !== "string" || typeof option.label !== "string") return [];
-          return [
-            {
-              id: option.id,
-              label: option.label,
-              ...(typeof option.detail === "string" ? { detail: option.detail } : {}),
-            },
-          ];
-        })
-      : undefined;
+    return JSON.parse(`"${value}"`) as string;
+  } catch {
+    return value.replaceAll("\\n", "\n").replaceAll('\\"', '"').replaceAll("\\\\", "\\");
+  }
+}
+
+function extractJsonStringField(raw: string, key: string): string | undefined {
+  const complete = new RegExp(`"${key}"\\s*:\\s*"((?:\\\\.|[^"\\\\])*)"`).exec(raw);
+  if (complete?.[1] !== undefined) {
+    const text = unescapeJsonFragment(complete[1]).trim();
+    return text === "" ? undefined : text;
+  }
+  const marker = new RegExp(`"${key}"\\s*:\\s*"`).exec(raw);
+  if (marker === null) return undefined;
+  const start = marker.index + marker[0].length;
+  let value = "";
+  let escaped = false;
+  for (let index = start; index < raw.length; index += 1) {
+    const char = raw[index];
+    if (escaped) {
+      value += char;
+      escaped = false;
+      continue;
+    }
+    if (char === "\\") {
+      escaped = true;
+      continue;
+    }
+    if (char === '"') break;
+    value += char;
+  }
+  const text = unescapeJsonFragment(value).trim();
+  return text === "" ? undefined : text;
+}
+
+function sliceBalanced(text: string, start: number): string | undefined {
+  if (text[start] !== "{") return undefined;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let index = start; index < text.length; index += 1) {
+    const char = text[index];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (char === "\\") {
+        escaped = true;
+        continue;
+      }
+      if (char === '"') inString = false;
+      continue;
+    }
+    if (char === '"') {
+      inString = true;
+      continue;
+    }
+    if (char === "{") depth += 1;
+    if (char === "}") {
+      depth -= 1;
+      if (depth === 0) return text.slice(start, index + 1);
+    }
+  }
+  return undefined;
+}
+
+function extractCompleteOptions(raw: string): { id: string; label: string; detail?: string }[] {
+  const marker = /"options"\s*:\s*\[/.exec(raw);
+  if (marker === null) return [];
+  const options: { id: string; label: string; detail?: string }[] = [];
+  let index = marker.index + marker[0].length;
+  while (index < raw.length) {
+    while (index < raw.length && /[\s,]/.test(raw[index] ?? "")) index += 1;
+    if (raw[index] === "]" || raw[index] === undefined) break;
+    if (raw[index] !== "{") break;
+    const slice = sliceBalanced(raw, index);
+    if (slice === undefined) break;
+    try {
+      const option = optionFromUnknown(JSON.parse(slice) as unknown);
+      if (option !== undefined) options.push(option);
+    } catch {
+      break;
+    }
+    index += slice.length;
+  }
+  return options;
+}
+
+export function parseModelChat(raw: string): ModelChat {
+  try {
+    const parsed = chatFromRecord(extractJsonObject(raw));
+    if (parsed !== undefined) return parsed;
+  } catch {
+    // Salvage a truncated or malformed object below.
+  }
+  const reply = extractJsonStringField(raw, "reply");
+  const diagram = extractJsonStringField(raw, "diagram");
+  const options = extractCompleteOptions(raw);
+  if (reply !== undefined) {
     return {
       reply,
       ...(diagram === undefined ? {} : { diagram }),
-      ...(options === undefined || options.length === 0 ? {} : { options }),
+      ...(options.length === 0 ? {} : { options }),
     };
-  } catch {
-    return { reply: raw };
   }
+  if (looksLikeRawJson(raw)) {
+    return { reply: "I could not finish that reply. Ask again in chat." };
+  }
+  return { reply: raw };
 }
 
 function withDiagram(replyText: string, diagram: string | undefined): string {
@@ -228,7 +350,7 @@ export async function handleChat(ctx: EngineContext, bot: string, message: strin
   const modeled =
     ctx.provider === undefined
       ? undefined
-      : parseModelChat(await completeOrFallback(ctx.provider, chatPrompt(ctx, bot, text), ""));
+      : parseModelChat(await completeOrFallback(ctx.provider, chatPrompt(ctx, bot, text), "", CHAT_MAX_TOKENS));
 
   if (bot !== "chief-of-staff") {
     const fallback = `${bot} recorded the request and will report through this team's chat.`;
@@ -492,7 +614,9 @@ export async function handleSelect(
   });
 
   const chosen = optionIds[0] ?? "";
-  if (card.purpose === "plan" && chosen === "approve-build") {
+  if (input.skip === true || chosen === "skip") {
+    reply(ctx, bot, "Skipped. Nothing changed.", blocks({ kind: "status", payload: { state: "skipped" } }));
+  } else if (card.purpose === "plan" && chosen === "approve-build") {
     const request = typeof card.context?.request === "string" ? card.context.request : "Approved plan";
     await runDelivery(ctx, request);
   } else if (card.purpose === "plan" && chosen === "adjust-scope") {
@@ -570,8 +694,6 @@ export async function handleSelect(
   } else if (card.purpose === "deploy" && chosen === "merge-deploy") {
     const taskId = String(card.context?.taskId ?? "");
     completeTask(ctx, taskId);
-  } else if (input.skip === true) {
-    reply(ctx, bot, "Skipped. Nothing changed.", blocks({ kind: "status", payload: { state: "skipped" } }));
   } else {
     reply(
       ctx,

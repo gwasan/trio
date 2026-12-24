@@ -48,11 +48,11 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Cache TLA+ tools
+      - name: Cache check tools
         uses: actions/cache@v4
         with:
           path: ~/.cache/trio
-          key: tla2tools-v1.8.0-146093074e502bcb04763af8c32bb70d29f7ce7bc1a0f1107b139725385dcf89
+          key: trio-check-tools-v1
 
       - name: Gate
         env:
