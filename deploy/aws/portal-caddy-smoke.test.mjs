@@ -1,13 +1,9 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { test } from "node:test";
 
 import { probeDeployment, renderStack, smokeChecklist, smokeProblems } from "../../template/app/deploy/app-stack.mjs";
-import { startPortal } from "../../template/app/deploy/portal.mjs";
 
 function listen(handler) {
   const server = createServer(handler);
@@ -40,7 +36,9 @@ test("renderStack routes both /<team> and /<team>/*, deploys portal at /, and mo
 
   // Compose: portal service, healthcheck, passwords mount, caddy depends_on portal
   assert.match(rendered.compose, /^  portal:$/m);
-  assert.match(rendered.compose, /dockerfile: portal\.Dockerfile/);
+  assert.match(rendered.compose, /context: \.\.\n      dockerfile: deploy\/portal\.Dockerfile/);
+  assert.match(rendered.compose, /TRIO_APP_ROOT: \/opt\/trio/);
+  assert.match(rendered.compose, /- \/opt\/trio:\/opt\/trio:ro/);
   assert.match(rendered.compose, /TRIO_TEAMS: payments,order-ops/);
   assert.match(rendered.compose, /TRIO_TEAM_PASSWORDS_FILE: \/run\/trio\/passwords\.json/);
   assert.match(rendered.compose, /- \/var\/lib\/trio\/passwords\.json:\/run\/trio\/passwords\.json:ro/);
@@ -70,85 +68,6 @@ test("renderStack routes both /<team> and /<team>/*, deploys portal at /, and mo
       }),
     /Fix:/,
   );
-});
-
-test("portal serves /, /health, and enforces team password login on /team/<team> from passwords.json", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "trio-portal-test-"));
-  const passwordsFile = join(dir, "passwords.json");
-  const secret = "s3cr3t-payments-pw-999";
-  writeFileSync(passwordsFile, JSON.stringify({ payments: secret, orders: "orders-pw-111" }), { mode: 0o600 });
-
-  const server = startPortal(0, {
-    host: "127.0.0.1",
-    appName: "demo-app",
-    teams: ["payments", "orders"],
-    passwordsFile,
-  });
-  if (!server.listening) await once(server, "listening");
-  const address = server.address();
-  const port = typeof address === "object" && address !== null ? address.port : 0;
-  const base = "http://127.0.0.1:" + port;
-
-  try {
-    const health = await fetch(base + "/health");
-    assert.equal(health.status, 200);
-    assert.deepEqual(await health.json(), { status: "ok", role: "portal" });
-
-    const home = await fetch(base + "/");
-    assert.equal(home.status, 200);
-    assert.match(home.headers.get("content-type") ?? "", /text\/html/i);
-    const homeHtml = await home.text();
-    assert.ok(homeHtml.length > 100);
-    assert.match(homeHtml, /href="\/payments"/);
-    assert.match(homeHtml, /href="\/team\/payments"/);
-    assert.equal(homeHtml.includes(secret), false);
-
-    // Unauthenticated browser GET /team/payments -> 200 login form, no console 401
-    const unauth = await fetch(base + "/team/payments", { redirect: "manual" });
-    assert.equal(unauth.status, 200);
-    const unauthHtml = await unauth.text();
-    assert.match(unauthHtml, /<form/i);
-    assert.match(unauthHtml, /password/i);
-    assert.equal(unauthHtml.includes(secret), false);
-    assert.equal(unauth.headers.get("www-authenticate"), null);
-
-    // Wrong Basic Auth -> 401
-    const wrongBasic = await fetch(base + "/team/payments", {
-      headers: { authorization: "Basic " + Buffer.from("payments:wrong").toString("base64") },
-    });
-    assert.equal(wrongBasic.status, 401);
-
-    // Valid Basic Auth -> 200
-    const goodBasic = await fetch(base + "/team/payments", {
-      headers: { authorization: "Basic " + Buffer.from("payments:" + secret).toString("base64") },
-    });
-    assert.equal(goodBasic.status, 200);
-    const basicHtml = await goodBasic.text();
-    assert.match(basicHtml, /href="\/payments"/);
-    assert.equal(basicHtml.includes(secret), false);
-
-    // Form POST login -> 303 + session cookie -> 200
-    const formPost = await fetch(base + "/team/payments", {
-      method: "POST",
-      redirect: "manual",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: "password=" + encodeURIComponent(secret),
-    });
-    assert.equal(formPost.status, 200);
-    const setCookie = formPost.headers.get("set-cookie") ?? "";
-    assert.match(setCookie, /trio_payments=/);
-    const cookieHeader = setCookie.split(";")[0];
-    const withCookie = await fetch(base + "/team/payments", { headers: { cookie: cookieHeader } });
-    assert.equal(withCookie.status, 200);
-    assert.equal((await withCookie.text()).includes(secret), false);
-
-    // Unknown team -> 404
-    const unknown = await fetch(base + "/team/unknown");
-    assert.equal(unknown.status, 404);
-  } finally {
-    server.close();
-    rmSync(dir, { recursive: true, force: true });
-  }
 });
 
 test("probeDeployment rejects HTTP 200 empty content-length: 0 pages and follows /<team>/ -> /<team> redirects", async () => {
@@ -199,6 +118,11 @@ test("probeDeployment rejects HTTP 200 empty content-length: 0 pages and follows
       response.end();
       return;
     }
+    if (request.url === "/team/accounts/workspace") {
+      response.writeHead(401, { "content-type": "application/json" });
+      response.end(JSON.stringify({ error: "Unauthorized" }));
+      return;
+    }
     if (request.url === "/" || request.url === "/accounts") {
       response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
       response.end(html);
@@ -233,5 +157,32 @@ test("probeDeployment rejects HTTP 200 empty content-length: 0 pages and follows
   } finally {
     blank.server.close();
     fixed.server.close();
+  }
+});
+
+test("a login-only portal fails smoke with or without the team passwords", async () => {
+  const stub = await listen((request, response) => {
+    if (request.url === "/team/accounts") {
+      const basic = (request.headers.authorization ?? "").startsWith("Basic ");
+      const wrong = request.headers.authorization === "Basic dHJpbzp3cm9uZw==";
+      response.writeHead(wrong ? 401 : 200, { "content-type": "text/html; charset=utf-8" });
+      response.end(basic ? "Signed in to accounts." : '<form><input name="password" type="password"></form>');
+      return;
+    }
+    response.writeHead(404);
+    response.end("Not found");
+  });
+  try {
+    for (const [passwords, label] of [
+      [undefined, "accounts workspace gate failed. HTTP 404 (expected 401)"],
+      [{ accounts: "stub-password" }, "accounts workspace failed. HTTP 404 (expected 200)"],
+    ]) {
+      const checks = await probeDeployment({ baseUrl: "http://127.0.0.1:" + stub.port, teams: ["accounts"], passwords, fetchImpl: fetch });
+      const problems = smokeProblems(checks);
+      assert.ok(problems.includes("Fix: " + label), problems.join("\n"));
+      assert.equal(problems.join("\n").includes("stub-password"), false);
+    }
+  } finally {
+    stub.server.close();
   }
 });

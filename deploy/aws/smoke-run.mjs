@@ -38,11 +38,24 @@ const appTeams = existsSync(join(workspace, "deploy/render-stack.mjs"))
   ? localAppTeams(workspace, config.teams)
   : config.teams;
 
-for (const line of smokeChecklist(config.teams, appTeams)) say(1, line);
+// Team passwords let smoke sign in. trio deploy smoke writes this file from the OpenTofu state.
+const passwordsFile = process.env.TRIO_TEAM_PASSWORDS_FILE ?? "";
+let passwords = {};
+if (passwordsFile !== "") {
+  try {
+    passwords = JSON.parse(readFileSync(passwordsFile, "utf8"));
+  } catch {
+    console.error("Fix: TRIO_TEAM_PASSWORDS_FILE must be a readable JSON object of team names to passwords.");
+    process.exit(1);
+  }
+}
+
+for (const line of smokeChecklist(config.teams, appTeams, passwords)) say(1, line);
 const checks = await probeDeployment({
   baseUrl,
   teams: config.teams,
   appTeams,
+  passwords,
   fetchImpl: fetch,
   timeoutMs,
   onCheck: (check) => say(1, `${check.ok ? "pass" : "fail"}: ${check.label} ${check.detail}`),

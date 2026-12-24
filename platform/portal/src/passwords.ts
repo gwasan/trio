@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 
 export type TeamPasswords = Readonly<Record<string, string>>;
 
@@ -7,6 +7,9 @@ export function loadPasswordFile(filePath: string | undefined): TeamPasswords | 
   if (filePath === undefined || filePath === "") return undefined;
   if (!existsSync(filePath)) {
     throw new Error(`Fix: TRIO_TEAM_PASSWORDS_FILE ${filePath} does not exist.`);
+  }
+  if (!statSync(filePath).isFile()) {
+    throw new Error("Fix: TRIO_TEAM_PASSWORDS_FILE is not a file. Docker makes a directory when the host file is missing.");
   }
   let parsed: unknown;
   try {

@@ -9,6 +9,7 @@ import { pathToFileURL } from "node:url";
 
 import { parse } from "yaml";
 
+import { start } from "../../../platform/portal/src/server.ts";
 import { createTempDir, deleteTempDir } from "../../../platform/gate/src/temp-dir.ts";
 import { initWorkspace } from "../src/init.ts";
 import { trioRootFrom, trioVersion } from "../src/version.ts";
@@ -70,7 +71,7 @@ function dockerfileProblems(composeFile: string, services: Record<string, Servic
       if (/^RUN .*\bpnpm install\b/.test(line) && existsSync(join(context, "tgz")) && !tarballsCopied) {
         problems.push(`${name}: pnpm install runs before tgz/ is copied`);
       }
-      if (!line.startsWith("COPY ")) continue;
+      if (!line.startsWith("COPY ") || line.startsWith("COPY --from=")) continue;
       const sources = line.split(/\s+/).slice(1).filter((part) => !part.startsWith("--")).slice(0, -1);
       for (const source of sources) {
         if (new RegExp(`^${source}$`).test("tgz")) tarballsCopied = true;
@@ -167,9 +168,9 @@ test("the container portal exits with a Fix line when its passwords are missing"
       { file: empty, teams: "", fix: /set TRIO_TEAMS/ },
     ];
     for (const item of cases) {
-      const result = spawnSync(process.execPath, [join(trio, "template/app/deploy/portal.mjs")], {
+      const result = spawnSync(process.execPath, ["--no-warnings", "--experimental-strip-types", join(trio, "platform/portal/src/server.ts")], {
         encoding: "utf8",
-        env: { ...process.env, PORT: "0", TRIO_TEAMS: item.teams, TRIO_TEAM_PASSWORDS_FILE: item.file },
+        env: { ...process.env, PORT: "8080", TRIO_TEAMS: item.teams, TRIO_TEAM_PASSWORDS_FILE: item.file },
         timeout: 10_000,
       });
       assert.equal(result.status, 1, `${item.file}\n${result.stdout}${result.stderr}`);
@@ -181,7 +182,7 @@ test("the container portal exits with a Fix line when its passwords are missing"
   }
 });
 
-test("the external-repo portal serves /health and every /team page, and trio deploy smoke passes", async () => {
+test("the external-repo portal serves each team workspace, and trio deploy smoke signs in and passes", async () => {
   const parent = createTempDir("trio-deploy-smoke-");
   const servers: Server[] = [];
   try {
@@ -194,10 +195,15 @@ test("the external-repo portal serves /health and every /team page, and trio dep
     const environment = renderStack(dir).services.portal?.environment ?? {};
     const passwordsFile = join(parent, "passwords.json");
     writeFileSync(passwordsFile, JSON.stringify(Object.fromEntries(externalTeams.map((team) => [team, `pw-${team}`]))));
-    Object.assign(process.env, environment, { TRIO_TEAM_PASSWORDS_FILE: passwordsFile });
-    const { startPortal } = await import(pathToFileURL(join(dir, "deploy/portal.mjs")).href);
+    // The container mounts the workspace at /opt/trio and the team data at /var/lib/trio.
+    Object.assign(process.env, environment, {
+      TRIO_TEAM_PASSWORDS_FILE: passwordsFile,
+      TRIO_APP_ROOT: dir,
+      TRIO_DATA_DIR: join(parent, "data"),
+      TRIO_TARGET_ROOT: dir,
+    });
     const { startAgent } = await import(pathToFileURL(join(dir, "deploy/agent.mjs")).href);
-    const portal = startPortal(0, { host: "127.0.0.1" }) as Server;
+    const portal = start(0, Object.fromEntries(externalTeams.map((team) => [team, `pw-${team}`])));
     const agent = startAgent(0, { host: "127.0.0.1", converse: async () => "ready" }) as Server;
     const front = createServer((request, response) => {
       (request.url?.startsWith("/agent/") === true ? agent : portal).emit("request", request, response);
@@ -222,6 +228,22 @@ test("the external-repo portal serves /health and every /team page, and trio dep
       assert.equal(pages.includes(`/${team}/api/health`), false, `${team} links to an api that was not deployed`);
     }
 
+    const form = await fetch(`${base}/team/lookup`, { method: "POST", body: new URLSearchParams({ password: "pw-lookup" }) });
+    const cookie = (form.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    assert.match(await form.text(), /src="\/team\/lookup\/workspace\.js"/);
+    const turn = await fetch(`${base}/team/lookup/chat`, {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ bot: "chief-of-staff", message: "Add a CSV export button" }),
+    });
+    const reply = await turn.text();
+    assert.equal(turn.status, 200, reply);
+    assert.match(reply, /approve-build/);
+    assert.match(reply, /gwasan\/trio-demo-truecontact/);
+    const graph = await fetch(`${base}/team/lookup/graph-state`, { headers: { cookie } });
+    assert.equal(graph.status, 200);
+    assert.equal(((await graph.json()) as { team: string }).team, "lookup");
+
     const smoke = spawn(process.execPath, [
       join(trio, "deploy/aws/smoke-run.mjs"),
       "--config",
@@ -242,6 +264,7 @@ test("the external-repo portal serves /health and every /team page, and trio dep
     for (const team of externalTeams) {
       assert.match(output, new RegExp(`pass: ${team} login ok`));
       assert.match(output, new RegExp(`pass: ${team} login basic ok`));
+      assert.match(output, new RegExp(`pass: ${team} workspace ok`));
     }
     assert.doesNotMatch(output, / api | web |\/api\/health/);
   } finally {

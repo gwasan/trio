@@ -219,9 +219,34 @@ function denyBasic(team: string, req: IncomingMessage, res: ServerResponse, pass
   return true;
 }
 
+type PasswordSite = {
+  readonly passwords: TeamPasswords;
+  readonly teams: readonly string[];
+  readonly webApps: ReadonlySet<string>;
+  readonly root: string;
+};
+
+function envList(name: string): string[] {
+  return (process.env[name] ?? "").split(",").map((part) => part.trim()).filter((part) => part !== "");
+}
+
 function startWithTeamPasswords(port: number, passwords: TeamPasswords): Server {
+  const configured = envList("TRIO_TEAMS");
+  const teams = configured.length > 0 ? configured : Object.keys(passwords);
+  if (teams.length === 0) throw new Error("Fix: set TRIO_TEAMS or add a team to TRIO_TEAM_PASSWORDS_FILE.");
+  const unset = teams.filter((team) => !Object.hasOwn(passwords, team));
+  if (unset.length > 0) throw new Error(`Fix: add a password for ${unset.join(", ")} to TRIO_TEAM_PASSWORDS_FILE.`);
+  const external = new Set(envList("TRIO_EXTERNAL_TEAMS"));
+  const appRoot = process.env.TRIO_APP_ROOT ?? "";
+  const site: PasswordSite = {
+    passwords,
+    teams,
+    // Only the rendered stack sets TRIO_TEAMS. It serves a web app at /<team> for each team that is not external.
+    webApps: new Set(configured.filter((team) => !external.has(team))),
+    root: appRoot === "" ? demoRoot() : resolve(appRoot),
+  };
   const server = createServer((req, res) => {
-    void handlePasswords(req, res, passwords).catch((error: unknown) => {
+    void handlePasswords(req, res, site).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : "portal failed";
       if (!res.headersSent) send(res, 500, "text/plain; charset=utf-8", message);
     });
@@ -247,30 +272,30 @@ function foreignPasswordAuth(team: string, req: IncomingMessage, passwords: Team
   return false;
 }
 
-async function handlePasswords(req: IncomingMessage, res: ServerResponse, passwords: TeamPasswords): Promise<void> {
+async function handlePasswords(req: IncomingMessage, res: ServerResponse, site: PasswordSite): Promise<void> {
+  const { passwords, teams, webApps, root } = site;
   if (req.method !== "GET" && req.method !== "HEAD" && req.method !== "POST") {
     send(res, 405, "text/plain; charset=utf-8", "Method not allowed");
     return;
   }
   const path = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
-  const teams = Object.keys(passwords);
   if (path === "/health") {
-    send(res, 200, "application/json; charset=utf-8", JSON.stringify({ status: "ok" }));
+    send(res, 200, "application/json; charset=utf-8", JSON.stringify({ status: "ok", role: "portal" }));
     return;
   }
   if (path === "/v1/payments") {
     if (denyBasic("payments", req, res, passwords)) return;
-    const json = await paymentList(demoRoot(), "payments");
+    const json = await paymentList(root, "payments");
     send(res, 200, "application/json; charset=utf-8", json ?? JSON.stringify({ payments: [] }));
     return;
   }
   if (path === "/") {
-    send(res, 200, "text/html; charset=utf-8", renderIndex(teams));
+    send(res, 200, "text/html; charset=utf-8", renderIndex(teams, webApps));
     return;
   }
   const nested = /^\/team\/([a-z][a-z0-9-]{0,31})(\/.*)?$/.exec(path);
   const team = nested?.[1];
-  if (team === undefined || passwords[team] === undefined) {
+  if (team === undefined || !Object.hasOwn(passwords, team)) {
     send(res, 404, "text/plain; charset=utf-8", "Not found");
     return;
   }
@@ -289,7 +314,7 @@ async function handlePasswords(req: IncomingMessage, res: ServerResponse, passwo
       req,
       res,
       team,
-      root: demoRoot(),
+      root,
       authed,
       foreignAuth: foreignPasswordAuth(team, req, passwords),
     });
@@ -313,8 +338,10 @@ async function handlePasswords(req: IncomingMessage, res: ServerResponse, passwo
   if (req.method === "POST" && expected !== undefined) {
     extra["set-cookie"] = `trio_${team}=${sessionValue(team, expected)}; HttpOnly; SameSite=Lax; Path=/`;
   }
-  const main = await screenHtml(demoRoot(), team);
-  send(res, 200, "text/html; charset=utf-8", renderWorkspace({ team, teams, screenHtml: main }), extra);
+  // The container installs only trio, so a screen that imports other packages is left out.
+  const main = await screenHtml(root, team).catch(() => "");
+  const appHref = webApps.has(team) ? `/${team}` : undefined;
+  send(res, 200, "text/html; charset=utf-8", renderWorkspace({ team, teams, screenHtml: main, ...(appHref === undefined ? {} : { appHref }) }), extra);
 }
 
 function isTeamPasswords(value: PortalOptions | TeamPasswords): value is TeamPasswords {
@@ -648,11 +675,10 @@ if (isDirectRun()) {
   const pidFile = process.env.TRIO_DEV_PID_FILE;
   if (pidFile !== undefined && pidFile !== "") writeFileSync(pidFile, `${process.pid}\n`);
   const passwordFile = process.env.TRIO_TEAM_PASSWORDS_FILE;
-  const portalMode = process.env.TRIO_APP_ROOT !== undefined || process.env.TRIO_SECRETS_FILE !== undefined;
   let server: Server;
   try {
-    const passwords = !portalMode && passwordFile !== undefined ? loadPasswordFile(passwordFile) : undefined;
-    server = passwords === undefined ? start(port) : start(port, passwords);
+    const passwords = process.env.TRIO_SECRETS_FILE === undefined ? loadPasswordFile(passwordFile) : undefined;
+    server = passwords === undefined ? start(port) : startWithTeamPasswords(port, passwords);
   } catch (error) {
     console.error(error instanceof Error ? error.message : "Fix: the team password file could not be read.");
     process.exit(1);
