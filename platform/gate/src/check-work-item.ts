@@ -8,9 +8,8 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 import { parse } from "yaml";
 
@@ -28,9 +27,9 @@ const RUNTIME_PATH = "platform/agent-runtime/src/state-machine.ts";
 const SCHEMA_PATH = "config/schema/transitions.schema.json";
 
 const TLA_VERSION = "1.8.0";
-const TLA_URL = `https://github.com/tlaplus/tlaplus/releases/download/v${TLA_VERSION}/tla2tools.jar`;
-/** GitHub release asset digest for tlaplus v1.8.0, confirmed 24 December 2026 after the asset was republished. */
-const TLA_SHA256 = "704bd66f31a55be2ae09fa9cda863360711b1bbbb8b24a843911d2e467205cd0";
+const TLA_JAR = `platform/gate/vendor/tla2tools-${TLA_VERSION}.jar`;
+/** SHA-256 of the vendored tla2tools.jar. The v1.8.0 GitHub asset is rebuilt from master and is not immutable. */
+const TLA_SHA256 = "9b36e67cd0e1200c7c9cb7cb33ee3b23ace9df55d15e90a9a939f04a5a771ea1";
 
 type Move = { readonly from: string; readonly to: string; readonly when: string };
 
@@ -650,26 +649,13 @@ function sha256File(path: string): string {
 }
 
 function tlaJar(): string {
-  const cache = join(homedir(), ".cache", "trio", `tla2tools-${TLA_VERSION}.jar`);
-  if (existsSync(cache) && sha256File(cache) === TLA_SHA256) return cache;
-  if (existsSync(cache)) rmSync(cache);
-  const dir = createTempDir("trio-tla-download-");
-  try {
-    const partial = join(dir, "tla2tools.jar");
-    const result = spawnSync("curl", ["-fsSL", "--retry", "3", "--retry-delay", "2", "-o", partial, TLA_URL], {
-      encoding: "utf8",
-    });
-    if (result.status !== 0) fail(`could not download ${TLA_URL}. ${result.stderr}`);
-    const hash = sha256File(partial);
-    if (hash !== TLA_SHA256) {
-      fail(`tla2tools.jar ${TLA_VERSION} checksum mismatch. Expected ${TLA_SHA256}, got ${hash}. Refusing to run TLC.`);
-    }
-    mkdirSync(dirname(cache), { recursive: true });
-    copyFileSync(partial, cache);
-    return cache;
-  } finally {
-    deleteTempDir(dir);
+  const jar = join(repoRoot(import.meta.url), TLA_JAR);
+  if (!existsSync(jar)) fail(`vendored ${TLA_JAR} is missing.`);
+  const hash = sha256File(jar);
+  if (hash !== TLA_SHA256) {
+    fail(`tla2tools.jar ${TLA_VERSION} checksum mismatch. Expected ${TLA_SHA256}, got ${hash}. Refusing to run TLC.`);
   }
+  return jar;
 }
 
 export function runTlc(root: string): { readonly output: string; readonly problem: string | undefined } {

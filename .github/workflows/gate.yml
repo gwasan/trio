@@ -16,9 +16,9 @@ on:
 
 # The scope check reads the diff and reviews. The gate job uploads
 # test-results with the Actions runtime token. Neither job grants actions write.
-# The TLA+ jar and the gitleaks archive are restored from ~/.cache/trio when
-# the cache hits. Each check downloads its pin otherwise and refuses a file
-# whose SHA-256 is not the pinned digest. A cache save the token cannot
+# The gitleaks archive and other downloaded check tools are restored from
+# ~/.cache/trio when the cache hits. Each download checks its SHA-256 pin.
+# TLC uses the vendored tla2tools.jar. A cache save the token cannot
 # perform warns and does not fail the job.
 permissions:
   contents: read
@@ -70,11 +70,11 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Cache TLA+ tools
+      - name: Cache check tools
         uses: actions/cache@v4
         with:
           path: ~/.cache/trio
-          key: tla2tools-v1.8.0-704bd66f31a55be2ae09fa9cda863360711b1bbbb8b24a843911d2e467205cd0
+          key: trio-check-tools-v1
 
       - name: Validation round dry run
         run: bash scripts/validation-round.sh --dry-run 1

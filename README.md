@@ -445,7 +445,7 @@ The `nextjs` scaffold declares Next.js 16.5.2, React 19.3.1, and react-dom 19.3.
 These are not open-source libraries, and this repository does not call them:
 
 - GitHub Actions, the hosted service that runs the workflows, is not open source. `actions/checkout@v4`, `actions/setup-node@v4`, `actions/setup-java@v4`, `actions/cache@v4`, and `pnpm/action-setup@v4` are MIT. The Actions runner is MIT.
-- The gate downloads TLA+ tools (`tla2tools.jar`, MIT) at the pinned release v1.8.0 and runs TLC on Eclipse Temurin (GPLv2 with the Classpath Exception). Those are check tools, not runtime dependencies.
+- The gate runs TLC from the vendored TLA+ tools (`platform/gate/vendor/tla2tools-1.8.0.jar`, MIT) on Eclipse Temurin (GPLv2 with the Classpath Exception). The jar is pinned by SHA-256 because the v1.8.0 GitHub asset is rebuilt from master. Those are check tools, not runtime dependencies.
 - The gate downloads gitleaks 8.30.1 (MIT) as a pinned linux x64 archive, checks its SHA-256, and scans the pull request diff. It is a check tool, not a runtime dependency.
 - Amazon Bedrock is named in configuration as the later model host. It is a hosted service. The model ids are data. The generated app signs one `Converse` request with Node's `node:crypto` (the Node.js licence). That signer is in this repository. It adds no package. The gate does not call Bedrock.
 - AWS Systems Manager Parameter Store (standard-tier `SecureString`) is the deploy-time store for a team's portal password. Helm and Compose record a secret id. The released runtime package declares `@aws-sdk/client-bedrock-runtime` for the agent runtime. The instance agent does not use that package. The gate does not call Parameter Store.

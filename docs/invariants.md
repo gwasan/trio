@@ -1,6 +1,6 @@
 # Invariants
 
-Implicit rules the code relies on. State and concurrency rules are in `specs/platform/model/WorkItem.tla` and were checked with TLC (tla2tools 1.8.0, SHA-256 `704bd66f31a55be2ae09fa9cda863360711b1bbbb8b24a843911d2e467205cd0`). TLC generated 140 states and found 71 distinct states. No invariant failed. Property rows use fast-check seed `20261216`.
+Implicit rules the code relies on. State and concurrency rules are in `specs/platform/model/WorkItem.tla` and were checked with TLC (tla2tools 1.8.0, SHA-256 `9b36e67cd0e1200c7c9cb7cb33ee3b23ace9df55d15e90a9a939f04a5a771ea1`). TLC generated 140 states and found 71 distinct states. No invariant failed. Property rows use fast-check seed `20261216`.
 
 | Invariant | Status | Evidence |
 | --- | --- | --- |
