@@ -105,8 +105,9 @@ mkdir -p "$work/fixtures/directory"
 printf '%s\n' '{"lookup":"proof-lookup"}' > "$work/fixtures/partial.json"
 refuses() {
   local file=$1 message=$2 output status=0
+  # No stdin: from a terminal, compose run under timeout is stopped for reading it and never returns.
   output=$(timeout 60 "${stack[@]}" run --rm --no-deps -T -v "$work/fixtures:/fixtures:ro" \
-    -e "TRIO_TEAM_PASSWORDS_FILE=/fixtures/$file" portal 2>&1) || status=$?
+    -e "TRIO_TEAM_PASSWORDS_FILE=/fixtures/$file" portal 2>&1 </dev/null) || status=$?
   if [[ "$status" -ne 1 || "$output" != *"Fix: $message"* ]]; then
     echo "Fix: the portal did not refuse $file. Exit $status: $output" >&2
     exit 1
