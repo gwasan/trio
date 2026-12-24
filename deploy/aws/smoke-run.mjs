@@ -1,7 +1,8 @@
-import { readFileSync, writeSync } from "node:fs";
+import { existsSync, readFileSync, writeSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 import { loadConfig } from "./read-config.mjs";
-import { probeDeployment, smokeChecklist, smokeProblems } from "../../template/app/deploy/app-stack.mjs";
+import { localAppTeams, probeDeployment, smokeChecklist, smokeProblems } from "../../template/app/deploy/app-stack.mjs";
 
 function argument(name) {
   const index = process.argv.indexOf(name);
@@ -31,10 +32,17 @@ try {
 const requestSeconds = Number(process.env.TRIO_SMOKE_REQUEST_TIMEOUT ?? "15");
 const timeoutMs = Number.isFinite(requestSeconds) && requestSeconds > 0 ? Math.round(requestSeconds * 1000) : 15000;
 
-for (const line of smokeChecklist(config.teams)) say(1, line);
+// Only a workspace with render-stack.mjs deploys per-team services. It deploys them for teams with local apps.
+const workspace = dirname(configPath);
+const appTeams = existsSync(join(workspace, "deploy/render-stack.mjs"))
+  ? localAppTeams(workspace, config.teams)
+  : config.teams;
+
+for (const line of smokeChecklist(config.teams, appTeams)) say(1, line);
 const checks = await probeDeployment({
   baseUrl,
   teams: config.teams,
+  appTeams,
   fetchImpl: fetch,
   timeoutMs,
   onCheck: (check) => say(1, `${check.ok ? "pass" : "fail"}: ${check.label} ${check.detail}`),

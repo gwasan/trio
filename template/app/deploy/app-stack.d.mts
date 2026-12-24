@@ -1,15 +1,18 @@
 export function nextConfigSource(team: string, basePath: string): string;
+export function localAppTeams(root: string, teams: readonly string[]): string[];
 export function renderStack(input: {
   appName: string;
   teams: readonly string[];
+  appTeams?: readonly string[];
   host: string;
   region: string;
   modelId: string;
 }): { compose: string; caddyfile: string };
-export function smokeChecklist(teams: readonly string[]): string[];
+export function smokeChecklist(teams: readonly string[], appTeams?: readonly string[]): string[];
 export function probeDeployment(input: {
   baseUrl: string;
   teams: readonly string[];
+  appTeams?: readonly string[];
   fetchImpl: (url: string, init?: RequestInit) => Promise<{
     ok: boolean;
     status: number;

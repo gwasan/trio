@@ -43,6 +43,6 @@ pnpm exec trio deploy smoke
 pnpm exec trio destroy aws --yes
 ```
 
-`smoke` checks `GET /<team>/health`, `GET /<team>/api/health`, and one `POST /agent/round-trip`. The instance is a t4g.medium with a 30 GB disk. `aws.budget_enabled` stays false so the existing account budget is left in place. `aws.ssh_cidr` empty keeps port 22 closed.
+`smoke` checks the portal, each `GET /team/<team>` login page, and one `POST /agent/round-trip`. For a team with an `apps/<team>/` folder it also checks `GET /<team>/health` and `GET /<team>/api/health`. A team added with `--target-repo` has no folder, so no web or api service is deployed for it. The instance is a t4g.medium with a 30 GB disk. `aws.budget_enabled` stays false so the existing account budget is left in place. `aws.ssh_cidr` empty keeps port 22 closed.
 
 Team portal passwords are `secret://team-<name>-password`. Put the value in AWS Systems Manager Parameter Store at deploy time. Do not commit it. Helm values record the secret id only.
