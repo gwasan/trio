@@ -50,10 +50,13 @@ test("the README allowBuilds blocks match the pnpm each version accepts", () => 
   assert.equal(blocks[0], allowBuildsYaml("10.33.4"));
   assert.equal(blocks[1], allowBuildsYaml("12.29.0"));
   assert.equal(supportedPnpm("10.33.4"), "10.33.4");
+  assert.equal(supportedPnpm("10.33.5"), "10.33.4");
+  assert.equal(supportedPnpm("10.34.6"), "10.33.4");
   assert.equal(supportedPnpm("12.29.0"), "12");
   assert.equal(supportedPnpm("12.0.0"), "12");
   assert.equal(supportedPnpm("11.0.0"), undefined);
-  assert.equal(supportedPnpm("10.33.5"), undefined);
+  assert.equal(supportedPnpm("10.33.3"), undefined);
+  assert.equal(supportedPnpm("9.15.0"), undefined);
   assert.equal(supportedPnpm("12.29.0-rc.1"), undefined);
 });
 

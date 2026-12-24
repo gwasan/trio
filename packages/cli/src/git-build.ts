@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 
 import { runtimeBuildAllows } from "../../../platform/gate/src/runtime-pack.ts";
+import { compareSemver, parseSemver } from "./semver.ts";
 
 /** pnpm 10.33.4 approves a git dependency's prepare script by package name. */
 export const PNPM_10_VERSION = "10.33.4";
@@ -12,14 +13,16 @@ export const PNPM_10_VERSION = "10.33.4";
 export const TRIO_GIT_URL = "https://github.com/gwasan/trio.git";
 export const TRIO_GIT_BUILD_KEY = `trio@git+${TRIO_GIT_URL}`;
 
-export const PNPM_REQUIREMENT = "pnpm 10.33.4 or pnpm 12.x";
+export const PNPM_REQUIREMENT = "pnpm 10.x (>= 10.33.4) or pnpm 12.x";
 
 export type GitFetch = "clone" | "tarball";
 export type SupportedPnpm = "10.33.4" | "12";
 
 export function supportedPnpm(version: string): SupportedPnpm | undefined {
-  if (version === PNPM_10_VERSION) return "10.33.4";
-  if (/^12\.\d+\.\d+$/.test(version)) return "12";
+  const parsed = parseSemver(version);
+  if (parsed === undefined) return undefined;
+  if (parsed[0] === 10 && compareSemver(version, PNPM_10_VERSION) >= 0) return "10.33.4";
+  if (parsed[0] === 12) return "12";
   return undefined;
 }
 

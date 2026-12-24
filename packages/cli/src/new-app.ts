@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
 
 import { parse } from "yaml";
 
@@ -138,12 +138,50 @@ function writeIdentity(dir: string, app: string, repo: string, owner: string, re
   writeFileSync(ownersPath, readFileSync(ownersPath, "utf8").replaceAll("@app-owner", `@${owner}`));
 }
 
+function relativeFileSpec(spec: string): boolean {
+  if (spec.startsWith("https://") || spec.startsWith("http://") || spec.startsWith("/")) return false;
+  if (spec.startsWith("file:")) {
+    const path = spec.slice("file:".length);
+    return path !== "" && !path.startsWith("/");
+  }
+  return spec.includes(".tgz");
+}
+
 function directTarballSpec(spec: string | undefined): string | undefined {
   if (spec === undefined) return undefined;
+  if (relativeFileSpec(spec)) return undefined;
   if (spec.includes(".tgz") || spec.startsWith("file:") || spec.startsWith("https://") || spec.startsWith("http://")) {
     return spec;
   }
   return undefined;
+}
+
+function localTarballName(version: string, kind: "trio" | "runtime" | "gate"): string {
+  if (kind === "trio") return `trio-${version}.tgz`;
+  return `trio-${kind}-${version}.tgz`;
+}
+
+function installLocalTarballs(dir: string, tgzDir: string, version: string): Record<string, string> | string {
+  const source = resolve(tgzDir);
+  if (!existsSync(source) || !statSync(source).isDirectory()) {
+    return `Fix: --tgz-dir must be a directory that contains ${localTarballName(version, "trio")}.`;
+  }
+  const required = localTarballName(version, "trio");
+  if (!existsSync(join(source, required))) {
+    return `Fix: --tgz-dir must contain ${required}.`;
+  }
+  const destination = join(dir, "tgz");
+  mkdirSync(destination, { recursive: true });
+  const specs: Record<string, string> = { trio: `file:tgz/${required}` };
+  for (const name of readdirSync(source)) {
+    if (!/^trio(?:-[a-z]+)?-\d+\.\d+\.\d+\.tgz$/.test(name)) continue;
+    cpSync(join(source, name), join(destination, name));
+  }
+  const runtime = localTarballName(version, "runtime");
+  const gate = localTarballName(version, "gate");
+  if (existsSync(join(destination, runtime))) specs["@trio/runtime"] = `file:tgz/${runtime}`;
+  if (existsSync(join(destination, gate))) specs["@trio/gate"] = `file:tgz/${gate}`;
+  return specs;
 }
 
 /** Tarball specs the current folder already installed. The generated app depends on each one directly. */
@@ -169,6 +207,7 @@ export function createApp(
   env: NodeJS.ProcessEnv = process.env,
   cwd: string = process.cwd(),
   identity: CreateAppIdentity = {},
+  tgzDir?: string,
 ): number {
   if (dir === undefined || dir === "") {
     console.error("Fix: create-trio needs a directory.");
@@ -211,6 +250,14 @@ export function createApp(
   }
   const trio = trioRootFrom(import.meta.url);
   const version = trioVersion(trio);
+  if (tgzDir !== undefined) {
+    const source = resolve(cwd, tgzDir);
+    const required = localTarballName(version, "trio");
+    if (!existsSync(source) || !statSync(source).isDirectory() || !existsSync(join(source, required))) {
+      console.error(`Fix: --tgz-dir must be a directory that contains ${required}.`);
+      return 1;
+    }
+  }
   mkdirSync(dir, { recursive: true });
   cpSync(join(trio, "template/app"), dir, { recursive: true });
   // pnpm pack stores this script as 0644. A shell skips it, and Turbo then execs
@@ -222,7 +269,12 @@ export function createApp(
   const npmrc = join(dir, ".npmrc");
   if (!existsSync(npmrc)) writeFileSync(npmrc, "engine-strict=true\n");
   writeFileSync(join(dir, ".gitignore"), appGitignore);
-  const release = installedReleaseSpecs(cwd);
+  const local = tgzDir === undefined ? undefined : installLocalTarballs(dir, resolve(cwd, tgzDir), version);
+  if (typeof local === "string") {
+    console.error(local);
+    return 1;
+  }
+  const release = local ?? installedReleaseSpecs(cwd);
   let pin = release.trio;
   delete release.trio;
   if (pin === undefined) {
@@ -236,7 +288,7 @@ export function createApp(
   }
   const workspace = join(dir, "pnpm-workspace.yaml");
   let workspaceText = applyAllowBuilds(readFileSync(workspace, "utf8"), pnpm);
-  if (releaseTarballSpec(pin)) workspaceText = omitTrioPrepareAllow(workspaceText);
+  if (releaseTarballSpec(pin) || pin.startsWith("file:tgz/")) workspaceText = omitTrioPrepareAllow(workspaceText);
   writeFileSync(workspace, workspaceText);
   const pkgPath = join(dir, "package.json");
   const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as {
@@ -254,8 +306,13 @@ export function createApp(
     }
   }
   writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
-  const commit = installedTrioCommit(trio);
-  if (commit !== undefined) retargetLockfile(dir, commit);
+  if (local !== undefined) {
+    const lockfile = join(dir, "pnpm-lock.yaml");
+    if (existsSync(lockfile)) rmSync(lockfile);
+  } else {
+    const commit = installedTrioCommit(trio);
+    if (commit !== undefined) retargetLockfile(dir, commit);
+  }
   console.log(`created ${dir} on trio ${version}`);
   return 0;
 }
