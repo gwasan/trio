@@ -158,6 +158,63 @@ refuses absent.json "TRIO_TEAM_PASSWORDS_FILE /fixtures/absent.json does not exi
 refuses directory "TRIO_TEAM_PASSWORDS_FILE is not a file."
 refuses partial.json "add a password for alerts"
 
+# The remote is a bare repository inside the container and gh is a stand-in, so nothing reaches GitHub.
+echo "proof: an approved build reaches the target repository in GitHub delivery mode"
+target=gwasan/trio-demo-truecontact
+cat > "$work/gh" <<SH
+#!/bin/sh
+case "\$1 \$2" in
+  "issue create") echo https://github.com/$target/issues/1 ;;
+  "pr create") echo https://github.com/$target/pull/2 ;;
+  *) exit 1 ;;
+esac
+SH
+chmod 755 "$work/gh"
+cat > "$work/delivery.yaml" <<YAML
+services:
+  portal:
+    environment:
+      TRIO_DELIVERY_MODE: github
+      GITHUB_TOKEN: proof-token
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: url.file:///srv/remotes/.insteadOf
+      GIT_CONFIG_VALUE_0: https://github.com/
+    volumes:
+      - $work/gh:/usr/local/bin/gh:ro
+YAML
+delivery=("${stack[@]}" -f "$work/delivery.yaml")
+"${delivery[@]}" up -d --wait --wait-timeout 120 portal
+base="http://$("${delivery[@]}" port portal 8080)"
+"${delivery[@]}" exec -T -e target="$target" portal sh -eu <<'SH'
+git init -q -b main /tmp/seed
+cd /tmp/seed
+mkdir src tests
+echo 'FROM scratch' > Dockerfile
+echo 'export {};' | tee src/app.ts > tests/app.test.ts
+echo '{"scripts":{"test":"node --test"}}' > package.json
+git add .
+git -c user.name=seed -c user.email=seed@localhost commit -qm seed
+git clone -q --bare /tmp/seed "/srv/remotes/$target.git"
+SH
+expect_page /team/lookup/chat '"approve-build"' "${json[@]}" \
+  --data '{"bot":"chief-of-staff","message":"Add a receipt note"}'
+select_body=$(node -e '
+const { messages } = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+const card = messages.flatMap((message) => message.blocks).findLast((block) => block.kind === "option-card");
+console.log(JSON.stringify({ bot: "chief-of-staff", cardId: card.payload.id, optionIds: ["approve-build"] }));
+' "$work/body")
+expect_page /team/lookup/select "https://github.com/$target/pull/2" "${json[@]}" --data "$select_body"
+grep -qF '"status":"qa-passed"' "$work/body" || { echo "Fix: delivery did not pass QA: $(head -c 2000 "$work/body")" >&2; exit 1; }
+"${delivery[@]}" exec -T portal git -C "/srv/remotes/$target.git" branch --list 'trio/lookup/*' | grep -F trio/lookup/
+expect_page /team/lookup/graph-state '"path":"src"' -b "$jar"
+
+echo "proof: the image's own gh gives git the token"
+checkout="/var/lib/trio/teams/lookup/checkout/${target/\//__}"
+printf 'protocol=https\nhost=github.com\n\n' \
+  | "${delivery[@]}" exec -T portal env PATH=/usr/bin:/bin git -C "$checkout" credential fill \
+  | grep -qx 'password=proof-token' || { echo "Fix: git got no token from gh." >&2; exit 1; }
+echo "token from gh auth git-credential"
+
 echo "proof: external workspace, deploy/compose.yaml installs from tgz/"
 "${dev[@]}" build --no-cache
 "${dev[@]}" up -d --wait --wait-timeout 180 || { "${dev[@]}" logs >&2; exit 1; }

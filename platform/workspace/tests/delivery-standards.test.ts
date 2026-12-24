@@ -32,6 +32,7 @@ test("engineer delivery fails a target checkout that has no Dockerfile or tests"
       team: "lookup",
       title: "Add a receipt note",
       repos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
+      teamDir: root,
       targetRoot: root,
     });
     assert.equal(missing.checks.some((check) => check.name === "dockerfile" && check.ok === false), true);
@@ -44,6 +45,7 @@ test("engineer delivery fails a target checkout that has no Dockerfile or tests"
       team: "lookup",
       title: "Add a receipt note",
       repos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
+      teamDir: root,
       targetRoot: root,
     });
     assert.equal(present.checks.some((check) => check.name === "dockerfile" && check.ok === true), true);
@@ -68,6 +70,7 @@ test("engineer delivery keeps a Trio team app and workspace checkout mergeable",
       team: "payments",
       title: "Add a receipt note",
       repos: [{ name: "payments", repo: "example/payments", defaultBranch: "main" }],
+      teamDir: teamApp,
       targetRoot: teamApp,
     });
     assert.equal(local.checks.every((check) => check.ok), true);
@@ -78,6 +81,7 @@ test("engineer delivery keeps a Trio team app and workspace checkout mergeable",
       team: "payments",
       title: "Add a receipt note",
       repos: [{ name: "payments", repo: "example/payments", defaultBranch: "main" }],
+      teamDir: workspace,
       targetRoot: workspace,
     });
     assert.equal(hosted.checks.every((check) => check.ok), true);

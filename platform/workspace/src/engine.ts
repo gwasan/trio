@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { dirname } from "node:path";
 
 import type { ModelProvider } from "../../model-provider/src/index.ts";
 import type { TeamStore, VisualBlock } from "../../team-store/src/index.ts";
@@ -241,6 +242,7 @@ async function runDelivery(ctx: EngineContext, request: string): Promise<void> {
     team: ctx.team,
     title: request,
     repos: ctx.targetRepos,
+    teamDir: dirname(ctx.store.file),
     ...(ctx.targetRoot === undefined ? {} : { targetRoot: ctx.targetRoot }),
   });
   ctx.store.upsertTask({

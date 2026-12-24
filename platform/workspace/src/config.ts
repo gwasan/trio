@@ -24,7 +24,17 @@ export function loadTargetRepos(root: string, team: string): TargetRepo[] {
   return [{ name: team, repo: `local/${team}`, defaultBranch: "main" }];
 }
 
-export function resolveTargetRoot(team: string, repos: readonly TargetRepo[], root?: string): string | undefined {
+/** Where GitHub delivery keeps its checkout of a team's target repository. */
+export function checkoutPath(teamDir: string, repo: TargetRepo): string {
+  return join(teamDir, "checkout", repo.repo.replace("/", "__"));
+}
+
+export function resolveTargetRoot(
+  team: string,
+  repos: readonly TargetRepo[],
+  root?: string,
+  teamDir?: string,
+): string | undefined {
   const fromEnv = process.env.TRIO_TARGET_ROOT;
   if (fromEnv !== undefined && fromEnv !== "" && existsSync(fromEnv)) return fromEnv;
   const named = repos[0]?.name;
@@ -35,6 +45,10 @@ export function resolveTargetRoot(team: string, repos: readonly TargetRepo[], ro
   if (root !== undefined) {
     const local = join(root, "apps", team);
     if (existsSync(local)) return local;
+  }
+  if (teamDir !== undefined && repos[0] !== undefined) {
+    const checkout = checkoutPath(teamDir, repos[0]);
+    if (existsSync(checkout)) return checkout;
   }
   return undefined;
 }
