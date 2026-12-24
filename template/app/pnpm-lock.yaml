@@ -9,7 +9,7 @@ importers:
   .:
     dependencies:
       trio:
-        specifier: github:gwasan/trio#v0.3.9
+        specifier: github:gwasan/trio#v0.3.10
         version: git+https://github.com/gwasan/trio.git#1f5046c63e7169f1c2f340e1e7742b45dbf3d4a9
     devDependencies:
       '@types/node':
@@ -1230,7 +1230,7 @@ packages:
 
   trio@git+https://github.com/gwasan/trio.git#1f5046c63e7169f1c2f340e1e7742b45dbf3d4a9:
     resolution: {commit: 1f5046c63e7169f1c2f340e1e7742b45dbf3d4a9, repo: https://github.com/gwasan/trio.git, type: git}
-    version: 0.3.9
+    version: 0.3.10
     engines: {node: '>=22.18.0'}
     hasBin: true
 
