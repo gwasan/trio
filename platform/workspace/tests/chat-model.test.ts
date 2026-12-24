@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 import { openTeamStore } from "../../team-store/src/index.ts";
 import type { ModelProvider } from "../../model-provider/src/index.ts";
-import { CHAT_MAX_TOKENS, handleChat, handleSelect, parseModelChat } from "../src/engine.ts";
+import { CHAT_MAX_TOKENS, handleChat, parseModelChat } from "../src/engine.ts";
 import { optionCardSchema } from "../src/schema.ts";
 
 process.env.TRIO_DELIVERY_MODE = "local";
