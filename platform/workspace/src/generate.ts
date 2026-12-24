@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 
 import { z } from "zod";
@@ -60,14 +60,51 @@ function secretProblem(path: string, content: string): string | undefined {
   return undefined;
 }
 
+function stripOuterFence(text: string): string {
+  let candidate = text.trim();
+  if (/^```(?:json)?(?:\s|$)/i.test(candidate)) {
+    candidate = candidate.replace(/^```(?:json)?\s*/i, "");
+    if (candidate.endsWith("```")) candidate = candidate.slice(0, -3).trim();
+  }
+  return candidate;
+}
+
+function sliceBalancedObject(text: string): string {
+  const start = text.indexOf("{");
+  if (start < 0) throw new Error("Fix: the model reply was not a JSON object.");
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let index = start; index < text.length; index += 1) {
+    const char = text[index];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (char === "\\") {
+        escaped = true;
+        continue;
+      }
+      if (char === '"') inString = false;
+      continue;
+    }
+    if (char === '"') {
+      inString = true;
+      continue;
+    }
+    if (char === "{") depth += 1;
+    if (char === "}") {
+      depth -= 1;
+      if (depth === 0) return text.slice(start, index + 1);
+    }
+  }
+  throw new Error("Fix: the model reply was not a JSON object.");
+}
+
 export function extractJsonObject(text: string): unknown {
-  const trimmed = text.trim();
-  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed)?.[1]?.trim();
-  const candidate = fenced ?? trimmed;
-  const start = candidate.indexOf("{");
-  const end = candidate.lastIndexOf("}");
-  if (start < 0 || end <= start) throw new Error("Fix: the model reply was not a JSON object.");
-  return JSON.parse(candidate.slice(start, end + 1)) as unknown;
+  const candidate = stripOuterFence(text);
+  return JSON.parse(sliceBalancedObject(candidate)) as unknown;
 }
 
 export function parseManifest(text: string): FileManifest {
@@ -127,7 +164,55 @@ function hasTests(root: string, files: readonly string[]): boolean {
   return existsSync(join(root, "tests"));
 }
 
+function declaredDependencyCount(pkg: { dependencies?: unknown; devDependencies?: unknown }): number {
+  const count = (value: unknown): number =>
+    value !== null && typeof value === "object" ? Object.keys(value as Record<string, unknown>).length : 0;
+  return count(pkg.dependencies) + count(pkg.devDependencies);
+}
+
+export function ensureNodeModulesIgnored(root: string): void {
+  const path = join(root, ".gitignore");
+  const existing = existsSync(path) ? readFileSync(path, "utf8") : "";
+  if (/(?:^|\n)node_modules\/?(?:\n|$)/.test(existing)) return;
+  const prefix = existing === "" || existing.endsWith("\n") ? existing : `${existing}\n`;
+  writeFileSync(path, `${prefix}node_modules\n`);
+}
+
+function packageJsonNeedsInstall(root: string): boolean {
+  const pkgPath = join(root, "package.json");
+  if (!existsSync(pkgPath)) return false;
+  let pkg: { dependencies?: unknown; devDependencies?: unknown };
+  try {
+    pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { dependencies?: unknown; devDependencies?: unknown };
+  } catch {
+    return false;
+  }
+  if (declaredDependencyCount(pkg) === 0) return false;
+  const modules = join(root, "node_modules");
+  if (!existsSync(modules)) return true;
+  return statSync(pkgPath).mtimeMs > statSync(modules).mtimeMs;
+}
+
+function installDependencies(root: string): { ok: boolean; out: string } {
+  const usePnpm = existsSync(join(root, "pnpm-lock.yaml"));
+  const bin = usePnpm ? "pnpm" : "npm";
+  const args = usePnpm ? ["install"] : ["install", "--no-audit", "--no-fund"];
+  const result = spawnSync(bin, args, {
+    cwd: root,
+    encoding: "utf8",
+    timeout: 120_000,
+    env: { ...process.env, CI: "1" },
+  });
+  const out = `${result.stdout ?? ""}${result.stderr ?? ""}`.trim();
+  return { ok: result.status === 0, out: out === "" ? `exit ${result.status ?? "missing"}` : out };
+}
+
 function runTests(root: string, command: string): { ok: boolean; out: string } {
+  ensureNodeModulesIgnored(root);
+  if (packageJsonNeedsInstall(root)) {
+    const installed = installDependencies(root);
+    if (!installed.ok) return { ok: false, out: `Fix: dependency install failed.\n${installed.out}` };
+  }
   const parts = command.trim().split(/\s+/);
   const bin = parts[0];
   if (bin === undefined) return { ok: false, out: "Fix: testCommand is empty." };
@@ -161,6 +246,8 @@ function engineerPrompt(input: {
     "files is an array of { path, content }. Paths are relative. Do not write inside .git or use parent directory segments.",
     "Follow Inverse Pyramid: deterministic code, strict schemas, layered automated tests.",
     "Ship a modular runnable app, a Dockerfile with a /health HTTP endpoint, and a local test command.",
+    "Prefer zero-dependency Node.js built-ins (node:http, node:test, node:assert) so apps and tests are fast, portable, and self-contained.",
+    "When the brief asks for a web app, customer page, UI, colours, or visual design, you MUST ship a real customer-facing HTML + CSS + interactive client-side JS web interface served at GET / (implementing the requested colours, typography, copy, and mobile-first layout) alongside JSON API endpoints and GET /health, and include an automated test asserting GET / returns HTTP 200 HTML with the requested UI elements and GET /health returns HTTP 200.",
     "Extend the existing repository. Do not delete or overwrite another team's files unless the brief requires an integration edit.",
     `Team: ${input.team}`,
     `Feature brief: ${input.title}`,
@@ -196,6 +283,7 @@ export async function generateProduct(input: {
       });
       const manifest = parseManifest(reply);
       writeManifest(input.checkout, manifest);
+      ensureNodeModulesIgnored(input.checkout);
       if (!dockerfileValid(input.checkout, manifest.dockerfilePath)) {
         throw new Error(`Fix: ${manifest.dockerfilePath} is missing or is not a valid Dockerfile.`);
       }

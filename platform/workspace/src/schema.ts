@@ -98,7 +98,7 @@ export const handoffDraftSchema = z
   .object({
     sourceTeam: z.string().regex(TEAM_NAME),
     targetTeam: z.string().regex(TEAM_NAME),
-    summary: z.string().min(1).max(800),
+    summary: z.string().min(1).max(4000),
     contract: z.string().min(1).max(800),
   })
   .strict();

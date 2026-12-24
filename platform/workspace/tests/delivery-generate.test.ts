@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import type { ModelProvider } from "../../model-provider/src/index.ts";
 import { runEngineer, runQualityAssurance } from "../src/delivery.ts";
@@ -327,4 +328,114 @@ test("missing model credentials fall back to marker delivery, and a live generat
   }
 });
 
+test("GitHub delivery installs generated dependencies and never commits node_modules", async () => {
+  const scratch = mkdtempSync(join(tmpdir(), "trio-delivery-install-"));
+  const saved = { ...process.env };
+  try {
+    const remotes = join(scratch, "remotes");
+    const remote = join(remotes, "example/shop.git");
+    const seed = join(scratch, "seed");
+    repository(seed, {
+      "README.md": "shop\n",
+      "vendor/tiny/package.json": `${JSON.stringify({ name: "tiny", version: trioVersion, type: "module", main: "index.js" })}\n`,
+      "vendor/tiny/index.js": "export const ready = true;\n",
+    });
+    git(scratch, "clone", "--bare", seed, remote);
+    githubEnv(scratch, remotes);
+    const teamDir = join(scratch, "data/teams/lookup");
+    const result = await runEngineer({
+      team: "lookup",
+      title: "Add a lookup service that uses a local dependency",
+      repos: [shopRepo],
+      teamDir,
+      provider: stubProvider(() =>
+        JSON.stringify({
+          files: [
+            {
+              path: "package.json",
+              content: `${JSON.stringify(
+                {
+                  type: "module",
+                  dependencies: { tiny: "file:./vendor/tiny" },
+                  scripts: { test: "node --test tests/dep.test.js", start: "node src/server.js" },
+                },
+                null,
+                2,
+              )}\n`,
+            },
+            {
+              path: "src/server.js",
+              content: generatedApp.files[1]?.content ?? "",
+            },
+            {
+              path: "tests/dep.test.js",
+              content: `import assert from "node:assert/strict";
+import { test } from "node:test";
+import { ready } from "tiny";
+test("installed dependency is importable", () => {
+  assert.equal(ready, true);
+});
+`,
+            },
+            generatedApp.files[3] ?? { path: "Dockerfile", content: "FROM scratch\n" },
+          ],
+          summary: "Add a lookup service that imports an installed dependency.",
+          testCommand: "node --test tests/dep.test.js",
+          dockerfilePath: "Dockerfile",
+        }),
+      ),
+    });
+    assert.deepEqual(result.checks.filter((check) => !check.ok), []);
+    const checkout = checkoutPath(teamDir, shopRepo);
+    assert.equal(existsSync(join(checkout, "node_modules/tiny/index.js")), true);
+    assert.match(readFileSync(join(checkout, ".gitignore"), "utf8"), /(?:^|\n)node_modules\/?(?:\n|$)/);
+    const committed = git(remote, "ls-tree", "-r", "--name-only", result.branch);
+    assert.equal(committed.split("\n").some((file) => file === "node_modules" || file.startsWith("node_modules/")), false);
+    assert.equal(committed.split("\n").includes(".gitignore"), true);
+  } finally {
+    process.env = saved;
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test("prepareCheckout cleans leftover untracked files before starting a new delivery branch", async () => {
+  const scratch = mkdtempSync(join(tmpdir(), "trio-delivery-clean-"));
+  const saved = { ...process.env };
+  try {
+    const remotes = join(scratch, "remotes");
+    const remote = join(remotes, "example/shop.git");
+    repository(join(scratch, "seed"), { "README.md": "shop\n" });
+    git(scratch, "clone", "--bare", join(scratch, "seed"), remote);
+    githubEnv(scratch, remotes);
+    const teamDir = join(scratch, "data/teams/lookup");
+    const first = await runEngineer({
+      team: "lookup",
+      title: "Add a lookup health service",
+      repos: [shopRepo],
+      teamDir,
+      provider: stubProvider(() => JSON.stringify(generatedApp)),
+    });
+    assert.equal(first.checks.every((check) => check.ok), true);
+    const checkout = checkoutPath(teamDir, shopRepo);
+    writeFileSync(join(checkout, "leftover-from-failed-run.js"), "export const dirty = true;\n");
+    writeFileSync(join(checkout, "README.md"), "dirty tracked file\n");
+    const second = await runEngineer({
+      team: "lookup",
+      title: "Add a second lookup health service",
+      repos: [shopRepo],
+      teamDir,
+      provider: stubProvider(() => JSON.stringify(generatedApp)),
+    });
+    assert.equal(second.checks.every((check) => check.ok), true);
+    assert.equal(existsSync(join(checkout, "leftover-from-failed-run.js")), false);
+    const committed = git(remote, "ls-tree", "-r", "--name-only", second.branch);
+    assert.equal(committed.split("\n").includes("leftover-from-failed-run.js"), false);
+    assert.equal(git(remote, "show", `${second.branch}:README.md`).includes("dirty tracked file"), false);
+  } finally {
+    process.env = saved;
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+const trioVersion = (JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../../package.json"), "utf8")) as { version: string }).version;
 const shopRepo = { name: "shop", repo: "example/shop", defaultBranch: "main" };

@@ -97,6 +97,43 @@ test("engineer and custom bots also call the configured model", async () => {
   }
 });
 
+test("a json-fenced chief reply with a nested mermaid fence still produces ranked option cards", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "trio-chat-mermaid-"));
+  const store = openTeamStore({ team: "lookup", dataDir });
+  try {
+    const payload = {
+      reply: "Lookup can search contacts three ways.",
+      diagram: "```mermaid\nflowchart LR\nCustomer-->Lookup\n```",
+      options: [
+        { id: "approve-build", label: "Approve lookup search", detail: "Recommended. Build the search." },
+        { id: "adjust-scope", label: "Narrow the search", detail: "Keep chatting to narrow the request." },
+        { id: "hold", label: "Hold for now", detail: "Save the plan without starting work." },
+      ],
+    };
+    const ctx = {
+      team: "lookup",
+      store,
+      teams: ["lookup", "verification"],
+      targetRepos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
+      provider: stubProvider(() => `\`\`\`json\n${JSON.stringify(payload, null, 2)}\n\`\`\``),
+    };
+    await handleChat(ctx, "chief-of-staff", "How should lookup search contacts?");
+    const last = store.listMessages("chief-of-staff").filter((message) => message.role === "assistant").at(-1);
+    assert.ok(last !== undefined);
+    assert.match(last.text, /search contacts three ways/i);
+    assert.equal(last.text.includes("```json"), false);
+    const card = optionCardSchema.parse(last.blocks.find((block) => block.kind === "option-card")?.payload);
+    assert.equal(card.options.length, 3);
+    assert.equal(card.options[0]?.id, "approve-build");
+    assert.equal(card.options[0]?.rank, 1);
+    assert.equal(card.options[0]?.recommended, true);
+    assert.match(card.options[0]?.label ?? "", /lookup search/i);
+  } finally {
+    store.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
 test("chat falls back to the deterministic reply when no model provider is configured", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "trio-chat-fallback-"));
   const store = openTeamStore({ team: "payments", dataDir });
