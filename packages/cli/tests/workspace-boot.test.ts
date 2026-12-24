@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 import { createTempDir, deleteTempDir } from "../../../platform/gate/src/temp-dir.ts";
 import { main } from "../src/cli.ts";
-import { trioRootFrom } from "../src/version.ts";
+import { trioExecArgs, trioRootFrom } from "../src/version.ts";
 
 const trio = trioRootFrom(import.meta.url);
 const teams = ["lookup", "verification", "alerts"] as const;
@@ -29,6 +29,37 @@ function installApp(dir: string): NodeJS.ProcessEnv {
   delete env.AWS_REGION;
   return env;
 }
+
+test("a packed trio install runs workspace boot from dist when TypeScript sources are absent", () => {
+  const root = createTempDir("trio-packed-boot-");
+  try {
+    mkdirSync(join(root, "dist/platform/gate/src"), { recursive: true });
+    mkdirSync(join(root, "dist/platform/portal/src"), { recursive: true });
+    writeFileSync(join(root, "dist/platform/gate/src/workspace-boot.js"), "export {};\n");
+    writeFileSync(join(root, "dist/platform/portal/src/server.js"), "export {};\n");
+    assert.deepEqual(trioExecArgs(root, "dist/platform/gate/src/workspace-boot.js", "platform/gate/src/workspace-boot.ts"), [
+      join(root, "dist/platform/gate/src/workspace-boot.js"),
+    ]);
+    assert.deepEqual(trioExecArgs(root, "dist/platform/portal/src/server.js", "platform/portal/src/server.ts"), [
+      join(root, "dist/platform/portal/src/server.js"),
+    ]);
+    assert.equal(existsSync(join(root, "platform/gate/src/workspace-boot.ts")), false);
+    assert.equal(existsSync(join(root, "platform/portal/src/server.ts")), false);
+    const source = createTempDir("trio-source-boot-");
+    try {
+      mkdirSync(join(source, "platform/gate/src"), { recursive: true });
+      writeFileSync(join(source, "platform/gate/src/workspace-boot.ts"), "export {};\n");
+      assert.deepEqual(trioExecArgs(source, "dist/platform/gate/src/workspace-boot.js", "platform/gate/src/workspace-boot.ts"), [
+        "--experimental-strip-types",
+        join(source, "platform/gate/src/workspace-boot.ts"),
+      ]);
+    } finally {
+      deleteTempDir(source);
+    }
+  } finally {
+    deleteTempDir(root);
+  }
+});
 
 test("trio gate boots an external workspace locally and serves health and team pages", { timeout: 180_000 }, async () => {
   const parent = createTempDir("trio-workspace-boot-");

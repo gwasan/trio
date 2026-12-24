@@ -35,7 +35,7 @@ import { runPackageTasks } from "./turbo-run.ts";
 import { gateSteps } from "./gate-steps.ts";
 
 import { parseSemver } from "./semver.ts";
-import { trioRootFrom, trioVersion } from "./version.ts";
+import { trioExecArgs, trioRootFrom, trioVersion } from "./version.ts";
 
 const require = createRequire(import.meta.url);
 
@@ -481,7 +481,7 @@ function checkApp(appRoot: string): number {
   if (externalRepoOnlyWorkspace(appRoot)) {
     const boot = spawnSync(
       process.execPath,
-      ["--experimental-strip-types", join(trioRoot, "platform/gate/src/workspace-boot.ts"), appRoot],
+      [...trioExecArgs(trioRoot, "dist/platform/gate/src/workspace-boot.js", "platform/gate/src/workspace-boot.ts"), appRoot],
       { cwd: appRoot, encoding: "utf8", timeout: 30_000, maxBuffer: 20 * 1024 * 1024 },
     );
     if (boot.status !== 0) {

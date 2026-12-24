@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -62,6 +62,12 @@ test("parallel dist builds do not share a staging directory", async () => {
     rmSync(`${out}.lock`, { force: true });
     rmSync(`${out}.publish-${process.pid}`, { recursive: true, force: true });
   }
+});
+
+test("pack stamp skips dist publish scratch directories", () => {
+  const pack = readFileSync(join(repo, "scripts/pack-release.ts"), "utf8");
+  assert.match(pack, /name\.startsWith\("dist\.publish-"\)/);
+  assert.match(pack, /error\.code === "ENOENT"/);
 });
 
 test("concurrent packs do not race on dist publish temp files", async () => {
