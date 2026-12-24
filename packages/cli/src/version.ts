@@ -20,6 +20,13 @@ export function trioRootFrom(start: string): string {
   throw new Error("Fix: the trio package root was not found. Install trio from the GitHub release or github:gwasan/trio.");
 }
 
+/** Packed installs ship compiled files under dist/. A source checkout can run the TypeScript. */
+export function trioExecArgs(root: string, compiled: string, source: string): string[] {
+  const built = join(root, compiled);
+  if (existsSync(built)) return [built];
+  return ["--experimental-strip-types", join(root, source)];
+}
+
 export function trioVersion(root: string): string {
   const parsed = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version?: string };
   if (typeof parsed.version !== "string" || parseSemver(parsed.version) === undefined) {

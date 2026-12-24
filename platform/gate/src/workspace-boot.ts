@@ -1,12 +1,11 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createServer } from "node:net";
-import { join } from "node:path";
 
 import { isDirectRun } from "./is-main.ts";
 import { portalLinks } from "../../portal/src/links.ts";
 import { approvedTeams } from "./teams.ts";
 import { externalRepoOnlyWorkspace } from "./external-workspace.ts";
-import { trioRootFrom } from "../../../packages/cli/src/version.ts";
+import { trioExecArgs, trioRootFrom } from "../../../packages/cli/src/version.ts";
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -62,7 +61,7 @@ export async function workspaceBootProblems(appRoot: string, trioRoot: string): 
   delete env.AWS_SESSION_TOKEN;
   delete env.AWS_REGION;
   delete env.AWS_DEFAULT_REGION;
-  const child = spawn(process.execPath, ["--experimental-strip-types", join(trioRoot, "platform/portal/src/server.ts")], {
+  const child = spawn(process.execPath, trioExecArgs(trioRoot, "dist/platform/portal/src/server.js", "platform/portal/src/server.ts"), {
     cwd: appRoot,
     env,
     stdio: ["ignore", "pipe", "pipe"],
