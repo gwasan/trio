@@ -30,7 +30,7 @@ const SCHEMA_PATH = "config/schema/transitions.schema.json";
 const TLA_VERSION = "1.8.0";
 const TLA_URL = `https://github.com/tlaplus/tlaplus/releases/download/v${TLA_VERSION}/tla2tools.jar`;
 /** GitHub release asset digest for tlaplus v1.8.0, confirmed 24 December 2026 after the asset was republished. */
-const TLA_SHA256 = "146093074e502bcb04763af8c32bb70d29f7ce7bc1a0f1107b139725385dcf89";
+const TLA_SHA256 = "704bd66f31a55be2ae09fa9cda863360711b1bbbb8b24a843911d2e467205cd0";
 
 type Move = { readonly from: string; readonly to: string; readonly when: string };
 

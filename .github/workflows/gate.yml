@@ -74,7 +74,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/trio
-          key: tla2tools-v1.8.0-146093074e502bcb04763af8c32bb70d29f7ce7bc1a0f1107b139725385dcf89
+          key: tla2tools-v1.8.0-704bd66f31a55be2ae09fa9cda863360711b1bbbb8b24a843911d2e467205cd0
 
       - name: Validation round dry run
         run: bash scripts/validation-round.sh --dry-run 1
