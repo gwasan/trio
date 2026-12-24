@@ -1,5 +1,5 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
 
@@ -64,6 +64,9 @@ function readBody(req, limit = 2048) {
 export function loadPasswords(filePath) {
   if (typeof filePath !== "string" || filePath === "" || !existsSync(filePath)) {
     throw new Error("Fix: TRIO_TEAM_PASSWORDS_FILE does not exist.");
+  }
+  if (!statSync(filePath).isFile()) {
+    throw new Error("Fix: TRIO_TEAM_PASSWORDS_FILE is not a file. Docker makes a directory when the host file is missing.");
   }
   let parsed;
   try {
@@ -173,6 +176,9 @@ export function startPortal(port = 8080, options = {}) {
       ? process.env.TRIO_TEAMS.split(",").map((part) => part.trim()).filter(Boolean)
       : Object.keys(passwords));
   const teams = configuredTeams.length > 0 ? configuredTeams : Object.keys(passwords);
+  if (teams.length === 0) throw new Error("Fix: set TRIO_TEAMS or add a team to TRIO_TEAM_PASSWORDS_FILE.");
+  const unset = teams.filter((team) => !Object.hasOwn(passwords, team));
+  if (unset.length > 0) throw new Error(`Fix: add a password for ${unset.join(", ")} to TRIO_TEAM_PASSWORDS_FILE.`);
   const external = new Set((process.env.TRIO_EXTERNAL_TEAMS ?? "").split(",").map((part) => part.trim()).filter(Boolean));
 
   const server = createServer((req, res) => {
@@ -245,7 +251,13 @@ function isDirectRun() {
 
 if (isDirectRun()) {
   const port = Number(process.env.PORT ?? "8080");
-  const server = startPortal(Number.isInteger(port) && port > 0 ? port : 8080);
+  let server;
+  try {
+    server = startPortal(Number.isInteger(port) && port > 0 ? port : 8080);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : "Fix: the portal could not start.");
+    process.exit(1);
+  }
   const stop = () => {
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 500).unref();

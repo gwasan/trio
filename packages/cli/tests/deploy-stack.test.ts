@@ -153,6 +153,34 @@ test("a workspace with local apps keeps its web and api services and copies tgz/
   }
 });
 
+test("the container portal exits with a Fix line when its passwords are missing", () => {
+  const parent = createTempDir("trio-deploy-settings-");
+  try {
+    const partial = join(parent, "partial.json");
+    const empty = join(parent, "empty.json");
+    writeFileSync(partial, JSON.stringify({ lookup: "pw-lookup" }));
+    writeFileSync(empty, "{}");
+    const cases = [
+      { file: join(parent, "absent.json"), teams: "lookup", fix: /does not exist/ },
+      { file: parent, teams: "lookup", fix: /is not a file/ },
+      { file: partial, teams: "lookup,alerts,operations", fix: /add a password for alerts, operations / },
+      { file: empty, teams: "", fix: /set TRIO_TEAMS/ },
+    ];
+    for (const item of cases) {
+      const result = spawnSync(process.execPath, [join(trio, "template/app/deploy/portal.mjs")], {
+        encoding: "utf8",
+        env: { ...process.env, PORT: "0", TRIO_TEAMS: item.teams, TRIO_TEAM_PASSWORDS_FILE: item.file },
+        timeout: 10_000,
+      });
+      assert.equal(result.status, 1, `${item.file}\n${result.stdout}${result.stderr}`);
+      assert.match(result.stderr, /^Fix: [^\n]+\n$/);
+      assert.match(result.stderr, item.fix);
+    }
+  } finally {
+    deleteTempDir(parent);
+  }
+});
+
 test("the external-repo portal serves /health and every /team page, and trio deploy smoke passes", async () => {
   const parent = createTempDir("trio-deploy-smoke-");
   const servers: Server[] = [];
