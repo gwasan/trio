@@ -114,6 +114,51 @@ test("written handoff approval records an issue and stays out of the other team 
   }
 });
 
+test("a long product brief that mentions handoff still plans, and Skip does not store skip as the target team", async () => {
+  const lookup = open("lookup");
+  try {
+    const ctx = {
+      team: "lookup",
+      store: lookup.store,
+      targetRepos: [{ name: "trio-demo-truecontact", repo: "example/trio-demo-truecontact", defaultBranch: "main" }],
+      teams: ["lookup", "verification"],
+    };
+    await handleChat(
+      ctx,
+      "chief-of-staff",
+      "Build a mobile-first contact lookup web app for customers. Customers search by phone or email and see verified contact cards. When identity checks are required, the lookup team should use a written cross-team handoff to verification. Include a Dockerfile, automated tests, and a health endpoint.",
+    );
+    const plan = optionCardSchema.parse(
+      lookup.store.listMessages("chief-of-staff").flatMap((message) => message.blocks).find((block) => block.kind === "option-card")?.payload,
+    );
+    assert.equal(plan.purpose, "plan");
+    assert.equal(plan.options[0]?.id, "approve-build");
+
+    await handleChat(ctx, "chief-of-staff", "Need a cross-team handoff for the lookup contract");
+    const target = optionCardSchema.parse(
+      lookup.store
+        .listMessages("chief-of-staff")
+        .flatMap((message) => message.blocks)
+        .filter((block) => block.kind === "option-card")
+        .at(-1)?.payload,
+    );
+    assert.equal(target.context?.needsTarget, true);
+    await handleSelect(ctx, "chief-of-staff", { cardId: target.id, optionIds: [], skip: true });
+    const after = lookup.store.listMessages("chief-of-staff").filter((message) => message.role === "assistant").at(-1);
+    assert.equal(after?.text, "Skipped. Nothing changed.");
+    assert.equal(lookup.store.listHandoffs().some((item) => item.targetTeam === "skip"), false);
+    const nextHandoff = lookup.store
+      .listMessages("chief-of-staff")
+      .flatMap((message) => message.blocks)
+      .filter((block) => block.kind === "handoff")
+      .map((block) => block.payload as { targetTeam?: string });
+    assert.equal(nextHandoff.some((item) => item.targetTeam === "skip"), false);
+  } finally {
+    lookup.store.close();
+    rmSync(lookup.dataDir, { recursive: true, force: true });
+  }
+});
+
 test("adjust scope presents a stepped ranked card and returns a new plan", async () => {
   const { dataDir, store } = open("payments");
   try {

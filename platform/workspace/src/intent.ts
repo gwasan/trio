@@ -13,6 +13,8 @@ const STATUS = /\b(status|progress|what.?s going on|tasks?)\b/i;
 const EXPLICIT_HANDOFF =
   /\b(?:write|create|send|raise|open|make|need)\b[\s\S]{0,80}\b(?:cross[- ]team\s+)?(?:handoff|hand[- ]off)\b|\bcross[- ]team handoff\b|^(?:please\s+)?(?:handoff|hand off)\b/i;
 const LATER_HANDOFF = /\b(?:later|afterwards|after that)\b/i;
+const HANDOFF_ASK =
+  /^(?:please\s+)?(?:write|create|send|raise|open|make|need)\b[\s\S]{0,80}\b(?:handoff|hand[- ]off)\b|^(?:please\s+)?(?:handoff|hand off)\b/i;
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -27,8 +29,12 @@ export function configuredHandoffTarget(text: string, teams: readonly string[]):
 }
 
 function explicitHandoff(text: string): boolean {
-  if (FEATURE.test(text) && LATER_HANDOFF.test(text) && /\b(?:handoff|hand off)\b/i.test(text)) return false;
-  return EXPLICIT_HANDOFF.test(text);
+  if (!EXPLICIT_HANDOFF.test(text)) return false;
+  if (FEATURE.test(text) && LATER_HANDOFF.test(text) && /\b(?:handoff|hand[- ]off)\b/i.test(text)) return false;
+  const sentences = text.split(/[.!?]+/).map((part) => part.trim()).filter((part) => part !== "");
+  if (text.length > 240 || sentences.length > 2) return false;
+  if (FEATURE.test(text) && !HANDOFF_ASK.test(text)) return false;
+  return HANDOFF_ASK.test(text) || sentences.length <= 2;
 }
 
 export function classifyIntent(message: string, teams: readonly string[] = []): Intent {

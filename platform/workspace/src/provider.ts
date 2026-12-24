@@ -97,7 +97,7 @@ export async function completeOrFallback(
   provider: ModelProvider | undefined,
   message: string,
   fallback: string,
-  maxTokens = 1024,
+  maxTokens = 4096,
 ): Promise<string> {
   if (provider === undefined) return fallback;
   try {

@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import type { ModelProvider } from "../../model-provider/src/index.ts";
-import { extractJsonObject, generateProduct } from "../src/generate.ts";
+import { checkoutHasAutomatedTests, extractJsonObject, generateProduct, parseManifest } from "../src/generate.ts";
 
 function stubProvider(script: (message: string) => string): ModelProvider {
   return {
@@ -86,6 +86,66 @@ test("health payload is ok", () => {
     assert.match(prompt, /CSS/i);
     assert.match(prompt, /GET \/health/);
     assert.match(prompt, /mobile-first/i);
+    assert.match(prompt, /tests\/\*\.test\.js/);
+    assert.match(prompt, /scripts\.test/);
+    assert.match(prompt, /process\.env\.PORT \|\| 3000/);
+    assert.match(prompt, /require\.main === module/);
+  } finally {
+    rmSync(checkout, { recursive: true, force: true });
+  }
+});
+
+test("parseManifest accepts /Dockerfile and ./Dockerfile and defaults a blank path", () => {
+  const files = [
+    { path: "Dockerfile", content: "FROM node:22-alpine\n" },
+    { path: "tests/health.test.js", content: "export {};\n" },
+  ];
+  const base = {
+    files,
+    summary: "Ship a lookup service.",
+    testCommand: "node --test tests/health.test.js",
+  };
+  assert.equal(parseManifest(JSON.stringify({ ...base, dockerfilePath: "/Dockerfile" })).dockerfilePath, "Dockerfile");
+  assert.equal(parseManifest(JSON.stringify({ ...base, dockerfilePath: "./Dockerfile" })).dockerfilePath, "Dockerfile");
+  assert.equal(parseManifest(JSON.stringify({ ...base, dockerfilePath: "" })).dockerfilePath, "Dockerfile");
+  assert.equal(parseManifest(JSON.stringify(base)).dockerfilePath, "Dockerfile");
+  assert.throws(() => parseManifest(JSON.stringify({ ...base, dockerfilePath: "../Dockerfile" })), /relative path/);
+});
+
+test("generateProduct accepts a root test.js wired through package.json scripts.test", async () => {
+  const checkout = mkdtempSync(join(tmpdir(), "trio-generate-testjs-"));
+  try {
+    const result = await generateProduct({
+      checkout,
+      team: "lookup",
+      title: "Add a lookup health service",
+      provider: stubProvider(() =>
+        JSON.stringify({
+          files: [
+            {
+              path: "package.json",
+              content: `${JSON.stringify({ type: "module", scripts: { test: "node test.js" } }, null, 2)}\n`,
+            },
+            {
+              path: "test.js",
+              content: `import assert from "node:assert/strict";
+assert.equal(1 + 1, 2);
+console.log("ok");
+`,
+            },
+            {
+              path: "Dockerfile",
+              content: "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nEXPOSE 3000\nCMD [\"node\", \"server.js\"]\n",
+            },
+          ],
+          summary: "Add a lookup service with a root test.js file.",
+          testCommand: "node test.js",
+          dockerfilePath: "/Dockerfile",
+        }),
+      ),
+    });
+    assert.equal(result.ok, true, result.detail);
+    assert.equal(checkoutHasAutomatedTests(checkout), true);
   } finally {
     rmSync(checkout, { recursive: true, force: true });
   }

@@ -1,11 +1,11 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import type { ModelProvider } from "../../model-provider/src/index.ts";
 import { checkoutPath } from "./config.ts";
-import { ensureNodeModulesIgnored, generateProduct } from "./generate.ts";
+import { checkoutHasAutomatedTests, ensureNodeModulesIgnored, generateProduct } from "./generate.ts";
 import type { TargetRepo } from "./schema.ts";
 
 export type DeliveryMode = "github" | "local";
@@ -41,21 +41,7 @@ function localId(team: string, title: string): string {
 }
 
 function hasTestFile(root: string): boolean {
-  const stack = [root];
-  while (stack.length > 0) {
-    const dir = stack.pop();
-    if (dir === undefined) continue;
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      if (entry.name === "node_modules" || entry.name === ".git" || entry.name === "dist") continue;
-      const path = join(dir, entry.name);
-      if (entry.isDirectory()) {
-        stack.push(path);
-        continue;
-      }
-      if (entry.name.endsWith(".test.ts") || entry.name.endsWith(".test.js") || entry.name.endsWith(".spec.ts")) return true;
-    }
-  }
-  return false;
+  return checkoutHasAutomatedTests(root);
 }
 
 function trioOwnedCheckout(root: string): boolean {
@@ -65,7 +51,7 @@ function trioOwnedCheckout(root: string): boolean {
 
 function productStandardChecks(root: string): { name: string; ok: boolean; detail: string }[] {
   const dockerfile = existsSync(join(root, "Dockerfile"));
-  const tests = hasTestFile(root) || existsSync(join(root, "tests"));
+  const tests = hasTestFile(root);
   let local = dockerfile;
   const pkgFile = join(root, "package.json");
   if (existsSync(pkgFile)) {

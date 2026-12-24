@@ -21,11 +21,11 @@ const manifestSchema = z
       .max(80),
     summary: z.string().min(1).max(2000),
     testCommand: z.string().min(1).max(240),
-    dockerfilePath: z.string().min(1).max(240),
+    dockerfilePath: z.string().max(240).optional(),
   })
   .strict();
 
-export type FileManifest = z.infer<typeof manifestSchema>;
+export type FileManifest = Omit<z.infer<typeof manifestSchema>, "dockerfilePath"> & { dockerfilePath: string };
 
 export type GenerateResult = {
   readonly ok: boolean;
@@ -107,6 +107,17 @@ export function extractJsonObject(text: string): unknown {
   return JSON.parse(sliceBalancedObject(candidate)) as unknown;
 }
 
+export function normalizeDockerfilePath(path: string | undefined, files: readonly { readonly path: string }[]): string {
+  let value = (path ?? "").trim().replaceAll("\\", "/");
+  while (value.startsWith("./")) value = value.slice(2);
+  while (value.startsWith("/")) value = value.slice(1);
+  if (value === "") {
+    const found = files.find((file) => file.path === "Dockerfile" || file.path.endsWith("/Dockerfile"));
+    if (found !== undefined) value = found.path;
+  }
+  return value;
+}
+
 export function parseManifest(text: string): FileManifest {
   const parsed = manifestSchema.safeParse(extractJsonObject(text));
   if (!parsed.success) throw new Error("Fix: the model reply did not match the file manifest schema.");
@@ -115,9 +126,10 @@ export function parseManifest(text: string): FileManifest {
     const secret = secretProblem(file.path, file.content);
     if (secret !== undefined) throw new Error(secret);
   }
-  if (!safeRelativePath(parsed.data.dockerfilePath)) throw new Error("Fix: dockerfilePath must be a relative path.");
+  const dockerfilePath = normalizeDockerfilePath(parsed.data.dockerfilePath, parsed.data.files);
+  if (!safeRelativePath(dockerfilePath)) throw new Error("Fix: dockerfilePath must be a relative path.");
   if (!allowedTestCommand(parsed.data.testCommand)) throw new Error("Fix: testCommand must be a local node, npm, or pnpm test command.");
-  return parsed.data;
+  return { ...parsed.data, dockerfilePath };
 }
 
 function allowedTestCommand(command: string): boolean {
@@ -159,9 +171,47 @@ function dockerfileValid(root: string, dockerfilePath: string): boolean {
   return /^\s*FROM\s+\S+/m.test(text) && text.trim() !== "";
 }
 
-function hasTests(root: string, files: readonly string[]): boolean {
-  if (files.some((file) => /\.(?:test|spec)\.(?:ts|js|mjs)$/.test(file) || file.startsWith("tests/"))) return true;
-  return existsSync(join(root, "tests"));
+export function isAutomatedTestPath(file: string): boolean {
+  const normalized = file.replaceAll("\\", "/");
+  const base = normalized.split("/").at(-1) ?? normalized;
+  if (/^test\.(?:js|mjs|ts)$/i.test(base)) return true;
+  if (/\.(?:test|spec)\./i.test(base)) return true;
+  return /(?:^|\/)tests?\//.test(normalized);
+}
+
+function scriptTestFiles(root: string): string[] {
+  const pkgPath = join(root, "package.json");
+  if (!existsSync(pkgPath)) return [];
+  try {
+    const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { scripts?: { test?: unknown } };
+    const script = typeof pkg.scripts?.test === "string" ? pkg.scripts.test : "";
+    return [...script.matchAll(/(?:^|[\s"'=])((?:\.\/)?[\w./-]+\.(?:js|mjs|cjs|ts|tsx))/g)].map((match) =>
+      (match[1] ?? "").replace(/^\.\//, ""),
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function checkoutHasAutomatedTests(root: string, files: readonly string[] = []): boolean {
+  if (files.some((file) => isAutomatedTestPath(file))) return true;
+  if (existsSync(join(root, "tests")) || existsSync(join(root, "test"))) return true;
+  const stack = [root];
+  while (stack.length > 0) {
+    const dir = stack.pop();
+    if (dir === undefined) continue;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === "node_modules" || entry.name === ".git" || entry.name === "dist") continue;
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        stack.push(path);
+        continue;
+      }
+      const rel = relative(root, path).replaceAll("\\", "/");
+      if (isAutomatedTestPath(rel)) return true;
+    }
+  }
+  return scriptTestFiles(root).some((file) => file !== "" && existsSync(join(root, file)));
 }
 
 function declaredDependencyCount(pkg: { dependencies?: unknown; devDependencies?: unknown }): number {
@@ -246,6 +296,8 @@ function engineerPrompt(input: {
     "files is an array of { path, content }. Paths are relative. Do not write inside .git or use parent directory segments.",
     "Follow Inverse Pyramid: deterministic code, strict schemas, layered automated tests.",
     "Ship a modular runnable app, a Dockerfile with a /health HTTP endpoint, and a local test command.",
+    "Place automated tests in tests/*.test.js or test/*.test.js and wire package.json scripts.test to run them.",
+    "The Dockerfile CMD must start the server so it listens on process.env.PORT || 3000 when the container runs. If the server module exports start(), call it when the file is executed directly, for example if (require.main === module) start() or the ESM equivalent.",
     "Prefer zero-dependency Node.js built-ins (node:http, node:test, node:assert) so apps and tests are fast, portable, and self-contained.",
     "When the brief asks for a web app, customer page, UI, colours, or visual design, you MUST ship a real customer-facing HTML + CSS + interactive client-side JS web interface served at GET / (implementing the requested colours, typography, copy, and mobile-first layout) alongside JSON API endpoints and GET /health, and include an automated test asserting GET / returns HTTP 200 HTML with the requested UI elements and GET /health returns HTTP 200.",
     "Extend the existing repository. Do not delete or overwrite another team's files unless the brief requires an integration edit.",
@@ -287,7 +339,7 @@ export async function generateProduct(input: {
       if (!dockerfileValid(input.checkout, manifest.dockerfilePath)) {
         throw new Error(`Fix: ${manifest.dockerfilePath} is missing or is not a valid Dockerfile.`);
       }
-      if (!hasTests(input.checkout, manifest.files.map((file) => file.path))) {
+      if (!checkoutHasAutomatedTests(input.checkout, manifest.files.map((file) => file.path))) {
         throw new Error("Fix: add automated tests for the product.");
       }
       const tested = runTests(input.checkout, manifest.testCommand);

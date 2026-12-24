@@ -6,16 +6,20 @@ import { test } from "node:test";
 
 import { openTeamStore } from "../../team-store/src/index.ts";
 import type { ModelProvider } from "../../model-provider/src/index.ts";
-import { handleChat } from "../src/engine.ts";
+import { CHAT_MAX_TOKENS, handleChat, handleSelect, parseModelChat } from "../src/engine.ts";
 import { optionCardSchema } from "../src/schema.ts";
 
 process.env.TRIO_DELIVERY_MODE = "local";
 
-function stubProvider(reply: (message: string) => string): ModelProvider {
+function stubProvider(
+  reply: (message: string) => string,
+  seenTokens: number[] = [],
+): ModelProvider {
   return {
     id: "openai-compatible",
     modelId: "stub-chat",
     async complete(request) {
+      if (request.maxTokens !== undefined) seenTokens.push(request.maxTokens);
       return reply(request.message);
     },
   };
@@ -25,6 +29,7 @@ test("team chat calls the model with team context and returns a domain-aware rep
   const dataDir = mkdtempSync(join(tmpdir(), "trio-chat-model-"));
   const store = openTeamStore({ team: "lookup", dataDir });
   const seen: string[] = [];
+  const seenTokens: number[] = [];
   try {
     const ctx = {
       team: "lookup",
@@ -42,7 +47,7 @@ test("team chat calls the model with team context and returns a domain-aware rep
             { id: "hold", label: "Hold for now", detail: "Save the plan without starting work." },
           ],
         });
-      }),
+      }, seenTokens),
     };
     await handleChat(ctx, "chief-of-staff", "Add a receipt note on the fare");
     await handleChat(ctx, "chief-of-staff", "How should lookup search contacts?");
@@ -60,6 +65,10 @@ test("team chat calls the model with team context and returns a domain-aware rep
     assert.match(seen[1] ?? "", /lookup/i);
     assert.match(seen[1] ?? "", /example\/shop/);
     assert.match(seen[1] ?? "", /Add a receipt note on the fare/);
+    assert.match(seen[1] ?? "", /2-3 concise sentences/);
+    assert.match(seen[1] ?? "", /under 180 characters/);
+    assert.equal(CHAT_MAX_TOKENS >= 4096, true);
+    assert.equal(seenTokens.every((value) => value >= 4096), true);
   } finally {
     store.close();
     rmSync(dataDir, { recursive: true, force: true });
@@ -128,6 +137,48 @@ test("a json-fenced chief reply with a nested mermaid fence still produces ranke
     assert.equal(card.options[0]?.rank, 1);
     assert.equal(card.options[0]?.recommended, true);
     assert.match(card.options[0]?.label ?? "", /lookup search/i);
+  } finally {
+    store.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("a truncated chief JSON reply salvages prose and complete options instead of raw braces", async () => {
+  const truncated = `\`\`\`json
+{
+  "reply": "Lookup can search contacts by phone and show the matching customer first.",
+  "diagram": "flowchart LR\\nCustomer-->Lookup",
+  "options": [
+    { "id": "approve-build", "label": "Approve lookup phone search", "detail": "Recommended. Build the lookup search." },
+    { "id": "adjust-scope", "label": "Narrow to exact phone match", "detail": "Keep chatting to narrow the request." },
+    { "id": "hold", "label": "Hold for now", "detail": "Save the plan without starting work."
+`;
+  const salvaged = parseModelChat(truncated);
+  assert.match(salvaged.reply, /search contacts by phone/i);
+  assert.equal(salvaged.reply.includes("```json"), false);
+  assert.equal(salvaged.reply.includes("{"), false);
+  assert.equal((salvaged.options ?? []).length, 2);
+  assert.equal(salvaged.options?.[0]?.id, "approve-build");
+
+  const dataDir = mkdtempSync(join(tmpdir(), "trio-chat-truncated-"));
+  const store = openTeamStore({ team: "lookup", dataDir });
+  try {
+    const ctx = {
+      team: "lookup",
+      store,
+      teams: ["lookup", "verification"],
+      targetRepos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
+      provider: stubProvider(() => truncated),
+    };
+    await handleChat(ctx, "chief-of-staff", "How should lookup search contacts?");
+    const last = store.listMessages("chief-of-staff").filter((message) => message.role === "assistant").at(-1);
+    assert.ok(last !== undefined);
+    assert.match(last.text, /search contacts by phone/i);
+    assert.equal(last.text.includes("```json"), false);
+    assert.equal(/^\s*\{/.test(last.text), false);
+    const card = optionCardSchema.parse(last.blocks.find((block) => block.kind === "option-card")?.payload);
+    assert.equal(card.options[0]?.id, "approve-build");
+    assert.equal(card.options.length, 2);
   } finally {
     store.close();
     rmSync(dataDir, { recursive: true, force: true });
