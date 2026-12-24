@@ -1,3 +1,6 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+
 import { caddyImage } from "./images.mjs";
 import { redact } from "./bedrock.mjs";
 
@@ -127,6 +130,11 @@ export function nextConfigSource(team, basePath) {
   return `const nextConfig = { ${fields.join(", ")} };\nexport default nextConfig;\n`;
 }
 
+/** Teams with source under apps/. A --target-repo team has none, so nothing can be built for it. */
+export function localAppTeams(root, teams) {
+  return teams.filter((team) => ["web", "api"].some((area) => existsSync(join(root, "apps", team, area))));
+}
+
 function healthcheck(url) {
   return `    healthcheck:
       test:
@@ -142,7 +150,7 @@ function healthcheck(url) {
       start_period: 20s`;
 }
 
-export function renderStack({ appName, teams, host, region, modelId: model, acme = "" }) {
+export function renderStack({ appName, teams, appTeams = teams, host, region, modelId: model, acme = "" }) {
   if (!appNamePattern.test(appName)) fail("app must be a lowercase name.");
   if (!Array.isArray(teams) || teams.length === 0) fail("teams must list at least one team. Add a team before deploying.");
   const seen = new Set();
@@ -156,8 +164,11 @@ export function renderStack({ appName, teams, host, region, modelId: model, acme
   if (!modelPattern.test(model)) fail("the model id must be a Bedrock model id.");
   if (acme !== "" && !/^[^\s@{}]+@[^\s@{}]+$/.test(acme)) fail("acme email must be a single address.");
 
+  const local = teams.filter((team) => appTeams.includes(team));
+  const external = teams.filter((team) => !appTeams.includes(team));
+
   const blocks = [`name: ${appName}`, "", "services:"];
-  for (const team of teams) {
+  for (const team of local) {
     blocks.push(
       `  ${team}-web:`,
       "    build:",
@@ -194,6 +205,7 @@ export function renderStack({ appName, teams, host, region, modelId: model, acme
     '      PORT: "8080"',
     `      TRIO_APP: ${appName}`,
     `      TRIO_TEAMS: ${teams.join(",")}`,
+    ...(external.length > 0 ? [`      TRIO_EXTERNAL_TEAMS: ${external.join(",")}`] : []),
     "      TRIO_TEAM_PASSWORDS_FILE: /run/trio/passwords.json",
     "      TRIO_DATA_DIR: /var/lib/trio",
     "      TRIO_PROVIDER: bedrock",
@@ -238,7 +250,7 @@ export function renderStack({ appName, teams, host, region, modelId: model, acme
     "      - caddy-config:/config",
     "    depends_on:",
   );
-  for (const team of teams) {
+  for (const team of local) {
     blocks.push(`      ${team}-web:`, "        condition: service_healthy", `      ${team}-api:`, "        condition: service_healthy");
   }
   blocks.push("      portal:", "        condition: service_healthy", "      agent:", "        condition: service_healthy", "    restart: unless-stopped", "", "volumes:", "  caddy-data:", "  caddy-config:", "");
@@ -246,7 +258,7 @@ export function renderStack({ appName, teams, host, region, modelId: model, acme
   const caddy = [];
   if (acme !== "") caddy.push("{", `\temail ${acme}`, "}", "");
   caddy.push(`${host} {`, "\thandle /agent/* {", "\t\treverse_proxy agent:8090", "\t}");
-  for (const team of teams) {
+  for (const team of local) {
     const matcher = `@team_${team.replaceAll("-", "_")}`;
     caddy.push(
       `\thandle_path /${team}/api/* {`,
@@ -262,12 +274,15 @@ export function renderStack({ appName, teams, host, region, modelId: model, acme
   return { compose: `${blocks.join("\n")}\n`, caddyfile: `${caddy.join("\n")}\n` };
 }
 
-export function smokeChecklist(teams) {
+export function smokeChecklist(teams, appTeams = teams) {
   const lines = ["Smoke checks:", "GET / for the portal home page (HTML)"];
+  if (teams.some((team) => !appTeams.includes(team))) lines.push("GET /health for the portal");
   for (const team of teams) {
-    lines.push(`GET /${team}/health for the ${team} web`);
-    lines.push(`GET /${team}/api/health for the ${team} api`);
-    lines.push(`GET /${team}/ for the ${team} page (HTML)`);
+    if (appTeams.includes(team)) {
+      lines.push(`GET /${team}/health for the ${team} web`);
+      lines.push(`GET /${team}/api/health for the ${team} api`);
+      lines.push(`GET /${team}/ for the ${team} page (HTML)`);
+    }
     lines.push(`GET /team/${team} for the ${team} login page (HTTP 200)`);
     lines.push(`GET /team/${team} with Basic Auth for the ${team} login gate (HTTP 401)`);
   }
@@ -419,6 +434,7 @@ async function probeRoundTrip(url, fetchImpl, message, timeoutMs) {
 export async function probeDeployment({
   baseUrl,
   teams,
+  appTeams = teams,
   fetchImpl,
   message = "Reply with the word ready.",
   timeoutMs,
@@ -431,10 +447,15 @@ export async function probeDeployment({
     if (onCheck !== undefined) onCheck(check);
   };
   record(await probeHtmlPage(`${base}/`, "portal home", fetchImpl, timeoutMs));
+  if (teams.some((team) => !appTeams.includes(team))) {
+    record(await probeOne(`${base}/health`, "portal health", fetchImpl, timeoutMs));
+  }
   for (const team of teams) {
-    record(await probeOne(`${base}/${team}/health`, `${team} web`, fetchImpl, timeoutMs));
-    record(await probeOne(`${base}/${team}/api/health`, `${team} api`, fetchImpl, timeoutMs));
-    record(await probeHtmlPage(`${base}/${team}/`, `${team} page`, fetchImpl, timeoutMs));
+    if (appTeams.includes(team)) {
+      record(await probeOne(`${base}/${team}/health`, `${team} web`, fetchImpl, timeoutMs));
+      record(await probeOne(`${base}/${team}/api/health`, `${team} api`, fetchImpl, timeoutMs));
+      record(await probeHtmlPage(`${base}/${team}/`, `${team} page`, fetchImpl, timeoutMs));
+    }
     for (const check of await probeLoginGate(`${base}/team/${team}`, team, fetchImpl, timeoutMs)) record(check);
   }
   record(await probeRoundTrip(`${base}/agent/round-trip`, fetchImpl, message, timeoutMs));

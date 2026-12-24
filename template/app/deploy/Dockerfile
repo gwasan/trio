@@ -5,7 +5,9 @@ WORKDIR /app
 RUN corepack enable && corepack prepare pnpm@10.33.4 --activate
 
 COPY package.json pnpm-workspace.yaml .npmrc trio.config.yaml ./
-COPY apps ./apps
+# A --target-repo workspace has no apps/, and only trio init --tgz-dir writes tgz/. A glob copies nothing then.
+COPY app[s] ./apps/
+COPY tg[z] ./tgz/
 COPY config ./config
 COPY deploy ./deploy
 

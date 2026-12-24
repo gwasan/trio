@@ -482,7 +482,7 @@ function checkApp(appRoot: string): number {
     const boot = spawnSync(
       process.execPath,
       [...trioExecArgs(trioRoot, "dist/platform/gate/src/workspace-boot.js", "platform/gate/src/workspace-boot.ts"), appRoot],
-      { cwd: appRoot, encoding: "utf8", timeout: 30_000, maxBuffer: 20 * 1024 * 1024 },
+      { cwd: appRoot, encoding: "utf8", timeout: 60_000, maxBuffer: 20 * 1024 * 1024 },
     );
     if (boot.status !== 0) {
       const output = `${boot.stdout ?? ""}${boot.stderr ?? ""}`.trim();
@@ -490,6 +490,7 @@ function checkApp(appRoot: string): number {
       else console.error("Fix: the local workspace boot check failed.");
       return 1;
     }
+    process.stdout.write(boot.stdout);
     console.log("workspace boot: ok");
   }
 

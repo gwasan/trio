@@ -7,6 +7,8 @@ RUN corepack enable && corepack prepare pnpm@10.33.4 --activate
 COPY package.json pnpm-workspace.yaml .npmrc ./
 COPY apps ./apps
 COPY config ./config
+# trio init --tgz-dir pins file:tgz packages. The glob copies nothing when tgz/ is absent.
+COPY tg[z] ./tgz/
 
 RUN pnpm install --ignore-scripts
 

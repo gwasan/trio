@@ -1,5 +1,5 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
 
@@ -65,6 +65,9 @@ export function loadPasswords(filePath) {
   if (typeof filePath !== "string" || filePath === "" || !existsSync(filePath)) {
     throw new Error("Fix: TRIO_TEAM_PASSWORDS_FILE does not exist.");
   }
+  if (!statSync(filePath).isFile()) {
+    throw new Error("Fix: TRIO_TEAM_PASSWORDS_FILE is not a file. Docker makes a directory when the host file is missing.");
+  }
   let parsed;
   try {
     parsed = JSON.parse(readFileSync(filePath, "utf8"));
@@ -85,9 +88,13 @@ export function loadPasswords(filePath) {
   return out;
 }
 
-function layout(title, appName, teams, body) {
+function teamHome(team, external) {
+  return external.has(team) ? `/team/${escapeHtml(team)}` : `/${escapeHtml(team)}`;
+}
+
+function layout(title, appName, teams, external, body) {
   const nav = teams
-    .map((name) => `<li><a href="/${escapeHtml(name)}">${escapeHtml(name)}</a></li>`)
+    .map((name) => `<li><a href="${teamHome(name, external)}">${escapeHtml(name)}</a></li>`)
     .join("");
   return `<!DOCTYPE html>
 <html lang="en">
@@ -118,31 +125,39 @@ function layout(title, appName, teams, body) {
 </html>`;
 }
 
-function renderIndex(appName, teams) {
+function renderIndex(appName, teams, external) {
   const items = teams
-    .map(
-      (team) =>
-        `<li><strong>${escapeHtml(team)}</strong><span class="links"><a href="/${escapeHtml(team)}">Open app</a><a href="/team/${escapeHtml(team)}">Team login</a></span></li>`,
-    )
+    .map((team) => {
+      const app = external.has(team) ? "" : `<a href="/${escapeHtml(team)}">Open app</a>`;
+      return `<li><strong>${escapeHtml(team)}</strong><span class="links">${app}<a href="/team/${escapeHtml(team)}">Team login</a></span></li>`;
+    })
     .join("");
-  return layout(`${appName} portal`, appName, teams, `<h1>Teams</h1><p>Choose a team to open its web app or sign in to its team portal.</p><ul class="teams">${items}</ul>`);
+  const intro = teams.every((team) => external.has(team))
+    ? "Choose a team to sign in to its team portal."
+    : "Choose a team to open its web app or sign in to its team portal.";
+  return layout(`${appName} portal`, appName, teams, external, `<h1>Teams</h1><p>${intro}</p><ul class="teams">${items}</ul>`);
 }
 
-function renderLogin(appName, team, teams) {
+function renderLogin(appName, team, teams, external) {
   return layout(
     `${team} login`,
     appName,
     teams,
+    external,
     `<h1>${escapeHtml(team)} team login</h1><p>Enter the team password to open the ${escapeHtml(team)} portal.</p><form method="post" action="/team/${escapeHtml(team)}"><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required><button type="submit">Sign in</button></form>`,
   );
 }
 
-function renderTeam(appName, team, teams) {
+function renderTeam(appName, team, teams, external) {
+  const app = external.has(team)
+    ? ""
+    : `<li><a href="/${escapeHtml(team)}">Open ${escapeHtml(team)} web app</a></li><li><a href="/${escapeHtml(team)}/api/health">Check ${escapeHtml(team)} API health</a></li>`;
   return layout(
     `${team} team`,
     appName,
     teams,
-    `<h1>${escapeHtml(team)}</h1><p>Signed in to ${escapeHtml(team)}.</p><ul><li><a href="/${escapeHtml(team)}">Open ${escapeHtml(team)} web app</a></li><li><a href="/${escapeHtml(team)}/api/health">Check ${escapeHtml(team)} API health</a></li><li><a href="/">Back to all teams</a></li></ul>`,
+    external,
+    `<h1>${escapeHtml(team)}</h1><p>Signed in to ${escapeHtml(team)}.</p><ul>${app}<li><a href="/">Back to all teams</a></li></ul>`,
   );
 }
 
@@ -161,6 +176,10 @@ export function startPortal(port = 8080, options = {}) {
       ? process.env.TRIO_TEAMS.split(",").map((part) => part.trim()).filter(Boolean)
       : Object.keys(passwords));
   const teams = configuredTeams.length > 0 ? configuredTeams : Object.keys(passwords);
+  if (teams.length === 0) throw new Error("Fix: set TRIO_TEAMS or add a team to TRIO_TEAM_PASSWORDS_FILE.");
+  const unset = teams.filter((team) => !Object.hasOwn(passwords, team));
+  if (unset.length > 0) throw new Error(`Fix: add a password for ${unset.join(", ")} to TRIO_TEAM_PASSWORDS_FILE.`);
+  const external = new Set((process.env.TRIO_EXTERNAL_TEAMS ?? "").split(",").map((part) => part.trim()).filter(Boolean));
 
   const server = createServer((req, res) => {
     void (async () => {
@@ -175,7 +194,7 @@ export function startPortal(port = 8080, options = {}) {
         return;
       }
       if (pathname === "/") {
-        send(res, 200, "text/html; charset=utf-8", renderIndex(appName, teams));
+        send(res, 200, "text/html; charset=utf-8", renderIndex(appName, teams, external));
         return;
       }
       const match = /^\/team\/([a-z][a-z0-9-]{0,31})$/.exec(pathname);
@@ -198,19 +217,19 @@ export function startPortal(port = 8080, options = {}) {
         const authorization = req.headers.authorization;
         const basicAttempt = typeof authorization === "string" && authorization.startsWith("Basic ");
         if (basicAttempt || method === "POST") {
-          send(res, 401, basicAttempt ? "text/plain; charset=utf-8" : "text/html; charset=utf-8", basicAttempt ? "Unauthorized" : renderLogin(appName, team, teams), {
+          send(res, 401, basicAttempt ? "text/plain; charset=utf-8" : "text/html; charset=utf-8", basicAttempt ? "Unauthorized" : renderLogin(appName, team, teams, external), {
             "www-authenticate": 'Basic realm="trio"',
           });
           return;
         }
-        send(res, 200, "text/html; charset=utf-8", renderLogin(appName, team, teams));
+        send(res, 200, "text/html; charset=utf-8", renderLogin(appName, team, teams, external));
         return;
       }
       const extra = {};
       if (method === "POST") {
         extra["set-cookie"] = `trio_${team}=${sessionToken(team, expected)}; HttpOnly; SameSite=Lax; Path=/`;
       }
-      send(res, 200, "text/html; charset=utf-8", renderTeam(appName, team, teams), extra);
+      send(res, 200, "text/html; charset=utf-8", renderTeam(appName, team, teams, external), extra);
     })().catch(() => {
       if (!res.headersSent) send(res, 500, "text/plain; charset=utf-8", "Portal error");
     });
@@ -232,7 +251,13 @@ function isDirectRun() {
 
 if (isDirectRun()) {
   const port = Number(process.env.PORT ?? "8080");
-  const server = startPortal(Number.isInteger(port) && port > 0 ? port : 8080);
+  let server;
+  try {
+    server = startPortal(Number.isInteger(port) && port > 0 ? port : 8080);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : "Fix: the portal could not start.");
+    process.exit(1);
+  }
   const stop = () => {
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 500).unref();

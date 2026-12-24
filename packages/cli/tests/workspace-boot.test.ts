@@ -78,6 +78,7 @@ test("trio gate boots an external workspace locally and serves health and team p
     });
     const output = `${gated.stdout ?? ""}\n${gated.stderr ?? ""}`;
     assert.equal(gated.status, 0, output);
+    assert.match(output, /scripted chat turn: ok/);
     assert.match(output, /workspace boot: ok/);
   } finally {
     deleteTempDir(parent);

@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 
-import { readStackInputs, renderStack } from "./app-stack.mjs";
+import { localAppTeams, readStackInputs, renderStack } from "./app-stack.mjs";
 
 const host = process.env.TRIO_HOST ?? "";
 const region = process.env.AWS_REGION || process.env.TRIO_REGION || "";
@@ -10,6 +10,7 @@ const inputs = readStackInputs(readFileSync("trio.config.yaml", "utf8"));
 const rendered = renderStack({
   appName: inputs.appName,
   teams: inputs.teams,
+  appTeams: localAppTeams(".", inputs.teams),
   host,
   region: region || inputs.region,
   modelId: model || inputs.models[0] || "",

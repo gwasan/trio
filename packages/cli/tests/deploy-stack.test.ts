@@ -1,0 +1,254 @@
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import { dirname, join, resolve } from "node:path";
+import { test } from "node:test";
+import { pathToFileURL } from "node:url";
+
+import { parse } from "yaml";
+
+import { createTempDir, deleteTempDir } from "../../../platform/gate/src/temp-dir.ts";
+import { initWorkspace } from "../src/init.ts";
+import { trioRootFrom, trioVersion } from "../src/version.ts";
+
+const trio = trioRootFrom(import.meta.url);
+const version = trioVersion(trio);
+const externalTeams = ["lookup", "verification", "alerts", "operations", "architecture", "compliance-sre"];
+
+type Service = {
+  readonly build?: { readonly context: string; readonly dockerfile: string };
+  readonly environment?: Record<string, string>;
+  readonly depends_on?: Record<string, unknown>;
+};
+
+function initWithTarballs(parent: string, extra: readonly string[]): string {
+  const downloads = join(parent, "downloads");
+  const dir = join(parent, "trio-demo");
+  mkdirSync(downloads);
+  for (const name of [`trio-${version}.tgz`, `trio-runtime-${version}.tgz`, `trio-gate-${version}.tgz`]) {
+    writeFileSync(join(downloads, name), `${name}\n`);
+  }
+  const env = { ...process.env };
+  delete env.TRIO_GATE_PACK;
+  const status = initWorkspace(
+    [dir, "--tgz-dir", downloads, "--git-url", "https://github.com/example/trio-demo.git", "--app", "trio-demo", ...extra],
+    env,
+    parent,
+  );
+  assert.equal(status, 0);
+  return dir;
+}
+
+/** The same command cloud-init runs inside the node image before `docker compose up`. */
+function renderStack(dir: string): { services: Record<string, Service>; caddyfile: string } {
+  const result = spawnSync(process.execPath, ["deploy/render-stack.mjs"], {
+    cwd: dir,
+    encoding: "utf8",
+    env: { ...process.env, TRIO_HOST: "203-0-113-10.sslip.io", AWS_REGION: "ap-southeast-2" },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const compose = parse(readFileSync(join(dir, "deploy/stack.compose.yaml"), "utf8")) as {
+    services: Record<string, Service>;
+  };
+  return { services: compose.services, caddyfile: readFileSync(join(dir, "deploy/Caddyfile"), "utf8") };
+}
+
+function dockerfileProblems(composeFile: string, services: Record<string, Service>): string[] {
+  const problems: string[] = [];
+  for (const [name, service] of Object.entries(services)) {
+    if (service.build === undefined) continue;
+    const context = resolve(dirname(composeFile), service.build.context);
+    const dockerfile = join(context, service.build.dockerfile);
+    if (!existsSync(dockerfile)) {
+      problems.push(`${name}: ${service.build.dockerfile} does not exist`);
+      continue;
+    }
+    let tarballsCopied = false;
+    for (const line of readFileSync(dockerfile, "utf8").split("\n")) {
+      if (/^RUN .*\bpnpm install\b/.test(line) && existsSync(join(context, "tgz")) && !tarballsCopied) {
+        problems.push(`${name}: pnpm install runs before tgz/ is copied`);
+      }
+      if (!line.startsWith("COPY ")) continue;
+      const sources = line.split(/\s+/).slice(1).filter((part) => !part.startsWith("--")).slice(0, -1);
+      for (const source of sources) {
+        if (new RegExp(`^${source}$`).test("tgz")) tarballsCopied = true;
+        // A bracket glob such as app[s] copies nothing when the folder is absent. BuildKit accepts that.
+        if (!source.includes("[") && !existsSync(join(context, source))) {
+          problems.push(`${name}: COPY source ${source} does not exist`);
+        }
+      }
+    }
+  }
+  return problems;
+}
+
+function upstreams(caddyfile: string): string[] {
+  return [...new Set([...caddyfile.matchAll(/reverse_proxy ([a-z0-9-]+):\d+/g)].map((match) => match[1] ?? ""))].sort();
+}
+
+function localCompose(dir: string): { file: string; services: Record<string, Service> } {
+  const file = join(dir, "deploy/compose.yaml");
+  return { file, services: (parse(readFileSync(file, "utf8")) as { services: Record<string, Service> }).services };
+}
+
+async function portOf(server: Server): Promise<number> {
+  if (!server.listening) await once(server, "listening");
+  const address = server.address();
+  return typeof address === "object" && address !== null ? address.port : 0;
+}
+
+test("an external-repo workspace renders no app services, and every COPY source and upstream exists", () => {
+  const parent = createTempDir("trio-deploy-external-");
+  try {
+    const dir = initWithTarballs(parent, [
+      "--teams",
+      externalTeams.join(","),
+      "--target-repo",
+      "gwasan/trio-demo-truecontact",
+    ]);
+    assert.equal(existsSync(join(dir, "apps")), false);
+    assert.equal(existsSync(join(dir, "tgz", `trio-${version}.tgz`)), true);
+    const stack = renderStack(dir);
+    assert.deepEqual(Object.keys(stack.services).sort(), ["agent", "caddy", "portal"]);
+    assert.deepEqual(upstreams(stack.caddyfile), ["agent", "portal"]);
+    assert.deepEqual(Object.keys(stack.services.caddy?.depends_on ?? {}).sort(), ["agent", "portal"]);
+    assert.deepEqual(dockerfileProblems(join(dir, "deploy/stack.compose.yaml"), stack.services), []);
+    const local = localCompose(dir);
+    assert.deepEqual(dockerfileProblems(local.file, local.services), []);
+  } finally {
+    deleteTempDir(parent);
+  }
+});
+
+test("a workspace with local apps keeps its web and api services and copies tgz/ before pnpm install", () => {
+  const parent = createTempDir("trio-deploy-local-");
+  try {
+    const dir = initWithTarballs(parent, ["--teams", "payments,orders"]);
+    const stack = renderStack(dir);
+    assert.deepEqual(Object.keys(stack.services).sort(), [
+      "agent",
+      "caddy",
+      "orders-api",
+      "orders-web",
+      "payments-api",
+      "payments-web",
+      "portal",
+    ]);
+    assert.deepEqual(upstreams(stack.caddyfile), [
+      "agent",
+      "orders-api",
+      "orders-web",
+      "payments-api",
+      "payments-web",
+      "portal",
+    ]);
+    assert.equal(stack.services.portal?.environment?.TRIO_EXTERNAL_TEAMS, undefined);
+    assert.deepEqual(dockerfileProblems(join(dir, "deploy/stack.compose.yaml"), stack.services), []);
+    const local = localCompose(dir);
+    assert.deepEqual(dockerfileProblems(local.file, local.services), []);
+  } finally {
+    deleteTempDir(parent);
+  }
+});
+
+test("the container portal exits with a Fix line when its passwords are missing", () => {
+  const parent = createTempDir("trio-deploy-settings-");
+  try {
+    const partial = join(parent, "partial.json");
+    const empty = join(parent, "empty.json");
+    writeFileSync(partial, JSON.stringify({ lookup: "pw-lookup" }));
+    writeFileSync(empty, "{}");
+    const cases = [
+      { file: join(parent, "absent.json"), teams: "lookup", fix: /does not exist/ },
+      { file: parent, teams: "lookup", fix: /is not a file/ },
+      { file: partial, teams: "lookup,alerts,operations", fix: /add a password for alerts, operations / },
+      { file: empty, teams: "", fix: /set TRIO_TEAMS/ },
+    ];
+    for (const item of cases) {
+      const result = spawnSync(process.execPath, [join(trio, "template/app/deploy/portal.mjs")], {
+        encoding: "utf8",
+        env: { ...process.env, PORT: "0", TRIO_TEAMS: item.teams, TRIO_TEAM_PASSWORDS_FILE: item.file },
+        timeout: 10_000,
+      });
+      assert.equal(result.status, 1, `${item.file}\n${result.stdout}${result.stderr}`);
+      assert.match(result.stderr, /^Fix: [^\n]+\n$/);
+      assert.match(result.stderr, item.fix);
+    }
+  } finally {
+    deleteTempDir(parent);
+  }
+});
+
+test("the external-repo portal serves /health and every /team page, and trio deploy smoke passes", async () => {
+  const parent = createTempDir("trio-deploy-smoke-");
+  const servers: Server[] = [];
+  try {
+    const dir = initWithTarballs(parent, [
+      "--teams",
+      externalTeams.join(","),
+      "--target-repo",
+      "gwasan/trio-demo-truecontact",
+    ]);
+    const environment = renderStack(dir).services.portal?.environment ?? {};
+    const passwordsFile = join(parent, "passwords.json");
+    writeFileSync(passwordsFile, JSON.stringify(Object.fromEntries(externalTeams.map((team) => [team, `pw-${team}`]))));
+    Object.assign(process.env, environment, { TRIO_TEAM_PASSWORDS_FILE: passwordsFile });
+    const { startPortal } = await import(pathToFileURL(join(dir, "deploy/portal.mjs")).href);
+    const { startAgent } = await import(pathToFileURL(join(dir, "deploy/agent.mjs")).href);
+    const portal = startPortal(0, { host: "127.0.0.1" }) as Server;
+    const agent = startAgent(0, { host: "127.0.0.1", converse: async () => "ready" }) as Server;
+    const front = createServer((request, response) => {
+      (request.url?.startsWith("/agent/") === true ? agent : portal).emit("request", request, response);
+    });
+    front.listen(0, "127.0.0.1");
+    servers.push(portal, agent, front);
+    await portOf(portal);
+    await portOf(agent);
+    const base = `http://127.0.0.1:${await portOf(front)}`;
+
+    assert.equal((await fetch(`${base}/health`)).status, 200);
+    const home = await (await fetch(`${base}/`)).text();
+    for (const team of externalTeams) {
+      const login = await fetch(`${base}/team/${team}`);
+      assert.equal(login.status, 200, team);
+      const signedIn = await fetch(`${base}/team/${team}`, {
+        headers: { authorization: `Basic ${Buffer.from(`trio:pw-${team}`).toString("base64")}` },
+      });
+      assert.equal(signedIn.status, 200, team);
+      const pages = `${home}${await login.text()}${await signedIn.text()}`;
+      assert.equal(pages.includes(`href="/${team}"`), false, `${team} links to a web app that was not deployed`);
+      assert.equal(pages.includes(`/${team}/api/health`), false, `${team} links to an api that was not deployed`);
+    }
+
+    const smoke = spawn(process.execPath, [
+      join(trio, "deploy/aws/smoke-run.mjs"),
+      "--config",
+      join(dir, "trio.config.yaml"),
+      "--base-url",
+      base,
+    ]);
+    let output = "";
+    smoke.stdout.on("data", (chunk: Buffer) => {
+      output += chunk.toString("utf8");
+    });
+    smoke.stderr.on("data", (chunk: Buffer) => {
+      output += chunk.toString("utf8");
+    });
+    const [status] = (await once(smoke, "close")) as [number | null];
+    assert.equal(status, 0, output);
+    assert.match(output, /pass: portal health ok/);
+    for (const team of externalTeams) {
+      assert.match(output, new RegExp(`pass: ${team} login ok`));
+      assert.match(output, new RegExp(`pass: ${team} login basic ok`));
+    }
+    assert.doesNotMatch(output, / api | web |\/api\/health/);
+  } finally {
+    for (const server of servers) {
+      server.close();
+      server.closeAllConnections();
+    }
+    deleteTempDir(parent);
+  }
+});
