@@ -270,7 +270,7 @@ export async function handleChat(ctx: EngineContext, bot: string, message: strin
   } else if (intent.kind === "handoff") {
     const targetTeam = intent.targetTeam;
     if (targetTeam === undefined || targetTeam === ctx.team) {
-      const card = handoffTargetCard(cardId("handoff-target"), intent.request.slice(0, 240));
+      const card = handoffTargetCard(cardId("handoff-target"), intent.request.slice(0, 4000));
       reply(
         ctx,
         bot,
@@ -281,7 +281,7 @@ export async function handleChat(ctx: EngineContext, bot: string, message: strin
       const draft = {
         sourceTeam: ctx.team,
         targetTeam,
-        summary: intent.request.slice(0, 240),
+        summary: intent.request.slice(0, 4000),
         contract: "Written issue handoff. No shared chat.",
       };
       const card = handoffCard(cardId("handoff"), draft);

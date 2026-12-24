@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 
 import type { ModelProvider } from "../../model-provider/src/index.ts";
 import { checkoutPath } from "./config.ts";
-import { generateProduct } from "./generate.ts";
+import { ensureNodeModulesIgnored, generateProduct } from "./generate.ts";
 import type { TargetRepo } from "./schema.ts";
 
 export type DeliveryMode = "github" | "local";
@@ -118,6 +118,10 @@ function prepareCheckout(repo: TargetRepo, dir: string, branch: string): { ok: b
     ? run("git", ["-C", dir, "fetch", "--prune", "origin", repo.defaultBranch], 120_000)
     : run("git", ["clone", "--no-single-branch", "-c", CREDENTIAL, url, dir], 120_000);
   if (!synced.ok) return synced;
+  const cleaned = run("git", ["-C", dir, "reset", "--hard"]);
+  if (!cleaned.ok) return cleaned;
+  const swept = run("git", ["-C", dir, "clean", "-fd"]);
+  if (!swept.ok) return swept;
   const latest = run("git", ["-C", dir, "rev-parse", "--verify", "--quiet", `origin/${repo.defaultBranch}`]);
   if (!latest.ok) {
     const pulled = run("git", ["-C", dir, "pull", "--ff-only", "origin", repo.defaultBranch], 120_000);
@@ -218,6 +222,7 @@ async function deliverOnGitHub(input: {
       join(deliveryDir, `${id}.json`),
       `${JSON.stringify({ team: input.team, title: input.title, branch, issueUrl }, null, 2)}\n`,
     );
+    ensureNodeModulesIgnored(checkout);
     run("git", ["-C", checkout, "add", "-A"]);
     const committed = run("git", [
       "-C",
