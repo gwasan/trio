@@ -179,7 +179,7 @@ async function deliverOnGitHub(input: {
       checks.push({
         name: "generated-tests",
         ok: built.ok,
-        detail: built.ok ? "Generated automated tests passed." : built.testOutput.slice(0, 500),
+        detail: built.ok ? `Generated automated tests passed.\n${built.detail}` : built.detail.slice(0, 2500),
       });
       if (built.ok) generated = { summary: built.summary, files: built.files, testOutput: built.testOutput };
     }
@@ -316,7 +316,14 @@ export async function runEngineer(input: {
         title: input.title,
         provider: input.provider,
       });
-      if (!built.unavailable) checks.push({ name: "generate", ok: built.ok, detail: built.detail });
+      if (!built.unavailable) {
+        checks.push({ name: "generate", ok: built.ok, detail: built.detail });
+        checks.push({
+          name: "generated-tests",
+          ok: built.ok,
+          detail: built.ok ? `Generated automated tests passed.\n${built.detail}` : built.detail.slice(0, 2500),
+        });
+      }
     }
     if (!trioOwnedCheckout(input.targetRoot)) checks.push(...productStandardChecks(input.targetRoot));
   } else {

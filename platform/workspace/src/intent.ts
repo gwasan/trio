@@ -23,7 +23,13 @@ function escapeRegExp(value: string): string {
 export function configuredHandoffTarget(text: string, teams: readonly string[]): string | undefined {
   const ranked = [...teams].sort((left, right) => right.length - left.length);
   for (const team of ranked) {
-    if (new RegExp(`\\b(?:to|for|with)\\s+${escapeRegExp(team)}\\b`, "i").test(text)) return team;
+    const name = escapeRegExp(team);
+    const directed = new RegExp(`\\b(?:to|for|with)\\s+${name}\\b`, "i");
+    const namedGroup = new RegExp(
+      `\\b(?:to|for|with)\\s+the\\s+${name}(?:\\s+(?:team|squad))?\\b|\\b${name}\\s+(?:team|squad)\\b`,
+      "i",
+    );
+    if (directed.test(text) || namedGroup.test(text)) return team;
   }
   return undefined;
 }

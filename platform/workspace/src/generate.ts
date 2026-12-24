@@ -118,9 +118,35 @@ export function normalizeDockerfilePath(path: string | undefined, files: readonl
   return value;
 }
 
+const TEST_FAILURE_CAP = 2500;
+const FILE_SNIPPET_CAP = 1500;
+const MAX_GENERATION_ATTEMPTS = 3;
+
+export function capText(text: string, max: number): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= max) return trimmed;
+  const keep = Math.max(0, max - 14);
+  return `${trimmed.slice(0, keep).trimEnd()}\n…[truncated]`;
+}
+
+function schemaIssues(error: z.ZodError): string {
+  return error.issues
+    .map((issue) => `${issue.path.length === 0 ? "manifest" : issue.path.join(".")}: ${issue.message}`)
+    .join("; ");
+}
+
 export function parseManifest(text: string): FileManifest {
-  const parsed = manifestSchema.safeParse(extractJsonObject(text));
-  if (!parsed.success) throw new Error("Fix: the model reply did not match the file manifest schema.");
+  let extracted: unknown;
+  try {
+    extracted = extractJsonObject(text);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : "invalid JSON";
+    throw new Error(`Fix: the model reply was not valid JSON. ${detail}`);
+  }
+  const parsed = manifestSchema.safeParse(extracted);
+  if (!parsed.success) {
+    throw new Error(`Fix: the model reply did not match the file manifest schema. ${schemaIssues(parsed.error)}`);
+  }
   for (const file of parsed.data.files) {
     if (!safeRelativePath(file.path)) throw new Error(`Fix: refused to write ${file.path}.`);
     const secret = secretProblem(file.path, file.content);
@@ -297,18 +323,61 @@ function engineerPrompt(input: {
     "Follow Inverse Pyramid: deterministic code, strict schemas, layered automated tests.",
     "Ship a modular runnable app, a Dockerfile with a /health HTTP endpoint, and a local test command.",
     "Place automated tests in tests/*.test.js or test/*.test.js and wire package.json scripts.test to run them.",
-    "The Dockerfile CMD must start the server so it listens on process.env.PORT || 3000 when the container runs. If the server module exports start(), call it when the file is executed directly, for example if (require.main === module) start() or the ESM equivalent.",
+    "The Dockerfile CMD must start the server so it listens on process.env.PORT || 3000 when the container runs. If the server module exports start(), call it when the file is executed directly, for example if (require.main === module) start().",
+    "Use CommonJS (require / module.exports) by default. Do not set \"type\": \"module\" in package.json unless the brief explicitly requires ESM. Never mix require inside a package.json that sets \"type\": \"module\".",
     "Prefer zero-dependency Node.js built-ins (node:http, node:test, node:assert) so apps and tests are fast, portable, and self-contained.",
     "When the brief asks for a web app, customer page, UI, colours, or visual design, you MUST ship a real customer-facing HTML + CSS + interactive client-side JS web interface served at GET / (implementing the requested colours, typography, copy, and mobile-first layout) alongside JSON API endpoints and GET /health, and include an automated test asserting GET / returns HTTP 200 HTML with the requested UI elements and GET /health returns HTTP 200.",
+    "If GET / serves HTML that references local CSS or JS files such as /style.css or /client.js, the HTTP server MUST serve those static files with the correct Content-Type header, and include an automated test asserting GET / and those static assets return HTTP 200.",
+    "Write valid Dockerfile syntax. Always put a space between COPY source and destination, for example COPY public ./public, never COPY public./public.",
     "Extend the existing repository. Do not delete or overwrite another team's files unless the brief requires an integration edit.",
     `Team: ${input.team}`,
     `Feature brief: ${input.title}`,
     input.issues === "" ? "Open handoff issues: none listed." : `Open handoff issues:\n${input.issues}`,
     `Repository context:\n${input.repoContext}`,
-    input.repair === undefined ? "" : `Repair the previous attempt. Exact error:\n${input.repair}`,
+    input.repair === undefined ? "" : input.repair,
   ]
     .filter((line) => line !== "")
     .join("\n\n");
+}
+
+function failingFileContext(root: string, files: readonly { readonly path: string; readonly content: string }[]): string {
+  const listed = files
+    .map((file) => {
+      const path = join(root, file.path);
+      const content = existsSync(path) ? readFileSync(path, "utf8") : file.content;
+      return `## ${file.path}\n${capText(content, FILE_SNIPPET_CAP)}`;
+    })
+    .join("\n\n");
+  return capText(listed, 8000);
+}
+
+function manifestRepairPrompt(error: string): string {
+  return [
+    "The previous reply failed manifest parsing or schema validation.",
+    `Exact error:\n${error}`,
+    "Return the corrected complete JSON manifest with keys files, summary, testCommand, and dockerfilePath.",
+  ].join("\n\n");
+}
+
+function testRepairPrompt(testOutput: string, files: string): string {
+  return [
+    "The previous files failed the local automated test command.",
+    `Exact test failure stdout/stderr:\n${capText(testOutput, TEST_FAILURE_CAP)}`,
+    files === "" ? "" : `Failing files:\n${files}`,
+    "Return a corrected complete JSON manifest with keys files, summary, testCommand, and dockerfilePath.",
+  ]
+    .filter((line) => line !== "")
+    .join("\n\n");
+}
+
+function otherRepairPrompt(error: string): string {
+  return `Repair the previous attempt. Exact error:\n${error}\nReturn the corrected complete JSON manifest with keys files, summary, testCommand, and dockerfilePath.`;
+}
+
+function isManifestFailure(error: string): boolean {
+  return /not valid JSON|not a JSON object|file manifest schema|refused to write|dockerfilePath must be a relative path|testCommand must be a local/i.test(
+    error,
+  );
 }
 
 export async function generateProduct(input: {
@@ -320,7 +389,9 @@ export async function generateProduct(input: {
 }): Promise<GenerateResult> {
   let repair: string | undefined;
   let lastError = "Fix: code generation did not run.";
-  for (let attempt = 0; attempt < 3; attempt += 1) {
+  const notes: string[] = [];
+  for (let attempt = 0; attempt < MAX_GENERATION_ATTEMPTS; attempt += 1) {
+    const n = attempt + 1;
     try {
       const reply = await input.provider.complete({
         message: engineerPrompt({
@@ -333,7 +404,15 @@ export async function generateProduct(input: {
         maxTokens: 8192,
         timeoutMs: 90_000,
       });
-      const manifest = parseManifest(reply);
+      let manifest: FileManifest;
+      try {
+        manifest = parseManifest(reply);
+      } catch (error) {
+        lastError = error instanceof Error ? error.message : "Fix: the model reply did not match the file manifest schema.";
+        notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} failed: ${capText(lastError, 500)}`);
+        repair = manifestRepairPrompt(lastError);
+        continue;
+      }
       writeManifest(input.checkout, manifest);
       ensureNodeModulesIgnored(input.checkout);
       if (!dockerfileValid(input.checkout, manifest.dockerfilePath)) {
@@ -343,11 +422,17 @@ export async function generateProduct(input: {
         throw new Error("Fix: add automated tests for the product.");
       }
       const tested = runTests(input.checkout, manifest.testCommand);
-      if (!tested.ok) throw new Error(`Fix: automated tests failed.\n${tested.out}`);
+      if (!tested.ok) {
+        lastError = `Fix: automated tests failed.\n${capText(tested.out, TEST_FAILURE_CAP)}`;
+        notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} failed: ${capText(lastError, 500)}`);
+        repair = testRepairPrompt(tested.out, failingFileContext(input.checkout, manifest.files));
+        continue;
+      }
+      notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} succeeded.`);
       return {
         ok: true,
         unavailable: false,
-        detail: tested.out.slice(0, 500) || "Automated tests passed.",
+        detail: `${notes.join("\n")}\n${tested.out.slice(0, 500) || "Automated tests passed."}`,
         summary: manifest.summary,
         files: manifest.files.map((file) => file.path),
         testOutput: tested.out,
@@ -357,8 +442,16 @@ export async function generateProduct(input: {
       if (credentialsUnavailable(error) && repair === undefined) {
         return { ok: false, unavailable: true, detail: lastError, summary: "", files: [], testOutput: lastError };
       }
-      repair = lastError;
+      notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} failed: ${capText(lastError, 500)}`);
+      repair = isManifestFailure(lastError) ? manifestRepairPrompt(lastError) : otherRepairPrompt(lastError);
     }
   }
-  return { ok: false, unavailable: false, detail: lastError, summary: "", files: [], testOutput: lastError };
+  return {
+    ok: false,
+    unavailable: false,
+    detail: `${notes.join("\n")}\n${lastError}`,
+    summary: "",
+    files: [],
+    testOutput: lastError,
+  };
 }

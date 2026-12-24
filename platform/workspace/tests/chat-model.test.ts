@@ -131,6 +131,12 @@ test("a json-fenced chief reply with a nested mermaid fence still produces ranke
     assert.ok(last !== undefined);
     assert.match(last.text, /search contacts three ways/i);
     assert.equal(last.text.includes("```json"), false);
+    assert.equal([...last.text.matchAll(/```mermaid/g)].length, 1);
+    assert.equal(last.text.includes("```mermaid\n```mermaid"), false);
+    assert.match(last.text, /Approve lookup search/);
+    assert.match(last.text, /Narrow the search/);
+    assert.match(last.text, /Hold for now/);
+    assert.match(last.text, /Recommended\. Build the search/);
     const card = optionCardSchema.parse(last.blocks.find((block) => block.kind === "option-card")?.payload);
     assert.equal(card.options.length, 3);
     assert.equal(card.options[0]?.id, "approve-build");
