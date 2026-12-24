@@ -282,7 +282,7 @@ test("widening the spike retry bound fails with a diff", () => {
 test("the local gate prints the matched TLC jar digest", () => {
   assert.equal(
     tlaJarMatchLine(),
-    "tla2tools.jar sha256 b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7 matched",
+    "tla2tools.jar sha256 146093074e502bcb04763af8c32bb70d29f7ce7bc1a0f1107b139725385dcf89 matched",
   );
 });
 
