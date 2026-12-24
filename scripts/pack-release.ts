@@ -143,13 +143,32 @@ const stampSkip = new Set([
   ".tflint.d",
 ]);
 
+function missing(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT";
+}
+
 function packStamp(): string {
   const hash = createHash("sha256");
   const walk = (dir: string): void => {
-    for (const name of readdirSync(dir).sort()) {
-      if (stampSkip.has(name)) continue;
+    let names: string[];
+    try {
+      names = readdirSync(dir).sort();
+    } catch (error) {
+      if (missing(error)) return;
+      throw error;
+    }
+    for (const name of names) {
+      // build-dist publishes through dist.publish-<pid> and deletes it. A stamp
+      // walk that stats that directory after the delete used to crash the pack.
+      if (stampSkip.has(name) || name.startsWith("dist.publish-")) continue;
       const file = join(dir, name);
-      const stat = statSync(file);
+      let stat;
+      try {
+        stat = statSync(file);
+      } catch (error) {
+        if (missing(error)) continue;
+        throw error;
+      }
       const rel = relative(root, file);
       if (stat.isDirectory()) {
         walk(file);
@@ -158,7 +177,12 @@ function packStamp(): string {
       if (!stat.isFile()) continue;
       hash.update(rel);
       hash.update(String(stat.mode & 0o777));
-      hash.update(readFileSync(file));
+      try {
+        hash.update(readFileSync(file));
+      } catch (error) {
+        if (missing(error)) continue;
+        throw error;
+      }
     }
   };
   walk(root);
