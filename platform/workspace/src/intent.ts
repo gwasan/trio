@@ -31,10 +31,8 @@ export function configuredHandoffTarget(text: string, teams: readonly string[]):
 function explicitHandoff(text: string): boolean {
   if (!EXPLICIT_HANDOFF.test(text)) return false;
   if (FEATURE.test(text) && LATER_HANDOFF.test(text) && /\b(?:handoff|hand[- ]off)\b/i.test(text)) return false;
-  const sentences = text.split(/[.!?]+/).map((part) => part.trim()).filter((part) => part !== "");
-  if (text.length > 240 || sentences.length > 2) return false;
   if (FEATURE.test(text) && !HANDOFF_ASK.test(text)) return false;
-  return HANDOFF_ASK.test(text) || sentences.length <= 2;
+  return true;
 }
 
 export function classifyIntent(message: string, teams: readonly string[] = []): Intent {
