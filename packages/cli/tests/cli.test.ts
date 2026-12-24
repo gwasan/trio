@@ -150,7 +150,7 @@ function gitHubFilterMatches(pattern: string, value: string): boolean {
   return new RegExp(`${source}$`).test(value);
 }
 
-test("tag v0.3.2 publishes the trio, runtime, and gate tarballs", () => {
+test("tag v0.3.3 publishes the trio, runtime, and gate tarballs", () => {
   const release = readFileSync(join(trio, ".github/workflows/release.yml"), "utf8");
   const patterns = [...release.matchAll(/- "([^"]+)"/g)].map((match) => match[1] ?? "");
   assert.equal(gitHubFilterMatches("v[12].[0-9]+.[0-9]+", "v1.10.1"), true);
@@ -164,7 +164,7 @@ test("tag v0.3.2 publishes the trio, runtime, and gate tarballs", () => {
     true,
   );
   assert.equal(
-    patterns.some((pattern) => gitHubFilterMatches(pattern, "v0.3.2")),
+    patterns.some((pattern) => gitHubFilterMatches(pattern, "v0.3.3")),
     true,
   );
   assert.match(release, /contents: write/);
@@ -180,10 +180,10 @@ test("tag v0.3.2 publishes the trio, runtime, and gate tarballs", () => {
   assert.equal(scripts.scripts.gate, "node --experimental-strip-types packages/cli/src/check.ts");
   assert.match(readFileSync(join(trio, "template/app/package.json"), "utf8"), /github:gwasan\/trio#v__TRIO_VERSION__/);
   const version = (JSON.parse(readFileSync(join(trio, "package.json"), "utf8")) as { version: string }).version;
-  assert.equal(version, "0.3.2");
+  assert.equal(version, "0.3.3");
   execFileSync(process.execPath, ["--experimental-strip-types", "scripts/verify-release-tag.ts"], {
     cwd: trio,
-    env: { ...process.env, GITHUB_REF_NAME: "v0.3.2" },
+    env: { ...process.env, GITHUB_REF_NAME: "v0.3.3" },
     stdio: "pipe",
   });
   assert.throws(
@@ -210,7 +210,7 @@ test("the release tarballs exclude deploy tool binaries and stay under 2 MiB", (
       cwd: trio,
       stdio: "pipe",
     });
-    for (const name of ["trio-0.3.2.tgz", "trio-runtime-0.3.2.tgz", "trio-gate-0.3.2.tgz"]) {
+    for (const name of ["trio-0.3.3.tgz", "trio-runtime-0.3.3.tgz", "trio-gate-0.3.3.tgz"]) {
       const tarball = join(destination, name);
       const listing = execFileSync("tar", ["-tzf", tarball], { encoding: "utf8" });
       assert.doesNotMatch(listing, /\.tools/, name);
@@ -244,7 +244,7 @@ test("packed create-trio and five teams load, and bad configs fail", () => {
   const app = tempDir();
   try {
     execFileSync("pnpm", ["pack", "--pack-destination", packed], { cwd: trio, stdio: "pipe" });
-    const tarball = join(packed, "trio-0.3.2.tgz");
+    const tarball = join(packed, "trio-0.3.3.tgz");
     writeReleaseRunner(runner);
     execFileSync("pnpm", ["add", tarball], { cwd: runner, stdio: "pipe" });
     execFileSync("pnpm", ["exec", "create-trio", app], { cwd: runner, stdio: "pipe" });
@@ -448,9 +448,9 @@ test("upgrade moves apis and screens into apps and bumps the pin", async () => {
   try {
     assert.equal(createApp(dir), 0);
     const config = join(dir, "trio.config.yaml");
-    writeFileSync(config, readFileSync(config, "utf8").replaceAll("0.3.2", "0.0.0"));
+    writeFileSync(config, readFileSync(config, "utf8").replaceAll("0.3.3", "0.0.0"));
     const workflow = join(dir, ".github/workflows/gate.yml");
-    writeFileSync(workflow, readFileSync(workflow, "utf8").replaceAll("@v0.3.2", "@v0.0.0"));
+    writeFileSync(workflow, readFileSync(workflow, "utf8").replaceAll("@v0.3.3", "@v0.0.0"));
     writeFileSync(join(dir, "KEEP.txt"), "keep\n");
     const kept = new Map([["KEEP.txt", "keep\n"]]);
     assert.deepEqual([...migrate(kept)], [...kept]);
@@ -569,9 +569,9 @@ test("upgrade recomputes a cross-team import, moves a binary, and the gate passe
     const icon = readFileSync(join(dir, "screens/ledger/public/favicon.ico"));
     assert.ok(icon.includes(0));
     const config = join(dir, "trio.config.yaml");
-    writeFileSync(config, readFileSync(config, "utf8").replaceAll("0.3.2", "0.0.0"));
+    writeFileSync(config, readFileSync(config, "utf8").replaceAll("0.3.3", "0.0.0"));
     const workflow = join(dir, ".github/workflows/gate.yml");
-    writeFileSync(workflow, readFileSync(workflow, "utf8").replaceAll("@v0.3.2", "@v0.0.0"));
+    writeFileSync(workflow, readFileSync(workflow, "utf8").replaceAll("@v0.3.3", "@v0.0.0"));
     assert.equal(await upgrade("0.1.0", dir), 0);
     const upgraded = readFileSync(join(dir, "apps/ledger/web/src/index.ts"), "utf8");
     assert.match(upgraded, /import "\.\.\/\.\.\/\.\.\/billing\/api\/src\/public\.ts"/);
@@ -610,7 +610,7 @@ test("packed trio check passes on a generated app with a team", () => {
   const app = tempDir();
   try {
     execFileSync("pnpm", ["pack", "--pack-destination", packed], { cwd: trio, stdio: "pipe" });
-    const tarball = join(packed, "trio-0.3.2.tgz");
+    const tarball = join(packed, "trio-0.3.3.tgz");
     writeReleaseRunner(runner);
     execFileSync("pnpm", ["add", tarball], { cwd: runner, stdio: "pipe" });
     execFileSync("pnpm", ["exec", "create-trio", app], { cwd: runner, stdio: "pipe" });
@@ -715,13 +715,15 @@ test("a create-trio app installs the tag on pnpm 12", { timeout: 300_000 }, () =
     assert.equal(createApp(dir, created), 0);
     assert.match(readFileSync(join(dir, "pnpm-workspace.yaml"), "utf8"), /"trio@git\+https:\/\/github\.com\/gwasan\/trio\.git": true/);
     const templateLock = readFileSync(join(trio, "template/app/pnpm-lock.yaml"), "utf8");
-    assert.equal(templateLock.includes("da57f39df9fd4768e3c70336a2d447341525f09a"), true);
+    assert.equal(templateLock.includes("3612d4c46e857090b7ac63ff5670f82652a4d793"), true);
+    assert.equal(templateLock.includes("da57f39df9fd4768e3c70336a2d447341525f09a"), false);
     assert.equal(templateLock.includes("e9782df9e06a7086fa08fecda7f8001777348553"), false);
     const createdLock = readFileSync(join(dir, "pnpm-lock.yaml"), "utf8");
     assert.equal(createdLock.includes("codeload.github.com/gwasan/trio"), false);
     assert.match(createdLock, /repo: https:\/\/github\.com\/gwasan\/trio\.git/);
     assert.equal(createdLock.includes(headCommit(trio)), true);
     assert.equal(createdLock.includes("e9782df9e06a7086fa08fecda7f8001777348553"), false);
+    assert.equal(createdLock.includes("3612d4c46e857090b7ac63ff5670f82652a4d793"), false);
     assert.equal(createdLock.includes("da57f39df9fd4768e3c70336a2d447341525f09a"), false);
     const install = spawnSync("pnpm", ["install"], {
       cwd: dir,

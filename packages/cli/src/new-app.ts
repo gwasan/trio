@@ -288,7 +288,9 @@ export function createApp(
   }
   const workspace = join(dir, "pnpm-workspace.yaml");
   let workspaceText = applyAllowBuilds(readFileSync(workspace, "utf8"), pnpm);
-  if (releaseTarballSpec(pin) || pin.startsWith("file:tgz/")) workspaceText = omitTrioPrepareAllow(workspaceText);
+  // A file: pin is a packed checkout or a local --tgz-dir tarball. The gate
+  // compares those apps to the template, which keeps `trio: true`.
+  if (releaseTarballSpec(pin)) workspaceText = omitTrioPrepareAllow(workspaceText);
   writeFileSync(workspace, workspaceText);
   const pkgPath = join(dir, "package.json");
   const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as {
