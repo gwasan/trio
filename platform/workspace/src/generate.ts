@@ -29,11 +29,20 @@ export type FileManifest = z.infer<typeof manifestSchema>;
 
 export type GenerateResult = {
   readonly ok: boolean;
+  readonly unavailable: boolean;
   readonly detail: string;
   readonly summary: string;
   readonly files: readonly string[];
   readonly testOutput: string;
 };
+
+const CREDENTIALS_UNAVAILABLE =
+  /credentials could not be read|did not provide credentials|OpenAI-compatible API key/i;
+
+export function credentialsUnavailable(error: unknown): boolean {
+  const text = error instanceof Error ? error.message : String(error);
+  return CREDENTIALS_UNAVAILABLE.test(text);
+}
 
 const SECRET =
   /(?:AKIA|ASIA)[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|aws_secret_access_key\s*[:=]/i;
@@ -197,6 +206,7 @@ export async function generateProduct(input: {
       if (!tested.ok) throw new Error(`Fix: automated tests failed.\n${tested.out}`);
       return {
         ok: true,
+        unavailable: false,
         detail: tested.out.slice(0, 500) || "Automated tests passed.",
         summary: manifest.summary,
         files: manifest.files.map((file) => file.path),
@@ -204,8 +214,11 @@ export async function generateProduct(input: {
       };
     } catch (error) {
       lastError = error instanceof Error ? error.message : "Fix: code generation failed.";
+      if (credentialsUnavailable(error) && repair === undefined) {
+        return { ok: false, unavailable: true, detail: lastError, summary: "", files: [], testOutput: lastError };
+      }
       repair = lastError;
     }
   }
-  return { ok: false, detail: lastError, summary: "", files: [], testOutput: lastError };
+  return { ok: false, unavailable: false, detail: lastError, summary: "", files: [], testOutput: lastError };
 }

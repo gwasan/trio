@@ -239,4 +239,92 @@ test("delivery repairs an invalid manifest and rejects path traversal", async ()
   }
 });
 
+test("a failing gh issue list does not block generation or the pull request", async () => {
+  const scratch = mkdtempSync(join(tmpdir(), "trio-delivery-issues-"));
+  const saved = { ...process.env };
+  try {
+    const remotes = join(scratch, "remotes");
+    const remote = join(remotes, "example/shop.git");
+    repository(join(scratch, "seed"), { "README.md": "shop\n" });
+    git(scratch, "clone", "--bare", join(scratch, "seed"), remote);
+    githubEnv(scratch, remotes);
+    writeFileSync(
+      join(scratch, "bin", "gh"),
+      `#!/bin/sh
+if [ "$1 $2" = "issue create" ]; then echo https://github.com/example/shop/issues/1; exit 0; fi
+if [ "$1 $2" = "issue list" ]; then echo 'gh: issue list is unavailable' >&2; exit 1; fi
+if [ "$1 $2" = "pr create" ]; then echo https://github.com/example/shop/pull/2; exit 0; fi
+exit 1
+`,
+    );
+    chmodSync(join(scratch, "bin", "gh"), 0o755);
+    const result = await runEngineer({
+      team: "lookup",
+      title: "Generate despite a missing issue list",
+      repos: [shopRepo],
+      teamDir: join(scratch, "data/teams/lookup"),
+      provider: stubProvider(() => JSON.stringify(generatedApp)),
+    });
+    assert.equal(result.checks.every((check) => check.ok), true);
+    assert.equal(result.pullUrl, "https://github.com/example/shop/pull/2");
+    assert.equal(git(remote, "cat-file", "-e", `${result.branch}:Dockerfile`), "");
+  } finally {
+    process.env = saved;
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test("missing model credentials fall back to marker delivery, and a live generation error does not", async () => {
+  const scratch = mkdtempSync(join(tmpdir(), "trio-delivery-creds-"));
+  const saved = { ...process.env };
+  try {
+    const remotes = join(scratch, "remotes");
+    const remote = join(remotes, "example/shop.git");
+    repository(join(scratch, "seed"), {
+      "README.md": "shop\n",
+      Dockerfile: "FROM scratch\n",
+      "tests/app.test.ts": "export {};\n",
+      "package.json": `${JSON.stringify({ scripts: { test: "node --test" } })}\n`,
+    });
+    git(scratch, "clone", "--bare", join(scratch, "seed"), remote);
+    githubEnv(scratch, remotes);
+
+    const fallback = await runEngineer({
+      team: "lookup",
+      title: "Deliver without live credentials",
+      repos: [shopRepo],
+      teamDir: join(scratch, "data/teams/lookup"),
+      provider: {
+        id: "bedrock",
+        modelId: "openai.gpt-oss-20b-1:0",
+        async complete() {
+          throw new Error("Fix: the instance role credentials could not be read.");
+        },
+      },
+    });
+    assert.equal(fallback.checks.every((check) => check.ok), true);
+    assert.equal(fallback.pullUrl, "https://github.com/example/shop/pull/2");
+    assert.equal(fallback.checks.some((check) => check.name === "generate"), false);
+
+    const failed = await runEngineer({
+      team: "lookup",
+      title: "Keep a live generation error blocked",
+      repos: [shopRepo],
+      teamDir: join(scratch, "data/teams/alerts"),
+      provider: {
+        id: "bedrock",
+        modelId: "openai.gpt-oss-20b-1:0",
+        async complete() {
+          throw new Error("Fix: Bedrock returned 429.");
+        },
+      },
+    });
+    assert.equal(failed.checks.some((check) => check.name === "generate" && check.ok === false), true);
+    assert.equal(failed.checks.some((check) => check.name === "github-pr"), false);
+  } finally {
+    process.env = saved;
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
 const shopRepo = { name: "shop", repo: "example/shop", defaultBranch: "main" };

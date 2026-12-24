@@ -136,8 +136,12 @@ function prepareCheckout(repo: TargetRepo, dir: string, branch: string): { ok: b
 }
 
 function openHandoffIssues(repo: TargetRepo): string {
-  const listed = run("gh", ["issue", "list", "--repo", repo.repo, "--state", "open", "--limit", "20", "--json", "number,title,body"]);
-  return listed.ok ? listed.out.slice(0, 4000) : "";
+  try {
+    const listed = run("gh", ["issue", "list", "--repo", repo.repo, "--state", "open", "--limit", "20", "--json", "number,title,body"]);
+    return listed.ok ? listed.out.slice(0, 4000) : "";
+  } catch {
+    return "";
+  }
 }
 
 async function deliverOnGitHub(input: {
@@ -165,6 +169,7 @@ async function deliverOnGitHub(input: {
         testOutput: string;
       }
     | undefined;
+  let generationUnavailable = false;
   if (prepared.ok && input.provider !== undefined) {
     const built = await generateProduct({
       checkout,
@@ -173,17 +178,21 @@ async function deliverOnGitHub(input: {
       provider: input.provider,
       issues: openHandoffIssues(repo),
     });
-    checks.push({
-      name: "generate",
-      ok: built.ok,
-      detail: built.ok ? built.detail : built.detail,
-    });
-    checks.push({
-      name: "generated-tests",
-      ok: built.ok,
-      detail: built.ok ? "Generated automated tests passed." : built.testOutput.slice(0, 500),
-    });
-    if (built.ok) generated = { summary: built.summary, files: built.files, testOutput: built.testOutput };
+    if (built.unavailable) {
+      generationUnavailable = true;
+    } else {
+      checks.push({
+        name: "generate",
+        ok: built.ok,
+        detail: built.detail,
+      });
+      checks.push({
+        name: "generated-tests",
+        ok: built.ok,
+        detail: built.ok ? "Generated automated tests passed." : built.testOutput.slice(0, 500),
+      });
+      if (built.ok) generated = { summary: built.summary, files: built.files, testOutput: built.testOutput };
+    }
   }
   if (prepared.ok && !trioOwnedCheckout(checkout)) checks.push(...productStandardChecks(checkout));
 
@@ -202,7 +211,7 @@ async function deliverOnGitHub(input: {
 
   let recordedCommit = input.commit;
   let pullUrl = `https://github.com/${repo.repo}/pulls`;
-  if (prepared.ok && (input.provider === undefined || generated !== undefined)) {
+  if (prepared.ok && (input.provider === undefined || generated !== undefined || generationUnavailable)) {
     const deliveryDir = join(checkout, ".trio-delivery");
     mkdirSync(deliveryDir, { recursive: true });
     writeFileSync(
@@ -316,7 +325,7 @@ export async function runEngineer(input: {
         title: input.title,
         provider: input.provider,
       });
-      checks.push({ name: "generate", ok: built.ok, detail: built.detail });
+      if (!built.unavailable) checks.push({ name: "generate", ok: built.ok, detail: built.detail });
     }
     if (!trioOwnedCheckout(input.targetRoot)) checks.push(...productStandardChecks(input.targetRoot));
   } else {
