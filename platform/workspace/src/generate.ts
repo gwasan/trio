@@ -148,15 +148,67 @@ function trimLongSummary(extracted: unknown): unknown {
   return { ...record, summary: record.summary.slice(0, 2000) };
 }
 
-export function parseManifest(text: string): FileManifest {
-  let extracted: unknown;
-  try {
-    extracted = trimLongSummary(extractJsonObject(text));
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : "invalid JSON";
-    throw new Error(`Fix: the model reply was not valid JSON. ${detail}`);
+function stripManifestFence(text: string): string {
+  let candidate = text.trim();
+  if (candidate.startsWith("```")) {
+    candidate = candidate.replace(/^```[^\n]*\n?/, "");
+    if (candidate.endsWith("```")) candidate = candidate.slice(0, -3).trim();
   }
-  const parsed = manifestSchema.safeParse(extracted);
+  return candidate;
+}
+
+function parseDelimitedManifest(text: string): Record<string, unknown> {
+  const candidate = stripManifestFence(text);
+  const files: { path: string; content: string }[] = [];
+  const spans: { start: number; end: number }[] = [];
+  let searchFrom = 0;
+  while (searchFrom < candidate.length) {
+    const open = candidate.indexOf("<<<FILE:", searchFrom);
+    if (open < 0) break;
+    const closeHeader = candidate.indexOf(">>>", open + "<<<FILE:".length);
+    if (closeHeader < 0) {
+      const path = candidate.slice(open + "<<<FILE:".length).split("\n")[0]?.trim() ?? "";
+      throw new Error(`Fix: unclosed <<<FILE: ${path}>>> block in delimited manifest.`);
+    }
+    const path = candidate.slice(open + "<<<FILE:".length, closeHeader).trim();
+    let contentStart = closeHeader + 3;
+    if (candidate[contentStart] === "\n") contentStart += 1;
+    const endMarker = candidate.indexOf("<<<END_FILE>>>", contentStart);
+    if (endMarker < 0) throw new Error(`Fix: unclosed <<<FILE: ${path}>>> block in delimited manifest.`);
+    files.push({ path, content: candidate.slice(contentStart, endMarker) });
+    const blockEnd = endMarker + "<<<END_FILE>>>".length;
+    spans.push({ start: open, end: blockEnd });
+    searchFrom = blockEnd;
+  }
+  let preamble = "";
+  let cursor = 0;
+  for (const span of spans) {
+    preamble += candidate.slice(cursor, span.start);
+    cursor = span.end;
+  }
+  preamble += candidate.slice(cursor);
+  let summary: string | undefined;
+  let testCommand: string | undefined;
+  let dockerfilePath: string | undefined;
+  for (const line of preamble.split("\n")) {
+    const match = /^(SUMMARY|TEST_COMMAND|DOCKERFILE_PATH):\s*(.*)$/i.exec(line.trim());
+    if (match === null) continue;
+    const key = match[1]?.toUpperCase();
+    const value = match[2] ?? "";
+    if (key === "SUMMARY") summary = value;
+    if (key === "TEST_COMMAND") testCommand = value;
+    if (key === "DOCKERFILE_PATH") dockerfilePath = value;
+  }
+  return {
+    files,
+    ...(summary === undefined ? {} : { summary }),
+    ...(testCommand === undefined ? {} : { testCommand }),
+    ...(dockerfilePath === undefined ? {} : { dockerfilePath }),
+  };
+}
+
+function finishManifest(extracted: unknown): FileManifest {
+  const parsed = manifestSchema.safeParse(trimLongSummary(extracted));
   if (!parsed.success) {
     throw new Error(`Fix: the model reply did not match the file manifest schema. ${schemaIssues(parsed.error)}`);
   }
@@ -169,6 +221,19 @@ export function parseManifest(text: string): FileManifest {
   if (!safeRelativePath(dockerfilePath)) throw new Error("Fix: dockerfilePath must be a relative path.");
   if (!allowedTestCommand(parsed.data.testCommand)) throw new Error("Fix: testCommand must be a local node, npm, or pnpm test command.");
   return { ...parsed.data, dockerfilePath };
+}
+
+export function parseManifest(text: string): FileManifest {
+  const normalized = text.replaceAll("\r\n", "\n");
+  if (normalized.includes("<<<FILE:")) return finishManifest(parseDelimitedManifest(normalized));
+  let extracted: unknown;
+  try {
+    extracted = extractJsonObject(text);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : "invalid JSON";
+    throw new Error(`Fix: the model reply was not valid JSON. ${detail}`);
+  }
+  return finishManifest(extracted);
 }
 
 function allowedTestCommand(command: string): boolean {
@@ -382,8 +447,9 @@ function engineerPrompt(input: {
   readonly repair?: string;
 }): string {
   return [
-    "You are the Trio Engineer. Return only JSON with keys files, summary, testCommand, dockerfilePath.",
-    "files is an array of { path, content }. Paths are relative. Do not write inside .git or use parent directory segments.",
+    "You are the Trio Engineer. Return only a plain-text delimited multi-file manifest. Do not wrap file contents in JSON.",
+    "Use this format with zero JSON escaping:\nSUMMARY: <1-2 sentences, under 300 characters>\nTEST_COMMAND: npm test\nDOCKERFILE_PATH: Dockerfile\n\n<<<FILE: relative/path>>>\n<raw file contents without JSON escaping>\n<<<END_FILE>>>",
+    "Paths are relative. Do not write inside .git or use parent directory segments. Close every <<<END_FILE>>> marker.",
     "Follow Inverse Pyramid: deterministic code, strict schemas, layered automated tests.",
     "Ship a modular runnable app, a Dockerfile with a /health HTTP endpoint, and a local test command.",
     "Place automated tests in tests/*.test.js or test/*.test.js and wire package.json scripts.test to run them.",
@@ -424,7 +490,8 @@ function manifestRepairPrompt(error: string): string {
   return [
     "The previous reply failed manifest parsing or schema validation.",
     `Exact error:\n${error}`,
-    "Return the corrected complete JSON manifest with keys files, summary, testCommand, and dockerfilePath.",
+    "Return the corrected complete delimited manifest with SUMMARY, TEST_COMMAND, DOCKERFILE_PATH, and <<<FILE: path>>> ... <<<END_FILE>>> blocks.",
+    "Keep files concise and close every <<<END_FILE>>> marker.",
     "Keep summary under 300 characters (1-2 sentences) and put all code inside files (at least 1 file).",
   ].join("\n\n");
 }
@@ -436,18 +503,18 @@ function testRepairPrompt(testOutput: string, files: string): string {
     files === "" ? "" : `Failing files:\n${files}`,
     "Previously written files remain on disk. You may return ONLY the files that need changes (at least 1 file) rather than regenerating the entire repo from scratch.",
     "Keep summary under 300 characters and use \"node --test\" or \"npm test\".",
-    "Return a corrected JSON manifest with keys files, summary, testCommand, and dockerfilePath.",
+    "Return a corrected delimited manifest with SUMMARY, TEST_COMMAND, DOCKERFILE_PATH, and <<<FILE: path>>> ... <<<END_FILE>>> blocks. Close every <<<END_FILE>>> marker.",
   ]
     .filter((line) => line !== "")
     .join("\n\n");
 }
 
 function otherRepairPrompt(error: string): string {
-  return `Repair the previous attempt. Exact error:\n${error}\nReturn the corrected complete JSON manifest with keys files, summary, testCommand, and dockerfilePath.`;
+  return `Repair the previous attempt. Exact error:\n${error}\nReturn the corrected complete delimited manifest with SUMMARY, TEST_COMMAND, DOCKERFILE_PATH, and <<<FILE: path>>> ... <<<END_FILE>>> blocks. Close every <<<END_FILE>>> marker.`;
 }
 
 function isManifestFailure(error: string): boolean {
-  return /not valid JSON|not a JSON object|file manifest schema|refused to write|dockerfilePath must be a relative path|testCommand must be a local/i.test(
+  return /not valid JSON|not a JSON object|file manifest schema|refused to write|dockerfilePath must be a relative path|testCommand must be a local|delimited manifest|unclosed <<<FILE/i.test(
     error,
   );
 }

@@ -117,6 +117,11 @@ test("engineer prompt prefers Node built-ins and requires a customer-facing page
     assert.match(prompt, /Content-Type/);
     assert.match(prompt, /COPY public \.\/public/);
     assert.match(prompt, /COPY public\.\/public/);
+    assert.match(prompt, /<<<FILE: relative\/path>>>/);
+    assert.match(prompt, /<<<END_FILE>>>/);
+    assert.match(prompt, /SUMMARY:/);
+    assert.match(prompt, /TEST_COMMAND:/);
+    assert.match(prompt, /DOCKERFILE_PATH:/);
   } finally {
     rmSync(checkout, { recursive: true, force: true });
   }
@@ -535,6 +540,144 @@ test("failing assertion", () => {
     assert.equal(result.files.includes("tests/health.test.js"), true);
     assert.equal(result.files.includes(".github/workflows/trio-product-gate.yml"), true);
     assert.equal(checkoutHasAutomatedTests(checkout, result.files), true);
+  } finally {
+    rmSync(checkout, { recursive: true, force: true });
+  }
+});
+
+function delimitedManifest(
+  files: readonly { readonly path: string; readonly content: string }[],
+  summary: string,
+  testCommand = "npm test",
+  dockerfilePath = "Dockerfile",
+): string {
+  const blocks = files.map((file) => `<<<FILE: ${file.path}>>>\n${file.content.replace(/\n$/, "")}\n<<<END_FILE>>>`);
+  return [`SUMMARY: ${summary}`, `TEST_COMMAND: ${testCommand}`, `DOCKERFILE_PATH: ${dockerfilePath}`, "", ...blocks].join("\n");
+}
+
+test("parseManifest reads a delimited manifest with raw HTML, CSS, JS, and a Dockerfile", () => {
+  const html = `<div class="badge">Lookup</div>\n`;
+  const css = `.badge { color: "#0b1f3f"; content: "it's ready"; }\n`;
+  const js = "const label = \"badge\";\nconst note = `line 1\nline 2`;\nmodule.exports = { label, note };\n";
+  const dockerfile = "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nCMD [\"node\", \"server.js\"]\n";
+  const raw = [
+    "```",
+    "summary: Ship a lookup page with raw HTML attributes.",
+    "test_command: npm test",
+    "dockerfile_path: Dockerfile",
+    "",
+    "<<<FILE: public/index.html>>>",
+    html.replace(/\n$/, ""),
+    "<<<END_FILE>>>",
+    "<<<FILE: public/style.css>>>",
+    css.replace(/\n$/, ""),
+    "<<<END_FILE>>>",
+    "<<<FILE: public/client.js>>>",
+    js.replace(/\n$/, ""),
+    "<<<END_FILE>>>",
+    "<<<FILE: Dockerfile>>>",
+    dockerfile.replace(/\n$/, ""),
+    "<<<END_FILE>>>",
+    "```",
+  ].join("\r\n");
+  const parsed = parseManifest(raw);
+  assert.equal(parsed.summary, "Ship a lookup page with raw HTML attributes.");
+  assert.equal(parsed.testCommand, "npm test");
+  assert.equal(parsed.dockerfilePath, "Dockerfile");
+  assert.equal(parsed.files.find((file) => file.path === "public/index.html")?.content.includes(`<div class="badge">Lookup</div>`), true);
+  assert.equal(parsed.files.find((file) => file.path === "public/style.css")?.content.includes(`content: "it's ready"`), true);
+  assert.equal(parsed.files.find((file) => file.path === "public/client.js")?.content.includes("const label = \"badge\";"), true);
+  assert.equal(parsed.files.find((file) => file.path === "public/client.js")?.content.includes("`line 1\nline 2`"), true);
+  assert.equal(parsed.files.find((file) => file.path === "Dockerfile")?.content.includes("CMD [\"node\", \"server.js\"]"), true);
+});
+
+test("parseManifest rejects an unclosed delimited FILE block", () => {
+  assert.throws(
+    () =>
+      parseManifest(
+        ["SUMMARY: Truncated lookup page.", "TEST_COMMAND: npm test", "DOCKERFILE_PATH: Dockerfile", "<<<FILE: public/index.html>>>", `<div class="badge">Lookup</div>`].join(
+          "\n",
+        ),
+      ),
+    /unclosed <<<FILE: public\/index.html>>> block in delimited manifest/,
+  );
+});
+
+test("parseManifest rejects path traversal and hardcoded secrets in a delimited manifest", () => {
+  assert.throws(
+    () =>
+      parseManifest(
+        delimitedManifest(
+          [
+            { path: "../escape.js", content: "module.exports = {};\n" },
+            { path: "Dockerfile", content: "FROM node:22-alpine\n" },
+          ],
+          "Refuse a traversal write.",
+        ),
+      ),
+    /refused to write \.\.\/escape\.js/,
+  );
+  assert.throws(
+    () =>
+      parseManifest(
+        delimitedManifest(
+          [
+            { path: "secret.js", content: "module.exports = { key: \"AKIAIOSFODNN7EXAMPLE\" };\n" },
+            { path: "Dockerfile", content: "FROM node:22-alpine\n" },
+          ],
+          "Refuse a hardcoded secret.",
+        ),
+      ),
+    /secret\.js contains a hardcoded secret/,
+  );
+});
+
+test("parseManifest still accepts a JSON file manifest", () => {
+  const parsed = parseManifest(
+    JSON.stringify({
+      files: [
+        { path: "Dockerfile", content: "FROM node:22-alpine\n" },
+        { path: "tests/health.test.js", content: "export {};\n" },
+      ],
+      summary: "Ship a lookup service from JSON.",
+      testCommand: "node --test tests/health.test.js",
+      dockerfilePath: "Dockerfile",
+    }),
+  );
+  assert.equal(parsed.summary, "Ship a lookup service from JSON.");
+  assert.equal(parsed.files.length, 2);
+  assert.equal(parsed.dockerfilePath, "Dockerfile");
+});
+
+test("generateProduct succeeds when the model returns a delimited manifest", async () => {
+  const checkout = mkdtempSync(join(tmpdir(), "trio-generate-delimited-"));
+  try {
+    const result = await generateProduct({
+      checkout,
+      team: "lookup",
+      title: "Add a lookup health service",
+      provider: stubProvider(() =>
+        delimitedManifest(
+          [
+            {
+              path: "package.json",
+              content: `${JSON.stringify({ scripts: { test: "node --test tests/health.test.js", start: "node server.js" } }, null, 2)}\n`,
+            },
+            { path: "server.js", content: passingServer },
+            { path: "tests/health.test.js", content: passingNodeTest },
+            {
+              path: "Dockerfile",
+              content: "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nEXPOSE 3000\nCMD [\"node\", \"server.js\"]\n",
+            },
+          ],
+          "Add a lookup health service from a delimited manifest.",
+        ),
+      ),
+    });
+    assert.equal(result.ok, true, result.detail);
+    assert.equal(existsSync(join(checkout, "server.js")), true);
+    assert.equal(existsSync(join(checkout, "Dockerfile")), true);
+    assert.equal(readFileSync(join(checkout, "server.js"), "utf8").includes("require.main === module"), true);
   } finally {
     rmSync(checkout, { recursive: true, force: true });
   }
