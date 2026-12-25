@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import type { ModelProvider } from "../../model-provider/src/index.ts";
-import { checkoutHasAutomatedTests, extractJsonObject, generateProduct, parseManifest } from "../src/generate.ts";
+import { checkoutHasAutomatedTests, extractJsonObject, generateProduct, parseManifest, runTests } from "../src/generate.ts";
 
 function stubProvider(script: (message: string) => string): ModelProvider {
   return {
@@ -87,6 +87,8 @@ test("health payload is ok", () => {
     assert.match(prompt, /GET \/health/);
     assert.match(prompt, /mobile-first/i);
     assert.match(prompt, /tests\/\*\.test\.js/);
+    assert.match(prompt, /"node --test"/);
+    assert.match(prompt, /Keep summary under 300 characters \(1-2 sentences\) and put all code inside files \(at least 1 file\)\./);
     assert.match(prompt, /scripts\.test/);
     assert.match(prompt, /process\.env\.PORT \|\| 3000/);
     assert.match(prompt, /require\.main === module/);
@@ -356,4 +358,197 @@ test("installed dependency is importable", () => {
   } finally {
     rmSync(checkout, { recursive: true, force: true });
   }
+});
+
+test("runTests expands node tests/*.test.js against the checkout", () => {
+  const checkout = mkdtempSync(join(tmpdir(), "trio-generate-glob-"));
+  try {
+    mkdirSync(join(checkout, "tests"), { recursive: true });
+    writeFileSync(
+      join(checkout, "tests/health.test.js"),
+      `const assert = require("node:assert/strict");
+assert.equal(1 + 1, 2);
+console.log("health glob ok");
+`,
+    );
+    writeFileSync(
+      join(checkout, "tests/ready.test.js"),
+      `const assert = require("node:assert/strict");
+assert.equal("lookup".includes("look"), true);
+console.log("ready glob ok");
+`,
+    );
+    const ran = runTests(checkout, "node tests/*.test.js");
+    assert.equal(ran.ok, true, ran.out);
+    assert.equal(ran.out.includes("MODULE_NOT_FOUND"), false);
+    assert.equal(ran.out.includes("tests/*.test.js"), false);
+    assert.match(ran.out, /health glob ok/);
+    const discovered = runTests(checkout, "node --test tests/*.test.js");
+    assert.equal(discovered.ok, true, discovered.out);
+    const missing = runTests(checkout, "node test/*.test.js");
+    assert.equal(missing.ok, false);
+    assert.equal(missing.out, "Fix: no files matched test/*.test.js");
+  } finally {
+    rmSync(checkout, { recursive: true, force: true });
+  }
+});
+
+test("generateProduct runs node --check and repairs a JavaScript syntax error", async () => {
+  const checkout = mkdtempSync(join(tmpdir(), "trio-generate-syntax-"));
+  const prompts: string[] = [];
+  try {
+    const result = await generateProduct({
+      checkout,
+      team: "lookup",
+      title: "Add a lookup health service",
+      provider: stubProvider((message) => {
+        prompts.push(message);
+        if (prompts.length === 1) {
+          return JSON.stringify({
+            files: [
+              {
+                path: "package.json",
+                content: `${JSON.stringify({ scripts: { test: "node --test", start: "node server.js" } }, null, 2)}\n`,
+              },
+              {
+                path: "server.js",
+                content: 'const status = "unclosed;\nmodule.exports = { status };\n',
+              },
+              {
+                path: "tests/health.test.js",
+                content: `const assert = require("node:assert/strict");
+assert.equal(JSON.stringify({ status: "ok" }), '{"status":"ok"}');
+`,
+              },
+              {
+                path: "Dockerfile",
+                content: "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nEXPOSE 3000\nCMD [\"node\", \"server.js\"]\n",
+              },
+            ],
+            summary: "Broken lookup server with an unclosed string.",
+            testCommand: "node --test",
+            dockerfilePath: "Dockerfile",
+          });
+        }
+        return passingManifest("Add a lookup health service after repairing syntax.");
+      }),
+    });
+    assert.equal(result.ok, true, result.detail);
+    assert.equal(prompts.length, 2);
+    assert.match(prompts[1] ?? "", /SyntaxError|Invalid or unexpected token|unclosed/i);
+    assert.match(prompts[1] ?? "", /server\.js/);
+    assert.match(prompts[1] ?? "", /Previously written files remain on disk/);
+    assert.match(prompts[1] ?? "", /ONLY the files that need changes/);
+    assert.match(result.detail, /Attempt 1\/3 failed/);
+    assert.match(result.detail, /Attempt 2\/3 succeeded/);
+  } finally {
+    rmSync(checkout, { recursive: true, force: true });
+  }
+});
+
+test("generateProduct keeps previously written files when a repair returns only changed files", async () => {
+  const checkout = mkdtempSync(join(tmpdir(), "trio-generate-partial-repair-"));
+  const prompts: string[] = [];
+  try {
+    const result = await generateProduct({
+      checkout,
+      team: "lookup",
+      title: "Add a lookup health service",
+      provider: stubProvider((message) => {
+        prompts.push(message);
+        if (prompts.length === 1) {
+          return JSON.stringify({
+            files: [
+              {
+                path: "package.json",
+                content: `${JSON.stringify({ scripts: { test: "node --test tests/health.test.js", start: "node server.js" } }, null, 2)}\n`,
+              },
+              {
+                path: "server.js",
+                content: `const { createServer } = require("node:http");
+function start() {
+  const port = Number(process.env.PORT || 3000);
+  createServer((req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ status: "ok" }));
+  }).listen(port, "0.0.0.0");
+}
+if (require.main === module) start();
+module.exports = { start };
+`,
+              },
+              {
+                path: "tests/health.test.js",
+                content: `const assert = require("node:assert/strict");
+assert.equal(1, 2);
+`,
+              },
+              {
+                path: "Dockerfile",
+                content: "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nEXPOSE 3000\nCMD [\"node\", \"server.js\"]\n",
+              },
+            ],
+            summary: "Lookup health service with a failing assertion.",
+            testCommand: "node --test tests/health.test.js",
+            dockerfilePath: "Dockerfile",
+          });
+        }
+        return JSON.stringify({
+          files: [
+            {
+              path: "tests/health.test.js",
+              content: `const assert = require("node:assert/strict");
+assert.equal(JSON.stringify({ status: "ok" }), '{"status":"ok"}');
+console.log("health payload is ok");
+`,
+            },
+          ],
+          summary: "Repair the failing lookup health test.",
+          testCommand: "node --test tests/health.test.js",
+          dockerfilePath: "Dockerfile",
+        });
+      }),
+    });
+    assert.equal(result.ok, true, result.detail);
+    assert.equal(prompts.length, 2);
+    assert.match(prompts[1] ?? "", /Previously written files remain on disk/);
+    assert.equal(existsSync(join(checkout, "server.js")), true);
+    assert.equal(existsSync(join(checkout, "package.json")), true);
+    assert.equal(existsSync(join(checkout, "Dockerfile")), true);
+    assert.equal(existsSync(join(checkout, "tests/health.test.js")), true);
+    assert.deepEqual(result.files, ["Dockerfile", "package.json", "server.js", "tests/health.test.js"]);
+    assert.equal(checkoutHasAutomatedTests(checkout, result.files), true);
+  } finally {
+    rmSync(checkout, { recursive: true, force: true });
+  }
+});
+
+test("parseManifest trims a summary longer than 2000 characters when the rest is valid", () => {
+  const files = [
+    { path: "Dockerfile", content: "FROM node:22-alpine\n" },
+    { path: "tests/health.test.js", content: "export {};\n" },
+  ];
+  const summary = `Ship a lookup service. ${"x".repeat(2100)}`;
+  const parsed = parseManifest(
+    JSON.stringify({
+      files,
+      summary,
+      testCommand: "node --test tests/health.test.js",
+      dockerfilePath: "Dockerfile",
+    }),
+  );
+  assert.equal(parsed.summary.length, 2000);
+  assert.equal(parsed.summary, summary.slice(0, 2000));
+  assert.throws(
+    () =>
+      parseManifest(
+        JSON.stringify({
+          files: [],
+          summary,
+          testCommand: "node --test tests/health.test.js",
+          dockerfilePath: "Dockerfile",
+        }),
+      ),
+    /file manifest schema/,
+  );
 });
