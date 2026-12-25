@@ -182,7 +182,82 @@ import { createServer } from "node:net";
 import { join, relative } from "node:path";
 
 const SECRET = /(?:AKIA|ASIA)[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----/;
-const COMMENT = /(?:^|[^:])\\/\\/[^\\n]*|\\/\\*[\\s\\S]*?\\*\\//g;
+
+function commentsIn(text) {
+  const found = [];
+  let i = 0;
+  const n = text.length;
+  const regexPrev = new Set(["", "=", "(", ":", ",", "[", "!", "&", "|", "?", "{", "}", ";", "~", "^", "%", "*", "+", "-", "<", ">"]);
+  while (i < n) {
+    const c = text[i];
+    const d = text[i + 1];
+    if (c === '"' || c === "'" || c === "\`") {
+      const q = c;
+      i += 1;
+      while (i < n) {
+        if (text[i] === "\\\\") {
+          i += 2;
+          continue;
+        }
+        if (text[i] === q) {
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+    if (c === "/" && d === "/") {
+      let j = i + 2;
+      while (j < n && text[j] !== "\\n") j += 1;
+      found.push(text.slice(i, j));
+      i = j;
+      continue;
+    }
+    if (c === "/" && d === "*") {
+      let j = i + 2;
+      while (j < n && !(text[j] === "*" && text[j + 1] === "/")) j += 1;
+      found.push(text.slice(i, Math.min(n, j + 2)));
+      i = j + 2;
+      continue;
+    }
+    if (c === "/") {
+      let k = i - 1;
+      while (k >= 0 && (text[k] === " " || text[k] === "\\t" || text[k] === "\\n")) k -= 1;
+      const prev = k >= 0 ? text[k] : "";
+      if (regexPrev.has(prev)) {
+        i += 1;
+        let closed = false;
+        while (i < n) {
+          if (text[i] === "\\\\") {
+            i += 2;
+            continue;
+          }
+          if (text[i] === "[") {
+            i += 1;
+            while (i < n && text[i] !== "]") {
+              if (text[i] === "\\\\") i += 1;
+              i += 1;
+            }
+          }
+          if (text[i] === "/") {
+            i += 1;
+            closed = true;
+            break;
+          }
+          if (text[i] === "\\n") break;
+          i += 1;
+        }
+        if (closed) {
+          while (i < n && /[a-z]/i.test(text[i])) i += 1;
+        }
+        continue;
+      }
+    }
+    i += 1;
+  }
+  return found;
+}
 
 function walk(dir, files) {
   if (!existsSync(dir)) return;
@@ -220,7 +295,7 @@ for (const file of files) {
   if (!/\\.(?:js|mjs|cjs|ts|tsx)$/i.test(file)) continue;
   const text = readFileSync(file, "utf8");
   if (SECRET.test(text)) fail("Fix: " + relative(root, file) + " contains a hardcoded secret.");
-  const comments = text.match(COMMENT) || [];
+  const comments = commentsIn(text);
   for (const raw of comments) {
     if (!commentAllowed(raw)) fail("Fix: " + relative(root, file) + " has a comment. Only an external https:// URL may stay.");
   }

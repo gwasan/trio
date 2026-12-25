@@ -174,12 +174,20 @@ const manifest = JSON.stringify({
       content: "export const generated = true;\n",
     },
     {
+      path: "package.json",
+      content: '{"scripts":{"test":"node --test","start":"node server.js"}}\n',
+    },
+    {
+      path: "server.js",
+      content: 'const { createServer } = require("node:http");\nconst port = Number(process.env.PORT || 3000);\ncreateServer((req, res) => {\n  if (req.url === "/health") {\n    res.writeHead(200, { "content-type": "application/json" });\n    res.end(JSON.stringify({ status: "ok" }));\n    return;\n  }\n  res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });\n  res.end("lookup");\n}).listen(port, "0.0.0.0");\n',
+    },
+    {
       path: "tests/generated-proof.test.js",
-      content: 'import assert from "node:assert/strict";\nimport { test } from "node:test";\ntest("generated proof", () => { assert.equal(true, true); });\n',
+      content: 'const assert = require("node:assert/strict");\nconst { test } = require("node:test");\ntest("generated proof", () => { assert.equal(true, true); });\n',
     },
     {
       path: "Dockerfile",
-      content: "FROM scratch\n",
+      content: "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nCMD [\"node\", \"server.js\"]\n",
     },
   ],
   summary: "Add a generated proof file, tests, and keep the Dockerfile.",
@@ -259,9 +267,11 @@ base="http://$("${delivery[@]}" port portal 8080)"
 git init -q -b main /tmp/seed
 cd /tmp/seed
 mkdir src tests
-echo 'FROM scratch' > Dockerfile
-echo 'export {};' | tee src/app.ts > tests/app.test.ts
-echo '{"scripts":{"test":"node --test"}}' > package.json
+printf '%s\n' 'FROM scratch' 'CMD ["true"]' > Dockerfile
+echo 'export {};' > src/app.ts
+printf '%s\n' 'const { test } = require("node:test");' 'test("seed", () => {});' > tests/app.test.js
+echo '{"scripts":{"test":"node --test","start":"node server.js"}}' > package.json
+printf '%s\n' 'const { createServer } = require("node:http");' 'const port = Number(process.env.PORT || 3000);' 'createServer((req, res) => { res.writeHead(200); res.end(req.url === "/health" ? "ok" : "home"); }).listen(port);' > server.js
 git add .
 git -c user.name=seed -c user.email=seed@localhost commit -qm seed
 git clone -q --bare /tmp/seed "/srv/remotes/$target.git"
@@ -281,7 +291,7 @@ branch=$("${delivery[@]}" exec -T portal git -C "/srv/remotes/$target.git" branc
   || { echo "Fix: the approved build did not commit generated product code." >&2; exit 1; }
 "${delivery[@]}" exec -T portal git -C "/srv/remotes/$target.git" cat-file -e "$branch:Dockerfile" \
   || { echo "Fix: the approved build did not commit a Dockerfile." >&2; exit 1; }
-expect_page /team/lookup/graph-state '"path":"src"' -b "$jar"
+expect_page /team/lookup/graph-state '"title":"GET /health"' -b "$jar"
 
 echo "proof: the image's own gh gives git the token"
 checkout="/var/lib/trio/teams/lookup/checkout/${target/\//__}"

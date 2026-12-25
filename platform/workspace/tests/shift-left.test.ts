@@ -6,7 +6,9 @@ import { test } from "node:test";
 
 import type { ModelProvider } from "../../model-provider/src/index.ts";
 import { generateProduct } from "../src/generate.ts";
-import { bootProductHttp, generatedTestProblems, productDockerfileProblems } from "../src/product-gate.ts";
+import { spawnSync } from "node:child_process";
+
+import { attachProductGate, bootProductHttp, generatedTestProblems, productDockerfileProblems } from "../src/product-gate.ts";
 
 function stubProvider(script: (message: string) => string): ModelProvider {
   return {
@@ -225,6 +227,31 @@ test("generateProduct runs npm test, boots GET / and GET /health, and attaches t
     assert.equal(boot.ok, true, boot.out);
     assert.match(boot.out, /GET \/ .*200|HTTP 200/);
     assert.match(boot.out, /GET \/health .*200|HTTP 200/);
+  } finally {
+    rmSync(checkout, { recursive: true, force: true });
+  }
+});
+
+test("generated product gate script exits 0 and does not flag itself", async () => {
+  const checkout = mkdtempSync(join(tmpdir(), "trio-shift-gate-self-"));
+  try {
+    const result = await generateProduct({
+      checkout,
+      team: "lookup",
+      title: "Add a lookup health service",
+      provider: stubProvider(() => passingManifest()),
+    });
+    assert.equal(result.ok, true, result.detail);
+    attachProductGate(checkout);
+    const ran = spawnSync(process.execPath, ["scripts/trio-product-gate.mjs"], {
+      cwd: checkout,
+      encoding: "utf8",
+      timeout: 20_000,
+    });
+    assert.equal(ran.status, 0, `${ran.stdout}\n${ran.stderr}`);
+    assert.match(`${ran.stdout}\n${ran.stderr}`, /trio-product-gate: ok/);
+    const gated = spawnSync("npm", ["run", "gate"], { cwd: checkout, encoding: "utf8", timeout: 30_000 });
+    assert.equal(gated.status, 0, `${gated.stdout}\n${gated.stderr}`);
   } finally {
     rmSync(checkout, { recursive: true, force: true });
   }

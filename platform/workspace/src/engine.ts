@@ -79,15 +79,32 @@ export function ensureDefaultBots(store: TeamStore, ctx?: EngineContext): void {
   }
 }
 
+function completedFeature(ctx: EngineContext): { title: string } | undefined {
+  return ctx.store
+    .listTasks()
+    .filter((task) => task.qaVerdict === "pass" || task.status === "qa-passed" || task.status === "deployed")
+    .at(-1);
+}
+
 export function currentGraph(ctx: EngineContext, changedPaths: readonly string[] = []): FlowGraph {
   const saved = ctx.store.loadGraphState();
-  const graph = buildFlowGraph({
-    team: ctx.team,
-    targetRepos: ctx.targetRepos,
-    handoffs: ctx.store.listHandoffs(),
-    changedPaths,
-    ...(ctx.targetRoot === undefined ? {} : { targetRoot: ctx.targetRoot }),
-  });
+  const completed = completedFeature(ctx);
+  const graph =
+    completed === undefined
+      ? buildFlowGraph({
+          team: ctx.team,
+          targetRepos: ctx.targetRepos,
+          handoffs: ctx.store.listHandoffs(),
+          changedPaths,
+          ...(ctx.targetRoot === undefined ? {} : { targetRoot: ctx.targetRoot }),
+        })
+      : buildCustomerFlowGraph({
+          team: ctx.team,
+          targetRepos: ctx.targetRepos,
+          title: completed.title,
+          handoffs: ctx.store.listHandoffs(),
+          ...(ctx.targetRoot === undefined ? {} : { targetRoot: ctx.targetRoot }),
+        });
   ctx.store.saveGraphState({
     collapsed: saved?.collapsed ?? [],
     hiddenConnections: saved?.hiddenConnections ?? [],

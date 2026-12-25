@@ -262,5 +262,30 @@ export function buildCustomerFlowGraph(input: GraphInput & { readonly title?: st
     { id: "e:app:page", from: "app", to: "page", label: "Page request" },
     { id: "e:app:health", from: "app", to: "health", label: "Health check" },
   ];
+  let handoffColumn = 3;
+  for (const handoff of input.handoffs ?? []) {
+    const node: GraphNode = {
+      id: nodeId("handoff:", handoff.id),
+      type: "handoff",
+      title: `${handoff.sourceTeam} to ${handoff.targetTeam}`,
+      path: handoff.issueUrl.slice(0, 240),
+      owner: handoff.targetTeam,
+      attributes: [
+        { label: "Issue", value: handoff.issueUrl.slice(0, 240) },
+        { label: "Status", value: handoff.status },
+        { label: "Contract", value: (handoff.summary ?? "Written handoff").slice(0, 240) },
+      ],
+      changed: true,
+      column: handoffColumn,
+    };
+    nodes.push(node);
+    edges.push({
+      id: nodeId("e:", `app:${node.id}`),
+      from: "app",
+      to: node.id,
+      label: "Written handoff",
+    });
+    handoffColumn += 1;
+  }
   return flowGraphSchema.parse({ root: "customer", nodes, edges });
 }

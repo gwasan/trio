@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 import { openTeamStore } from "../../team-store/src/index.ts";
 import type { ModelProvider } from "../../model-provider/src/index.ts";
-import { handleChat, handleSelect } from "../src/engine.ts";
+import { handleChat, handleSelect, snapshot } from "../src/engine.ts";
 import { customerFlowMermaid } from "../src/graph.ts";
 import { optionCardSchema } from "../src/schema.ts";
 
@@ -98,6 +98,11 @@ test("after QA pass the chief emits a Customer-first mermaid flow", async () => 
     const graph = passed.blocks.find((block) => block.kind === "flow-preview")?.payload as { nodes?: { id?: string; title?: string; path?: string }[] };
     assert.equal(graph?.nodes?.[0]?.id, "customer");
     assert.equal(graph?.nodes?.some((node) => node.path === "web" || node.path === "api"), false);
+    const tab = snapshot(ctx);
+    assert.equal(tab.graph.nodes[0]?.id, "customer");
+    assert.equal(tab.graph.nodes.some((node) => node.title === "GET /health"), true);
+    assert.equal(tab.graph.nodes.some((node) => node.path === "web" || node.path === "api" || node.type === "agent"), false);
+    assert.equal(tab.graph.nodes.some((node) => /apps\/|platform\//.test(node.path ?? "")), false);
   } finally {
     store.close();
     rmSync(dataDir, { recursive: true, force: true });
