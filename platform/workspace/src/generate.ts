@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, globSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 
 import { z } from "zod";
@@ -135,10 +135,17 @@ function schemaIssues(error: z.ZodError): string {
     .join("; ");
 }
 
+function trimLongSummary(extracted: unknown): unknown {
+  if (extracted === null || typeof extracted !== "object" || Array.isArray(extracted)) return extracted;
+  const record = extracted as Record<string, unknown>;
+  if (typeof record.summary !== "string" || record.summary.length <= 2000) return extracted;
+  return { ...record, summary: record.summary.slice(0, 2000) };
+}
+
 export function parseManifest(text: string): FileManifest {
   let extracted: unknown;
   try {
-    extracted = extractJsonObject(text);
+    extracted = trimLongSummary(extractJsonObject(text));
   } catch (error) {
     const detail = error instanceof Error ? error.message : "invalid JSON";
     throw new Error(`Fix: the model reply was not valid JSON. ${detail}`);
@@ -269,6 +276,14 @@ function packageJsonNeedsInstall(root: string): boolean {
   return statSync(pkgPath).mtimeMs > statSync(modules).mtimeMs;
 }
 
+function childEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, CI: "1" };
+  for (const key of Object.keys(env)) {
+    if (key.startsWith("NODE_TEST_")) delete env[key];
+  }
+  return env;
+}
+
 function installDependencies(root: string): { ok: boolean; out: string } {
   const usePnpm = existsSync(join(root, "pnpm-lock.yaml"));
   const bin = usePnpm ? "pnpm" : "npm";
@@ -277,13 +292,36 @@ function installDependencies(root: string): { ok: boolean; out: string } {
     cwd: root,
     encoding: "utf8",
     timeout: 120_000,
-    env: { ...process.env, CI: "1" },
+    env: childEnv(),
   });
   const out = `${result.stdout ?? ""}${result.stderr ?? ""}`.trim();
   return { ok: result.status === 0, out: out === "" ? `exit ${result.status ?? "missing"}` : out };
 }
 
-function runTests(root: string, command: string): { ok: boolean; out: string } {
+function expandGlobArgs(root: string, args: readonly string[]): { ok: true; args: string[] } | { ok: false; out: string } {
+  const expanded: string[] = [];
+  for (const arg of args) {
+    if (!arg.includes("*")) {
+      expanded.push(arg);
+      continue;
+    }
+    const matches = globSync(arg, {
+      cwd: root,
+      exclude: ["**/node_modules/**", "**/.git/**", "**/dist/**"],
+    })
+      .map((file) => file.replaceAll("\\", "/"))
+      .filter((file) => {
+        const path = join(root, file);
+        return existsSync(path) && statSync(path).isFile();
+      })
+      .sort();
+    if (matches.length === 0) return { ok: false, out: `Fix: no files matched ${arg}` };
+    expanded.push(...matches);
+  }
+  return { ok: true, args: expanded };
+}
+
+export function runTests(root: string, command: string): { ok: boolean; out: string } {
   ensureNodeModulesIgnored(root);
   if (packageJsonNeedsInstall(root)) {
     const installed = installDependencies(root);
@@ -292,14 +330,37 @@ function runTests(root: string, command: string): { ok: boolean; out: string } {
   const parts = command.trim().split(/\s+/);
   const bin = parts[0];
   if (bin === undefined) return { ok: false, out: "Fix: testCommand is empty." };
-  const result = spawnSync(bin, parts.slice(1), {
+  const expanded = expandGlobArgs(root, parts.slice(1));
+  if (!expanded.ok) return expanded;
+  const result = spawnSync(bin, expanded.args, {
     cwd: root,
     encoding: "utf8",
     timeout: 60_000,
-    env: { ...process.env, CI: "1" },
+    env: childEnv(),
   });
   const out = `${result.stdout ?? ""}${result.stderr ?? ""}`.trim();
   return { ok: result.status === 0, out: out === "" ? `exit ${result.status ?? "missing"}` : out };
+}
+
+function checkWrittenJavaScript(
+  root: string,
+  files: readonly string[],
+): { ok: true } | { ok: false; file: string; out: string } {
+  for (const file of [...files].sort()) {
+    if (!/\.(?:js|cjs|mjs)$/i.test(file)) continue;
+    const path = join(root, file);
+    if (!existsSync(path)) continue;
+    const result = spawnSync("node", ["--check", file], {
+      cwd: root,
+      encoding: "utf8",
+      timeout: 10_000,
+      env: childEnv(),
+    });
+    if (result.status === 0) continue;
+    const out = `${result.stdout ?? ""}${result.stderr ?? ""}`.trim();
+    return { ok: false, file, out: out === "" ? `Fix: ${file} failed node --check.` : out };
+  }
+  return { ok: true };
 }
 
 function writeManifest(root: string, manifest: FileManifest): void {
@@ -323,6 +384,8 @@ function engineerPrompt(input: {
     "Follow Inverse Pyramid: deterministic code, strict schemas, layered automated tests.",
     "Ship a modular runnable app, a Dockerfile with a /health HTTP endpoint, and a local test command.",
     "Place automated tests in tests/*.test.js or test/*.test.js and wire package.json scripts.test to run them.",
+    "Use \"node --test\" (or \"npm test\" with \"test\": \"node --test\") rather than shell globs like node tests/*.test.js.",
+    "Keep summary under 300 characters (1-2 sentences) and put all code inside files (at least 1 file).",
     "The Dockerfile CMD must start the server so it listens on process.env.PORT || 3000 when the container runs. If the server module exports start(), call it when the file is executed directly, for example if (require.main === module) start().",
     "Use CommonJS (require / module.exports) by default. Do not set \"type\": \"module\" in package.json unless the brief explicitly requires ESM. Never mix require inside a package.json that sets \"type\": \"module\".",
     "Prefer zero-dependency Node.js built-ins (node:http, node:test, node:assert) so apps and tests are fast, portable, and self-contained.",
@@ -356,6 +419,7 @@ function manifestRepairPrompt(error: string): string {
     "The previous reply failed manifest parsing or schema validation.",
     `Exact error:\n${error}`,
     "Return the corrected complete JSON manifest with keys files, summary, testCommand, and dockerfilePath.",
+    "Keep summary under 300 characters (1-2 sentences) and put all code inside files (at least 1 file).",
   ].join("\n\n");
 }
 
@@ -364,7 +428,9 @@ function testRepairPrompt(testOutput: string, files: string): string {
     "The previous files failed the local automated test command.",
     `Exact test failure stdout/stderr:\n${capText(testOutput, TEST_FAILURE_CAP)}`,
     files === "" ? "" : `Failing files:\n${files}`,
-    "Return a corrected complete JSON manifest with keys files, summary, testCommand, and dockerfilePath.",
+    "Previously written files remain on disk. You may return ONLY the files that need changes (at least 1 file) rather than regenerating the entire repo from scratch.",
+    "Keep summary under 300 characters and use \"node --test\" or \"npm test\".",
+    "Return a corrected JSON manifest with keys files, summary, testCommand, and dockerfilePath.",
   ]
     .filter((line) => line !== "")
     .join("\n\n");
@@ -390,6 +456,8 @@ export async function generateProduct(input: {
   let repair: string | undefined;
   let lastError = "Fix: code generation did not run.";
   const notes: string[] = [];
+  const written = new Set<string>();
+  const writtenFiles = (): string[] => [...written].sort();
   for (let attempt = 0; attempt < MAX_GENERATION_ATTEMPTS; attempt += 1) {
     const n = attempt + 1;
     try {
@@ -414,18 +482,28 @@ export async function generateProduct(input: {
         continue;
       }
       writeManifest(input.checkout, manifest);
+      for (const file of manifest.files) written.add(file.path);
       ensureNodeModulesIgnored(input.checkout);
+      const writtenNow = writtenFiles();
+      const writtenContext = writtenNow.map((path) => ({ path, content: "" }));
+      const syntax = checkWrittenJavaScript(input.checkout, writtenNow);
+      if (!syntax.ok) {
+        lastError = `Fix: JavaScript syntax check failed.\n${capText(syntax.out, TEST_FAILURE_CAP)}`;
+        notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} failed: ${capText(lastError, 500)}`);
+        repair = testRepairPrompt(syntax.out, failingFileContext(input.checkout, [{ path: syntax.file, content: "" }]));
+        continue;
+      }
       if (!dockerfileValid(input.checkout, manifest.dockerfilePath)) {
         throw new Error(`Fix: ${manifest.dockerfilePath} is missing or is not a valid Dockerfile.`);
       }
-      if (!checkoutHasAutomatedTests(input.checkout, manifest.files.map((file) => file.path))) {
+      if (!checkoutHasAutomatedTests(input.checkout, writtenNow)) {
         throw new Error("Fix: add automated tests for the product.");
       }
       const tested = runTests(input.checkout, manifest.testCommand);
       if (!tested.ok) {
         lastError = `Fix: automated tests failed.\n${capText(tested.out, TEST_FAILURE_CAP)}`;
         notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} failed: ${capText(lastError, 500)}`);
-        repair = testRepairPrompt(tested.out, failingFileContext(input.checkout, manifest.files));
+        repair = testRepairPrompt(tested.out, failingFileContext(input.checkout, writtenContext));
         continue;
       }
       notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} succeeded.`);
@@ -434,7 +512,7 @@ export async function generateProduct(input: {
         unavailable: false,
         detail: `${notes.join("\n")}\n${tested.out.slice(0, 500) || "Automated tests passed."}`,
         summary: manifest.summary,
-        files: manifest.files.map((file) => file.path),
+        files: writtenNow,
         testOutput: tested.out,
       };
     } catch (error) {
@@ -451,7 +529,7 @@ export async function generateProduct(input: {
     unavailable: false,
     detail: `${notes.join("\n")}\n${lastError}`,
     summary: "",
-    files: [],
+    files: writtenFiles(),
     testOutput: lastError,
   };
 }
