@@ -135,6 +135,18 @@ export function capText(text: string, max: number): string {
   return `${trimmed.slice(0, keep).trimEnd()}\n…[truncated]`;
 }
 
+export function capTestFailure(text: string, max: number): string {
+  const trimmed = text.trim();
+  if (max <= 0) return "";
+  if (trimmed.length <= max) return trimmed;
+  const marker = "\n…[truncated]…\n";
+  if (max <= marker.length) return trimmed.slice(trimmed.length - max);
+  const budget = max - marker.length;
+  const headLen = Math.max(0, Math.floor(budget * 0.25));
+  const tailLen = budget - headLen;
+  return `${trimmed.slice(0, headLen)}${marker}${trimmed.slice(trimmed.length - tailLen)}`;
+}
+
 function schemaIssues(error: z.ZodError): string {
   return error.issues
     .map((issue) => `${issue.path.length === 0 ? "manifest" : issue.path.join(".")}: ${issue.message}`)
@@ -552,7 +564,7 @@ function manifestRepairPrompt(error: string): string {
 function testRepairPrompt(testOutput: string, files: string): string {
   return [
     "The previous files failed the local automated test command.",
-    `Exact test failure stdout/stderr:\n${capText(testOutput, TEST_FAILURE_CAP)}`,
+    `Exact test failure stdout/stderr:\n${capTestFailure(testOutput, TEST_FAILURE_CAP)}`,
     files === "" ? "" : `Failing files:\n${files}`,
     "Previously written files remain on disk. You may return ONLY the files that need changes (at least 1 file) rather than regenerating the entire repo from scratch.",
     "Keep summary under 300 characters and use \"node --test\" or \"npm test\".",
@@ -629,7 +641,7 @@ export async function verifyGeneratedProduct(input: {
 }): Promise<{ ok: boolean; out: string }> {
   const booted = await bootProductHttp(input.root);
   if (!booted.ok) return booted;
-  const missing = missingRequestedHexColours(input.root, `${input.title}\n${input.issues ?? ""}`);
+  const missing = missingRequestedHexColours(input.root, input.title);
   if (missing.length > 0) {
     return { ok: false, out: `Fix: include every requested hex colour in the HTML or CSS: ${missing.join(", ")}.` };
   }
@@ -682,8 +694,8 @@ export async function generateProduct(input: {
       const writtenContext = writtenNow.map((path) => ({ path, content: "" }));
       const syntax = checkWrittenJavaScript(input.checkout, writtenNow);
       if (!syntax.ok) {
-        lastError = `Fix: JavaScript syntax check failed.\n${capText(syntax.out, TEST_FAILURE_CAP)}`;
-        notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} failed: ${capText(lastError, 500)}`);
+        lastError = `Fix: JavaScript syntax check failed.\n${capTestFailure(syntax.out, TEST_FAILURE_CAP)}`;
+        notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} failed: ${capTestFailure(lastError, TEST_FAILURE_CAP)}`);
         repair = testRepairPrompt(syntax.out, failingFileContext(input.checkout, [{ path: syntax.file, content: "" }]));
         continue;
       }
@@ -697,22 +709,22 @@ export async function generateProduct(input: {
       const hygiene = generatedTestProblems(input.checkout);
       if (hygiene.length > 0) {
         lastError = hygiene.join("\n");
-        notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} failed: ${capText(lastError, 500)}`);
+        notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} failed: ${capTestFailure(lastError, TEST_FAILURE_CAP)}`);
         repair = testRepairPrompt(lastError, failingFileContext(input.checkout, writtenContext));
         continue;
       }
       const tested = runTests(input.checkout, manifest.testCommand);
       if (!tested.ok) {
-        lastError = `Fix: automated tests failed.\n${capText(tested.out, TEST_FAILURE_CAP)}`;
-        notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} failed: ${capText(lastError, 500)}`);
+        lastError = `Fix: automated tests failed.\n${capTestFailure(tested.out, TEST_FAILURE_CAP)}`;
+        notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} failed: ${capTestFailure(lastError, TEST_FAILURE_CAP)}`);
         repair = testRepairPrompt(tested.out, failingFileContext(input.checkout, writtenContext));
         continue;
       }
       if (manifest.testCommand.trim() !== "npm test" && existsSync(join(input.checkout, "package.json"))) {
         const npmTest = runTests(input.checkout, "npm test");
         if (!npmTest.ok) {
-          lastError = `Fix: automated tests failed.\n${capText(npmTest.out, TEST_FAILURE_CAP)}`;
-          notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} failed: ${capText(lastError, 500)}`);
+          lastError = `Fix: automated tests failed.\n${capTestFailure(npmTest.out, TEST_FAILURE_CAP)}`;
+          notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} failed: ${capTestFailure(lastError, TEST_FAILURE_CAP)}`);
           repair = testRepairPrompt(npmTest.out, failingFileContext(input.checkout, writtenContext));
           continue;
         }
@@ -726,7 +738,7 @@ export async function generateProduct(input: {
       });
       if (!verified.ok) {
         lastError = verified.out;
-        notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} failed: ${capText(lastError, 500)}`);
+        notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} failed: ${capTestFailure(lastError, TEST_FAILURE_CAP)}`);
         repair = testRepairPrompt(verified.out, failingFileContext(input.checkout, writtenContext));
         continue;
       }
