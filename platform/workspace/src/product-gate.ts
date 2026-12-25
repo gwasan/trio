@@ -8,6 +8,7 @@ import { loadProductPolicyFile, type QualityTools } from "./policy.ts";
 const HARDCODED_PORT = /(?:listen\s*\(\s*(?:3000|8080)\b)|(?::(?:3000|8080)\b)|(?:PORT\s*(?:\|\||\?\?|=)\s*(?:3000|8080)\b)/;
 const JEST_HOOK = /\b(?:beforeAll|afterAll|test\.beforeAll|test\.afterAll)\b/;
 const NODE_TEST_IMPORT = /(?:from\s+['"]node:test['"]|require\(\s*['"]node:test['"]\s*\))/;
+const ESM_IMPORT_FROM = /\bimport\s+(?:type\s+)?(?:[\w*$]|\{|\*|["'])[\s\S]*?\bfrom\s+['"][^'"]+['"]/;
 const SECRET =
   /(?:AKIA|ASIA)[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|aws_secret_access_key\s*[:=]/i;
 
@@ -37,10 +38,22 @@ function isTestFile(root: string, path: string): boolean {
   return /(?:^|\/)tests?\//.test(rel);
 }
 
+function packageUsesModuleType(root: string): boolean {
+  const pkgPath = join(root, "package.json");
+  if (!existsSync(pkgPath)) return false;
+  try {
+    const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { type?: unknown };
+    return pkg.type === "module";
+  } catch {
+    return false;
+  }
+}
+
 export function generatedTestProblems(root: string): string[] {
   const files: string[] = [];
   walkFiles(root, files);
   const problems: string[] = [];
+  const moduleType = packageUsesModuleType(root);
   for (const path of files.sort()) {
     if (!isTestFile(root, path)) continue;
     if (!/\.(?:js|mjs|cjs|ts)$/i.test(path)) continue;
@@ -55,6 +68,29 @@ export function generatedTestProblems(root: string): string[] {
     if (HARDCODED_PORT.test(text)) {
       problems.push(`Fix: ${rel} hardcodes port 3000 or 8080. Bind listen(0) and read server.address().port.`);
     }
+    if (!moduleType && /\.js$/i.test(path) && ESM_IMPORT_FROM.test(text)) {
+      problems.push(`Fix: ${rel} uses ESM import without "type": "module" in package.json; use CommonJS require(...) instead.`);
+    }
+  }
+  return problems;
+}
+
+function copyAddProblems(text: string): string[] {
+  const problems: string[] = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line === "" || line.startsWith("#")) continue;
+    const match = /^(COPY|ADD)(.*)$/i.exec(line);
+    if (match === null) continue;
+    const rest = (match[2] ?? "").trim();
+    const tokens = rest === "" ? [] : rest.split(/\s+/);
+    while (tokens[0] !== undefined && tokens[0].startsWith("--")) tokens.shift();
+    if (tokens[0] !== undefined && tokens[0].startsWith("[")) continue;
+    if (tokens.length < 2) {
+      problems.push(
+        `Fix: Dockerfile COPY/ADD instruction needs at least two space-separated paths, e.g. "COPY package.json ." or "COPY . .".`,
+      );
+    }
   }
   return problems;
 }
@@ -66,6 +102,7 @@ export function productDockerfileProblems(root: string, dockerfilePath = "Docker
   const problems: string[] = [];
   if (!/^\s*FROM\s+\S+/m.test(text)) problems.push(`Fix: ${dockerfilePath} must contain FROM.`);
   if (!/^\s*(?:CMD|ENTRYPOINT)\s+/m.test(text)) problems.push(`Fix: ${dockerfilePath} must contain CMD or ENTRYPOINT.`);
+  problems.push(...copyAddProblems(text));
   return problems;
 }
 

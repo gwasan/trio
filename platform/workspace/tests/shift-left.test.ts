@@ -138,6 +138,33 @@ test("Jest beforeAll in generated tests fails the deterministic pre-flight", () 
   }
 });
 
+test("ESM import in a CommonJS test file fails the deterministic pre-flight", () => {
+  const checkout = mkdtempSync(join(tmpdir(), "trio-shift-esm-"));
+  try {
+    mkdirSync(join(checkout, "tests"), { recursive: true });
+    writeFileSync(join(checkout, "package.json"), `${JSON.stringify({ scripts: { test: "node --test" } })}\n`);
+    writeFileSync(
+      join(checkout, "tests/server.test.js"),
+      `import { test } from "node:test";
+import { start } from "../server.js";
+test("loads", () => start);
+`,
+    );
+    const problems = generatedTestProblems(checkout);
+    assert.equal(
+      problems.some((line) => line.includes(`Fix: tests/server.test.js uses ESM import without "type": "module" in package.json; use CommonJS require(...) instead.`)),
+      true,
+    );
+    writeFileSync(join(checkout, "package.json"), `${JSON.stringify({ type: "module", scripts: { test: "node --test" } })}\n`);
+    assert.equal(
+      generatedTestProblems(checkout).some((line) => line.includes("uses ESM import")),
+      false,
+    );
+  } finally {
+    rmSync(checkout, { recursive: true, force: true });
+  }
+});
+
 test("a Dockerfile without CMD or ENTRYPOINT fails deterministic validation", () => {
   const checkout = mkdtempSync(join(tmpdir(), "trio-shift-docker-"));
   try {
@@ -145,6 +172,14 @@ test("a Dockerfile without CMD or ENTRYPOINT fails deterministic validation", ()
     const problems = productDockerfileProblems(checkout, "Dockerfile");
     assert.equal(problems.length > 0, true);
     writeFileSync(join(checkout, "Dockerfile"), "FROM node:22-alpine\nCMD [\"node\", \"server.js\"]\n");
+    assert.deepEqual(productDockerfileProblems(checkout, "Dockerfile"), []);
+    writeFileSync(join(checkout, "Dockerfile"), "FROM node:22-alpine\nCOPY package.json.\nCOPY..\nCMD [\"node\", \"server.js\"]\n");
+    const copyProblems = productDockerfileProblems(checkout, "Dockerfile");
+    assert.equal(
+      copyProblems.some((line) => line.includes(`Fix: Dockerfile COPY/ADD instruction needs at least two space-separated paths, e.g. "COPY package.json ." or "COPY . .".`)),
+      true,
+    );
+    writeFileSync(join(checkout, "Dockerfile"), "FROM node:22-alpine\nCOPY package.json .\nCOPY [\"server.js\", \".\"]\nCMD [\"node\", \"server.js\"]\n");
     assert.deepEqual(productDockerfileProblems(checkout, "Dockerfile"), []);
   } finally {
     rmSync(checkout, { recursive: true, force: true });

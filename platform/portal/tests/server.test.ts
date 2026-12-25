@@ -106,6 +106,21 @@ test("the portal serves seeded payments and the chat panel", async () => {
   }
 });
 
+test("GET /favicon.ico returns 204", async () => {
+  const server = start(0, { root: demo });
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address !== null && typeof address === "object");
+  try {
+    const icon = await fetch(`http://127.0.0.1:${address.port}/favicon.ico`);
+    assert.equal(icon.status, 204);
+    assert.equal(await icon.text(), "");
+  } finally {
+    server.close();
+    await once(server, "close");
+  }
+});
+
 test("a team page names the missing setting and hides the submitted password", async () => {
   const previousFile = process.env.TRIO_SECRETS_FILE;
   const previousDev = process.env.TRIO_DEV_SECRETS;

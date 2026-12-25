@@ -110,7 +110,11 @@ test("engineer prompt prefers Node built-ins and requires a customer-facing page
     assert.match(prompt, /process\.env\.PORT \|\| 3000/);
     assert.match(prompt, /require\.main === module/);
     assert.match(prompt, /CommonJS/);
+    assert.match(prompt, /require\("node:test"\)/);
+    assert.match(prompt, /Never use ESM import unless package.json explicitly sets "type": "module"/);
     assert.match(prompt, /"type": "module"/);
+    assert.match(prompt, /Do not regenerate unchanged files like README\.md unless asked/);
+    assert.match(prompt, /Always close every block with <<<END_FILE>>>/);
     assert.match(prompt, /Never mix require/);
     assert.match(prompt, /style\.css/);
     assert.match(prompt, /client\.js/);
@@ -198,14 +202,14 @@ test("generateProduct repairs an npm test failure on attempt 2 with stderr and f
             files: [
               {
                 path: "package.json",
-                content: `${JSON.stringify({ type: "module", scripts: { test: "node tests/server.test.js", start: "node server.js" } }, null, 2)}\n`,
+                content: `${JSON.stringify({ type: "module", scripts: { test: "node tests/health.test.js", start: "node server.js" } }, null, 2)}\n`,
               },
               {
                 path: "server.js",
                 content: "function start() {}\nif (require.main === module) start();\nmodule.exports = { start };\n",
               },
               {
-                path: "tests/server.test.js",
+                path: "tests/health.test.js",
                 content: `import { test } from "node:test";
 import "../server.js";
 test("server module loads", () => {});
