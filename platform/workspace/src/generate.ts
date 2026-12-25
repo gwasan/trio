@@ -126,7 +126,7 @@ export function normalizeDockerfilePath(path: string | undefined, files: readonl
 
 const TEST_FAILURE_CAP = 2500;
 const FILE_SNIPPET_CAP = 1500;
-const MAX_GENERATION_ATTEMPTS = 3;
+const MAX_GENERATION_ATTEMPTS = 5;
 
 export function capText(text: string, max: number): string {
   const trimmed = text.trim();
@@ -207,6 +207,50 @@ function parseDelimitedManifest(text: string): Record<string, unknown> {
   };
 }
 
+function repairMergedCopyToken(token: string): readonly [string, string] | undefined {
+  if (token === "..") return [".", "."];
+  const mergedDest = /^(.*?)\.\/(.*)$/.exec(token);
+  if (mergedDest !== null) {
+    const src = mergedDest[1] ?? "";
+    const dest = mergedDest[2] ?? "";
+    if (src !== "" && !src.endsWith(".")) return dest === "" ? [src, "./"] : [src, `./${dest}`];
+  }
+  if (token.endsWith(".") && !token.endsWith("..") && token.length > 1) {
+    const src = token.slice(0, -1);
+    if (src !== "" && !src.endsWith(".")) return [src, "."];
+  }
+  return undefined;
+}
+
+function normalizeCopyAddLine(line: string): string {
+  const match = /^(\s*)(COPY|ADD)(.*)$/i.exec(line);
+  if (match === null) return line;
+  const indent = match[1] ?? "";
+  const keyword = match[2] ?? "COPY";
+  const rest = (match[3] ?? "").trim();
+  if (rest === "") return line;
+  const tokens = rest.split(/\s+/);
+  const flags: string[] = [];
+  while (tokens[0] !== undefined && tokens[0].startsWith("--")) {
+    const flag = tokens.shift();
+    if (flag !== undefined) flags.push(flag);
+  }
+  if (tokens[0] !== undefined && tokens[0].startsWith("[")) return line;
+  if (tokens.length !== 1 || tokens[0] === undefined) return line;
+  const repaired = repairMergedCopyToken(tokens[0]);
+  if (repaired === undefined) return line;
+  return `${indent}${keyword} ${[...flags, ...repaired].join(" ")}`;
+}
+
+export function normalizeDockerfileCopyLines(content: string): string {
+  const newline = content.includes("\r\n") ? "\r\n" : "\n";
+  const endsWithNewline = content.endsWith("\n");
+  const lines = content.replaceAll("\r\n", "\n").split("\n");
+  if (endsWithNewline && lines.at(-1) === "") lines.pop();
+  const repaired = lines.map((line) => normalizeCopyAddLine(line)).join(newline);
+  return endsWithNewline ? `${repaired}${newline}` : repaired;
+}
+
 function finishManifest(extracted: unknown): FileManifest {
   const parsed = manifestSchema.safeParse(trimLongSummary(extracted));
   if (!parsed.success) {
@@ -220,7 +264,10 @@ function finishManifest(extracted: unknown): FileManifest {
   const dockerfilePath = normalizeDockerfilePath(parsed.data.dockerfilePath, parsed.data.files);
   if (!safeRelativePath(dockerfilePath)) throw new Error("Fix: dockerfilePath must be a relative path.");
   if (!allowedTestCommand(parsed.data.testCommand)) throw new Error("Fix: testCommand must be a local node, npm, or pnpm test command.");
-  return { ...parsed.data, dockerfilePath };
+  const files = parsed.data.files.map((file) =>
+    file.path === dockerfilePath ? { ...file, content: normalizeDockerfileCopyLines(file.content) } : file,
+  );
+  return { ...parsed.data, files, dockerfilePath };
 }
 
 export function parseManifest(text: string): FileManifest {
@@ -447,6 +494,7 @@ function engineerPrompt(input: {
   readonly repair?: string;
 }): string {
   return [
+    "SUMMARY: Ship a lookup HTTP service with tests.\nTEST_COMMAND: npm test\nDOCKERFILE_PATH: Dockerfile\n\n<<<FILE: server.js>>>\nmodule.exports = {};\n<<<END_FILE>>>",
     "You are the Trio Engineer. Return only a plain-text delimited multi-file manifest. Do not wrap file contents in JSON.",
     "Use this format with zero JSON escaping:\nSUMMARY: <1-2 sentences, under 300 characters>\nTEST_COMMAND: npm test\nDOCKERFILE_PATH: Dockerfile\n\n<<<FILE: relative/path>>>\n<raw file contents without JSON escaping>\n<<<END_FILE>>>",
     "Paths are relative. Do not write inside .git or use parent directory segments. Close every <<<END_FILE>>> marker.",
@@ -459,6 +507,7 @@ function engineerPrompt(input: {
     "Keep summary under 300 characters (1-2 sentences) and put all code inside files (at least 1 file).",
     "Keep files concise. Do not regenerate unchanged files like README.md unless asked. Always close every block with <<<END_FILE>>>. Implement real working feature logic matching the brief. Never ship placeholder or dummy logic.",
     "The Dockerfile must contain FROM and CMD or ENTRYPOINT on the first attempt. The Dockerfile CMD must start the server so it listens on process.env.PORT || 3000 when the container runs. If the server module exports start(), call it when the file is executed directly, for example if (require.main === module) start().",
+    "Export start() from server.js, call it ONLY inside if (require.main === module) { start(); }, and in tests call server.closeAllConnections?.(); server.close(); inside after() so node --test exits immediately.",
     "The HTTP server must answer GET / and GET /health with HTTP 200.",
     "Use CommonJS (require / module.exports) by default. Do not set \"type\": \"module\" in package.json unless the brief explicitly requires ESM. Never mix require inside a package.json that sets \"type\": \"module\".",
     "Prefer zero-dependency Node.js built-ins (node:http, node:test, node:assert) so apps and tests are fast, portable, and self-contained.",

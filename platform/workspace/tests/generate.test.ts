@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import type { ModelProvider } from "../../model-provider/src/index.ts";
-import { checkoutHasAutomatedTests, extractJsonObject, generateProduct, parseManifest, runTests } from "../src/generate.ts";
+import { checkoutHasAutomatedTests, extractJsonObject, generateProduct, normalizeDockerfileCopyLines, parseManifest, runTests } from "../src/generate.ts";
 
 function stubProvider(script: (message: string) => string): ModelProvider {
   return {
@@ -126,6 +126,9 @@ test("engineer prompt prefers Node built-ins and requires a customer-facing page
     assert.match(prompt, /SUMMARY:/);
     assert.match(prompt, /TEST_COMMAND:/);
     assert.match(prompt, /DOCKERFILE_PATH:/);
+    assert.match(prompt, /<<<FILE: server\.js>>>/);
+    assert.match(prompt, /server\.closeAllConnections\?\.\(\); server\.close\(\);/);
+    assert.equal(prompt.startsWith("SUMMARY: Ship a lookup HTTP service with tests."), true);
   } finally {
     rmSync(checkout, { recursive: true, force: true });
   }
@@ -180,8 +183,8 @@ test("generateProduct repairs a manifest schema failure on attempt 2 and records
     assert.equal(prompts.length, 2);
     assert.match(prompts[1] ?? "", /manifest parsing or schema validation/i);
     assert.match(prompts[1] ?? "", /testCommand/i);
-    assert.match(result.detail, /Attempt 1\/3 failed/);
-    assert.match(result.detail, /Attempt 2\/3 succeeded/);
+    assert.match(result.detail, /Attempt 1\/5 failed/);
+    assert.match(result.detail, /Attempt 2\/5 succeeded/);
   } finally {
     rmSync(checkout, { recursive: true, force: true });
   }
@@ -234,14 +237,14 @@ test("server module loads", () => {});
     assert.match(prompts[1] ?? "", /require is not defined/i);
     assert.match(prompts[1] ?? "", /server\.js/);
     assert.match(prompts[1] ?? "", /require\.main === module/);
-    assert.match(result.detail, /Attempt 1\/3 failed/);
-    assert.match(result.detail, /Attempt 2\/3 succeeded/);
+    assert.match(result.detail, /Attempt 1\/5 failed/);
+    assert.match(result.detail, /Attempt 2\/5 succeeded/);
   } finally {
     rmSync(checkout, { recursive: true, force: true });
   }
 });
 
-test("generateProduct stops after 3 failed attempts", async () => {
+test("generateProduct stops after 5 failed attempts", async () => {
   const checkout = mkdtempSync(join(tmpdir(), "trio-generate-retry-bound-"));
   let calls = 0;
   try {
@@ -255,11 +258,11 @@ test("generateProduct stops after 3 failed attempts", async () => {
       }),
     });
     assert.equal(result.ok, false);
-    assert.equal(calls, 3);
-    assert.match(result.detail, /Attempt 1\/3 failed/);
-    assert.match(result.detail, /Attempt 2\/3 failed/);
-    assert.match(result.detail, /Attempt 3\/3 failed/);
-    assert.equal(result.detail.includes("Attempt 4/"), false);
+    assert.equal(calls, 5);
+    assert.match(result.detail, /Attempt 1\/5 failed/);
+    assert.match(result.detail, /Attempt 2\/5 failed/);
+    assert.match(result.detail, /Attempt 5\/5 failed/);
+    assert.equal(result.detail.includes("Attempt 6/"), false);
   } finally {
     rmSync(checkout, { recursive: true, force: true });
   }
@@ -461,8 +464,8 @@ test("generateProduct runs node --check and repairs a JavaScript syntax error", 
     assert.match(prompts[1] ?? "", /server\.js/);
     assert.match(prompts[1] ?? "", /Previously written files remain on disk/);
     assert.match(prompts[1] ?? "", /ONLY the files that need changes/);
-    assert.match(result.detail, /Attempt 1\/3 failed/);
-    assert.match(result.detail, /Attempt 2\/3 succeeded/);
+    assert.match(result.detail, /Attempt 1\/5 failed/);
+    assert.match(result.detail, /Attempt 2\/5 succeeded/);
   } finally {
     rmSync(checkout, { recursive: true, force: true });
   }
@@ -558,6 +561,24 @@ function delimitedManifest(
   const blocks = files.map((file) => `<<<FILE: ${file.path}>>>\n${file.content.replace(/\n$/, "")}\n<<<END_FILE>>>`);
   return [`SUMMARY: ${summary}`, `TEST_COMMAND: ${testCommand}`, `DOCKERFILE_PATH: ${dockerfilePath}`, "", ...blocks].join("\n");
 }
+
+test("normalizeDockerfileCopyLines repairs merged COPY destinations and leaves valid lines unchanged", () => {
+  assert.equal(normalizeDockerfileCopyLines("COPY ..\n"), "COPY . .\n");
+  assert.equal(normalizeDockerfileCopyLines("COPY..\n"), "COPY . .\n");
+  assert.equal(normalizeDockerfileCopyLines("COPY package.json./\n"), "COPY package.json ./\n");
+  assert.equal(normalizeDockerfileCopyLines("COPY package.json.\n"), "COPY package.json .\n");
+  assert.equal(normalizeDockerfileCopyLines("COPY public./public\n"), "COPY public ./public\n");
+  assert.equal(normalizeDockerfileCopyLines("COPY package.json ./\n"), "COPY package.json ./\n");
+  assert.equal(normalizeDockerfileCopyLines("COPY . .\n"), "COPY . .\n");
+  const dockerfile = "FROM node:22-alpine\nCOPY package.json./\nCOPY..\nCMD [\"node\", \"server.js\"]\n";
+  const parsed = parseManifest(
+    ["SUMMARY: Repair merged COPY lines.", "TEST_COMMAND: npm test", "DOCKERFILE_PATH: Dockerfile", "<<<FILE: Dockerfile>>>", dockerfile.replace(/\n$/, ""), "<<<END_FILE>>>"].join(
+      "\n",
+    ),
+  );
+  assert.equal(parsed.files[0]?.content.includes("COPY package.json ./"), true);
+  assert.equal(parsed.files[0]?.content.includes("COPY . ."), true);
+});
 
 test("parseManifest reads a delimited manifest with raw HTML, CSS, JS, and a Dockerfile", () => {
   const html = `<div class="badge">Lookup</div>\n`;
