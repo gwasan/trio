@@ -279,6 +279,10 @@ async function handlePasswords(req: IncomingMessage, res: ServerResponse, site: 
     return;
   }
   const path = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
+  if (path === "/favicon.ico") {
+    send(res, 204, "text/plain; charset=utf-8", "");
+    return;
+  }
   if (path === "/health") {
     send(res, 200, "application/json; charset=utf-8", JSON.stringify({ status: "ok", role: "portal" }));
     return;
@@ -448,6 +452,10 @@ async function handle(
   }
   const path = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
   const teams = portalLinks(root).map((link) => link.team);
+  if (path === "/favicon.ico") {
+    send(res, 204, "text/plain; charset=utf-8", "");
+    return;
+  }
   if (path === "/health") {
     send(res, 200, "application/json; charset=utf-8", JSON.stringify({ status: "ok" }));
     return;

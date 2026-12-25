@@ -126,7 +126,7 @@ export function normalizeDockerfilePath(path: string | undefined, files: readonl
 
 const TEST_FAILURE_CAP = 2500;
 const FILE_SNIPPET_CAP = 1500;
-const MAX_GENERATION_ATTEMPTS = 3;
+const MAX_GENERATION_ATTEMPTS = 5;
 
 export function capText(text: string, max: number): string {
   const trimmed = text.trim();
@@ -148,15 +148,111 @@ function trimLongSummary(extracted: unknown): unknown {
   return { ...record, summary: record.summary.slice(0, 2000) };
 }
 
-export function parseManifest(text: string): FileManifest {
-  let extracted: unknown;
-  try {
-    extracted = trimLongSummary(extractJsonObject(text));
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : "invalid JSON";
-    throw new Error(`Fix: the model reply was not valid JSON. ${detail}`);
+function stripManifestFence(text: string): string {
+  let candidate = text.trim();
+  if (candidate.startsWith("```")) {
+    candidate = candidate.replace(/^```[^\n]*\n?/, "");
+    if (candidate.endsWith("```")) candidate = candidate.slice(0, -3).trim();
   }
-  const parsed = manifestSchema.safeParse(extracted);
+  return candidate;
+}
+
+function parseDelimitedManifest(text: string): Record<string, unknown> {
+  const candidate = stripManifestFence(text);
+  const files: { path: string; content: string }[] = [];
+  const spans: { start: number; end: number }[] = [];
+  let searchFrom = 0;
+  while (searchFrom < candidate.length) {
+    const open = candidate.indexOf("<<<FILE:", searchFrom);
+    if (open < 0) break;
+    const closeHeader = candidate.indexOf(">>>", open + "<<<FILE:".length);
+    if (closeHeader < 0) {
+      const path = candidate.slice(open + "<<<FILE:".length).split("\n")[0]?.trim() ?? "";
+      throw new Error(`Fix: unclosed <<<FILE: ${path}>>> block in delimited manifest.`);
+    }
+    const path = candidate.slice(open + "<<<FILE:".length, closeHeader).trim();
+    let contentStart = closeHeader + 3;
+    if (candidate[contentStart] === "\n") contentStart += 1;
+    const endMarker = candidate.indexOf("<<<END_FILE>>>", contentStart);
+    if (endMarker < 0) throw new Error(`Fix: unclosed <<<FILE: ${path}>>> block in delimited manifest.`);
+    files.push({ path, content: candidate.slice(contentStart, endMarker) });
+    const blockEnd = endMarker + "<<<END_FILE>>>".length;
+    spans.push({ start: open, end: blockEnd });
+    searchFrom = blockEnd;
+  }
+  let preamble = "";
+  let cursor = 0;
+  for (const span of spans) {
+    preamble += candidate.slice(cursor, span.start);
+    cursor = span.end;
+  }
+  preamble += candidate.slice(cursor);
+  let summary: string | undefined;
+  let testCommand: string | undefined;
+  let dockerfilePath: string | undefined;
+  for (const line of preamble.split("\n")) {
+    const match = /^(SUMMARY|TEST_COMMAND|DOCKERFILE_PATH):\s*(.*)$/i.exec(line.trim());
+    if (match === null) continue;
+    const key = match[1]?.toUpperCase();
+    const value = match[2] ?? "";
+    if (key === "SUMMARY") summary = value;
+    if (key === "TEST_COMMAND") testCommand = value;
+    if (key === "DOCKERFILE_PATH") dockerfilePath = value;
+  }
+  return {
+    files,
+    ...(summary === undefined ? {} : { summary }),
+    ...(testCommand === undefined ? {} : { testCommand }),
+    ...(dockerfilePath === undefined ? {} : { dockerfilePath }),
+  };
+}
+
+function repairMergedCopyToken(token: string): readonly [string, string] | undefined {
+  if (token === "..") return [".", "."];
+  const mergedDest = /^(.*?)\.\/(.*)$/.exec(token);
+  if (mergedDest !== null) {
+    const src = mergedDest[1] ?? "";
+    const dest = mergedDest[2] ?? "";
+    if (src !== "" && !src.endsWith(".")) return dest === "" ? [src, "./"] : [src, `./${dest}`];
+  }
+  if (token.endsWith(".") && !token.endsWith("..") && token.length > 1) {
+    const src = token.slice(0, -1);
+    if (src !== "" && !src.endsWith(".")) return [src, "."];
+  }
+  return undefined;
+}
+
+function normalizeCopyAddLine(line: string): string {
+  const match = /^(\s*)(COPY|ADD)(.*)$/i.exec(line);
+  if (match === null) return line;
+  const indent = match[1] ?? "";
+  const keyword = match[2] ?? "COPY";
+  const rest = (match[3] ?? "").trim();
+  if (rest === "") return line;
+  const tokens = rest.split(/\s+/);
+  const flags: string[] = [];
+  while (tokens[0] !== undefined && tokens[0].startsWith("--")) {
+    const flag = tokens.shift();
+    if (flag !== undefined) flags.push(flag);
+  }
+  if (tokens[0] !== undefined && tokens[0].startsWith("[")) return line;
+  if (tokens.length !== 1 || tokens[0] === undefined) return line;
+  const repaired = repairMergedCopyToken(tokens[0]);
+  if (repaired === undefined) return line;
+  return `${indent}${keyword} ${[...flags, ...repaired].join(" ")}`;
+}
+
+export function normalizeDockerfileCopyLines(content: string): string {
+  const newline = content.includes("\r\n") ? "\r\n" : "\n";
+  const endsWithNewline = content.endsWith("\n");
+  const lines = content.replaceAll("\r\n", "\n").split("\n");
+  if (endsWithNewline && lines.at(-1) === "") lines.pop();
+  const repaired = lines.map((line) => normalizeCopyAddLine(line)).join(newline);
+  return endsWithNewline ? `${repaired}${newline}` : repaired;
+}
+
+function finishManifest(extracted: unknown): FileManifest {
+  const parsed = manifestSchema.safeParse(trimLongSummary(extracted));
   if (!parsed.success) {
     throw new Error(`Fix: the model reply did not match the file manifest schema. ${schemaIssues(parsed.error)}`);
   }
@@ -168,7 +264,23 @@ export function parseManifest(text: string): FileManifest {
   const dockerfilePath = normalizeDockerfilePath(parsed.data.dockerfilePath, parsed.data.files);
   if (!safeRelativePath(dockerfilePath)) throw new Error("Fix: dockerfilePath must be a relative path.");
   if (!allowedTestCommand(parsed.data.testCommand)) throw new Error("Fix: testCommand must be a local node, npm, or pnpm test command.");
-  return { ...parsed.data, dockerfilePath };
+  const files = parsed.data.files.map((file) =>
+    file.path === dockerfilePath ? { ...file, content: normalizeDockerfileCopyLines(file.content) } : file,
+  );
+  return { ...parsed.data, files, dockerfilePath };
+}
+
+export function parseManifest(text: string): FileManifest {
+  const normalized = text.replaceAll("\r\n", "\n");
+  if (normalized.includes("<<<FILE:")) return finishManifest(parseDelimitedManifest(normalized));
+  let extracted: unknown;
+  try {
+    extracted = extractJsonObject(text);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : "invalid JSON";
+    throw new Error(`Fix: the model reply was not valid JSON. ${detail}`);
+  }
+  return finishManifest(extracted);
 }
 
 function allowedTestCommand(command: string): boolean {
@@ -382,16 +494,23 @@ function engineerPrompt(input: {
   readonly repair?: string;
 }): string {
   return [
-    "You are the Trio Engineer. Return only JSON with keys files, summary, testCommand, dockerfilePath.",
-    "files is an array of { path, content }. Paths are relative. Do not write inside .git or use parent directory segments.",
+    "SUMMARY: Ship a lookup HTTP service with tests.\nTEST_COMMAND: npm test\nDOCKERFILE_PATH: Dockerfile\n\n<<<FILE: server.js>>>\nmodule.exports = {};\n<<<END_FILE>>>",
+    "You are the Trio Engineer. Return only a plain-text delimited multi-file manifest. Do not wrap file contents in JSON.",
+    "Use this format with zero JSON escaping:\nSUMMARY: <1-2 sentences, under 300 characters>\nTEST_COMMAND: npm test\nDOCKERFILE_PATH: Dockerfile\n\n<<<FILE: relative/path>>>\n<raw file contents without JSON escaping>\n<<<END_FILE>>>",
+    "Paths are relative. Do not write inside .git or use parent directory segments. Close every <<<END_FILE>>> marker.",
     "Follow Inverse Pyramid: deterministic code, strict schemas, layered automated tests.",
     "Ship a modular runnable app, a Dockerfile with a /health HTTP endpoint, and a local test command.",
     "Place automated tests in tests/*.test.js or test/*.test.js and wire package.json scripts.test to run them.",
     "Use \"node --test\" (or \"npm test\" with \"test\": \"node --test\") rather than shell globs like node tests/*.test.js.",
-    "Generated tests must import from node:test: import test, { describe, before, after } from 'node:test'. Never use Jest beforeAll, afterAll, test.beforeAll, or test.afterAll.",
+    "Generated tests must load node:test with CommonJS by default: const { test, describe, before, after } = require(\"node:test\"); const assert = require(\"node:assert/strict\"); Never use ESM import unless package.json explicitly sets \"type\": \"module\". Never use Jest beforeAll, afterAll, test.beforeAll, or test.afterAll.",
     "Generated servers and tests must never hardcode port 3000 or 8080. Bind an ephemeral port with server.listen(0) and read server.address().port, or run node --test with --test-concurrency=1.",
     "Keep summary under 300 characters (1-2 sentences) and put all code inside files (at least 1 file).",
+    "Keep files concise. Do not regenerate unchanged files like README.md unless asked. Always close every block with <<<END_FILE>>>. Implement real working feature logic matching the brief. Never ship placeholder or dummy logic.",
+    "Write ZERO code comments (no `//` or `/* */`) unless a comment contains an external `https://` URL for an upstream bug.",
+    "Return HTTP 204 for GET /favicon.ico so browsers never log a 404.",
+    "For any web app, render a real interactive HTML <form> with <input> and <button> on GET / and include EVERY exact #rrggbb hex colour requested in the issue/mission in the CSS.",
     "The Dockerfile must contain FROM and CMD or ENTRYPOINT on the first attempt. The Dockerfile CMD must start the server so it listens on process.env.PORT || 3000 when the container runs. If the server module exports start(), call it when the file is executed directly, for example if (require.main === module) start().",
+    "Export start() from server.js, call it ONLY inside if (require.main === module) { start(); }, and in tests call server.closeAllConnections?.(); server.close(); inside after() so node --test exits immediately.",
     "The HTTP server must answer GET / and GET /health with HTTP 200.",
     "Use CommonJS (require / module.exports) by default. Do not set \"type\": \"module\" in package.json unless the brief explicitly requires ESM. Never mix require inside a package.json that sets \"type\": \"module\".",
     "Prefer zero-dependency Node.js built-ins (node:http, node:test, node:assert) so apps and tests are fast, portable, and self-contained.",
@@ -424,7 +543,8 @@ function manifestRepairPrompt(error: string): string {
   return [
     "The previous reply failed manifest parsing or schema validation.",
     `Exact error:\n${error}`,
-    "Return the corrected complete JSON manifest with keys files, summary, testCommand, and dockerfilePath.",
+    "Return the corrected complete delimited manifest with SUMMARY, TEST_COMMAND, DOCKERFILE_PATH, and <<<FILE: path>>> ... <<<END_FILE>>> blocks.",
+    "Keep files concise and close every <<<END_FILE>>> marker.",
     "Keep summary under 300 characters (1-2 sentences) and put all code inside files (at least 1 file).",
   ].join("\n\n");
 }
@@ -436,20 +556,88 @@ function testRepairPrompt(testOutput: string, files: string): string {
     files === "" ? "" : `Failing files:\n${files}`,
     "Previously written files remain on disk. You may return ONLY the files that need changes (at least 1 file) rather than regenerating the entire repo from scratch.",
     "Keep summary under 300 characters and use \"node --test\" or \"npm test\".",
-    "Return a corrected JSON manifest with keys files, summary, testCommand, and dockerfilePath.",
+    "Return a corrected delimited manifest with SUMMARY, TEST_COMMAND, DOCKERFILE_PATH, and <<<FILE: path>>> ... <<<END_FILE>>> blocks. Close every <<<END_FILE>>> marker.",
   ]
     .filter((line) => line !== "")
     .join("\n\n");
 }
 
 function otherRepairPrompt(error: string): string {
-  return `Repair the previous attempt. Exact error:\n${error}\nReturn the corrected complete JSON manifest with keys files, summary, testCommand, and dockerfilePath.`;
+  return `Repair the previous attempt. Exact error:\n${error}\nReturn the corrected complete delimited manifest with SUMMARY, TEST_COMMAND, DOCKERFILE_PATH, and <<<FILE: path>>> ... <<<END_FILE>>> blocks. Close every <<<END_FILE>>> marker.`;
 }
 
 function isManifestFailure(error: string): boolean {
-  return /not valid JSON|not a JSON object|file manifest schema|refused to write|dockerfilePath must be a relative path|testCommand must be a local/i.test(
+  return /not valid JSON|not a JSON object|file manifest schema|refused to write|dockerfilePath must be a relative path|testCommand must be a local|delimited manifest|unclosed <<<FILE/i.test(
     error,
   );
+}
+
+export function requestedHexColours(text: string): string[] {
+  const found = new Set<string>();
+  for (const match of text.matchAll(/#[0-9a-fA-F]{6}\b/g)) {
+    found.add(match[0].toLowerCase());
+  }
+  return [...found].sort();
+}
+
+function htmlCssBundle(root: string): string {
+  const files: string[] = [];
+  const stack = [root];
+  while (stack.length > 0) {
+    const dir = stack.pop();
+    if (dir === undefined) continue;
+    if (!existsSync(dir)) continue;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === "node_modules" || entry.name === ".git" || entry.name === "dist") continue;
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        stack.push(path);
+        continue;
+      }
+      if (/\.(?:html|css)$/i.test(entry.name)) files.push(path);
+    }
+  }
+  return files
+    .sort()
+    .map((path) => readFileSync(path, "utf8"))
+    .join("\n")
+    .toLowerCase();
+}
+
+export function missingRequestedHexColours(root: string, brief: string): string[] {
+  const requested = requestedHexColours(brief);
+  if (requested.length === 0) return [];
+  const bundle = htmlCssBundle(root);
+  return requested.filter((colour) => !bundle.includes(colour));
+}
+
+function packageHasGate(root: string): boolean {
+  const pkgPath = join(root, "package.json");
+  if (!existsSync(pkgPath)) return false;
+  try {
+    const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { scripts?: { gate?: unknown } };
+    return typeof pkg.scripts?.gate === "string" && pkg.scripts.gate.trim() !== "";
+  } catch {
+    return false;
+  }
+}
+
+export async function verifyGeneratedProduct(input: {
+  readonly root: string;
+  readonly title: string;
+  readonly issues?: string;
+}): Promise<{ ok: boolean; out: string }> {
+  const booted = await bootProductHttp(input.root);
+  if (!booted.ok) return booted;
+  const missing = missingRequestedHexColours(input.root, `${input.title}\n${input.issues ?? ""}`);
+  if (missing.length > 0) {
+    return { ok: false, out: `Fix: include every requested hex colour in the HTML or CSS: ${missing.join(", ")}.` };
+  }
+  if (packageHasGate(input.root)) {
+    const gated = runTests(input.root, "npm run gate");
+    if (!gated.ok) return { ok: false, out: gated.out };
+  }
+  return { ok: true, out: booted.out };
 }
 
 export async function generateProduct(input: {
@@ -529,23 +717,27 @@ export async function generateProduct(input: {
           continue;
         }
       }
-      const booted = await bootProductHttp(input.checkout);
-      if (!booted.ok) {
-        lastError = booted.out;
-        notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} failed: ${capText(lastError, 500)}`);
-        repair = testRepairPrompt(booted.out, failingFileContext(input.checkout, writtenContext));
-        continue;
-      }
       const attached = attachProductGate(input.checkout);
       for (const file of attached) written.add(file);
+      const verified = await verifyGeneratedProduct({
+        root: input.checkout,
+        title: input.title,
+        issues: input.issues ?? "",
+      });
+      if (!verified.ok) {
+        lastError = verified.out;
+        notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} failed: ${capText(lastError, 500)}`);
+        repair = testRepairPrompt(verified.out, failingFileContext(input.checkout, writtenContext));
+        continue;
+      }
       notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} succeeded.`);
       return {
         ok: true,
         unavailable: false,
-        detail: `${notes.join("\n")}\n${tested.out.slice(0, 500) || "Automated tests passed."}\n${booted.out}`,
+        detail: `${notes.join("\n")}\n${tested.out.slice(0, 500) || "Automated tests passed."}\n${verified.out}`,
         summary: manifest.summary,
         files: writtenFiles(),
-        testOutput: `${tested.out}\n${booted.out}`,
+        testOutput: `${tested.out}\n${verified.out}`,
       };
     } catch (error) {
       lastError = error instanceof Error ? error.message : "Fix: code generation failed.";
