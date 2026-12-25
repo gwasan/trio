@@ -418,6 +418,41 @@ function tailoredPlanCard(cardId: string, request: string, criteria: readonly st
   return { ...base, options: rankedOptions(ranked) };
 }
 
+function planOption(
+  card: OptionCard,
+  chosen: string,
+): OptionCard["options"][number] | undefined {
+  return card.options.find((option) => option.id === chosen);
+}
+
+function isPlanHold(chosen: string, option: OptionCard["options"][number] | undefined): boolean {
+  const id = chosen.toLowerCase();
+  if (id === "hold" || id === "hold-release" || id.startsWith("hold-") || id === "cancel" || id.startsWith("cancel-")) {
+    return true;
+  }
+  const label = (option?.label ?? "").toLowerCase();
+  return /^(hold|cancel|not now)\b/.test(label) || /\bhold for now\b/.test(label);
+}
+
+function isPlanAdjust(chosen: string, option: OptionCard["options"][number] | undefined): boolean {
+  const id = chosen.toLowerCase();
+  if (id === "adjust-scope" || id === "adjust" || id.startsWith("adjust-")) return true;
+  return /\badjust scope\b/.test((option?.label ?? "").toLowerCase());
+}
+
+function isPlanBuild(chosen: string, option: OptionCard["options"][number] | undefined): boolean {
+  if (chosen === "approve-build") return true;
+  if (option === undefined) return false;
+  return !isPlanHold(chosen, option) && !isPlanAdjust(chosen, option);
+}
+
+function planDeliveryRequest(card: OptionCard, option: OptionCard["options"][number] | undefined): string {
+  const original = typeof card.context?.request === "string" ? card.context.request : "Approved plan";
+  if (option === undefined || option.id === "approve-build") return original;
+  const detail = option.detail === undefined || option.detail.trim() === "" ? "" : ` ${option.detail.trim()}`;
+  return `${original}. ${option.label}${detail}`.slice(0, 4000);
+}
+
 export async function handleChat(ctx: EngineContext, bot: string, message: string): Promise<TurnResult> {
   assertBot(ctx, bot);
   const text = message.trim();
@@ -718,12 +753,12 @@ export async function handleSelect(
   });
 
   const chosen = optionIds[0] ?? "";
+  const selected = planOption(card, chosen);
   if (input.skip === true || chosen === "skip") {
     reply(ctx, bot, "Skipped. Nothing changed.", blocks({ kind: "status", payload: { state: "skipped" } }));
-  } else if (card.purpose === "plan" && chosen === "approve-build") {
-    const request = typeof card.context?.request === "string" ? card.context.request : "Approved plan";
-    await runDelivery(ctx, request);
-  } else if (card.purpose === "plan" && chosen === "adjust-scope") {
+  } else if (card.purpose === "plan" && isPlanBuild(chosen, selected)) {
+    await runDelivery(ctx, planDeliveryRequest(card, selected));
+  } else if (card.purpose === "plan" && isPlanAdjust(chosen, selected)) {
     const request = typeof card.context?.request === "string" ? card.context.request : "Adjusted plan";
     const next = steppedCard(cardId("scope"), request);
     reply(ctx, bot, "Pick the scope choices, then continue.", blocks({ kind: "option-card", payload: next }));
