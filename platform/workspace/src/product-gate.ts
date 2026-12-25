@@ -195,6 +195,16 @@ export async function bootProductHttp(root: string): Promise<{ ok: boolean; out:
     if (home !== 200 || health !== 200) {
       return { ok: false, out: `Fix: live boot expected HTTP 200 on GET / and GET /health, got ${home} and ${health}.` };
     }
+    const homeResponse = await fetch(`http://127.0.0.1:${port}/`, { redirect: "manual" });
+    const homeType = homeResponse.headers.get("content-type") ?? "";
+    const homeBody = await homeResponse.text();
+    const htmlHome = /text\/html/i.test(homeType) || /<!doctype html|<html[\s>]/i.test(homeBody);
+    if (htmlHome) {
+      const icon = await fetch(`http://127.0.0.1:${port}/favicon.ico`, { redirect: "manual" });
+      if (icon.status >= 400) {
+        return { ok: false, out: "Fix: Serve HTTP 204 for GET /favicon.ico" };
+      }
+    }
     return { ok: true, out: `GET / HTTP 200\nGET /health HTTP 200` };
   } finally {
     stop();

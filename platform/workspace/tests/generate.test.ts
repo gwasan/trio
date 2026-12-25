@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import type { ModelProvider } from "../../model-provider/src/index.ts";
-import { checkoutHasAutomatedTests, extractJsonObject, generateProduct, normalizeDockerfileCopyLines, parseManifest, runTests } from "../src/generate.ts";
+import { checkoutHasAutomatedTests, extractJsonObject, generateProduct, missingRequestedHexColours, normalizeDockerfileCopyLines, parseManifest, runTests, verifyGeneratedProduct } from "../src/generate.ts";
 
 function stubProvider(script: (message: string) => string): ModelProvider {
   return {
@@ -82,6 +82,7 @@ test("engineer prompt prefers Node built-ins and requires a customer-facing page
             },
             { path: "server.js", content: passingServer },
             { path: "tests/health.test.js", content: passingNodeTest },
+            { path: "public/style.css", content: "body { color: #0b1f3f; background: #2bc4b8; }\n" },
             {
               path: "Dockerfile",
               content: "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nEXPOSE 3000\nCMD [\"node\", \"server.js\"]\n",
@@ -128,6 +129,10 @@ test("engineer prompt prefers Node built-ins and requires a customer-facing page
     assert.match(prompt, /DOCKERFILE_PATH:/);
     assert.match(prompt, /<<<FILE: server\.js>>>/);
     assert.match(prompt, /server\.closeAllConnections\?\.\(\); server\.close\(\);/);
+    assert.match(prompt, /Write ZERO code comments/);
+    assert.match(prompt, /GET \/favicon\.ico/);
+    assert.match(prompt, /<form>/);
+    assert.match(prompt, /#rrggbb/);
     assert.equal(prompt.startsWith("SUMMARY: Ship a lookup HTTP service with tests."), true);
   } finally {
     rmSync(checkout, { recursive: true, force: true });
@@ -736,4 +741,105 @@ test("parseManifest trims a summary longer than 2000 characters when the rest is
       ),
     /file manifest schema/,
   );
+});
+
+const htmlServer = (faviconStatus: number) => `const { createServer } = require("node:http");
+function start() {
+  const port = Number(process.env.PORT || 3000);
+  createServer((req, res) => {
+    if (req.url === "/health") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ status: "ok" }));
+      return;
+    }
+    if (req.url === "/favicon.ico") {
+      res.writeHead(${faviconStatus});
+      res.end();
+      return;
+    }
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end("<!doctype html><html><body><form><input name=\\"q\\"><button>Go</button></form></body></html>");
+  }).listen(port, "0.0.0.0");
+}
+if (require.main === module) start();
+module.exports = { start };
+`;
+
+test("verifyGeneratedProduct fails when GET / is HTML and /favicon.ico is 404", async () => {
+  const checkout = mkdtempSync(join(tmpdir(), "trio-verify-favicon-"));
+  try {
+    writeFileSync(join(checkout, "package.json"), `${JSON.stringify({ scripts: { start: "node server.js", test: "node --test" } })}\n`);
+    writeFileSync(join(checkout, "server.js"), htmlServer(404));
+    const verified = await verifyGeneratedProduct({ root: checkout, title: "Add a lookup page" });
+    assert.equal(verified.ok, false);
+    assert.match(verified.out, /Serve HTTP 204 for GET \/favicon\.ico/);
+    writeFileSync(join(checkout, "server.js"), htmlServer(204));
+    const passed = await verifyGeneratedProduct({ root: checkout, title: "Add a lookup page" });
+    assert.equal(passed.ok, true, passed.out);
+  } finally {
+    rmSync(checkout, { recursive: true, force: true });
+  }
+});
+
+test("verifyGeneratedProduct fails when requested hex colours are missing from HTML and CSS", async () => {
+  const checkout = mkdtempSync(join(tmpdir(), "trio-verify-hex-"));
+  try {
+    writeFileSync(join(checkout, "package.json"), `${JSON.stringify({ scripts: { start: "node server.js", test: "node --test" } })}\n`);
+    writeFileSync(join(checkout, "server.js"), htmlServer(204));
+    writeFileSync(join(checkout, "public.css"), "body { color: #0b1f3f; }\n");
+    mkdirSync(join(checkout, "public"), { recursive: true });
+    writeFileSync(join(checkout, "public/style.css"), "body { color: #0b1f3f; }\n");
+    assert.deepEqual(missingRequestedHexColours(checkout, "Use #0b1f3f and #2bc4b8"), ["#2bc4b8"]);
+    const verified = await verifyGeneratedProduct({
+      root: checkout,
+      title: "Build a page with #0b1f3f and #2bc4b8",
+    });
+    assert.equal(verified.ok, false);
+    assert.match(verified.out, /#2bc4b8/);
+    writeFileSync(join(checkout, "public/style.css"), "body { color: #0B1F3F; background: #2bc4b8; }\n");
+    const passed = await verifyGeneratedProduct({
+      root: checkout,
+      title: "Build a page with #0b1f3f and #2bc4b8",
+    });
+    assert.equal(passed.ok, true, passed.out);
+  } finally {
+    rmSync(checkout, { recursive: true, force: true });
+  }
+});
+
+test("generateProduct fails npm run gate when generated server.js contains a comment", async () => {
+  const checkout = mkdtempSync(join(tmpdir(), "trio-generate-gate-comment-"));
+  try {
+    const result = await generateProduct({
+      checkout,
+      team: "lookup",
+      title: "Add a lookup health service",
+      provider: stubProvider(() =>
+        JSON.stringify({
+          files: [
+            {
+              path: "package.json",
+              content: `${JSON.stringify({ scripts: { test: "node --test tests/health.test.js", start: "node server.js" } }, null, 2)}\n`,
+            },
+            {
+              path: "server.js",
+              content: `${passingServer.replace("if (req.url === \"/health\") {", "if (req.url === \"/health\") {\n      // 404 for unknown routes")}`,
+            },
+            { path: "tests/health.test.js", content: passingNodeTest },
+            {
+              path: "Dockerfile",
+              content: "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nEXPOSE 3000\nCMD [\"node\", \"server.js\"]\n",
+            },
+          ],
+          summary: "Add a lookup health service with a comment in server.js.",
+          testCommand: "node --test tests/health.test.js",
+          dockerfilePath: "Dockerfile",
+        }),
+      ),
+    });
+    assert.equal(result.ok, false);
+    assert.match(result.detail, /comment/i);
+  } finally {
+    rmSync(checkout, { recursive: true, force: true });
+  }
 });

@@ -506,6 +506,9 @@ function engineerPrompt(input: {
     "Generated servers and tests must never hardcode port 3000 or 8080. Bind an ephemeral port with server.listen(0) and read server.address().port, or run node --test with --test-concurrency=1.",
     "Keep summary under 300 characters (1-2 sentences) and put all code inside files (at least 1 file).",
     "Keep files concise. Do not regenerate unchanged files like README.md unless asked. Always close every block with <<<END_FILE>>>. Implement real working feature logic matching the brief. Never ship placeholder or dummy logic.",
+    "Write ZERO code comments (no `//` or `/* */`) unless a comment contains an external `https://` URL for an upstream bug.",
+    "Return HTTP 204 for GET /favicon.ico so browsers never log a 404.",
+    "For any web app, render a real interactive HTML <form> with <input> and <button> on GET / and include EVERY exact #rrggbb hex colour requested in the issue/mission in the CSS.",
     "The Dockerfile must contain FROM and CMD or ENTRYPOINT on the first attempt. The Dockerfile CMD must start the server so it listens on process.env.PORT || 3000 when the container runs. If the server module exports start(), call it when the file is executed directly, for example if (require.main === module) start().",
     "Export start() from server.js, call it ONLY inside if (require.main === module) { start(); }, and in tests call server.closeAllConnections?.(); server.close(); inside after() so node --test exits immediately.",
     "The HTTP server must answer GET / and GET /health with HTTP 200.",
@@ -567,6 +570,74 @@ function isManifestFailure(error: string): boolean {
   return /not valid JSON|not a JSON object|file manifest schema|refused to write|dockerfilePath must be a relative path|testCommand must be a local|delimited manifest|unclosed <<<FILE/i.test(
     error,
   );
+}
+
+export function requestedHexColours(text: string): string[] {
+  const found = new Set<string>();
+  for (const match of text.matchAll(/#[0-9a-fA-F]{6}\b/g)) {
+    found.add(match[0].toLowerCase());
+  }
+  return [...found].sort();
+}
+
+function htmlCssBundle(root: string): string {
+  const files: string[] = [];
+  const stack = [root];
+  while (stack.length > 0) {
+    const dir = stack.pop();
+    if (dir === undefined) continue;
+    if (!existsSync(dir)) continue;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === "node_modules" || entry.name === ".git" || entry.name === "dist") continue;
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        stack.push(path);
+        continue;
+      }
+      if (/\.(?:html|css)$/i.test(entry.name)) files.push(path);
+    }
+  }
+  return files
+    .sort()
+    .map((path) => readFileSync(path, "utf8"))
+    .join("\n")
+    .toLowerCase();
+}
+
+export function missingRequestedHexColours(root: string, brief: string): string[] {
+  const requested = requestedHexColours(brief);
+  if (requested.length === 0) return [];
+  const bundle = htmlCssBundle(root);
+  return requested.filter((colour) => !bundle.includes(colour));
+}
+
+function packageHasGate(root: string): boolean {
+  const pkgPath = join(root, "package.json");
+  if (!existsSync(pkgPath)) return false;
+  try {
+    const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { scripts?: { gate?: unknown } };
+    return typeof pkg.scripts?.gate === "string" && pkg.scripts.gate.trim() !== "";
+  } catch {
+    return false;
+  }
+}
+
+export async function verifyGeneratedProduct(input: {
+  readonly root: string;
+  readonly title: string;
+  readonly issues?: string;
+}): Promise<{ ok: boolean; out: string }> {
+  const booted = await bootProductHttp(input.root);
+  if (!booted.ok) return booted;
+  const missing = missingRequestedHexColours(input.root, `${input.title}\n${input.issues ?? ""}`);
+  if (missing.length > 0) {
+    return { ok: false, out: `Fix: include every requested hex colour in the HTML or CSS: ${missing.join(", ")}.` };
+  }
+  if (packageHasGate(input.root)) {
+    const gated = runTests(input.root, "npm run gate");
+    if (!gated.ok) return { ok: false, out: gated.out };
+  }
+  return { ok: true, out: booted.out };
 }
 
 export async function generateProduct(input: {
@@ -646,23 +717,27 @@ export async function generateProduct(input: {
           continue;
         }
       }
-      const booted = await bootProductHttp(input.checkout);
-      if (!booted.ok) {
-        lastError = booted.out;
-        notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} failed: ${capText(lastError, 500)}`);
-        repair = testRepairPrompt(booted.out, failingFileContext(input.checkout, writtenContext));
-        continue;
-      }
       const attached = attachProductGate(input.checkout);
       for (const file of attached) written.add(file);
+      const verified = await verifyGeneratedProduct({
+        root: input.checkout,
+        title: input.title,
+        issues: input.issues ?? "",
+      });
+      if (!verified.ok) {
+        lastError = verified.out;
+        notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} failed: ${capText(lastError, 500)}`);
+        repair = testRepairPrompt(verified.out, failingFileContext(input.checkout, writtenContext));
+        continue;
+      }
       notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} succeeded.`);
       return {
         ok: true,
         unavailable: false,
-        detail: `${notes.join("\n")}\n${tested.out.slice(0, 500) || "Automated tests passed."}\n${booted.out}`,
+        detail: `${notes.join("\n")}\n${tested.out.slice(0, 500) || "Automated tests passed."}\n${verified.out}`,
         summary: manifest.summary,
         files: writtenFiles(),
-        testOutput: `${tested.out}\n${booted.out}`,
+        testOutput: `${tested.out}\n${verified.out}`,
       };
     } catch (error) {
       lastError = error instanceof Error ? error.message : "Fix: code generation failed.";
