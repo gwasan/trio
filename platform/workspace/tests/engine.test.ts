@@ -73,7 +73,7 @@ test("plain language custom bot setup persists only in that team store", async (
     const card = optionCardSchema.parse(cardBlock?.payload);
     assert.equal(card.purpose, "custom-bot");
     await handleSelect(ctx, "chief-of-staff", { cardId: card.id, optionIds: ["approve-bot"] });
-    const custom = payments.store.listBots().filter((bot) => !["chief-of-staff", "engineer", "quality-assurance"].includes(bot.id));
+    const custom = payments.store.listBots().filter((bot) => !["chief-of-staff", "engineer", "quality-assurance", "compliance-sre"].includes(bot.id));
     assert.equal(custom.length, 1);
     assert.match(custom[0]?.role ?? "", /reliability/i);
     assert.equal(orders.store.listBots().length, 0);

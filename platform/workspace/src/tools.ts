@@ -49,6 +49,7 @@ function contextFor(input: z.infer<typeof workspaceToolTeamSchema>): EngineConte
     store,
     targetRepos: repos,
     teams: loadConfiguredTeams(input.root),
+    configRoot: input.root,
     ...(targetRoot === undefined ? {} : { targetRoot }),
     ...(provider === undefined ? {} : { provider }),
     actor: input.team,

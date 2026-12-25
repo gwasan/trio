@@ -38,7 +38,10 @@ test("a team comment is rejected unless it is a license header or a tool directi
     "export const value = 1;\n// eslint-disable-next-line\n",
     "export const value = 1;\n// @ts-expect-error reason\n",
     "export const value = 1;\n// @ts-ignore\n",
+    "export const value = 1;\n/* v8 ignore next */\n",
+    "export const value = 1;\n// https://github.com/nodejs/node/issues/12345\n",
   ];
   for (const text of allowed) assert.equal(hasBannedComment(text), false, text);
   assert.equal(hasBannedComment("export const value = 1;\n// License: MIT\n"), true);
+  assert.equal(hasBannedComment("export const value = 1;\n// workaround for local timing\n"), true);
 });

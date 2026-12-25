@@ -55,7 +55,7 @@ test("team chat calls the model with team context and returns a domain-aware rep
     const last = messages.filter((message) => message.role === "assistant").at(-1);
     assert.ok(last !== undefined);
     assert.match(last.text, /search contacts by phone/i);
-    assert.match(last.text, /flowchart LR/);
+    assert.equal(last.text.includes("```mermaid"), false);
     const card = optionCardSchema.parse(last.blocks.find((block) => block.kind === "option-card")?.payload);
     assert.equal(card.options[0]?.rank, 1);
     assert.equal(card.options[0]?.recommended, true);
@@ -131,12 +131,8 @@ test("a json-fenced chief reply with a nested mermaid fence still produces ranke
     assert.ok(last !== undefined);
     assert.match(last.text, /search contacts three ways/i);
     assert.equal(last.text.includes("```json"), false);
-    assert.equal([...last.text.matchAll(/```mermaid/g)].length, 1);
-    assert.equal(last.text.includes("```mermaid\n```mermaid"), false);
-    assert.match(last.text, /Approve lookup search/);
-    assert.match(last.text, /Narrow the search/);
-    assert.match(last.text, /Hold for now/);
-    assert.match(last.text, /Recommended\. Build the search/);
+    assert.equal(last.text.includes("```mermaid"), false);
+    assert.equal(/Ranked plans:/i.test(last.text), false);
     const card = optionCardSchema.parse(last.blocks.find((block) => block.kind === "option-card")?.payload);
     assert.equal(card.options.length, 3);
     assert.equal(card.options[0]?.id, "approve-build");

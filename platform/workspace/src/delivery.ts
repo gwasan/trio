@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import type { ModelProvider } from "../../model-provider/src/index.ts";
 import { checkoutPath } from "./config.ts";
 import { checkoutHasAutomatedTests, ensureNodeModulesIgnored, generateProduct } from "./generate.ts";
+import { productDockerfileProblems } from "./product-gate.ts";
 import type { TargetRepo } from "./schema.ts";
 
 export type DeliveryMode = "github" | "local";
@@ -50,7 +51,8 @@ function trioOwnedCheckout(root: string): boolean {
 }
 
 function productStandardChecks(root: string): { name: string; ok: boolean; detail: string }[] {
-  const dockerfile = existsSync(join(root, "Dockerfile"));
+  const dockerProblems = productDockerfileProblems(root, "Dockerfile");
+  const dockerfile = dockerProblems.length === 0;
   const tests = hasTestFile(root);
   let local = dockerfile;
   const pkgFile = join(root, "package.json");
@@ -68,7 +70,7 @@ function productStandardChecks(root: string): { name: string; ok: boolean; detai
     {
       name: "dockerfile",
       ok: dockerfile,
-      detail: dockerfile ? "Target checkout has a Dockerfile." : "Fix: add a working Dockerfile so the product can run locally.",
+      detail: dockerfile ? "Target checkout has a Dockerfile." : (dockerProblems[0] ?? "Fix: add a working Dockerfile so the product can run locally."),
     },
     {
       name: "tests",

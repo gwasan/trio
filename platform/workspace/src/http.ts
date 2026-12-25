@@ -49,6 +49,7 @@ function contextFor(team: string, root: string, dataDir: string | undefined): En
     store,
     targetRepos: repos,
     teams: loadConfiguredTeams(root),
+    configRoot: root,
     ...(targetRoot === undefined ? {} : { targetRoot }),
     qaUrls,
     ...(provider === undefined ? {} : { provider }),

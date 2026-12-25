@@ -360,34 +360,35 @@ test("a README path with dotdot other than ../trio-demo fails", () => {
 
 function releaseGateProblems(workflow: string): string[] {
   const steps = workflow.split(/\n {6}- name: /).slice(1);
-  const gateIndex = steps.findIndex((step) => /^\s*run: pnpm gate\s*$/m.test(step));
   const packIndex = steps.findIndex((step) => step.includes("pack-release.ts"));
   const publishIndex = steps.findIndex((step) => step.includes("gh release create"));
+  const verifyIndex = steps.findIndex((step) => step.includes("verify-release-tag.ts"));
   const problems: string[] = [];
-  if (gateIndex < 0 || packIndex < 0 || publishIndex < 0 || gateIndex > packIndex || gateIndex > publishIndex) {
+  if (verifyIndex < 0 || packIndex < 0 || publishIndex < 0 || verifyIndex > packIndex) {
     problems.push("order");
   }
-  const step = steps[gateIndex] ?? "";
-  if (/continue-on-error\s*:/.test(step)) problems.push("continue-on-error");
-  if (/^\s*if\s*:/m.test(step)) problems.push("if");
+  if (/^\s*run: pnpm gate\s*$/m.test(workflow)) problems.push("duplicate-gate");
+  const pack = steps[packIndex] ?? "";
+  if (/continue-on-error\s*:/.test(pack)) problems.push("continue-on-error");
+  if (/^\s*if\s*:/m.test(pack)) problems.push("if");
   return problems;
 }
 
-test("the release gate rejects continue-on-error", () => {
+test("the release pack step rejects continue-on-error", () => {
   const release = readFileSync(join(trio, ".github/workflows/release.yml"), "utf8");
   const planted = release.replace(
-    "      - name: Gate\n        env:\n",
-    "      - name: Gate\n        continue-on-error: true\n        env:\n",
+    "      - name: Pack tarballs\n        run: node --experimental-strip-types scripts/pack-release.ts release\n",
+    "      - name: Pack tarballs\n        continue-on-error: true\n        run: node --experimental-strip-types scripts/pack-release.ts release\n",
   );
   assert.notEqual(planted, release);
   assert.ok(releaseGateProblems(planted).includes("continue-on-error"));
 });
 
-test("the release gate rejects an if condition", () => {
+test("the release pack step rejects an if condition", () => {
   const release = readFileSync(join(trio, ".github/workflows/release.yml"), "utf8");
   const planted = release.replace(
-    "      - name: Gate\n        env:\n",
-    "      - name: Gate\n        if: false\n        env:\n",
+    "      - name: Pack tarballs\n        run: node --experimental-strip-types scripts/pack-release.ts release\n",
+    "      - name: Pack tarballs\n        if: false\n        run: node --experimental-strip-types scripts/pack-release.ts release\n",
   );
   assert.notEqual(planted, release);
   assert.ok(releaseGateProblems(planted).includes("if"));

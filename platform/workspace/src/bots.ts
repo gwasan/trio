@@ -25,7 +25,20 @@ export const DEFAULT_BOTS: readonly CustomBot[] = [
     triggers: ["handoff-from-engineer"],
     limits: "Cannot merge or deploy. Records a pass or fail verdict.",
   },
+  {
+    id: "compliance-sre",
+    role: "Compliance & Site Reliability",
+    skills: "Owns production safety: security, dependency, and container scans, audit evidence, load and reliability checks, and post-release monitoring.",
+    tools: ["secret://github-token"],
+    triggers: ["gate-fail", "release", "deploy", "alert"],
+    limits: "Dormant during feature work. Quality Assurance owns functional correctness and user journeys. Cannot weaken org policy baselines.",
+  },
 ];
+
+export function defaultBotsFor(options: { readonly complianceSre?: boolean } = {}): readonly CustomBot[] {
+  if (options.complianceSre === false) return DEFAULT_BOTS.filter((bot) => bot.id !== "compliance-sre");
+  return DEFAULT_BOTS;
+}
 
 export function botLabel(id: string, custom: readonly CustomBot[]): string {
   const builtIn = DEFAULT_BOTS.find((bot) => bot.id === id);

@@ -283,7 +283,7 @@ test("missing model credentials fall back to marker delivery, and a live generat
     const remote = join(remotes, "example/shop.git");
     repository(join(scratch, "seed"), {
       "README.md": "shop\n",
-      Dockerfile: "FROM scratch\n",
+      Dockerfile: "FROM scratch\nCMD [\"true\"]\n",
       "tests/app.test.ts": "export {};\n",
       "package.json": `${JSON.stringify({ scripts: { test: "node --test" } })}\n`,
     });

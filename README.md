@@ -123,7 +123,7 @@ fi
 pnpm add github:gwasan/trio#v0.3.11
 ```
 
-Pushing the tag `v0.3.11` runs `.github/workflows/release.yml`. That job runs `pnpm gate` before it builds `dist/` and publishes three GitHub Release assets. It does not publish to npm. `dist/` is not committed. Tag `v0.2.0` was pushed, but that release was not published: the gate failed because the install tests tried to create a tag the checkout already had.
+Pushing the tag `v0.3.11` runs `.github/workflows/release.yml`. That job verifies the tagged commit is on `main` with a green `gate` check, packs the tarballs, boots containers from those tarballs, and publishes three GitHub Release assets. It does not re-run `pnpm gate` and does not publish to npm. `dist/` is not committed. Tag `v0.2.0` was pushed, but that release was not published: the gate failed because the install tests tried to create a tag the checkout already had.
 
 Apps install the `trio` package for the CLI, the starter, and `deploy/aws`. The `trio` package does not include the agent runtime. The agent runtime is `@trio/runtime`, attached to the same release as `trio-runtime-0.3.11.tgz`, and it also contains the state machine. Install that tarball only when the app runs agents. `@trio/gate` is `trio-gate-0.3.11.tgz` on the same release.
 

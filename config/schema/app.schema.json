@@ -127,6 +127,39 @@
       "properties": {
         "spend_cap_usd": { "type": "number", "exclusiveMinimum": 0 }
       }
+    },
+    "policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "comments": { "enum": ["strict", "off"] },
+        "secret_scan": { "type": "boolean" },
+        "dockerfile": { "type": "boolean" },
+        "health_boot": { "type": "boolean" },
+        "extra_checks": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$" }
+        }
+      }
+    },
+    "quality_tools": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "coverage": { "type": "boolean" },
+        "dependency_audit": { "type": "boolean" },
+        "container_scan": { "type": "boolean" },
+        "load_smoke": { "type": "boolean" },
+        "otel": { "type": "boolean" }
+      }
+    },
+    "compliance_sre": { "type": "boolean" },
+    "bots": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "compliance_sre": { "type": "boolean" }
+      }
     }
   },
   "$defs": {

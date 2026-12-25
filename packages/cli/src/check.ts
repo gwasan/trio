@@ -17,6 +17,7 @@ import {
 import { overlayProblems, secretProblems, targetRepoProblems, unregisteredProviderProblems, validateSchema } from "../../../platform/gate/src/check-config.ts";
 import { specFrontMatterProblems } from "../../../platform/gate/src/check-spec.ts";
 import { commentProblems } from "../../../platform/gate/src/check-comments.ts";
+import { loadProductPolicy, policyWeakeningProblems } from "../../../platform/workspace/src/policy.ts";
 import { dynamicBypassProblems } from "../../../platform/gate/src/check-dynamic.ts";
 import { platformDriftProblems } from "../../../platform/gate/src/platform-drift.ts";
 import { scriptDriftProblems } from "../../../platform/gate/src/script-drift.ts";
@@ -91,6 +92,9 @@ function appKeyProblems(file: string, text: string, node: ReturnType<typeof pars
   problems.push(
     ...unknownKeyErrors(file, text, mapChild(node, "secrets"), appNestedKeys("secrets"), "secrets", appRule),
     ...unknownKeyErrors(file, text, mapChild(node, "run"), appNestedKeys("run"), "run", appRule),
+    ...unknownKeyErrors(file, text, mapChild(node, "policy"), appNestedKeys("policy"), "policy", appRule),
+    ...unknownKeyErrors(file, text, mapChild(node, "quality_tools"), appNestedKeys("quality_tools"), "quality_tools", appRule),
+    ...unknownKeyErrors(file, text, mapChild(node, "bots"), appNestedKeys("bots"), "bots", appRule),
   );
   return problems;
 }
@@ -203,6 +207,7 @@ function mergedConfig(trioRoot: string, appRoot: string): { readonly problems: s
     return { problems: [renderConfigFailure(error)] };
   }
   const problems = trioConfigProblems(overlayFile);
+  problems.push(...policyWeakeningProblems(loadProductPolicy(""), loadProductPolicy(readFileSync(overlayFile, "utf8"))));
   if (overlay.extends !== "trio/defaults") {
     problems.push("Fix: trio.config.yaml extends must be trio/defaults.");
   }
