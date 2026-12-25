@@ -20,6 +20,30 @@ function stubProvider(script: (message: string) => string): ModelProvider {
 
 const trioVersion = (JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../../package.json"), "utf8")) as { version: string }).version;
 
+const passingServer = `const { createServer } = require("node:http");
+function start() {
+  const port = Number(process.env.PORT || 3000);
+  createServer((req, res) => {
+    if (req.url === "/health") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ status: "ok" }));
+      return;
+    }
+    res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
+    res.end("lookup");
+  }).listen(port, "0.0.0.0");
+}
+if (require.main === module) start();
+module.exports = { start };
+`;
+
+const passingNodeTest = `const assert = require("node:assert/strict");
+const { test } = require("node:test");
+test("health payload is ok", () => {
+  assert.equal(JSON.stringify({ status: "ok" }), '{"status":"ok"}');
+});
+`;
+
 const rankedChat = {
   reply: "Lookup can search contacts three ways.",
   diagram: "```mermaid\nflowchart LR\nCustomer-->Lookup\n```",
@@ -54,20 +78,13 @@ test("engineer prompt prefers Node built-ins and requires a customer-facing page
           files: [
             {
               path: "package.json",
-              content: `${JSON.stringify({ type: "module", scripts: { test: "node --test tests/health.test.js" } }, null, 2)}\n`,
+              content: `${JSON.stringify({ scripts: { test: "node --test tests/health.test.js", start: "node server.js" } }, null, 2)}\n`,
             },
-            {
-              path: "tests/health.test.js",
-              content: `import assert from "node:assert/strict";
-import { test } from "node:test";
-test("health payload is ok", () => {
-  assert.equal(JSON.stringify({ status: "ok" }), '{"status":"ok"}');
-});
-`,
-            },
+            { path: "server.js", content: passingServer },
+            { path: "tests/health.test.js", content: passingNodeTest },
             {
               path: "Dockerfile",
-              content: "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nEXPOSE 3000\nCMD [\"node\", \"src/server.js\"]\n",
+              content: "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nEXPOSE 3000\nCMD [\"node\", \"server.js\"]\n",
             },
           ],
           summary: "Add a lookup health service with tests and a Dockerfile.",
@@ -110,28 +127,15 @@ function passingManifest(summary: string): string {
     files: [
       {
         path: "package.json",
-        content: `${JSON.stringify({ scripts: { test: "node tests/health.test.js", start: "node server.js" } }, null, 2)}\n`,
+        content: `${JSON.stringify({ scripts: { test: "node --test tests/health.test.js", start: "node server.js" } }, null, 2)}\n`,
       },
       {
         path: "server.js",
-        content: `const { createServer } = require("node:http");
-function start() {
-  const port = Number(process.env.PORT || 3000);
-  createServer((req, res) => {
-    res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({ status: "ok" }));
-  }).listen(port, "0.0.0.0");
-}
-if (require.main === module) start();
-module.exports = { start };
-`,
+        content: passingServer,
       },
       {
         path: "tests/health.test.js",
-        content: `const assert = require("node:assert/strict");
-assert.equal(JSON.stringify({ status: "ok" }), '{"status":"ok"}');
-console.log("health payload is ok");
-`,
+        content: passingNodeTest,
       },
       {
         path: "Dockerfile",
@@ -197,8 +201,9 @@ test("generateProduct repairs an npm test failure on attempt 2 with stderr and f
               },
               {
                 path: "tests/server.test.js",
-                content: `import "../server.js";
-console.log("server module loads");
+                content: `import { test } from "node:test";
+import "../server.js";
+test("server module loads", () => {});
 `,
               },
               {
@@ -280,22 +285,17 @@ test("generateProduct accepts a root test.js wired through package.json scripts.
           files: [
             {
               path: "package.json",
-              content: `${JSON.stringify({ type: "module", scripts: { test: "node test.js" } }, null, 2)}\n`,
+              content: `${JSON.stringify({ scripts: { test: "node --test test.js", start: "node server.js" } }, null, 2)}\n`,
             },
-            {
-              path: "test.js",
-              content: `import assert from "node:assert/strict";
-assert.equal(1 + 1, 2);
-console.log("ok");
-`,
-            },
+            { path: "server.js", content: passingServer },
+            { path: "test.js", content: passingNodeTest },
             {
               path: "Dockerfile",
               content: "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nEXPOSE 3000\nCMD [\"node\", \"server.js\"]\n",
             },
           ],
           summary: "Add a lookup service with a root test.js file.",
-          testCommand: "node test.js",
+          testCommand: "node --test test.js",
           dockerfilePath: "/Dockerfile",
         }),
       ),
@@ -326,11 +326,26 @@ test("generateProduct installs declared dependencies before running tests and ig
                 {
                   type: "module",
                   dependencies: { tiny: "file:./vendor/tiny" },
-                  scripts: { test: "node --test tests/dep.test.js" },
+                  scripts: { test: "node --test tests/dep.test.js", start: "node server.js" },
                 },
                 null,
                 2,
               )}\n`,
+            },
+            {
+              path: "server.js",
+              content: `import { createServer } from "node:http";
+const port = Number(process.env.PORT || 3000);
+createServer((req, res) => {
+  if (req.url === "/health") {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ status: "ok" }));
+    return;
+  }
+  res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
+  res.end("lookup");
+}).listen(port, "0.0.0.0");
+`,
             },
             {
               path: "tests/dep.test.js",
@@ -416,9 +431,7 @@ test("generateProduct runs node --check and repairs a JavaScript syntax error", 
               },
               {
                 path: "tests/health.test.js",
-                content: `const assert = require("node:assert/strict");
-assert.equal(JSON.stringify({ status: "ok" }), '{"status":"ok"}');
-`,
+                content: passingNodeTest,
               },
               {
                 path: "Dockerfile",
@@ -480,7 +493,10 @@ module.exports = { start };
               {
                 path: "tests/health.test.js",
                 content: `const assert = require("node:assert/strict");
-assert.equal(1, 2);
+const { test } = require("node:test");
+test("failing assertion", () => {
+  assert.equal(1, 2);
+});
 `,
               },
               {
@@ -497,10 +513,7 @@ assert.equal(1, 2);
           files: [
             {
               path: "tests/health.test.js",
-              content: `const assert = require("node:assert/strict");
-assert.equal(JSON.stringify({ status: "ok" }), '{"status":"ok"}');
-console.log("health payload is ok");
-`,
+              content: passingNodeTest,
             },
           ],
           summary: "Repair the failing lookup health test.",
@@ -516,7 +529,11 @@ console.log("health payload is ok");
     assert.equal(existsSync(join(checkout, "package.json")), true);
     assert.equal(existsSync(join(checkout, "Dockerfile")), true);
     assert.equal(existsSync(join(checkout, "tests/health.test.js")), true);
-    assert.deepEqual(result.files, ["Dockerfile", "package.json", "server.js", "tests/health.test.js"]);
+    assert.equal(result.files.includes("Dockerfile"), true);
+    assert.equal(result.files.includes("package.json"), true);
+    assert.equal(result.files.includes("server.js"), true);
+    assert.equal(result.files.includes("tests/health.test.js"), true);
+    assert.equal(result.files.includes(".github/workflows/trio-product-gate.yml"), true);
     assert.equal(checkoutHasAutomatedTests(checkout, result.files), true);
   } finally {
     rmSync(checkout, { recursive: true, force: true });

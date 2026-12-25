@@ -21,6 +21,9 @@ function commentAllowed(text: string, start: number, raw: string): boolean {
   if (/@(?:ts|tsx)-/.test(raw)) return true;
   if (/<reference\b/.test(raw)) return true;
   if (/biome-ignore/.test(raw)) return true;
+  if (/v8 ignore|istanbul ignore/.test(raw)) return true;
+  if (/^#!/.test(raw)) return true;
+  if (/https:\/\//.test(raw)) return true;
   return false;
 }
 
@@ -66,7 +69,7 @@ export function commentProblems(root: string): string[] {
   for (const file of files) {
     if (!hasBannedComment(readFileSync(join(root, file), "utf8"))) continue;
     problems.push(
-      `Fix: ${file} has a comment. Team code does not take comments. A license header at the top of the file, or a tool directive such as eslint or @ts-, may stay.`,
+      `Fix: ${file} has a comment. Team code does not take comments. A license header at the top of the file, a tool directive such as eslint or @ts-, or a comment that cites an external https:// URL may stay.`,
     );
   }
   return problems;

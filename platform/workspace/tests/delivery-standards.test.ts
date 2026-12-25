@@ -37,7 +37,7 @@ test("engineer delivery fails a target checkout that has no Dockerfile or tests"
     });
     assert.equal(missing.checks.some((check) => check.name === "dockerfile" && check.ok === false), true);
     assert.equal(missing.checks.some((check) => check.name === "tests" && check.ok === false), true);
-    writeFileSync(join(root, "Dockerfile"), "FROM scratch\n");
+    writeFileSync(join(root, "Dockerfile"), "FROM scratch\nCMD [\"true\"]\n");
     mkdirSync(join(root, "tests"));
     writeFileSync(join(root, "tests/app.test.ts"), "export {};\n");
     writeFileSync(join(root, "package.json"), `${JSON.stringify({ scripts: { test: "node --test", start: "node src/index.ts" } }, null, 2)}\n`);
@@ -61,7 +61,7 @@ test("engineer delivery accepts a root test.js as automated tests", async () => 
   try {
     mkdirSync(join(root, ".git"));
     writeFileSync(join(root, "README.md"), "product\n");
-    writeFileSync(join(root, "Dockerfile"), "FROM scratch\n");
+    writeFileSync(join(root, "Dockerfile"), "FROM scratch\nCMD [\"true\"]\n");
     writeFileSync(join(root, "test.js"), "console.log('ok');\n");
     writeFileSync(join(root, "package.json"), `${JSON.stringify({ scripts: { test: "node test.js", start: "node server.js" } }, null, 2)}\n`);
     const present = await runEngineer({

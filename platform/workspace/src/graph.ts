@@ -196,3 +196,71 @@ export function buildFlowGraph(input: GraphInput): FlowGraph {
 
   return flowGraphSchema.parse({ root: "customer", nodes, edges });
 }
+
+export function customerFlowMermaid(input: {
+  readonly team: string;
+  readonly title: string;
+  readonly repos: readonly TargetRepo[];
+}): string {
+  const product = (input.repos[0]?.name ?? input.team).replaceAll(/[^A-Za-z0-9]+/g, "");
+  const label = input.title.replaceAll(/["[\]]/g, "").slice(0, 48) || product;
+  return [
+    "flowchart LR",
+    `  Customer["Customer"] --> App["${label}"]`,
+    `  App --> Page["GET /"]`,
+    `  App --> Health["GET /health"]`,
+  ].join("\n");
+}
+
+export function buildCustomerFlowGraph(input: GraphInput & { readonly title?: string }): FlowGraph {
+  const product = input.targetRepos[0]?.name ?? input.team;
+  const title = (input.title ?? product).slice(0, 120);
+  const nodes: GraphNode[] = [
+    {
+      id: "customer",
+      type: "customer",
+      title: "Customer",
+      path: "customer",
+      owner: input.team,
+      attributes: [{ label: "Entry", value: "Starts every flow" }],
+      changed: false,
+      column: 0,
+    },
+    {
+      id: "app",
+      type: "application",
+      title,
+      path: product,
+      owner: input.team,
+      attributes: [{ label: "Owner", value: input.team }],
+      changed: true,
+      column: 1,
+    },
+    {
+      id: "page",
+      type: "service",
+      title: "GET /",
+      path: "http:/",
+      owner: input.team,
+      attributes: [{ label: "Route", value: "GET /" }],
+      changed: false,
+      column: 2,
+    },
+    {
+      id: "health",
+      type: "service",
+      title: "GET /health",
+      path: "http:/health",
+      owner: input.team,
+      attributes: [{ label: "Route", value: "GET /health" }],
+      changed: false,
+      column: 2,
+    },
+  ];
+  const edges: GraphEdge[] = [
+    { id: "e:customer:app", from: "customer", to: "app", label: "User action" },
+    { id: "e:app:page", from: "app", to: "page", label: "Page request" },
+    { id: "e:app:health", from: "app", to: "health", label: "Health check" },
+  ];
+  return flowGraphSchema.parse({ root: "customer", nodes, edges });
+}

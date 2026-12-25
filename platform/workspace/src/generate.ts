@@ -5,6 +5,12 @@ import { dirname, join, relative } from "node:path";
 import { z } from "zod";
 
 import type { ModelProvider } from "../../model-provider/src/index.ts";
+import {
+  attachProductGate,
+  bootProductHttp,
+  generatedTestProblems,
+  productDockerfileProblems,
+} from "./product-gate.ts";
 
 const manifestSchema = z
   .object({
@@ -198,10 +204,7 @@ export function inspectCheckout(root: string): string {
 }
 
 function dockerfileValid(root: string, dockerfilePath: string): boolean {
-  const path = join(root, dockerfilePath);
-  if (!existsSync(path)) return false;
-  const text = readFileSync(path, "utf8");
-  return /^\s*FROM\s+\S+/m.test(text) && text.trim() !== "";
+  return productDockerfileProblems(root, dockerfilePath).length === 0;
 }
 
 export function isAutomatedTestPath(file: string): boolean {
@@ -385,8 +388,11 @@ function engineerPrompt(input: {
     "Ship a modular runnable app, a Dockerfile with a /health HTTP endpoint, and a local test command.",
     "Place automated tests in tests/*.test.js or test/*.test.js and wire package.json scripts.test to run them.",
     "Use \"node --test\" (or \"npm test\" with \"test\": \"node --test\") rather than shell globs like node tests/*.test.js.",
+    "Generated tests must import from node:test: import test, { describe, before, after } from 'node:test'. Never use Jest beforeAll, afterAll, test.beforeAll, or test.afterAll.",
+    "Generated servers and tests must never hardcode port 3000 or 8080. Bind an ephemeral port with server.listen(0) and read server.address().port, or run node --test with --test-concurrency=1.",
     "Keep summary under 300 characters (1-2 sentences) and put all code inside files (at least 1 file).",
-    "The Dockerfile CMD must start the server so it listens on process.env.PORT || 3000 when the container runs. If the server module exports start(), call it when the file is executed directly, for example if (require.main === module) start().",
+    "The Dockerfile must contain FROM and CMD or ENTRYPOINT on the first attempt. The Dockerfile CMD must start the server so it listens on process.env.PORT || 3000 when the container runs. If the server module exports start(), call it when the file is executed directly, for example if (require.main === module) start().",
+    "The HTTP server must answer GET / and GET /health with HTTP 200.",
     "Use CommonJS (require / module.exports) by default. Do not set \"type\": \"module\" in package.json unless the brief explicitly requires ESM. Never mix require inside a package.json that sets \"type\": \"module\".",
     "Prefer zero-dependency Node.js built-ins (node:http, node:test, node:assert) so apps and tests are fast, portable, and self-contained.",
     "When the brief asks for a web app, customer page, UI, colours, or visual design, you MUST ship a real customer-facing HTML + CSS + interactive client-side JS web interface served at GET / (implementing the requested colours, typography, copy, and mobile-first layout) alongside JSON API endpoints and GET /health, and include an automated test asserting GET / returns HTTP 200 HTML with the requested UI elements and GET /health returns HTTP 200.",
@@ -493,11 +499,19 @@ export async function generateProduct(input: {
         repair = testRepairPrompt(syntax.out, failingFileContext(input.checkout, [{ path: syntax.file, content: "" }]));
         continue;
       }
-      if (!dockerfileValid(input.checkout, manifest.dockerfilePath)) {
-        throw new Error(`Fix: ${manifest.dockerfilePath} is missing or is not a valid Dockerfile.`);
+      const dockerProblems = productDockerfileProblems(input.checkout, manifest.dockerfilePath);
+      if (dockerProblems.length > 0 || !dockerfileValid(input.checkout, manifest.dockerfilePath)) {
+        throw new Error(dockerProblems[0] ?? `Fix: ${manifest.dockerfilePath} is missing or is not a valid Dockerfile.`);
       }
       if (!checkoutHasAutomatedTests(input.checkout, writtenNow)) {
         throw new Error("Fix: add automated tests for the product.");
+      }
+      const hygiene = generatedTestProblems(input.checkout);
+      if (hygiene.length > 0) {
+        lastError = hygiene.join("\n");
+        notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} failed: ${capText(lastError, 500)}`);
+        repair = testRepairPrompt(lastError, failingFileContext(input.checkout, writtenContext));
+        continue;
       }
       const tested = runTests(input.checkout, manifest.testCommand);
       if (!tested.ok) {
@@ -506,14 +520,32 @@ export async function generateProduct(input: {
         repair = testRepairPrompt(tested.out, failingFileContext(input.checkout, writtenContext));
         continue;
       }
+      if (manifest.testCommand.trim() !== "npm test" && existsSync(join(input.checkout, "package.json"))) {
+        const npmTest = runTests(input.checkout, "npm test");
+        if (!npmTest.ok) {
+          lastError = `Fix: automated tests failed.\n${capText(npmTest.out, TEST_FAILURE_CAP)}`;
+          notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} failed: ${capText(lastError, 500)}`);
+          repair = testRepairPrompt(npmTest.out, failingFileContext(input.checkout, writtenContext));
+          continue;
+        }
+      }
+      const booted = await bootProductHttp(input.checkout);
+      if (!booted.ok) {
+        lastError = booted.out;
+        notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} failed: ${capText(lastError, 500)}`);
+        repair = testRepairPrompt(booted.out, failingFileContext(input.checkout, writtenContext));
+        continue;
+      }
+      const attached = attachProductGate(input.checkout);
+      for (const file of attached) written.add(file);
       notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} succeeded.`);
       return {
         ok: true,
         unavailable: false,
-        detail: `${notes.join("\n")}\n${tested.out.slice(0, 500) || "Automated tests passed."}`,
+        detail: `${notes.join("\n")}\n${tested.out.slice(0, 500) || "Automated tests passed."}\n${booted.out}`,
         summary: manifest.summary,
-        files: writtenNow,
-        testOutput: tested.out,
+        files: writtenFiles(),
+        testOutput: `${tested.out}\n${booted.out}`,
       };
     } catch (error) {
       lastError = error instanceof Error ? error.message : "Fix: code generation failed.";

@@ -2,12 +2,13 @@ import { randomUUID } from "node:crypto";
 import { dirname } from "node:path";
 
 import type { ModelProvider } from "../../model-provider/src/index.ts";
-import type { TeamStore, VisualBlock } from "../../team-store/src/index.ts";
-import { DEFAULT_BOTS, knownBotIds, slugBotId } from "./bots.ts";
+import type { CustomBot, TeamStore, VisualBlock } from "../../team-store/src/index.ts";
+import { defaultBotsFor, knownBotIds, slugBotId } from "./bots.ts";
+import { loadProductPolicyFile } from "./policy.ts";
 import { customBotCard, deployCard, handoffCard, handoffTargetCard, planCard, steppedCard } from "./cards.ts";
 import { extractJsonObject } from "./generate.ts";
 import { createHandoffIssue, runEngineer, runQualityAssurance } from "./delivery.ts";
-import { buildFlowGraph } from "./graph.ts";
+import { buildCustomerFlowGraph, buildFlowGraph, customerFlowMermaid } from "./graph.ts";
 import { acceptanceCriteria, classifyIntent, proposeCustomBot } from "./intent.ts";
 import { completeOrFallback } from "./provider.ts";
 import {
@@ -28,6 +29,7 @@ export type EngineContext = {
   readonly provider?: ModelProvider;
   readonly actor?: string;
   readonly onProgress?: () => void;
+  readonly configRoot?: string;
 };
 
 export type TurnResult = {
@@ -38,7 +40,7 @@ export type TurnResult = {
 export type WorkspaceSnapshot = {
   readonly team: string;
   readonly bots: ReturnType<TeamStore["listBots"]>;
-  readonly defaultBots: typeof DEFAULT_BOTS;
+  readonly defaultBots: readonly CustomBot[];
   readonly messages: ReturnType<TeamStore["listMessages"]>;
   readonly tasks: ReturnType<TeamStore["listTasks"]>;
   readonly memory: ReturnType<TeamStore["listMemory"]>;
@@ -64,9 +66,15 @@ function spendBlock(store: TeamStore): VisualBlock {
   return { kind: "spend", payload: { units, turns: usage.length, cap: 1000 } };
 }
 
-export function ensureDefaultBots(store: TeamStore): void {
+function teamDefaultBots(ctx?: EngineContext): readonly CustomBot[] {
+  const root = ctx?.configRoot ?? ctx?.targetRoot;
+  if (root === undefined) return defaultBotsFor({ complianceSre: true });
+  return defaultBotsFor({ complianceSre: loadProductPolicyFile(root).complianceSre });
+}
+
+export function ensureDefaultBots(store: TeamStore, ctx?: EngineContext): void {
   const existing = new Set(store.listBots().map((bot) => bot.id));
-  for (const bot of DEFAULT_BOTS) {
+  for (const bot of teamDefaultBots(ctx)) {
     if (!existing.has(bot.id)) store.upsertBot(bot);
   }
 }
@@ -89,13 +97,13 @@ export function currentGraph(ctx: EngineContext, changedPaths: readonly string[]
 }
 
 export function snapshot(ctx: EngineContext, bot?: string): WorkspaceSnapshot {
-  ensureDefaultBots(ctx.store);
+  ensureDefaultBots(ctx.store, ctx);
   const usage = ctx.store.listUsage();
   const saved = ctx.store.loadGraphState();
   return {
     team: ctx.team,
     bots: ctx.store.listBots(),
-    defaultBots: DEFAULT_BOTS,
+    defaultBots: teamDefaultBots(ctx),
     messages: ctx.store.listMessages(bot),
     tasks: ctx.store.listTasks(),
     memory: ctx.store.listMemory(),
@@ -112,8 +120,12 @@ export function snapshot(ctx: EngineContext, bot?: string): WorkspaceSnapshot {
 }
 
 function assertBot(ctx: EngineContext, bot: string): void {
-  ensureDefaultBots(ctx.store);
-  if (!knownBotIds(ctx.store.listBots()).includes(bot) && !DEFAULT_BOTS.some((item) => item.id === bot)) {
+  ensureDefaultBots(ctx.store, ctx);
+  const defaults = teamDefaultBots(ctx);
+  if (bot === "compliance-sre" && !defaults.some((item) => item.id === "compliance-sre")) {
+    throw new Error("Fix: that bot is not in this team.");
+  }
+  if (!knownBotIds(ctx.store.listBots()).includes(bot) && !defaults.some((item) => item.id === bot)) {
     throw new Error("Fix: that bot is not in this team.");
   }
 }
@@ -153,7 +165,7 @@ function chatPrompt(ctx: EngineContext, bot: string, text: string): string {
       ? "Return only JSON with keys reply, diagram, and options. options items use id, label, and detail."
       : "Reply in plain English. When a decision is useful, include ranked options with the recommended choice at rank 1.",
     chief
-      ? "reply is 2-3 concise sentences. diagram is a compact 4-8 node Mermaid flowchart starting with Customer. Each option detail is 1-2 short plain-English sentences under 180 characters."
+      ? "reply is 2-3 concise sentences. diagram is a compact 4-8 node Mermaid flowchart starting with Customer. Each option detail is 1-2 short plain-English sentences under 180 characters. Put the most complete option that fulfills the user request at rank 1. Never rank a stripped-down Minimal MVP or no-backend option first when the user asked for a full product."
       : "If a diagram helps, include a mermaid flowchart.",
     chief ? "Keep the JSON compact so the full object completes well inside the output token budget." : "Prefer JSON with keys reply, diagram, and options. options items use id, label, and detail.",
     "Conversation:",
@@ -326,31 +338,41 @@ export function stripMermaidFences(diagram: string): string {
   }
 }
 
-function withDiagram(replyText: string, diagram: string | undefined): string {
-  if (diagram === undefined) return replyText;
-  const body = stripMermaidFences(diagram);
-  if (body === "") return replyText;
-  const fenced = `\`\`\`mermaid\n${body}\n\`\`\``;
-  if (replyText.includes(fenced)) return replyText;
-  return `${replyText}\n\n${fenced}`;
+function stripPlanProse(replyText: string): string {
+  return replyText
+    .replace(/```mermaid[\s\S]*?```/gi, "")
+    .replace(/\n*Ranked plans:\s*(?:\n\s*\d+\.\s+[^\n]+)+/gi, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 }
 
-function withRankedOptions(
-  replyText: string,
-  options: readonly { id: string; label: string; detail?: string }[] | undefined,
-): string {
-  if (options === undefined || options.length === 0) return replyText;
-  if (options.every((option) => replyText.includes(option.label))) return replyText;
-  const lines = options.map((option, index) => {
-    const detail = option.detail === undefined || option.detail.trim() === "" ? "" : `: ${option.detail.trim()}`;
-    return `${index + 1}. ${option.label}${detail}`;
-  });
-  return `${replyText}\n\nRanked plans:\n${lines.join("\n")}`;
+function optionFitScore(
+  option: { id: string; label: string; detail?: string },
+  request: string,
+): number {
+  const text = `${option.id} ${option.label} ${option.detail ?? ""}`.toLowerCase();
+  const asked = request.toLowerCase();
+  let score = 0;
+  if (/\b(minimal|mvp|no backend|without backend|static only|stripped)\b/.test(text)) score -= 50;
+  if (/\b(full|complete|backend|api|dockerfile|health)\b/.test(text)) score += 20;
+  for (const word of asked.split(/[^a-z0-9]+/).filter((item) => item.length > 3)) {
+    if (text.includes(word)) score += 2;
+  }
+  if (option.id === "approve-build") score += 10;
+  return score;
 }
 
-function renderModeledReply(modeled: ModelChat | undefined, fallback: string): string {
+export function rankPlanOptions(
+  options: readonly { id: string; label: string; detail?: string }[],
+  request: string,
+): { id: string; label: string; detail?: string }[] {
+  return [...options].sort((left, right) => optionFitScore(right, request) - optionFitScore(left, request));
+}
+
+function renderModeledReply(modeled: ModelChat | undefined, fallback: string, cardsShown: boolean): string {
   if (modeled === undefined || modeled.reply === "") return fallback;
-  return withRankedOptions(withDiagram(modeled.reply, modeled.diagram), modeled.options);
+  if (cardsShown) return stripPlanProse(modeled.reply);
+  return modeled.reply;
 }
 
 function rankedOptions(
@@ -368,9 +390,15 @@ function rankedOptions(
 function tailoredPlanCard(cardId: string, request: string, criteria: readonly string[], chat: ModelChat | undefined): OptionCard {
   const base = planCard(cardId, request, criteria);
   if (chat?.options === undefined) return base;
-  const ids = chat.options.map((option) => option.id);
-  if (ids[0] !== "approve-build" || !ids.includes("adjust-scope") || !ids.includes("hold")) return base;
-  return { ...base, options: rankedOptions(chat.options) };
+  const ranked = rankPlanOptions(chat.options, request);
+  const ids = ranked.map((option) => option.id);
+  if (ids.includes("approve-build") && ids.includes("adjust-scope") && ids.includes("hold")) {
+    const approve = ranked.find((option) => option.id === "approve-build");
+    const rest = ranked.filter((option) => option.id !== "approve-build");
+    return { ...base, options: rankedOptions(approve === undefined ? ranked : [approve, ...rest]) };
+  }
+  if (ranked.length === 0) return base;
+  return { ...base, options: rankedOptions(ranked) };
 }
 
 export async function handleChat(ctx: EngineContext, bot: string, message: string): Promise<TurnResult> {
@@ -378,6 +406,20 @@ export async function handleChat(ctx: EngineContext, bot: string, message: strin
   const text = message.trim();
   if (text === "") throw new Error("Fix: the message is empty.");
   ctx.store.appendMessage({ bot, role: "user", text, blocks: [] });
+
+  if (bot === "compliance-sre") {
+    const event = /\b(gate[- ]fail|release|deploy|alert|incident)\b/i.test(text);
+    if (!event) {
+      reply(
+        ctx,
+        bot,
+        "Compliance and Site Reliability is dormant during feature work and wakes only on a deterministic tool failure, release, deploy, or live alert.",
+        blocks({ kind: "status", payload: { state: "dormant", bot } }),
+      );
+      return { messages: ctx.store.listMessages(bot), snapshot: snapshot(ctx, bot) };
+    }
+  }
+
   ctx.store.recordUsage(bot, 1);
 
   const modeled =
@@ -387,7 +429,7 @@ export async function handleChat(ctx: EngineContext, bot: string, message: strin
 
   if (bot !== "chief-of-staff") {
     const fallback = `${bot} recorded the request and will report through this team's chat.`;
-    const answer = renderModeledReply(modeled, fallback);
+    const answer = renderModeledReply(modeled, fallback, false);
     reply(ctx, bot, answer, blocks({ kind: "status", payload: { state: "noted", bot } }, spendBlock(ctx.store)));
     return { messages: ctx.store.listMessages(bot), snapshot: snapshot(ctx, bot) };
   }
@@ -451,7 +493,7 @@ export async function handleChat(ctx: EngineContext, bot: string, message: strin
     const criteria = acceptanceCriteria(intent.request);
     const card = tailoredPlanCard(cardId("plan"), intent.request, criteria, modeled);
     const fallback = "I drafted a short plan with acceptance criteria.";
-    const answer = renderModeledReply(modeled, fallback);
+    const answer = renderModeledReply(modeled, fallback, true);
     reply(
       ctx,
       bot,
@@ -464,7 +506,8 @@ export async function handleChat(ctx: EngineContext, bot: string, message: strin
     );
   } else {
     const fallback = "Tell me the feature to build, a specialist bot to add, or a cross-team handoff to write.";
-    const answer = renderModeledReply(modeled, fallback);
+    const cardsShown = modeled?.options !== undefined && modeled.options.length > 0;
+    const answer = renderModeledReply(modeled, fallback, cardsShown);
     const visual: VisualBlock[] = [{ kind: "status", payload: { state: "ready" } }];
     if (modeled?.options !== undefined && modeled.options.length > 0) {
       visual.push({
@@ -477,7 +520,7 @@ export async function handleChat(ctx: EngineContext, bot: string, message: strin
           skippable: true,
           openEnded: true,
           purpose: "generic",
-          options: rankedOptions(modeled.options),
+          options: rankedOptions(rankPlanOptions(modeled.options, text)),
         },
       });
     }
@@ -574,12 +617,18 @@ async function runDelivery(ctx: EngineContext, request: string): Promise<void> {
     return;
   }
 
-  const graph = currentGraph(ctx, ["web", "api"]);
+  const graph = buildCustomerFlowGraph({
+    team: ctx.team,
+    targetRepos: ctx.targetRepos,
+    title: request,
+    ...(ctx.targetRoot === undefined ? {} : { targetRoot: ctx.targetRoot }),
+  });
+  const mermaid = customerFlowMermaid({ team: ctx.team, title: request, repos: ctx.targetRepos });
   const card = deployCard(cardId("deploy"), taskId);
   reply(
     ctx,
     "chief-of-staff",
-    "Quality Assurance passed. Choose whether to merge and deploy.",
+    `Quality Assurance passed. Choose whether to merge and deploy.\n\n\`\`\`mermaid\n${mermaid}\n\`\`\``,
     blocks(
       { kind: "qa-evidence", payload: { commit: engineered.commit, ...qa } },
       { kind: "flow-preview", payload: graph },
@@ -594,7 +643,12 @@ function completeTask(ctx: EngineContext, taskId: string): void {
   if (task.qaVerdict !== "pass") throw new Error("Fix: Quality Assurance has not passed this commit.");
   const live = ctx.targetRepos.find((repo) => repo.deployUrl !== undefined)?.deployUrl ?? `/${ctx.team}/`;
   ctx.store.upsertTask({ ...task, status: "deployed" });
-  const graph = currentGraph(ctx, ["web", "api"]);
+  const graph = buildCustomerFlowGraph({
+    team: ctx.team,
+    targetRepos: ctx.targetRepos,
+    title: task.title,
+    ...(ctx.targetRoot === undefined ? {} : { targetRoot: ctx.targetRoot }),
+  });
   reply(
     ctx,
     "chief-of-staff",

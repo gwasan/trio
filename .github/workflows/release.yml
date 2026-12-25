@@ -7,6 +7,8 @@ on:
 
 permissions:
   contents: write
+  checks: read
+  statuses: read
 
 jobs:
   pack:
@@ -32,37 +34,14 @@ jobs:
       - name: Install JavaScript dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Install check-jsonschema
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y python3-venv
-          python3 -m venv .venv
-          .venv/bin/pip install -r platform/gate/requirements.txt
-
-      - name: Install Playwright
-        run: pnpm exec playwright install --with-deps chromium
-
-      - name: Set up Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "21"
-
-      - name: Cache check tools
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/trio
-          key: trio-check-tools-v1
-
-      - name: Gate
-        env:
-          CI: "true"
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_TOKEN: ${{ github.token }}
-        run: pnpm gate
-
       - name: Check the tag
         run: node --experimental-strip-types scripts/verify-release-tag.ts
+
+      - name: Verify the tagged commit is on main with green CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node --experimental-strip-types scripts/verify-release-tag.ts --main-ci
 
       - name: Pack tarballs
         run: node --experimental-strip-types scripts/pack-release.ts release
