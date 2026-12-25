@@ -126,6 +126,11 @@ export function normalizeDockerfilePath(path: string | undefined, files: readonl
 
 const TEST_FAILURE_CAP = 2500;
 const FILE_SNIPPET_CAP = 1500;
+const INSPECT_FILE_CAP = 8000;
+const INSPECT_TOTAL_CAP = 32_000;
+const INSPECT_MAX_FILES = 20;
+const FAILING_TEST_SNIPPET_CAP = 4000;
+const FAILING_CONTEXT_CAP = 16_000;
 const MAX_GENERATION_ATTEMPTS = 5;
 
 export function capText(text: string, max: number): string {
@@ -288,12 +293,13 @@ function allowedTestCommand(command: string): boolean {
   return /^(?:node|npm|pnpm)\b/.test(command.trim());
 }
 
-export function inspectCheckout(root: string): string {
+function listCheckoutFiles(root: string, limit = 200): string[] {
   const files: string[] = [];
   const stack = [root];
-  while (stack.length > 0 && files.length < 200) {
+  while (stack.length > 0 && files.length < limit) {
     const dir = stack.pop();
     if (dir === undefined) continue;
+    if (!existsSync(dir)) continue;
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       if (entry.name === "node_modules" || entry.name === ".git" || entry.name === "dist") continue;
       const path = join(dir, entry.name);
@@ -305,12 +311,45 @@ export function inspectCheckout(root: string): string {
     }
   }
   files.sort();
-  const keyNames = ["README.md", "package.json", "Dockerfile", "trio.config.yaml"];
+  return files;
+}
+
+function snippetExcluded(file: string): boolean {
+  return file === "scripts/trio-product-gate.mjs" || file.startsWith(".trio-delivery/") || file.startsWith(".github/");
+}
+
+function snippetEligible(file: string): boolean {
+  if (snippetExcluded(file)) return false;
+  if (file === "Dockerfile" || file.endsWith("/Dockerfile") || file === "trio.config.yaml") return true;
+  return /\.(?:js|ts|mjs|cjs|html|css|json|md)$/i.test(file);
+}
+
+function inspectTestFile(file: string): boolean {
+  return /(?:^|\/)tests?\//.test(file) || /\.test\./i.test(file);
+}
+
+function snippetRank(file: string): number {
+  if (file === "package.json") return 0;
+  if (file === "Dockerfile" || file.endsWith("/Dockerfile")) return 1;
+  if (!inspectTestFile(file) && /\.(?:js|ts|mjs|cjs|html|css)$/i.test(file)) return 2;
+  if (inspectTestFile(file)) return 3;
+  return 4;
+}
+
+export function inspectCheckout(root: string): string {
+  const files = listCheckoutFiles(root);
+  const ordered = files
+    .filter((file) => snippetEligible(file))
+    .sort((left, right) => snippetRank(left) - snippetRank(right) || left.localeCompare(right));
   const snippets: string[] = [];
-  for (const name of [...keyNames, ...files.filter((file) => /\.(?:js|ts|mjs|json|md)$/.test(file)).slice(0, 12)]) {
+  let used = 0;
+  for (const name of ordered) {
+    if (snippets.length >= INSPECT_MAX_FILES || used >= INSPECT_TOTAL_CAP) break;
     const path = join(root, name);
-    if (!existsSync(path) || snippets.some((item) => item.startsWith(`## ${name}\n`))) continue;
-    snippets.push(`## ${name}\n${readFileSync(path, "utf8").slice(0, 1500)}`);
+    if (!existsSync(path)) continue;
+    const body = readFileSync(path, "utf8").slice(0, Math.min(INSPECT_FILE_CAP, INSPECT_TOTAL_CAP - used));
+    snippets.push(`## ${name}\n${body}`);
+    used += body.length;
   }
   return [`Files:\n${files.join("\n") || "(empty)"}`, ...snippets].join("\n\n");
 }
@@ -528,7 +567,11 @@ function engineerPrompt(input: {
     .join("\n\n");
 }
 
-function failingFileContext(root: string, files: readonly { readonly path: string; readonly content: string }[]): string {
+function checkoutAutomatedTestPaths(root: string): string[] {
+  return listCheckoutFiles(root, Number.POSITIVE_INFINITY).filter((file) => isAutomatedTestPath(file));
+}
+
+export function failingFileContext(root: string, files: readonly { readonly path: string; readonly content: string }[]): string {
   const listed = files
     .map((file) => {
       const path = join(root, file.path);
@@ -536,7 +579,11 @@ function failingFileContext(root: string, files: readonly { readonly path: strin
       return `## ${file.path}\n${capText(content, FILE_SNIPPET_CAP)}`;
     })
     .join("\n\n");
-  return capText(listed, 8000);
+  const seen = new Set(files.map((file) => file.path.replaceAll("\\", "/")));
+  const extras = checkoutAutomatedTestPaths(root)
+    .filter((path) => !seen.has(path))
+    .map((path) => `## ${path}\n${capText(readFileSync(join(root, path), "utf8"), FAILING_TEST_SNIPPET_CAP)}`);
+  return capText([listed, ...extras].filter((part) => part !== "").join("\n\n"), FAILING_CONTEXT_CAP);
 }
 
 function manifestRepairPrompt(error: string): string {
