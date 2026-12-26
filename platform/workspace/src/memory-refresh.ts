@@ -43,6 +43,33 @@ function walkFiles(root: string, dir: string, found: string[], depth: number): v
   }
 }
 
+function extractDesignTokens(body: string): Array<{ name: string; value: string }> {
+  const found: Array<{ name: string; value: string }> = [];
+  const css = body.matchAll(/--([A-Za-z0-9-_]+)\s*:\s*([^;]+);/g);
+  for (const match of css) {
+    const name = match[1];
+    const value = match[2]?.trim();
+    if (name !== undefined && value !== undefined && value !== "") found.push({ name, value });
+  }
+  try {
+    const parsed = JSON.parse(body) as unknown;
+    walkTokenJson(parsed, "", found);
+  } catch {
+  }
+  return found;
+}
+
+function walkTokenJson(value: unknown, prefix: string, found: Array<{ name: string; value: string }>): void {
+  if (typeof value === "string" || typeof value === "number") {
+    if (prefix !== "") found.push({ name: prefix, value: String(value) });
+    return;
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return;
+  for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+    walkTokenJson(child, prefix === "" ? key : `${prefix}-${key}`, found);
+  }
+}
+
 function readJson(file: string): Record<string, unknown> | undefined {
   try {
     const parsed = JSON.parse(readFileSync(file, "utf8")) as unknown;
@@ -173,6 +200,42 @@ function refreshOneRoot(memory: WorkspaceMemory, team: string, targetRoot: strin
         sourceRef: rel,
       });
       if (changed) written += 1;
+    }
+    if (
+      lower.endsWith("tokens.css") ||
+      lower.endsWith("design-tokens.json") ||
+      lower.includes("design-tokens") ||
+      /(^|\/)tokens\.(css|json|ts|js)$/.test(lower)
+    ) {
+      let body = "";
+      try {
+        body = readFileSync(file, "utf8");
+      } catch {
+        body = rel;
+      }
+      const tokens = extractDesignTokens(body);
+      if (tokens.length === 0) {
+        const changed = writeNode(memory, {
+          nodeKey: `token:${slug(rel)}`,
+          type: "GlossaryTerm",
+          title: rel,
+          content: body.trim() === "" ? rel : body.trim().slice(0, 400),
+          team,
+          sourceRef: rel,
+        });
+        if (changed) written += 1;
+      }
+      for (const token of tokens) {
+        const changed = writeNode(memory, {
+          nodeKey: `token:${slug(token.name)}`,
+          type: "GlossaryTerm",
+          title: token.name,
+          content: token.value,
+          team,
+          sourceRef: rel,
+        });
+        if (changed) written += 1;
+      }
     }
     if (lower.endsWith(".schema.json") || lower.includes("/schemas/") || lower.endsWith("schema.ts") || lower.endsWith("schema.json")) {
       let body = "";

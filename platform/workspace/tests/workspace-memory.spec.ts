@@ -40,6 +40,7 @@ function watchErrors(page: import("@playwright/test").Page): { consoleErrors: st
 }
 
 for (const viewport of [
+  { width: 360, height: 800 },
   { width: 390, height: 844 },
   { width: 1280, height: 800 },
 ]) {
