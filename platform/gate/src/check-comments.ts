@@ -43,7 +43,7 @@ export function hasBannedComment(text: string): boolean {
 function walk(dir: string, root: string, files: string[]): void {
   if (!existsSync(dir)) return;
   for (const name of readdirSync(dir)) {
-    if (name === "node_modules" || name === ".turbo") continue;
+    if (name === "node_modules" || name === ".turbo" || name === ".pnpm-shared-store") continue;
     if (name === ".gitkeep") continue;
     const path = join(dir, name);
     const rel = relative(root, path).replaceAll("\\", "/");

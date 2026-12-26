@@ -10,6 +10,7 @@ import { imageProblems } from "../src/check-images.ts";
 import { withSharedPnpmStore } from "../src/pnpm-store.ts";
 import { repoRoot } from "../src/repo-root.ts";
 import { gateTestFiles, unrunTestProblems } from "../src/run-tests.ts";
+import { teamSpecPaths } from "../src/spec-front.ts";
 import { createTempDir, deleteTempDir } from "../src/temp-dir.ts";
 
 const root = repoRoot(import.meta.url);
@@ -132,14 +133,20 @@ test("repo walkers skip an in-tree shared pnpm store", () => {
     writeFileSync(join(dir, "specs/payments/payments-20261216-01.md"), "identifier: payments-20261216-01\n");
     writeFileSync(join(dir, "playwright.config.ts"), "export default { retries: 0 };\n");
     mkdirSync(join(dir, ".pnpm-shared-store/v10/projects/live-app/apps/support/api/tests"), { recursive: true });
+    mkdirSync(join(dir, ".pnpm-shared-store/v10/projects/live-app/specs/payments"), { recursive: true });
     writeFileSync(
       join(dir, ".pnpm-shared-store/v10/projects/live-app/apps/support/api/tests/entry.test.ts"),
       "import { test } from 'node:test';\ntest('ok', () => {});\n",
+    );
+    writeFileSync(
+      join(dir, ".pnpm-shared-store/v10/projects/live-app/specs/payments/payments-20261216-01.md"),
+      "identifier: payments-20261216-01\n",
     );
     symlinkSync("/tmp/trio-missing-pnpm-store-target", join(dir, ".pnpm-shared-store/v10/projects/dangling-app"));
     assert.deepEqual(duplicateSpecProblems(dir), []);
     assert.deepEqual(imageProblems(dir), []);
     assert.deepEqual(unrunTestProblems(dir), []);
+    assert.deepEqual(teamSpecPaths(dir), ["specs/payments/payments-20261216-01.md"]);
     assert.equal(
       gateTestFiles(dir).some((file) => file.includes(".pnpm-shared-store")),
       false,

@@ -6,7 +6,7 @@ import { omitTrioPrepareAllow, releaseTarballSpec, TRIO_GIT_BUILD_KEY } from "..
 function listFiles(root: string, dir: string, out: string[]): void {
   if (!existsSync(dir)) return;
   for (const name of readdirSync(dir)) {
-    if (name === "node_modules" || name === ".git") continue;
+    if (name === "node_modules" || name === ".git" || name === ".pnpm-shared-store") continue;
     const path = join(dir, name);
     if (statSync(path).isDirectory()) {
       listFiles(root, path, out);
