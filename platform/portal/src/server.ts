@@ -590,9 +590,12 @@ async function handle(
     send(res, 200, "application/json; charset=utf-8", json);
     return;
   }
-  const html = session.settings.enabled
-    ? renderPage(team, await screenHtml(root, team), teams, "", true, true)
-    : renderWorkspace({ team, teams, screenHtml: await screenHtml(root, team) });
+  const html = renderWorkspace({
+    team,
+    teams,
+    screenHtml: await screenHtml(root, team),
+    graphical: session.settings.enabled,
+  });
   const extra: Record<string, string> = {};
   if (req.method === "POST") {
     const expected = passwordFor(link, secrets) ?? "";

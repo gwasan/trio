@@ -294,43 +294,52 @@ export async function handleWorkspaceRequest(input: {
     if (rest === "/memory" && (input.req.method === "GET" || input.req.method === "HEAD")) {
       const url = new URL(input.req.url ?? "/", "http://127.0.0.1");
       const query = memoryQuery(url);
-      const memory = openWorkspaceMemory({ dataDir: resolveDataDir(input.dataDir, input.root) });
-      try {
-        refreshRepoMemory(memory, {
-          team: input.team,
-          targetRepos: ctx.targetRepos,
-          targetRoots: [
-            ...(ctx.targetRoot === undefined ? [] : [ctx.targetRoot]),
-            ...productsForTeam(loadProductWorkspace(input.root), input.team).map((product) => productCheckoutPath(input.root, product)),
-          ],
-          ...(ctx.targetRoot === undefined ? {} : { targetRoot: ctx.targetRoot }),
-        });
-        const listQuery = {
-          ...(query.type === undefined ? {} : { type: query.type }),
-          ...(query.status === undefined ? {} : { status: query.status }),
-          ...(query.team === undefined ? {} : { team: query.team }),
-          ...(query.query === undefined ? {} : { query: query.query }),
-          ...(query.page === undefined ? {} : { page: query.page }),
-          ...(query.pageSize === undefined ? {} : { pageSize: query.pageSize }),
-          ...(query.sort === undefined ? {} : { sort: query.sort }),
-        };
-        if (query.view === "tree") {
-          send(input.res, 200, "application/json; charset=utf-8", JSON.stringify(memory.tree(listQuery)));
+      const listQuery = {
+        ...(query.type === undefined ? {} : { type: query.type }),
+        ...(query.status === undefined ? {} : { status: query.status }),
+        ...(query.team === undefined ? {} : { team: query.team }),
+        ...(query.query === undefined ? {} : { query: query.query }),
+        ...(query.page === undefined ? {} : { page: query.page }),
+        ...(query.pageSize === undefined ? {} : { pageSize: query.pageSize }),
+        ...(query.sort === undefined ? {} : { sort: query.sort }),
+      };
+      let lastError: unknown;
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        const memory = openWorkspaceMemory({ dataDir: resolveDataDir(input.dataDir, input.root) });
+        try {
+          refreshRepoMemory(memory, {
+            team: input.team,
+            targetRepos: ctx.targetRepos,
+            targetRoots: [
+              ...(ctx.targetRoot === undefined ? [] : [ctx.targetRoot]),
+              ...productsForTeam(loadProductWorkspace(input.root), input.team).map((product) => productCheckoutPath(input.root, product)),
+            ],
+            ...(ctx.targetRoot === undefined ? {} : { targetRoot: ctx.targetRoot }),
+          });
+          if (query.view === "tree") {
+            send(input.res, 200, "application/json; charset=utf-8", JSON.stringify(memory.tree(listQuery)));
+            return true;
+          }
+          if (query.view === "timeline") {
+            send(input.res, 200, "application/json; charset=utf-8", JSON.stringify(memory.timeline(listQuery)));
+            return true;
+          }
+          if (query.view === "graph") {
+            send(input.res, 200, "application/json; charset=utf-8", JSON.stringify(memory.graph(listQuery)));
+            return true;
+          }
+          send(input.res, 200, "application/json; charset=utf-8", JSON.stringify(memory.listNodes(listQuery)));
           return true;
+        } catch (error) {
+          lastError = error;
+          const message = error instanceof Error ? error.message : String(error);
+          if (!message.includes("locked") && !message.includes("busy")) throw error;
+          await new Promise((resolveWait) => setTimeout(resolveWait, 40 * (attempt + 1)));
+        } finally {
+          memory.close();
         }
-        if (query.view === "timeline") {
-          send(input.res, 200, "application/json; charset=utf-8", JSON.stringify(memory.timeline(listQuery)));
-          return true;
-        }
-        if (query.view === "graph") {
-          send(input.res, 200, "application/json; charset=utf-8", JSON.stringify(memory.graph(listQuery)));
-          return true;
-        }
-        send(input.res, 200, "application/json; charset=utf-8", JSON.stringify(memory.listNodes(listQuery)));
-        return true;
-      } finally {
-        memory.close();
       }
+      throw lastError instanceof Error ? lastError : new Error("Fix: workspace memory stayed locked.");
     }
     if (rest === "/memory" && input.req.method === "POST") {
       const parsed = memoryWriteSchema.parse(JSON.parse(await readBody(input.req)) as unknown);

@@ -1,22 +1,49 @@
 export function workspaceClientChat(): string {
-  return `function renderBlocks(blocks) {
+  return `function verdictLabel(value) {
+  const text = String(value || "").toLowerCase();
+  if (text.includes("fail")) return "Failed";
+  if (text.includes("pass") || text === "deployed") return "Passed";
+  if (text.includes("run") || text.includes("progress") || text.includes("qa") || text === "pending") return "Running";
+  return value || "Running";
+}
+
+function kvCard(title, rows) {
+  const card = el("div", { class: "card kv-card" }, [el("h3", { text: title })]);
+  const list = el("dl", { class: "kv" });
+  for (const row of rows || []) {
+    if (!row || row[1] === undefined || row[1] === "") continue;
+    list.append(el("dt", { text: row[0] }));
+    list.append(el("dd", { text: String(row[1]) }));
+  }
+  card.append(list);
+  return card;
+}
+
+function renderBlocks(blocks) {
   const wrap = el("div", { class: "stack" });
   for (const block of blocks || []) {
     const payload = block.payload || {};
     if (block.kind === "option-card") wrap.append(renderCard(payload));
     else if (block.kind === "plan") {
-      const card = el("details", { class: "card fold" });
-      card.append(el("summary", { text: "Plan and acceptance criteria" }));
-      if (payload.humanGoal || payload.request) card.append(el("p", { text: "Human goal: " + (payload.humanGoal || payload.request) }));
-      if (payload.engineeringBrief) card.append(el("p", { text: payload.engineeringBrief }));
-      for (const item of payload.criteria || []) card.append(el("p", { text: item }));
+      const card = el("div", { class: "card" }, [el("h3", { text: "Plan" })]);
+      const details = el("details", { class: "fold" });
+      details.append(el("summary", { text: "Acceptance criteria" }));
+      if (payload.humanGoal || payload.request) details.append(el("p", { text: "Human goal: " + (payload.humanGoal || payload.request) }));
+      if (payload.engineeringBrief) details.append(el("p", { text: payload.engineeringBrief }));
+      const checks = el("ul", { class: "checklist" });
+      for (const item of payload.criteria || []) checks.append(el("li", { text: item }));
+      if ((payload.criteria || []).length > 0) details.append(checks);
+      card.append(details);
       wrap.append(card);
     } else if (block.kind === "qa-evidence") {
       const card = el("div", { class: "card" }, [
         el("h3", { text: "QA evidence" }),
-        pill(payload.verdict || "pending", statusTone(payload.verdict)),
+        pill(verdictLabel(payload.verdict), statusTone(payload.verdict)),
       ]);
-      for (const item of payload.evidence || []) card.append(el("p", { text: (item.assertion || "") + " (" + (item.status || "") + ")" }));
+      const logs = el("details", { class: "fold" });
+      logs.append(el("summary", { text: "Raw logs" }));
+      for (const item of payload.evidence || []) logs.append(el("p", { text: (item.assertion || "") + " (" + (item.status || "") + ")" }));
+      card.append(logs);
       wrap.append(card);
     } else if (block.kind === "spend") {
       const pct = Math.min(100, Math.round(((payload.units || 0) / (payload.cap || 1000)) * 100));
@@ -32,31 +59,95 @@ export function workspaceClientChat(): string {
         el("button", { class: "ghost", text: "Open flow graph", onclick: () => { state.graphOpen = true; showTab("changes"); writeUrl(true); } }),
       ]));
     } else if (block.kind === "completion") {
-      wrap.append(el("div", { class: "card" }, [
+      const card = el("div", { class: "card" }, [
         el("h3", { text: "Shipped" }),
-        payload.liveUrl ? chipLink("Live", payload.liveUrl) : el("p", { text: "Live URL pending" }),
-        payload.pullUrl ? chipLink(shortRef(payload.pullUrl, "PR"), payload.pullUrl) : el("span"),
-        pill("QA " + (payload.qaVerdict || "pending"), statusTone(payload.qaVerdict)),
-      ]));
+        pill(verdictLabel(payload.qaVerdict), statusTone(payload.qaVerdict)),
+      ]);
+      const links = el("div", { class: "row-actions" });
+      if (payload.liveUrl) links.append(chipLink("Live preview", payload.liveUrl));
+      if (payload.issueUrl) links.append(chipLink(shortRef(payload.issueUrl, "Issue"), payload.issueUrl));
+      if (payload.pullUrl) links.append(chipLink(shortRef(payload.pullUrl, "PR"), payload.pullUrl));
+      card.append(links);
+      const template = document.getElementById("live-screen");
+      if (template) {
+        const preview = el("div", { class: "live-product" });
+        preview.append(template.content.cloneNode(true));
+        card.append(preview);
+        card.append(el("button", {
+          class: "ghost",
+          type: "button",
+          text: "Expand screen",
+          onclick: () => {
+            const host = document.getElementById("live-product");
+            if (!host) return;
+            host.hidden = false;
+            host.replaceChildren(template.content.cloneNode(true));
+            openInspector("Screen preview", [host]);
+          },
+        }));
+      }
+      wrap.append(card);
     } else if (block.kind === "custom-bot") {
-      wrap.append(el("div", { class: "card" }, [
-        el("h3", { text: payload.role || "Custom bot" }),
-        el("p", { class: "muted", text: payload.skills || "" }),
+      wrap.append(kvCard(payload.role || "Custom bot", [
+        ["Skills", payload.skills || ""],
+        ["Tools", payload.tools || ""],
+        ["Limits", payload.limits || ""],
       ]));
     } else if (block.kind === "handoff") {
+      const card = kvCard("Written handoff", [
+        ["From", payload.sourceTeam || ""],
+        ["To", payload.targetTeam || ""],
+        ["Summary", payload.summary || ""],
+      ]);
+      if (payload.issueUrl) card.append(chipLink(shortRef(payload.issueUrl, "Issue"), payload.issueUrl));
+      wrap.append(card);
+    } else if (block.kind === "progress") {
       wrap.append(el("div", { class: "card" }, [
-        el("h3", { text: "Written handoff" }),
-        el("p", { text: (payload.sourceTeam || "") + " to " + (payload.targetTeam || "") }),
-        payload.issueUrl ? chipLink(shortRef(payload.issueUrl, "Issue"), payload.issueUrl) : el("p", { text: payload.summary || "" }),
+        el("h3", { text: "Progress" }),
+        pill(verdictLabel(payload.stage || "running"), "warn"),
+        el("p", { class: "muted", text: payload.stage || "" }),
       ]));
+    } else if (payload.tasks) {
+      const card = el("div", { class: "card" }, [el("h3", { text: "Team status" })]);
+      for (const task of payload.tasks || []) {
+        const row = el("div", { class: "row-actions" }, [
+          el("span", { text: task.title || task.id || "Task" }),
+          pill(verdictLabel(task.status), statusTone(task.status)),
+        ]);
+        card.append(row);
+      }
+      wrap.append(card);
+    } else if (payload.state === "ready" && !payload.stage && !payload.text) {
+      continue;
     } else {
-      wrap.append(el("div", { class: "card" }, [
-        el("h3", { text: payload.state || block.kind }),
-        el("p", { text: payload.stage || payload.text || "" }),
+      wrap.append(kvCard(payload.state || block.kind, [
+        ["Detail", payload.stage || payload.text || payload.slot || ""],
       ]));
     }
   }
   return wrap;
+}
+
+function chosenOptionIds(cardId) {
+  const ids = [];
+  for (const message of (state.chat && state.chat.items) || []) {
+    if (message.selection && message.selection.cardId === cardId) {
+      ids.push(...(message.selection.optionIds || []));
+    }
+  }
+  return ids;
+}
+
+function revealInChat(node) {
+  const log = document.getElementById("chat-log");
+  if (!log) return;
+  if (!node) {
+    log.scrollTop = log.scrollHeight;
+    return;
+  }
+  const logBox = log.getBoundingClientRect();
+  const nodeBox = node.getBoundingClientRect();
+  log.scrollTop += nodeBox.top - logBox.top - 8;
 }
 
 function renderCard(card) {
@@ -64,6 +155,7 @@ function renderCard(card) {
   box.append(el("h3", { text: card.title || "Decision" }));
   box.append(el("p", { text: card.prompt || "" }));
   const selected = new Set();
+  const chosen = new Set(chosenOptionIds(card.id));
   const stepped = card.mode === "stepped" && Array.isArray(card.steps) && card.steps.length > 0;
   let stepIndex = 0;
   const stepPicks = [];
@@ -79,13 +171,25 @@ function renderCard(card) {
         type: "button",
         "data-option": option.id,
       });
-      button.append(el("span", { class: "rank", text: String(option.rank || "") }));
-      button.append(document.createTextNode(" " + option.label + (option.recommended ? " · Primary / Recommended" : "")));
-      if (option.detail) button.append(el("div", { text: option.detail }));
+      button.classList.toggle("recommended", !!option.recommended || option.rank === 1);
+      button.setAttribute("data-rank", String(option.rank || ""));
+      if (chosen.has(option.id)) {
+        button.classList.add("selected");
+        button.setAttribute("aria-pressed", "true");
+      }
+      const head = el("div", { class: "option-head" });
+      head.append(el("span", { class: "rank", text: String(option.rank || "") }));
+      head.append(el("span", { class: "option-label", text: option.label }));
+      if (option.recommended || option.rank === 1) {
+        head.append(el("span", { class: "badge-rec", text: "Recommended" }));
+      }
+      button.append(head);
+      if (option.detail) button.append(el("div", { class: "option-detail", text: option.detail }));
       button.addEventListener("click", async () => {
         if (card.mode === "multi") {
           if (selected.has(option.id)) selected.delete(option.id);
           else selected.add(option.id);
+          button.classList.toggle("selected", selected.has(option.id));
           button.setAttribute("aria-pressed", selected.has(option.id) ? "true" : "false");
           return;
         }
@@ -99,6 +203,8 @@ function renderCard(card) {
           await choose(card.id, stepPicks);
           return;
         }
+        button.classList.add("selected");
+        button.setAttribute("aria-pressed", "true");
         await choose(card.id, [option.id]);
       });
       optionsHost.append(button);
@@ -180,12 +286,19 @@ function paintChatToolbar() {
       await applySearch();
     }
   });
+  bar.append(el("button", {
+    type: "button",
+    class: "ghost",
+    text: "Search chat",
+    onclick: () => { search.focus(); },
+  }));
   bar.append(search);
   bar.append(el("button", {
     type: "button",
     class: "ghost",
     text: "Load earlier",
     onclick: async () => {
+      closeOverflow();
       const pages = Math.max(1, Math.ceil(((state.chat && state.chat.total) || 0) / state.chatPageSize));
       if (state.chatPage >= pages) return;
       state.chatPage += 1;
@@ -199,6 +312,7 @@ function paintChatToolbar() {
     class: "ghost",
     text: "Jump to latest",
     onclick: async () => {
+      closeOverflow();
       state.chatPage = 1;
       writeUrl(true);
       await loadChat();
@@ -210,6 +324,7 @@ function paintChatToolbar() {
     class: "ghost",
     text: state.chatArchived ? "Hide archived" : "Show archived",
     onclick: async () => {
+      closeOverflow();
       state.chatArchived = !state.chatArchived;
       state.chatPage = 1;
       writeUrl(true);
@@ -222,6 +337,7 @@ function paintChatToolbar() {
     class: "ghost",
     text: "Archive selected",
     onclick: async () => {
+      closeOverflow();
       const ids = selectedIds(state.chatSelected);
       if (ids.length === 0) return;
       await api("/messages/archive", { method: "POST", body: JSON.stringify({ ids }) });
@@ -235,6 +351,7 @@ function paintChatToolbar() {
     class: "ghost",
     text: "Purge selected",
     onclick: async () => {
+      closeOverflow();
       const ids = selectedIds(state.chatSelected);
       await purgeSelected("/messages/purge", ids, "messages");
       state.chatSelected = {};
@@ -246,6 +363,7 @@ function paintChatToolbar() {
 
 function paintChat() {
   paintChatToolbar();
+  if (document.body.getAttribute("data-graphical") === "1") return;
   const log = document.getElementById("chat-log");
   log.replaceChildren();
   const messages = (state.chat && state.chat.items) || [];
@@ -255,17 +373,28 @@ function paintChat() {
     const pick = el("input", { type: "checkbox", "aria-label": "Select chat item" });
     pick.checked = !!state.chatSelected[message.id];
     pick.addEventListener("change", () => { state.chatSelected[message.id] = pick.checked; });
+    const pickWrap = el("label", { class: "pick" });
+    pickWrap.append(pick);
     const who = el("div", { class: "who" });
     who.append(el("span", { text: message.role === "user" ? "You" : botName(message.bot) }));
     who.append(el("span", { text: (message.createdAt || "").replace("T", " ").slice(0, 16) }));
-    bubble.append(pick);
+    bubble.append(pickWrap);
     bubble.append(who);
     if (message.selection) bubble.append(el("span", { class: "pill", text: "Selected: " + selectionLabel(message.selection) }));
     else if (message.text) bubble.append(renderMarkdown(message.text));
     bubble.append(renderBlocks(message.blocks));
+    if (message.role !== "user") {
+      bubble.addEventListener("click", (event) => {
+        if (event.target.closest("button, input, a, summary, textarea")) return;
+        if (!message.blocks || message.blocks.length === 0) return;
+        openInspector(botName(message.bot), [renderBlocks(message.blocks)]);
+      });
+    }
     log.append(bubble);
   }
-  log.scrollTop = log.scrollHeight;
+  const last = log.querySelector("[data-message]:last-child");
+  const focus = last && (last.querySelector("[data-card]") || last.querySelector("[data-answer]") || last.querySelector(".card") || last);
+  revealInChat(focus);
 }
 
 function paintSwitcher() {

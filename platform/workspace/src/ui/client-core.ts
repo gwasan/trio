@@ -292,5 +292,124 @@ async function purgeSelected(path, ids, noun) {
   if (!window.confirm("Purge " + ids.length + " archived " + noun + "? GitHub issues and pull requests stay untouched.")) return;
   await api(path, { method: "POST", body: JSON.stringify({ ids, confirmCount: ids.length }) });
 }
+
+function setExpanded(id, open) {
+  const node = document.getElementById(id);
+  if (node) node.hidden = !open;
+}
+
+function closeDrawer() {
+  setExpanded("drawer", false);
+  setExpanded("drawer-scrim", false);
+  const open = document.getElementById("open-drawer");
+  if (open) open.setAttribute("aria-expanded", "false");
+}
+
+function openDrawer() {
+  closeInspector();
+  setExpanded("drawer", true);
+  setExpanded("drawer-scrim", true);
+  const open = document.getElementById("open-drawer");
+  if (open) open.setAttribute("aria-expanded", "true");
+}
+
+function closeOverflow() {
+  setExpanded("chat-overflow", false);
+  for (const id of ["open-overflow", "open-overflow-desktop"]) {
+    const button = document.getElementById(id);
+    if (button) button.setAttribute("aria-expanded", "false");
+  }
+}
+
+function toggleOverflow() {
+  const panel = document.getElementById("chat-overflow");
+  const open = panel ? panel.hidden : true;
+  setExpanded("chat-overflow", open);
+  for (const id of ["open-overflow", "open-overflow-desktop"]) {
+    const button = document.getElementById(id);
+    if (button) button.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+}
+
+function closeInspector() {
+  const inspector = document.getElementById("inspector");
+  if (inspector) inspector.hidden = true;
+  document.body.removeAttribute("data-inspect");
+  if (typeof state === "undefined") return;
+  const hadGraph = !!state.graphInspect;
+  const hadMemory = !!state.memoryInspect;
+  state.graphInspect = null;
+  state.memoryInspect = null;
+  if (hadGraph && typeof paintGraphInspect === "function") paintGraphInspect();
+  if (hadMemory && typeof paintBots === "function" && state.tab === "bots") paintBots();
+}
+
+function openInspector(title, nodes) {
+  const inspector = document.getElementById("inspector");
+  const body = document.getElementById("inspector-body");
+  const heading = document.getElementById("inspector-title");
+  if (!inspector || !body) return;
+  if (heading) heading.textContent = title || "Inspect";
+  body.replaceChildren();
+  for (const node of nodes || []) body.append(node);
+  inspector.hidden = false;
+  document.body.setAttribute("data-inspect", "open");
+}
+
+function bindTeamSwitch(id) {
+  const switcher = document.getElementById(id);
+  if (!switcher) return;
+  switcher.addEventListener("change", () => {
+    location.href = "/team/" + switcher.value;
+  });
+}
+
+function bindShell() {
+  const open = document.getElementById("open-drawer");
+  if (open) open.addEventListener("click", () => openDrawer());
+  const close = document.getElementById("close-drawer");
+  if (close) close.addEventListener("click", () => closeDrawer());
+  const scrim = document.getElementById("drawer-scrim");
+  if (scrim) scrim.addEventListener("click", () => closeDrawer());
+  for (const id of ["open-overflow", "open-overflow-desktop"]) {
+    const button = document.getElementById(id);
+    if (button) button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      toggleOverflow();
+    });
+  }
+  document.addEventListener("click", (event) => {
+    const panel = document.getElementById("chat-overflow");
+    if (!panel || panel.hidden) return;
+    if (panel.contains(event.target) || event.target.closest("#open-overflow, #open-overflow-desktop")) return;
+    closeOverflow();
+  });
+  const collapse = document.getElementById("collapse-sidebar");
+  if (collapse) collapse.addEventListener("click", () => document.body.classList.toggle("sidebar-collapsed"));
+  const closeInspect = document.getElementById("close-inspector");
+  if (closeInspect) closeInspect.addEventListener("click", () => closeInspector());
+  bindTeamSwitch("team-switch");
+  bindTeamSwitch("team-switch-mobile");
+  const template = document.getElementById("live-screen");
+  const showScreen = () => {
+    const host = document.getElementById("live-product");
+    if (!host || !template) return;
+    host.hidden = false;
+    host.replaceChildren(template.content.cloneNode(true));
+    closeDrawer();
+    openInspector("Screen preview", [host]);
+  };
+  for (const id of ["open-screen", "open-screen-mobile"]) {
+    const screenBtn = document.getElementById(id);
+    if (screenBtn) screenBtn.addEventListener("click", showScreen);
+  }
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      closeDrawer();
+      closeOverflow();
+      closeInspector();
+    }
+  });
+}
 `;
 }
