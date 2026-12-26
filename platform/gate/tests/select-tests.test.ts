@@ -150,6 +150,8 @@ test("the test runner selects from the diff", () => {
   assert.match(gate, /HEAD_SHA:/);
   assert.match(gate, /HEAD_REF:/);
   assert.match(workflow, /TRIO_TEST_SHARDS: "4"/);
+  assert.match(workflow, /TRIO_PNPM_STORE: \$\{\{ runner\.temp \}\}\/trio-pnpm-shared-store/);
+  assert.doesNotMatch(workflow, /github\.workspace.*pnpm-shared-store/);
   assert.match(workflow, /shard: \[1, 2, 3, 4\]/);
   assert.match(workflow, /needs: \[lint, tests, checks, browser, aws, helm, compose, tla, spike\]/);
   assert.match(workflow, /if: always\(\)/);

@@ -71,7 +71,7 @@ function deployTestFiles(root: string): string[] {
 function walk(dir: string, root: string, visit: (rel: string, name: string) => void): void {
   if (!existsSync(dir)) return;
   for (const name of readdirSync(dir)) {
-    if (name === "node_modules" || name === ".git" || name === "spikes") continue;
+    if (name === "node_modules" || name === ".git" || name === "spikes" || name === ".pnpm-shared-store") continue;
     const path = join(dir, name);
     const rel = relative(root, path).replaceAll("\\", "/");
     if (isDeclaredBuildOutput(root, rel)) continue;

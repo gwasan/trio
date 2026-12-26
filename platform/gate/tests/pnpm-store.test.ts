@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
+import { duplicateSpecProblems } from "../src/check-evidence.ts";
+import { imageProblems } from "../src/check-images.ts";
 import { withSharedPnpmStore } from "../src/pnpm-store.ts";
 import { repoRoot } from "../src/repo-root.ts";
+import { gateTestFiles, unrunTestProblems } from "../src/run-tests.ts";
 import { createTempDir, deleteTempDir } from "../src/temp-dir.ts";
 
 const root = repoRoot(import.meta.url);
@@ -119,5 +122,29 @@ test("rewriting the pnpm store shim does not break a concurrent pnpm run", async
   ]);
   for (const result of results) {
     assert.equal(result.status, 0, result.output);
+  }
+});
+
+test("repo walkers skip an in-tree shared pnpm store", () => {
+  const dir = createTempDir("trio-store-walk-");
+  try {
+    mkdirSync(join(dir, "specs/payments"), { recursive: true });
+    writeFileSync(join(dir, "specs/payments/payments-20261216-01.md"), "identifier: payments-20261216-01\n");
+    writeFileSync(join(dir, "playwright.config.ts"), "export default { retries: 0 };\n");
+    mkdirSync(join(dir, ".pnpm-shared-store/v10/projects/live-app/apps/support/api/tests"), { recursive: true });
+    writeFileSync(
+      join(dir, ".pnpm-shared-store/v10/projects/live-app/apps/support/api/tests/entry.test.ts"),
+      "import { test } from 'node:test';\ntest('ok', () => {});\n",
+    );
+    symlinkSync("/tmp/trio-missing-pnpm-store-target", join(dir, ".pnpm-shared-store/v10/projects/dangling-app"));
+    assert.deepEqual(duplicateSpecProblems(dir), []);
+    assert.deepEqual(imageProblems(dir), []);
+    assert.deepEqual(unrunTestProblems(dir), []);
+    assert.equal(
+      gateTestFiles(dir).some((file) => file.includes(".pnpm-shared-store")),
+      false,
+    );
+  } finally {
+    deleteTempDir(dir);
   }
 });

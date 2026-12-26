@@ -109,7 +109,7 @@ jobs:
           TRIO_GATE_STEPS: tests
           TRIO_TEST_SHARD: ${{ matrix.shard }}
           TRIO_TEST_SHARDS: "4"
-          TRIO_PNPM_STORE: ${{ github.workspace }}/.pnpm-shared-store
+          TRIO_PNPM_STORE: ${{ runner.temp }}/trio-pnpm-shared-store
         run: pnpm gate
 
   checks:
