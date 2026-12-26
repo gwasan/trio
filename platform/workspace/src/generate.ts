@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, globSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { z } from "zod";
 
@@ -446,6 +447,15 @@ function childEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, CI: "1" };
   for (const key of Object.keys(env)) {
     if (key.startsWith("NODE_TEST_")) delete env[key];
+  }
+  let dir = dirname(fileURLToPath(import.meta.url));
+  while (dir !== dirname(dir)) {
+    const modules = join(dir, "node_modules");
+    if (existsSync(join(modules, "playwright")) && existsSync(join(modules, "axe-core"))) {
+      env.NODE_PATH = env.NODE_PATH === undefined || env.NODE_PATH === "" ? modules : env.NODE_PATH + ":" + modules;
+      break;
+    }
+    dir = dirname(dir);
   }
   return env;
 }

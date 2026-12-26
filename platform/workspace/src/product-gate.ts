@@ -400,21 +400,50 @@ function isSourcePath(rel) {
   return new RegExp("\\\\.(?:js|mjs|cjs|ts|tsx|html|css|json)$", "i").test(rel) || rel === "Dockerfile";
 }
 
+function addGitNames(changed, args) {
+  const ran = gitOut(args);
+  if (ran.status !== 0) return;
+  for (const line of String(ran.stdout).split(/\\n/)) {
+    const rel = line.trim().replaceAll("\\\\", "/");
+    if (rel !== "") changed.add(rel);
+  }
+}
+
+function resolveBaseRef() {
+  const named = String(process.env.GITHUB_BASE_REF ?? "").trim();
+  const candidates = [];
+  if (named !== "") candidates.push("origin/" + named, named);
+  candidates.push("origin/main", "main");
+  for (const candidate of candidates) {
+    const ran = gitOut(["rev-parse", "--verify", candidate]);
+    if (ran.status === 0) return candidate;
+  }
+  return "";
+}
+
 if (isGitRepo()) {
   const head = gitOut(["rev-parse", "--verify", "HEAD"]);
   if (head.status === 0) {
     const changed = new Set();
-    for (const args of [
-      ["diff", "--name-only", "HEAD"],
-      ["diff", "--name-only", "--cached"],
-      ["ls-files", "--others", "--exclude-standard"],
-    ]) {
-      const ran = gitOut(args);
-      if (ran.status !== 0) continue;
-      for (const line of String(ran.stdout).split(/\\n/)) {
-        const rel = line.trim().replaceAll("\\\\", "/");
-        if (rel !== "") changed.add(rel);
+    addGitNames(changed, ["diff", "--name-only", "HEAD"]);
+    addGitNames(changed, ["diff", "--name-only", "--cached"]);
+    addGitNames(changed, ["ls-files", "--others", "--exclude-standard"]);
+    const base = resolveBaseRef();
+    let compared = false;
+    if (base !== "") {
+      const merge = gitOut(["merge-base", base, "HEAD"]);
+      if (merge.status === 0) {
+        const mergeBase = String(merge.stdout).trim();
+        const headSha = String(head.stdout).trim();
+        if (mergeBase !== "" && mergeBase !== headSha) {
+          addGitNames(changed, ["diff", "--name-only", mergeBase + "..HEAD"]);
+          compared = true;
+        }
       }
+    }
+    if (!compared) {
+      const parent = gitOut(["rev-parse", "--verify", "HEAD~1"]);
+      if (parent.status === 0) addGitNames(changed, ["diff", "--name-only", "HEAD~1..HEAD"]);
     }
     const sourceChanged = [...changed].some((rel) => isSourcePath(rel));
     const testChanged = [...changed].some((rel) => isTestPath(rel));
@@ -552,6 +581,7 @@ try {
       }
     }
   }
+  const requireBrowser = process.env.CI === "true" || process.env.CI === "1" || process.argv.includes("--require-browser");
   let playwright;
   const playwrightHrefs = ["playwright"];
   for (const dir of [join(root, "node_modules"), ...(process.env.NODE_PATH ?? "").split(":")]) {
@@ -567,6 +597,7 @@ try {
       playwright = undefined;
     }
   }
+  if (playwright === undefined && requireBrowser) fail("Fix: Playwright is required for the browser check.");
   if (playwright !== undefined) {
     let browser;
     try {
@@ -574,6 +605,7 @@ try {
     } catch {
       browser = undefined;
     }
+    if (browser === undefined && requireBrowser) fail("Fix: Chromium is required for the browser check.");
     if (browser !== undefined) {
       for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 }]) {
         const page = await browser.newPage({ viewport });
@@ -617,14 +649,32 @@ try {
             const focused = await page.evaluate(() => document.activeElement && document.activeElement !== document.body);
             if (!focused) fail("Fix: primary controls must be keyboard focusable.");
           }
+          let axe;
+          const axeHrefs = ["axe-core"];
+          for (const dir of [join(root, "node_modules"), ...(process.env.NODE_PATH ?? "").split(":")]) {
+            if (dir === "") continue;
+            axeHrefs.push(pathToFileURL(join(dir, "axe-core/axe.js")).href);
+          }
+          for (const href of axeHrefs) {
+            try {
+              axe = await import(href);
+              break;
+            } catch {
+              axe = undefined;
+            }
+          }
+          if (axe === undefined && requireBrowser) fail("Fix: axe-core is required for the accessibility check.");
+          if (axe !== undefined) {
+            const source = axe.source ?? axe.default?.source;
+            if ((source === undefined || source === "") && requireBrowser) fail("Fix: axe-core is required for the accessibility check.");
+            if (source !== undefined && source !== "") {
+              await page.addScriptTag({ content: source });
+              const axeResult = await page.evaluate(async () => await window.axe.run());
+              const serious = (axeResult.violations || []).filter((item) => item.impact === "serious" || item.impact === "critical");
+              if (serious.length > 0) fail("Fix: axe-core found serious accessibility violations: " + serious.map((item) => item.id).join(", ") + ".");
+            }
+          }
         }
-        try {
-          const axe = await import("axe-core");
-          await page.addScriptTag({ content: axe.source });
-          const axeResult = await page.evaluate(async () => await window.axe.run());
-          const serious = (axeResult.violations || []).filter((item) => item.impact === "serious" || item.impact === "critical");
-          if (serious.length > 0) fail("Fix: axe-core found serious accessibility violations.");
-        } catch {}
         if (problems.length > 0) fail("Fix: browser errors: " + problems.join("; "));
         await page.close();
       }
@@ -680,11 +730,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - name: tests
         run: npm test
+      - name: browser-tools
+        run: npm install --no-save playwright axe-core && npx playwright install --with-deps chromium
       - name: product-gate
         run: npm run gate
       - name: health

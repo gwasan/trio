@@ -49,6 +49,10 @@ test("health payload is ok", () => {
 });
 `;
 
+function gateEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+  return { ...process.env, NODE_PATH: join(process.cwd(), "node_modules"), ...extra };
+}
+
 function writeProduct(root: string, overrides: Record<string, string> = {}): void {
   const files: Record<string, string> = {
     "package.json": `${JSON.stringify({ scripts: { test: "node --test", start: "node server.js" } }, null, 2)}\n`,
@@ -164,9 +168,89 @@ test("the attached product gate fails a source change that has no test change", 
       cwd: checkout,
       encoding: "utf8",
       timeout: 30_000,
+      env: gateEnv(),
     });
     assert.notEqual(ran.status, 0);
     assert.match(`${ran.stdout}\n${ran.stderr}`, /test/i);
+  } finally {
+    rmSync(checkout, { recursive: true, force: true });
+  }
+});
+
+function gitIn(cwd: string, args: string[]): void {
+  const ran = spawnSync("git", args, { cwd, encoding: "utf8" });
+  assert.equal(ran.status, 0, ran.stderr);
+}
+
+function seedGitProduct(checkout: string): void {
+  writeProduct(checkout);
+  attachProductGate(checkout);
+  gitIn(checkout, ["init", "-b", "main"]);
+  gitIn(checkout, ["config", "user.email", "gate@localhost"]);
+  gitIn(checkout, ["config", "user.name", "gate"]);
+  gitIn(checkout, ["add", "."]);
+  gitIn(checkout, ["commit", "-m", "seed"]);
+}
+
+test("the attached product gate fails a committed source change that has no test change", () => {
+  const checkout = mkdtempSync(join(tmpdir(), "trio-172-committed-evidence-"));
+  try {
+    seedGitProduct(checkout);
+    gitIn(checkout, ["checkout", "-b", "feature"]);
+    writeFileSync(join(checkout, "server.js"), passingHtmlServer.replace("Lookup", "Lookup service"));
+    gitIn(checkout, ["add", "server.js"]);
+    gitIn(checkout, ["commit", "-m", "source only"]);
+    const ran = spawnSync(process.execPath, ["scripts/trio-product-gate.mjs"], {
+      cwd: checkout,
+      encoding: "utf8",
+      timeout: 30_000,
+      env: gateEnv(),
+    });
+    assert.notEqual(ran.status, 0);
+    assert.match(`${ran.stdout}\n${ran.stderr}`, /product source changed without adding or updating an automated test/);
+  } finally {
+    rmSync(checkout, { recursive: true, force: true });
+  }
+});
+
+test("the attached product gate passes a committed source change that updates a test", () => {
+  const checkout = mkdtempSync(join(tmpdir(), "trio-172-committed-test-"));
+  try {
+    seedGitProduct(checkout);
+    gitIn(checkout, ["checkout", "-b", "feature"]);
+    writeFileSync(join(checkout, "server.js"), passingHtmlServer.replace("Lookup", "Lookup service"));
+    writeFileSync(
+      join(checkout, "tests/health.test.js"),
+      `${passingTest}test("health status stays ok", () => {\n  assert.equal("ok", "ok");\n});\n`,
+    );
+    gitIn(checkout, ["add", "server.js", "tests/health.test.js"]);
+    gitIn(checkout, ["commit", "-m", "source and test"]);
+    const ran = spawnSync(process.execPath, ["scripts/trio-product-gate.mjs"], {
+      cwd: checkout,
+      encoding: "utf8",
+      timeout: 30_000,
+      env: gateEnv(),
+    });
+    assert.equal(ran.status, 0, `${ran.stdout}\n${ran.stderr}`);
+    assert.match(`${ran.stdout}\n${ran.stderr}`, /trio-product-gate: ok/);
+  } finally {
+    rmSync(checkout, { recursive: true, force: true });
+  }
+});
+
+test("the attached product gate fails in CI when Playwright is unavailable", () => {
+  const checkout = mkdtempSync(join(tmpdir(), "trio-172-require-browser-"));
+  try {
+    writeProduct(checkout);
+    attachProductGate(checkout);
+    const ran = spawnSync(process.execPath, ["scripts/trio-product-gate.mjs"], {
+      cwd: checkout,
+      encoding: "utf8",
+      timeout: 30_000,
+      env: gateEnv({ CI: "true", NODE_PATH: "" }),
+    });
+    assert.notEqual(ran.status, 0);
+    assert.match(`${ran.stdout}\n${ran.stderr}`, /Playwright|browser/i);
   } finally {
     rmSync(checkout, { recursive: true, force: true });
   }
@@ -181,6 +265,7 @@ test("the attached product gate skips evidence on an untracked checkout", () => 
       cwd: checkout,
       encoding: "utf8",
       timeout: 30_000,
+      env: gateEnv(),
     });
     assert.equal(ran.status, 0, `${ran.stdout}\n${ran.stderr}`);
     assert.match(`${ran.stdout}\n${ran.stderr}`, /trio-product-gate: ok/);
@@ -201,6 +286,7 @@ test("the attached product gate fails a workaround comment and an unused export"
       cwd: checkout,
       encoding: "utf8",
       timeout: 30_000,
+      env: gateEnv(),
     });
     assert.notEqual(ran.status, 0);
     assert.match(`${ran.stdout}\n${ran.stderr}`, /comment|unused/i);

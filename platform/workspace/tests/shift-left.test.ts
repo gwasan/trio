@@ -283,14 +283,16 @@ test("generated product gate script exits 0 and does not flag itself", async () 
     });
     assert.equal(result.ok, true, result.detail);
     attachProductGate(checkout);
+    const env = { ...process.env, NODE_PATH: join(process.cwd(), "node_modules") };
     const ran = spawnSync(process.execPath, ["scripts/trio-product-gate.mjs"], {
       cwd: checkout,
       encoding: "utf8",
-      timeout: 20_000,
+      timeout: 30_000,
+      env,
     });
     assert.equal(ran.status, 0, `${ran.stdout}\n${ran.stderr}`);
     assert.match(`${ran.stdout}\n${ran.stderr}`, /trio-product-gate: ok/);
-    const gated = spawnSync("npm", ["run", "gate"], { cwd: checkout, encoding: "utf8", timeout: 30_000 });
+    const gated = spawnSync("npm", ["run", "gate"], { cwd: checkout, encoding: "utf8", timeout: 30_000, env });
     assert.equal(gated.status, 0, `${gated.stdout}\n${gated.stderr}`);
   } finally {
     rmSync(checkout, { recursive: true, force: true });
