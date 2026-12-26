@@ -112,11 +112,28 @@ function boilerplatePlanLine(text: string): boolean {
   );
 }
 
+function stripPlanRequestPhrasing(text: string): string {
+  let value = text.replace(/\s+/g, " ").trim();
+  value = value
+    .replace(
+      /^(?:please\s+)?(?:(?:can|could|would)\s+you\s+(?:please\s+)?)?(?:please\s+)?(?:(?:show|give)\s+me\s+|(?:put|show|open|share|send|post|display|write|draft)\s+(?:up\s+)?)(?:the\s+)?plan\s+for\s+(?:the\s+)?/i,
+      "",
+    )
+    .replace(
+      /(?:\s+up)?\s+so(?:\s+that)?\s+i\s+can\s+(?:approve|review|look(?:\s+over)?|check|see|read)(?:\s+(?:it|this|that|them))?[.!?]*$/i,
+      "",
+    )
+    .replace(/[.!?]+$/, "")
+    .trim();
+  if (value !== "" && /^[a-z]/.test(value)) return `${value[0]?.toUpperCase() ?? ""}${value.slice(1)}`;
+  return value;
+}
+
 function usefulTitle(text: string): string {
   for (const sentence of sentences(text)) {
     if (FILLER_SENTENCE.test(sentence) || conversationalTitle(sentence) || isApprovalLeadIn(sentence) || boilerplatePlanLine(sentence)) continue;
     if (/^(?:can you|please) open the github issue/i.test(sentence) && stripConversationalLead(sentence) === sentence) continue;
-    const cleaned = stripConversationalLead(sentence).replace(/[.]+$/, "").trim();
+    const cleaned = stripPlanRequestPhrasing(stripConversationalLead(sentence).replace(/[.]+$/, "").trim());
     if (cleaned === "" || FILLER_SENTENCE.test(cleaned) || conversationalTitle(cleaned) || isApprovalLeadIn(cleaned) || boilerplatePlanLine(cleaned)) continue;
     if (/^(?:human goal|chief of staff plan|acceptance(?: criteria)?|repository index|active workspace memory)\s*:?\s*$/i.test(cleaned)) {
       continue;
@@ -133,7 +150,7 @@ function usefulTitle(text: string): string {
     }
     return cleaned;
   }
-  const leftover = stripConversationalLead(text).replace(/[.]+$/, "").trim();
+  const leftover = stripPlanRequestPhrasing(stripConversationalLead(text).replace(/[.]+$/, "").trim());
   if (leftover === "" || conversationalTitle(leftover) || isApprovalLeadIn(leftover) || boilerplatePlanLine(leftover)) return "";
   if (/^(?:human goal|chief of staff plan|acceptance(?: criteria)?|repository index|active workspace memory)\s*:/i.test(leftover)) {
     return "";

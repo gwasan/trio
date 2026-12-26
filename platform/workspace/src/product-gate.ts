@@ -100,6 +100,18 @@ function copyAddProblems(text: string): string[] {
   return problems;
 }
 
+export function productNameScanHint(name: string): string {
+  return `Put ${name} in openapi.json (info.title), package.json (description or name), src/ controller or page text, or an HTML page title.`;
+}
+
+function productNameProblem(name: string): string {
+  return `Fix: include the resolved product name ${name} in the product. ${productNameScanHint(name)}`;
+}
+
+function productNameScanFile(path: string): boolean {
+  return /\.(?:html|js|mjs|cjs|css|md|json|ts|tsx|yml|yaml)$/i.test(path) || path.endsWith("Dockerfile");
+}
+
 export function productCharterProblems(root: string): string[] {
   const slots = readCharterSnapshot(root);
   if (slots.length === 0) return [];
@@ -109,15 +121,21 @@ export function productCharterProblems(root: string): string[] {
     .filter((path) => {
       const rel = relative(root, path).replaceAll("\\", "/");
       if (rel === ".trio/charter.json" || rel.startsWith(".trio/")) return false;
-      return /\.(?:html|js|css|md|json)$/i.test(path) || path.endsWith("Dockerfile");
+      return productNameScanFile(path);
     })
-    .map((path) => readFileSync(path, "utf8"))
+    .map((path) => {
+      try {
+        return readFileSync(path, "utf8");
+      } catch {
+        return "";
+      }
+    })
     .join("\n")
     .toLowerCase();
   const problems: string[] = [];
   for (const slot of slots) {
     if (slot.title === "Product name" && !haystack.includes(slot.content.toLowerCase())) {
-      problems.push(`Fix: include the resolved product name ${slot.content} in the product.`);
+      problems.push(productNameProblem(slot.content));
     }
   }
   return problems;
@@ -588,7 +606,7 @@ if (existsSync(charterPath)) {
   for (const slot of slots) {
     if (!slot || typeof slot.content !== "string" || slot.content.trim() === "" || /^(unset|deferred|placeholder|todo|tbd|unconfigured)$/i.test(slot.content.trim())) continue;
     if (slot.title === "Product name" && !haystack.includes(slot.content.toLowerCase())) {
-      fail("Fix: include the resolved product name " + slot.content + " in the product.");
+      fail("Fix: include the resolved product name " + slot.content + " in the product. Put " + slot.content + " in openapi.json (info.title), package.json (description or name), src/ controller or page text, or an HTML page title.");
     }
   }
 }
