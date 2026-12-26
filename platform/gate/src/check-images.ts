@@ -91,7 +91,7 @@ function consider(root: string, rel: string): boolean {
 function walk(dir: string, root: string, files: string[]): void {
   if (!existsSync(dir)) return;
   for (const name of readdirSync(dir)) {
-    if (name === "node_modules" || name === ".git") continue;
+    if (name === "node_modules" || name === ".git" || name === ".pnpm-shared-store") continue;
     const path = join(dir, name);
     const rel = relative(root, path).replaceAll("\\", "/");
     if (isDeclaredBuildOutput(root, rel)) continue;

@@ -144,8 +144,15 @@ test("the test runner selects from the diff", () => {
   const source = readFileSync(join(root, "platform/gate/src/run-tests.ts"), "utf8");
   assert.match(source, /explainNodeTests\(/);
   const workflow = readFileSync(join(root, ".github/workflows/gate.yml"), "utf8");
-  const gate = /name: Gate\n(?:[ \t].+\n)*? {8}run: pnpm gate\n/.exec(workflow)?.[0] ?? "";
+  const testsJob = /\n  tests:\n[\s\S]*?\n  checks:\n/.exec(workflow)?.[0] ?? "";
+  const gate = /name: Gate\n(?:[ \t].+\n)*? {8}run: pnpm gate\n/.exec(testsJob)?.[0] ?? "";
   assert.match(gate, /BASE_SHA:/);
   assert.match(gate, /HEAD_SHA:/);
   assert.match(gate, /HEAD_REF:/);
+  assert.match(workflow, /TRIO_TEST_SHARDS: "4"/);
+  assert.match(workflow, /TRIO_PNPM_STORE: \$\{\{ runner\.temp \}\}\/trio-pnpm-shared-store/);
+  assert.doesNotMatch(workflow, /github\.workspace.*pnpm-shared-store/);
+  assert.match(workflow, /shard: \[1, 2, 3, 4\]/);
+  assert.match(workflow, /needs: \[lint, tests, checks, browser, aws, helm, compose, tla, spike\]/);
+  assert.match(workflow, /if: always\(\)/);
 });

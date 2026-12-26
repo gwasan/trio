@@ -109,7 +109,7 @@ function walk(dir: string, root: string, files: string[]): void {
     return;
   }
   for (const name of names) {
-    if (name === "node_modules" || name === ".git") continue;
+    if (name === "node_modules" || name === ".git" || name === ".pnpm-shared-store") continue;
     const path = join(dir, name);
     const rel = relative(root, path).replaceAll("\\", "/");
     if (isDeclaredBuildOutput(root, rel)) continue;

@@ -11,6 +11,7 @@ playwright-report/
 blob-report/
 playwright/.cache/
 .pnpm-store/
+.pnpm-shared-store/
 release/
 deploy/aws/.terraform/
 deploy/aws/.tools/
