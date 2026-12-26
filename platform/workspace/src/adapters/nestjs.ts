@@ -27,6 +27,10 @@ export const nestjsAdapter: StackAdapter = {
       "Define controllers, DTOs, and an OpenAPI document for every public endpoint.",
       "Use pnpm scripts for lint, typecheck, test, and build.",
       "Ship contract tests and API integration tests with supertest or node:test fetch against an ephemeral port.",
+      "Match the existing tests/*.test.js files: write CommonJS tests with const { test, describe, before, after } = require(\"node:test\") and const assert = require(\"node:assert/strict\").",
+      "Use node:test before and after. Never use Jest beforeAll, afterAll, test.beforeAll, or test.afterAll.",
+      "Bind an ephemeral port with app.listen(0) and read the assigned port from app.getHttpServer().address(). Never hardcode port 3000.",
+      "Import compiled code from ../dist/... after build. When the package is ESM, include the .js extension on those imports.",
       "When an endpoint, DTO, or OpenAPI contract changes, keep the schema exact so Trio can record the ApiContract.",
     ];
   },

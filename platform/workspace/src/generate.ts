@@ -729,21 +729,49 @@ function manifestRepairPrompt(error: string): string {
   ].join("\n\n");
 }
 
+export function repairHints(output: string): string[] {
+  const hints: string[] = [];
+  if (
+    /\b(?:beforeAll|afterAll)\b/.test(output) &&
+    (/node:test|node --test/i.test(output) || /\b(?:beforeAll|afterAll) is not defined\b/i.test(output))
+  ) {
+    hints.push("Hint: node:test uses before/after; replace Jest beforeAll/afterAll.");
+  }
+  if (/ERR_MODULE_NOT_FOUND/.test(output)) {
+    hints.push("Hint: import compiled files from ../dist/... and add a .js extension when the package is ESM.");
+  }
+  if (/EADDRINUSE/.test(output)) {
+    hints.push("Hint: bind an ephemeral port with listen(0) or app.listen(0); do not hardcode port 3000.");
+  }
+  return hints;
+}
+
+function withRepairHints(prompt: string, output: string): string {
+  const hints = repairHints(output);
+  return hints.length === 0 ? prompt : `${prompt}\n\n${hints.join("\n")}`;
+}
+
 function testRepairPrompt(testOutput: string, files: string): string {
-  return [
-    "The previous files failed the local automated test command.",
-    `Exact test failure stdout/stderr:\n${capTestFailure(testOutput, TEST_FAILURE_CAP)}`,
-    files === "" ? "" : `Failing files:\n${files}`,
-    "Previously written files remain on disk. You may return ONLY the files that need changes (at least 1 file) rather than regenerating the entire repo from scratch.",
-    "Keep summary under 300 characters and use \"node --test\" or \"npm test\".",
-    "Return a corrected delimited manifest with SUMMARY, TEST_COMMAND, DOCKERFILE_PATH, and <<<FILE: path>>> ... <<<END_FILE>>> blocks. Close every <<<END_FILE>>> marker.",
-  ]
-    .filter((line) => line !== "")
-    .join("\n\n");
+  return withRepairHints(
+    [
+      "The previous files failed the local automated test command.",
+      `Exact test failure stdout/stderr:\n${capTestFailure(testOutput, TEST_FAILURE_CAP)}`,
+      files === "" ? "" : `Failing files:\n${files}`,
+      "Previously written files remain on disk. You may return ONLY the files that need changes (at least 1 file) rather than regenerating the entire repo from scratch.",
+      "Keep summary under 300 characters and use \"node --test\" or \"npm test\".",
+      "Return a corrected delimited manifest with SUMMARY, TEST_COMMAND, DOCKERFILE_PATH, and <<<FILE: path>>> ... <<<END_FILE>>> blocks. Close every <<<END_FILE>>> marker.",
+    ]
+      .filter((line) => line !== "")
+      .join("\n\n"),
+    testOutput,
+  );
 }
 
 function otherRepairPrompt(error: string): string {
-  return `Repair the previous attempt. Exact error:\n${error}\nReturn the corrected complete delimited manifest with SUMMARY, TEST_COMMAND, DOCKERFILE_PATH, and <<<FILE: path>>> ... <<<END_FILE>>> blocks. Close every <<<END_FILE>>> marker.`;
+  return withRepairHints(
+    `Repair the previous attempt. Exact error:\n${error}\nReturn the corrected complete delimited manifest with SUMMARY, TEST_COMMAND, DOCKERFILE_PATH, and <<<FILE: path>>> ... <<<END_FILE>>> blocks. Close every <<<END_FILE>>> marker.`,
+    error,
+  );
 }
 
 function isManifestFailure(error: string): boolean {

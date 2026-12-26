@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
@@ -200,8 +201,16 @@ function linkWorkspaceMemory(memory: WorkspaceMemory): void {
   }
 }
 
+export function checkoutAllowsContractWrites(root: string): boolean {
+  if (!existsSync(join(root, ".git"))) return true;
+  const status = spawnSync("git", ["-C", root, "status", "--porcelain"], { encoding: "utf8", timeout: 10_000 });
+  if (status.status !== 0) return true;
+  return (status.stdout ?? "").trim() === "";
+}
+
 function refreshOneRoot(memory: WorkspaceMemory, team: string, targetRoot: string): number {
   let written = 0;
+  const publishContracts = checkoutAllowsContractWrites(targetRoot);
   const files: string[] = [];
   walkFiles(targetRoot, targetRoot, files, 0);
   const rootPkg = readJson(join(targetRoot, "package.json"));
@@ -247,7 +256,10 @@ function refreshOneRoot(memory: WorkspaceMemory, team: string, targetRoot: strin
   for (const file of files) {
     const rel = relative(targetRoot, file).replaceAll("\\", "/");
     const lower = rel.toLowerCase();
-    if (lower.includes("/routes/") || /(^|\/)route[s]?[-_.]/.test(lower) || lower.endsWith("routes.ts") || lower.endsWith("routes.js")) {
+    if (
+      publishContracts &&
+      (lower.includes("/routes/") || /(^|\/)route[s]?[-_.]/.test(lower) || lower.endsWith("routes.ts") || lower.endsWith("routes.js"))
+    ) {
       let body = "";
       try {
         body = readFileSync(file, "utf8").slice(0, 400);
@@ -300,7 +312,10 @@ function refreshOneRoot(memory: WorkspaceMemory, team: string, targetRoot: strin
         if (changed) written += 1;
       }
     }
-    if (lower.endsWith(".schema.json") || lower.includes("/schemas/") || lower.endsWith("schema.ts") || lower.endsWith("schema.json")) {
+    if (
+      publishContracts &&
+      (lower.endsWith(".schema.json") || lower.includes("/schemas/") || lower.endsWith("schema.ts") || lower.endsWith("schema.json"))
+    ) {
       let body = "";
       try {
         body = readFileSync(file, "utf8").slice(0, 400);
@@ -319,6 +334,6 @@ function refreshOneRoot(memory: WorkspaceMemory, team: string, targetRoot: strin
     }
   }
 
-  written += recordApiContracts(memory, { root: targetRoot, team }).written;
+  if (publishContracts) written += recordApiContracts(memory, { root: targetRoot, team }).written;
   return written;
 }

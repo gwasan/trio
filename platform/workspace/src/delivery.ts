@@ -79,12 +79,23 @@ function conversationalTitle(text: string): boolean {
   return /^(?:that sounds right|sounds good|sounds right|let'?s proceed|great,? let'?s proceed)$/i.test(value);
 }
 
+function boilerplatePlanLine(text: string): boolean {
+  const value = text.replace(/^-+\s*/, "").replace(/\s+/g, " ").trim();
+  if (value === "") return true;
+  if (/^(?:chief of staff plan|acceptance(?: criteria)?|repository index|active workspace memory)\s*:/i.test(value)) {
+    return true;
+  }
+  return /^(?:discover the current repository structure|inspect the target repository|the change fulfills this(?: human)? goal|the change matches this request|run the repository'?s|keep existing behaviour working|keep current routes and contracts working|automated tests cover|edit the existing files that already own this behaviour|preserve and extend these contracts|work in |affected contracts:|no existing routes or schemas|the product is locally runnable|the change follows inverse pyramid|a working dockerfile|automated checks pass|quality assurance records|chief of staff plan:?$|acceptance(?: criteria)?:?$|repository index:?$|active workspace memory)/i.test(
+    value,
+  );
+}
+
 function usefulTitle(text: string): string {
   for (const sentence of sentences(text)) {
-    if (FILLER_SENTENCE.test(sentence) || conversationalTitle(sentence)) continue;
+    if (FILLER_SENTENCE.test(sentence) || conversationalTitle(sentence) || boilerplatePlanLine(sentence)) continue;
     if (/^(?:can you|please) open the github issue/i.test(sentence) && stripConversationalLead(sentence) === sentence) continue;
     const cleaned = stripConversationalLead(sentence).replace(/[.]+$/, "").trim();
-    if (cleaned === "" || FILLER_SENTENCE.test(cleaned) || conversationalTitle(cleaned)) continue;
+    if (cleaned === "" || FILLER_SENTENCE.test(cleaned) || conversationalTitle(cleaned) || boilerplatePlanLine(cleaned)) continue;
     if (/^(?:human goal|chief of staff plan|acceptance(?: criteria)?|repository index|active workspace memory)\s*:?\s*$/i.test(cleaned)) {
       continue;
     }
@@ -93,10 +104,19 @@ function usefulTitle(text: string): string {
       if (nested !== "") return nested;
       continue;
     }
+    if (/^chief of staff plan:/i.test(cleaned)) {
+      const nested = usefulTitle(cleaned.replace(/^chief of staff plan:\s*/i, ""));
+      if (nested !== "") return nested;
+      continue;
+    }
     return cleaned;
   }
   const leftover = stripConversationalLead(text).replace(/[.]+$/, "").trim();
-  return leftover === "" || conversationalTitle(leftover) ? "" : leftover;
+  if (leftover === "" || conversationalTitle(leftover) || boilerplatePlanLine(leftover)) return "";
+  if (/^(?:human goal|chief of staff plan|acceptance(?: criteria)?|repository index|active workspace memory)\s*:/i.test(leftover)) {
+    return "";
+  }
+  return leftover;
 }
 
 function planTitle(plan: string): string {
@@ -114,10 +134,10 @@ function planTitle(plan: string): string {
   if (planHeader >= 0) {
     for (const line of lines.slice(planHeader + 1)) {
       if (/^(?:acceptance(?: criteria)?|repository index|active workspace memory|human goal)\s*:/i.test(line)) break;
-      if (/^work in /i.test(line) || /^inspect the target repository/i.test(line)) continue;
+      if (boilerplatePlanLine(line) || /^work in /i.test(line) || /^inspect the target repository/i.test(line)) continue;
       if (/^affected contracts:/i.test(line) || /^no existing routes/i.test(line)) continue;
       const cleaned = usefulTitle(line);
-      if (cleaned !== "" && !conversationalTitle(cleaned)) return cleaned;
+      if (cleaned !== "" && !conversationalTitle(cleaned) && !boilerplatePlanLine(cleaned)) return cleaned;
     }
   }
   const acceptanceHeader = lines.findIndex((line) => /^acceptance(?: criteria)?:?$/i.test(line) || /^acceptance:/i.test(line));
@@ -131,14 +151,17 @@ function planTitle(plan: string): string {
     for (const line of lines.slice(acceptanceHeader + 1)) {
       if (line === "") continue;
       if (/^[A-Z][\w ]+:$/.test(line)) break;
+      if (boilerplatePlanLine(line)) continue;
       const cleaned = usefulTitle(line.replace(/^-+\s*/, ""));
-      if (cleaned !== "" && !conversationalTitle(cleaned) && !/^the change fulfills this/i.test(cleaned)) return cleaned;
+      if (cleaned !== "" && !conversationalTitle(cleaned) && !boilerplatePlanLine(cleaned)) return cleaned;
     }
   }
   const collapsed = plan.replace(/\s+/g, " ").trim();
   if (collapsed !== "" && !/^human goal:/i.test(collapsed) && lines.length <= 2) {
     const cleaned = usefulTitle(collapsed);
-    if (cleaned !== "" && !/^acceptance:/i.test(cleaned) && !conversationalTitle(cleaned)) return cleaned;
+    if (cleaned !== "" && !/^acceptance:/i.test(cleaned) && !conversationalTitle(cleaned) && !boilerplatePlanLine(cleaned)) {
+      return cleaned;
+    }
   }
   const human = lines.find((line) => /^human goal:/i.test(line));
   if (human !== undefined) {
@@ -146,17 +169,18 @@ function planTitle(plan: string): string {
     if (cleaned !== "" && !conversationalTitle(cleaned)) return cleaned;
   }
   const fallback = usefulTitle(plan);
-  return conversationalTitle(fallback) ? "" : fallback;
+  return conversationalTitle(fallback) || boilerplatePlanLine(fallback) ? "" : fallback;
 }
 
 export function githubIssueTitle(humanGoal: string, plan = ""): string {
   const fromPlan = plan.trim() === "" ? "" : planTitle(plan);
   const fromGoal = usefulTitle(humanGoal);
-  let title = fromPlan !== "" && !conversationalTitle(fromPlan) ? fromPlan : fromGoal;
-  if (title === "" || conversationalTitle(title)) title = fromGoal;
-  if (title === "" || conversationalTitle(title)) title = fromPlan;
+  const usable = (value: string): boolean => value !== "" && !conversationalTitle(value) && !boilerplatePlanLine(value);
+  let title = usable(fromPlan) ? fromPlan : fromGoal;
+  if (!usable(title)) title = fromGoal;
+  if (!usable(title)) title = fromPlan;
   title = clipTitle(title);
-  return title === "" || conversationalTitle(title) ? "Approved plan" : title;
+  return usable(title) ? title : "Approved plan";
 }
 
 export function featureRequirementTurns(turns: readonly string[]): string {
@@ -457,7 +481,6 @@ async function deliverOnGitHub(input: {
       ...(repo.stack === undefined ? {} : { stack: repo.stack }),
       contracts: contractContext(input.dataDir, input.team, checkout, repo),
     });
-    recordContracts(input.dataDir, input.team, checkout, repo);
     if (built.unavailable) {
       generationUnavailable = true;
     } else {
@@ -517,6 +540,9 @@ async function deliverOnGitHub(input: {
     const head = run("git", ["-C", checkout, "rev-parse", "HEAD"]);
     const headSha = head.ok ? (head.out.split("\n")[0] ?? "") : "";
     if (isGitSha(headSha) && (committed.ok || /nothing to commit/i.test(committed.out))) recordedCommit = headSha;
+    if (recordedCommit !== "" && generated !== undefined) {
+      recordContracts(input.dataDir, input.team, checkout, repo);
+    }
     checks.push({
       name: "github-commit",
       ok: (committed.ok || /nothing to commit/i.test(committed.out)) && recordedCommit !== "",
@@ -665,7 +691,6 @@ export async function runEngineer(input: {
           ...(local.repo?.stack === undefined ? {} : { stack: local.repo.stack }),
           contracts: contractContext(input.dataDir, input.team, local.checkout, local.repo),
         });
-        recordContracts(input.dataDir, input.team, local.checkout, local.repo);
         if (!built.unavailable) {
           checks.push({ name: "generate", ok: built.ok, detail: built.detail });
           checks.push({
@@ -673,6 +698,7 @@ export async function runEngineer(input: {
             ok: built.ok,
             detail: built.ok ? `Generated automated tests passed.\n${built.detail}` : built.detail.slice(0, 2500),
           });
+          if (built.ok) recordContracts(input.dataDir, input.team, local.checkout, local.repo);
         }
       }
       if (!trioOwnedCheckout(local.checkout)) checks.push(...productStandardChecks(local.checkout));
