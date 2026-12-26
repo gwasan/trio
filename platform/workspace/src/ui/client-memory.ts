@@ -139,7 +139,7 @@ function paintMemory() {
     }
   });
   const type = el("select", { "aria-label": "Filter by type" });
-  for (const value of ["", "ProductCharter", "DomainRule", "GlossaryTerm", "Repository", "ServiceContract", "Decision", "Squad"]) {
+  for (const value of ["", "ProductCharter", "DomainRule", "GlossaryTerm", "Repository", "ServiceContract", "ApiContract", "Decision", "Squad"]) {
     type.append(el("option", { value, text: value === "" ? "All types" : value }));
   }
   type.value = state.memoryType;

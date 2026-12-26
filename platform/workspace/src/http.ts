@@ -9,6 +9,8 @@ import {
 } from "../../team-store/src/workspace-memory.ts";
 import { workspaceClientSource } from "./client.ts";
 import { loadConfiguredTeams, loadTargetRepos, resolveDataDir, resolveTargetRoot } from "./config.ts";
+import { productCheckoutPath } from "./generate-products.ts";
+import { loadProductWorkspace, productsForTeam, roleModel } from "./product-config.ts";
 import { handleChat, handleSelect, saveGraphUi, snapshot, type EngineContext } from "./engine.ts";
 import { refreshRepoMemory } from "./memory-refresh.ts";
 import { createWorkspaceProvider } from "./provider.ts";
@@ -51,7 +53,11 @@ function contextFor(team: string, root: string, dataDir: string | undefined): En
   const repos = loadTargetRepos(root, team);
   const store = openTeamStore({ team, dataDir: resolveDataDir(dataDir, root) });
   const targetRoot = resolveTargetRoot(team, repos, root, dirname(store.file));
-  const provider = createWorkspaceProvider();
+  const workspace = loadProductWorkspace(root);
+  const chatModel = roleModel(workspace, "chat") ?? roleModel(workspace, "chief_of_staff");
+  const engineerModel = roleModel(workspace, "engineer");
+  const provider = chatModel === undefined ? createWorkspaceProvider() : createWorkspaceProvider(chatModel);
+  const engineerProvider = engineerModel === undefined ? provider : createWorkspaceProvider(engineerModel);
   const qaUrls = [
     ...(process.env.TRIO_QA_BASE_URL === undefined || process.env.TRIO_QA_BASE_URL === ""
       ? []
@@ -68,6 +74,7 @@ function contextFor(team: string, root: string, dataDir: string | undefined): En
     ...(targetRoot === undefined ? {} : { targetRoot }),
     qaUrls,
     ...(provider === undefined ? {} : { provider }),
+    ...(engineerProvider === undefined ? {} : { engineerProvider }),
     actor: team,
     onProgress: () => notify(team),
   };
@@ -289,6 +296,10 @@ export async function handleWorkspaceRequest(input: {
         refreshRepoMemory(memory, {
           team: input.team,
           targetRepos: ctx.targetRepos,
+          targetRoots: [
+            ...(ctx.targetRoot === undefined ? [] : [ctx.targetRoot]),
+            ...productsForTeam(loadProductWorkspace(input.root), input.team).map((product) => productCheckoutPath(input.root, product)),
+          ],
           ...(ctx.targetRoot === undefined ? {} : { targetRoot: ctx.targetRoot }),
         });
         const listQuery = {
@@ -380,6 +391,10 @@ export async function handleWorkspaceRequest(input: {
         const result = refreshRepoMemory(memory, {
           team: input.team,
           targetRepos: ctx.targetRepos,
+          targetRoots: [
+            ...(ctx.targetRoot === undefined ? [] : [ctx.targetRoot]),
+            ...productsForTeam(loadProductWorkspace(input.root), input.team).map((product) => productCheckoutPath(input.root, product)),
+          ],
           ...(ctx.targetRoot === undefined ? {} : { targetRoot: ctx.targetRoot }),
         });
         notifyAll();

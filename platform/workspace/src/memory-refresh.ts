@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
 import type { MemoryNodeType, WorkspaceMemory } from "../../team-store/src/workspace-memory.ts";
+import { recordApiContracts } from "./api-contract.ts";
 import type { TargetRepo } from "./schema.ts";
 
 const SKIP = new Set([".git", "node_modules", "dist", "test-results", "coverage", ".trio", ".trio-delivery"]);
@@ -9,6 +10,7 @@ const SKIP = new Set([".git", "node_modules", "dist", "test-results", "coverage"
 export type RepoRefreshInput = {
   readonly team: string;
   readonly targetRoot?: string;
+  readonly targetRoots?: readonly string[];
   readonly targetRepos: readonly TargetRepo[];
 };
 
@@ -124,11 +126,22 @@ export function refreshRepoMemory(memory: WorkspaceMemory, input: RepoRefreshInp
     }
   }
 
-  if (input.targetRoot === undefined || !existsSync(input.targetRoot)) return { written };
+  const roots = [...new Set([...(input.targetRoots ?? []), ...(input.targetRoot === undefined ? [] : [input.targetRoot])])].filter(
+    (root) => existsSync(root),
+  );
+  if (roots.length === 0) return { written };
 
+  for (const root of roots) {
+    written += refreshOneRoot(memory, input.team, root);
+  }
+  return { written };
+}
+
+function refreshOneRoot(memory: WorkspaceMemory, team: string, targetRoot: string): number {
+  let written = 0;
   const files: string[] = [];
-  walkFiles(input.targetRoot, input.targetRoot, files, 0);
-  const rootPkg = readJson(join(input.targetRoot, "package.json"));
+  walkFiles(targetRoot, targetRoot, files, 0);
+  const rootPkg = readJson(join(targetRoot, "package.json"));
   const packageNames = new Set<string>();
   if (typeof rootPkg?.name === "string" && rootPkg.name !== "") packageNames.add(rootPkg.name);
   const workspaces = rootPkg?.workspaces;
@@ -139,7 +152,7 @@ export function refreshRepoMemory(memory: WorkspaceMemory, input: RepoRefreshInp
       : [];
   for (const pattern of workspaceGlobs) {
     const base = pattern.replace(/\/\*$/, "").replace(/\*$/, "");
-    const dir = join(input.targetRoot, base);
+    const dir = join(targetRoot, base);
     if (!existsSync(dir)) continue;
     if (pattern.includes("*") && existsSync(dir) && statSync(dir).isDirectory()) {
       for (const name of readdirSync(dir)) {
@@ -162,14 +175,14 @@ export function refreshRepoMemory(memory: WorkspaceMemory, input: RepoRefreshInp
       type: "Repository",
       title: name,
       content: `Package ${name}`,
-      team: input.team,
+      team,
       sourceRef: `package:${name}`,
     });
     if (changed) written += 1;
   }
 
   for (const file of files) {
-    const rel = relative(input.targetRoot, file).replaceAll("\\", "/");
+    const rel = relative(targetRoot, file).replaceAll("\\", "/");
     const lower = rel.toLowerCase();
     if (lower.includes("/routes/") || /(^|\/)route[s]?[-_.]/.test(lower) || lower.endsWith("routes.ts") || lower.endsWith("routes.js")) {
       let body = "";
@@ -183,7 +196,7 @@ export function refreshRepoMemory(memory: WorkspaceMemory, input: RepoRefreshInp
         type: "ServiceContract",
         title: rel,
         content: body.trim() === "" ? rel : body.trim(),
-        team: input.team,
+        team,
         sourceRef: rel,
       });
       if (changed) written += 1;
@@ -236,12 +249,13 @@ export function refreshRepoMemory(memory: WorkspaceMemory, input: RepoRefreshInp
         type: "ServiceContract",
         title: rel,
         content: body.trim() === "" ? rel : body.trim(),
-        team: input.team,
+        team,
         sourceRef: rel,
       });
       if (changed) written += 1;
     }
   }
 
-  return { written };
+  written += recordApiContracts(memory, { root: targetRoot, team }).written;
+  return written;
 }

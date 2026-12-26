@@ -32,6 +32,10 @@ import {
 import { refreshRepoMemory } from "./memory-refresh.ts";
 import { draftEngineeringBrief, type EngineeringBrief } from "./planning.ts";
 import { formatRepoIndex, indexRepository } from "./repo-index.ts";
+import { resolveStackAdapter } from "./adapters/index.ts";
+import { apiContractPrompt } from "./api-contract.ts";
+import { productCheckoutPath } from "./generate-products.ts";
+import { loadProductWorkspace, productsForTeam } from "./product-config.ts";
 import { completeOrFallback } from "./provider.ts";
 import {
   customBotSchema,
@@ -49,6 +53,7 @@ export type EngineContext = {
   readonly targetRoot?: string;
   readonly qaUrls?: readonly string[];
   readonly provider?: ModelProvider;
+  readonly engineerProvider?: ModelProvider;
   readonly actor?: string;
   readonly onProgress?: () => void;
   readonly configRoot?: string;
@@ -169,17 +174,32 @@ export function rememberWorkspaceFact(ctx: EngineContext, text: string, sourceRe
   });
 }
 
+function productRoots(ctx: EngineContext): string[] {
+  const roots: string[] = [];
+  if (ctx.targetRoot !== undefined) roots.push(ctx.targetRoot);
+  const configRoot = ctx.configRoot ?? ctx.targetRoot;
+  if (configRoot !== undefined) {
+    const workspace = loadProductWorkspace(configRoot);
+    for (const product of productsForTeam(workspace, ctx.team)) {
+      roots.push(productCheckoutPath(configRoot, product));
+    }
+  }
+  return [...new Set(roots)];
+}
+
 function memoryPromptLines(ctx: EngineContext, text: string): string {
   return withWorkspaceMemory(ctx, (memory) => {
     refreshRepoMemory(memory, {
       team: ctx.team,
       targetRepos: ctx.targetRepos,
+      targetRoots: productRoots(ctx),
       ...(ctx.targetRoot === undefined ? {} : { targetRoot: ctx.targetRoot }),
     });
     let facts = memory.activeContext({ team: ctx.team, query: text, limit: 12 });
     if (facts.length === 0) facts = memory.activeContext({ team: ctx.team, limit: 12 });
-    if (facts.length === 0) return "Active workspace memory: none";
-    return ["Active workspace memory:", ...facts.map((node) => `- [${node.type}] ${node.title}: ${node.content}`)].join("\n");
+    const contracts = apiContractPrompt(memory);
+    if (facts.length === 0) return ["Active workspace memory: none", contracts].join("\n");
+    return ["Active workspace memory:", ...facts.map((node) => `- [${node.type}] ${node.title}: ${node.content}`), contracts].join("\n");
   });
 }
 
@@ -191,6 +211,7 @@ export function snapshot(ctx: EngineContext, bot?: string): WorkspaceSnapshot {
     refreshRepoMemory(memory, {
       team: ctx.team,
       targetRepos: ctx.targetRepos,
+      targetRoots: productRoots(ctx),
       ...(ctx.targetRoot === undefined ? {} : { targetRoot: ctx.targetRoot }),
     });
     const listed = memory.listNodes({ status: "active", page: 1, pageSize: 100 });
@@ -251,6 +272,15 @@ function historyText(ctx: EngineContext, bot: string): string {
 
 export const CHAT_MAX_TOKENS = 4096;
 
+function qaPromptLines(ctx: EngineContext): string {
+  const stacks = [...new Set(ctx.targetRepos.map((repo) => resolveStackAdapter(repo.stack).id))];
+  const lines = stacks.flatMap((stack) => [...resolveStackAdapter(stack).qaInstructions()]);
+  if (lines.length === 0) {
+    return "Verify the product against the configured stack gates, live API contracts, and the UI/UX quality bar: hierarchy, short copy, one primary action, and no overflow at 360px, 390px, or 1280px.";
+  }
+  return ["Verify the product against the configured stack gates and live API contracts.", ...lines].join("\n");
+}
+
 function chatPrompt(ctx: EngineContext, bot: string, text: string): string {
   const repos = ctx.targetRepos.map((repo) => `${repo.name}=${repo.repo}@${repo.defaultBranch}`).join(", ");
   const chief = bot === "chief-of-staff";
@@ -260,6 +290,7 @@ function chatPrompt(ctx: EngineContext, bot: string, text: string): string {
     `Target repositories: ${repos || "none"}`,
     ctx.targetRoot === undefined ? "Repository index: none" : `Repository index:\n${formatRepoIndex(indexRepository(ctx.targetRoot))}`,
     memoryPromptLines(ctx, text),
+    bot === "quality-assurance" ? qaPromptLines(ctx) : "",
     chief
       ? "Return only JSON with keys reply, diagram, and options. options items use id, label, and detail."
       : "Reply in plain English. When a decision is useful, include ranked options with the recommended choice at rank 1.",
@@ -894,6 +925,7 @@ async function runDelivery(ctx: EngineContext, request: string, humanGoal = requ
     blocks({ kind: "progress", payload: { taskId, stage: "engineer", live: true } }),
   );
 
+  const engineerProvider = ctx.engineerProvider ?? ctx.provider;
   const engineered = await runEngineer({
     team: ctx.team,
     title: request,
@@ -903,7 +935,9 @@ async function runDelivery(ctx: EngineContext, request: string, humanGoal = requ
     teamDir: dirname(ctx.store.file),
     dataDir: memoryDataDir(ctx),
     ...(ctx.targetRoot === undefined ? {} : { targetRoot: ctx.targetRoot }),
-    ...(ctx.provider === undefined ? {} : { provider: ctx.provider }),
+    ...(engineerProvider === undefined ? {} : { provider: engineerProvider }),
+    ...(ctx.dataDir === undefined ? {} : { dataDir: ctx.dataDir }),
+    ...(ctx.configRoot === undefined ? {} : { configRoot: ctx.configRoot }),
   });
   ctx.store.upsertTask({
     id: taskId,
@@ -992,6 +1026,7 @@ function completeTask(ctx: EngineContext, taskId: string): void {
     refreshRepoMemory(memory, {
       team: ctx.team,
       targetRepos: ctx.targetRepos,
+      targetRoots: productRoots(ctx),
       ...(ctx.targetRoot === undefined ? {} : { targetRoot: ctx.targetRoot }),
     });
   });

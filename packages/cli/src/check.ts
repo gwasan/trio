@@ -181,6 +181,20 @@ function deployProblems(overlay: YamlRecord): string[] {
       problems.push("Fix: models must be a list of Bedrock model ids.");
     }
   }
+  if ("role_models" in overlay) {
+    const roleModels = overlay.role_models;
+    const allowed = new Set(["chat", "engineer", "chief_of_staff", "tester"]);
+    if (typeof roleModels !== "object" || roleModels === null || Array.isArray(roleModels)) {
+      problems.push("Fix: role_models in trio.config.yaml must be a mapping.");
+    } else {
+      for (const [role, id] of Object.entries(roleModels)) {
+        if (!allowed.has(role) || typeof id !== "string" || !/^[a-z0-9][a-z0-9._:-]{0,127}$/.test(id)) {
+          problems.push("Fix: role_models entries must be Bedrock model ids for chat, engineer, chief_of_staff, or tester.");
+          break;
+        }
+      }
+    }
+  }
   if ("run" in overlay) {
     const run = overlay.run;
     if (typeof run !== "object" || run === null || Array.isArray(run)) {
