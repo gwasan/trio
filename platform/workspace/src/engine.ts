@@ -14,7 +14,7 @@ import { defaultBotsFor, knownBotIds, slugBotId } from "./bots.ts";
 import { loadProductPolicyFile } from "./policy.ts";
 import { customBotCard, deployCard, handoffCard, handoffTargetCard, planCard, steppedCard } from "./cards.ts";
 import { extractJsonObject } from "./generate.ts";
-import { createHandoffIssue, featureRequirementTurns, isConversationalTurn, runEngineer, runQualityAssurance } from "./delivery.ts";
+import { createHandoffIssue, featureRequirementTurns, isConversationalTurn, mergePullRequest, runEngineer, runQualityAssurance } from "./delivery.ts";
 import { buildCustomerFlowGraph, buildFlowGraph, customerFlowMermaid } from "./graph.ts";
 import { acceptanceCriteria, classifyIntent, proposeCustomBot, type IntentPrior } from "./intent.ts";
 import {
@@ -1221,11 +1221,26 @@ async function runDelivery(
   );
 }
 
-function completeTask(ctx: EngineContext, taskId: string): void {
+async function completeTask(ctx: EngineContext, taskId: string): Promise<void> {
   const task = ctx.store.listTasks().find((item) => item.id === taskId);
   if (task === undefined) throw new Error("Fix: the task is missing.");
   if (task.qaVerdict !== "pass") throw new Error("Fix: Quality Assurance has not passed this commit.");
   const live = ctx.targetRepos.find((repo) => repo.deployUrl !== undefined)?.deployUrl ?? `/${ctx.team}/`;
+  const pullUrl = task.pullUrl ?? "";
+  let mergeSha = "";
+  if (process.env.TRIO_DELIVERY_MODE === "github") {
+    const merged = await mergePullRequest({ pullUrl, title: task.title });
+    if (!merged.ok) {
+      reply(
+        ctx,
+        "chief-of-staff",
+        merged.error,
+        blocks({ kind: "status", payload: { state: "blocked", taskId, error: merged.error } }),
+      );
+      return;
+    }
+    mergeSha = merged.sha;
+  }
   ctx.store.upsertTask({ ...task, status: "deployed" });
   withWorkspaceMemory(ctx, (memory) => {
     refreshRepoMemory(memory, {
@@ -1241,10 +1256,14 @@ function completeTask(ctx: EngineContext, taskId: string): void {
     title: task.title,
     ...(ctx.targetRoot === undefined ? {} : { targetRoot: ctx.targetRoot }),
   });
+  const confirmation =
+    mergeSha === ""
+      ? "The change is live."
+      : `The change is live. Merged ${pullUrl} at ${mergeSha.slice(0, 12)}.`;
   reply(
     ctx,
     "chief-of-staff",
-    "The change is live.",
+    confirmation,
     blocks({
       kind: "completion",
       payload: {
@@ -1254,6 +1273,7 @@ function completeTask(ctx: EngineContext, taskId: string): void {
         qaVerdict: task.qaVerdict,
         qaEvidence: task.qaEvidence,
         graph: "flow",
+        ...(mergeSha === "" ? {} : { mergeSha }),
       },
     }, { kind: "flow-preview", payload: graph }),
   );
@@ -1414,7 +1434,7 @@ export async function handleSelect(
     );
   } else if (card.purpose === "deploy" && chosen === "merge-deploy") {
     const taskId = String(card.context?.taskId ?? "");
-    completeTask(ctx, taskId);
+    await completeTask(ctx, taskId);
   } else if (card.purpose === "generic" && !isPlanHold(chosen, selected)) {
     const request = proposalPlanRequest(ctx, card, selected);
     const selection = selectionText(ctx, bot, request);

@@ -25,13 +25,19 @@ export type EngineerResult = {
 };
 
 const FILLER_SENTENCE =
-  /^(?:thanks|thank you|great|sounds good|that sounds right|sounds right|that works|sure|okay|ok|yes|yep|yeah|perfect|awesome|cool|got it|alright|all right|love that|great[,.]?\s+let'?s proceed|let'?s proceed|let'?s go ahead)(?:[.!]+)?$/i;
+  /^(?:thanks|thank you|great|sounds good|that sounds right|sounds right|that works for me|works for me|that works|looks good|looks right|go ahead|let'?s do that|approved|sure|okay|ok|yes|yep|yeah|perfect|awesome|cool|got it|alright|all right|love that|great[,.]?\s+let'?s proceed|let'?s proceed|let'?s go ahead)(?:[.!]+)?$/i;
 
 const CONVERSATIONAL_LEAD =
-  /^(?:thanks|thank you|great|sounds good|that sounds right|sounds right|that works|sure|okay|ok|yes|yep|yeah|perfect|awesome|cool|got it|alright|all right|love that)(?:[,.!]+|\s+)+/i;
+  /^(?:thanks|thank you|great|sounds good|that sounds right|sounds right|that works for me|works for me|that works|looks good|looks right|go ahead|let'?s do that|approved|sure|okay|ok|yes|yep|yeah|perfect|awesome|cool|got it|alright|all right|love that)(?:[,.!]+|\s+)+/i;
 
 const TECHNICAL_MARK =
   /\b(?:get|post|put|patch|delete)\b|\/[a-z0-9._~!$&'()*+,;=:@%/-]+|\?[a-z0-9_]+=|\b(?:endpoint|route|query|param|api|search|lookup)\b/i;
+
+const APPROVAL_LEAD_IN =
+  /\b(?:sounds right|sounds good|looks good|looks right|works for me|go ahead|let'?s do that|let'?s go with(?: that| this| it)?|i approve|approved)\b/i;
+
+const OPTION_APPROVAL =
+  /\b(?:option|plan|approach|choice)\b.+\b(?:sounds|looks)\s+(?:right|good)\b/i;
 
 function clipTitle(title: string): string {
   if (title.length <= 80) return title;
@@ -65,17 +71,33 @@ function stripConversationalLead(text: string): string {
   return value.replace(/[?]+$/, "").trim();
 }
 
+function isApprovalLeadIn(text: string): boolean {
+  const value = text.replace(/\s+/g, " ").trim();
+  if (value === "") return false;
+  const bare = value.replace(/[.!?]+$/g, "").trim();
+  if (bare !== "" && !TECHNICAL_MARK.test(bare) && (FILLER_SENTENCE.test(bare) || APPROVAL_LEAD_IN.test(bare) || OPTION_APPROVAL.test(bare))) {
+    return true;
+  }
+  const cleaned = stripConversationalLead(value).replace(/[.!?]+$/g, "").trim();
+  const candidate = cleaned === "" ? bare : cleaned;
+  if (candidate === "") return true;
+  if (TECHNICAL_MARK.test(candidate)) return false;
+  if (FILLER_SENTENCE.test(candidate)) return true;
+  return APPROVAL_LEAD_IN.test(candidate) || OPTION_APPROVAL.test(candidate);
+}
+
 export function isConversationalTurn(text: string): boolean {
   const cleaned = stripConversationalLead(text).replace(/[.!]+$/g, "").trim();
   if (cleaned === "" || FILLER_SENTENCE.test(cleaned) || FILLER_SENTENCE.test(text.trim())) return true;
   if (/^(?:please\s+)?(?:can you\s+)?open the github issue/i.test(cleaned) && !TECHNICAL_MARK.test(cleaned)) return true;
+  if (!TECHNICAL_MARK.test(cleaned) && isApprovalLeadIn(text)) return true;
   return false;
 }
 
 function conversationalTitle(text: string): boolean {
   const value = text.replace(/\s+/g, " ").trim();
   if (value === "") return true;
-  if (FILLER_SENTENCE.test(value) || isConversationalTurn(value)) return true;
+  if (FILLER_SENTENCE.test(value) || isConversationalTurn(value) || isApprovalLeadIn(value)) return true;
   return /^(?:that sounds right|sounds good|sounds right|let'?s proceed|great,? let'?s proceed)$/i.test(value);
 }
 
@@ -92,10 +114,10 @@ function boilerplatePlanLine(text: string): boolean {
 
 function usefulTitle(text: string): string {
   for (const sentence of sentences(text)) {
-    if (FILLER_SENTENCE.test(sentence) || conversationalTitle(sentence) || boilerplatePlanLine(sentence)) continue;
+    if (FILLER_SENTENCE.test(sentence) || conversationalTitle(sentence) || isApprovalLeadIn(sentence) || boilerplatePlanLine(sentence)) continue;
     if (/^(?:can you|please) open the github issue/i.test(sentence) && stripConversationalLead(sentence) === sentence) continue;
     const cleaned = stripConversationalLead(sentence).replace(/[.]+$/, "").trim();
-    if (cleaned === "" || FILLER_SENTENCE.test(cleaned) || conversationalTitle(cleaned) || boilerplatePlanLine(cleaned)) continue;
+    if (cleaned === "" || FILLER_SENTENCE.test(cleaned) || conversationalTitle(cleaned) || isApprovalLeadIn(cleaned) || boilerplatePlanLine(cleaned)) continue;
     if (/^(?:human goal|chief of staff plan|acceptance(?: criteria)?|repository index|active workspace memory)\s*:?\s*$/i.test(cleaned)) {
       continue;
     }
@@ -112,7 +134,7 @@ function usefulTitle(text: string): string {
     return cleaned;
   }
   const leftover = stripConversationalLead(text).replace(/[.]+$/, "").trim();
-  if (leftover === "" || conversationalTitle(leftover) || boilerplatePlanLine(leftover)) return "";
+  if (leftover === "" || conversationalTitle(leftover) || isApprovalLeadIn(leftover) || boilerplatePlanLine(leftover)) return "";
   if (/^(?:human goal|chief of staff plan|acceptance(?: criteria)?|repository index|active workspace memory)\s*:/i.test(leftover)) {
     return "";
   }
@@ -253,6 +275,16 @@ function isPullRequestUrl(url: string): boolean {
   return /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+$/.test(url);
 }
 
+function parsePullRequestUrl(url: string): { owner: string; repo: string; number: string } | undefined {
+  const match = /^https:\/\/github\.com\/([^/\s]+)\/([^/\s]+)\/pull\/(\d+)$/.exec(url.trim());
+  if (match?.[1] === undefined || match[2] === undefined || match[3] === undefined) return undefined;
+  return { owner: match[1], repo: match[2], number: match[3] };
+}
+
+function issueNumberFromUrl(url: string): string {
+  return /\/issues\/(\d+)(?:$|[?#])/.exec(url.trim())?.[1] ?? "";
+}
+
 function isGitSha(value: string): boolean {
   return /^[0-9a-f]{40}$/.test(value);
 }
@@ -267,6 +299,7 @@ export function buildPullRequestBody(input: {
   readonly issueUrl: string;
   readonly checks?: readonly { name: string; ok: boolean; detail: string }[];
 }): string {
+  const issueNumber = issueNumberFromUrl(input.issueUrl);
   return [
     `Team ${input.team} delivery`,
     "",
@@ -277,6 +310,7 @@ export function buildPullRequestBody(input: {
     input.plan,
     "",
     `Issue: ${input.issueUrl}`,
+    issueNumber === "" ? "" : `Closes #${issueNumber}`,
     input.engineerSummary === undefined || input.engineerSummary === "" ? "" : `Engineer summary: ${input.engineerSummary}`,
     input.files === undefined || input.files.length === 0 ? "" : `Files:\n${input.files.map((file) => `- ${file}`).join("\n")}`,
     "Verification:",
@@ -295,6 +329,67 @@ export type QaResult = {
 function token(): string | undefined {
   const value = process.env.GITHUB_TOKEN ?? process.env.GH_TOKEN;
   return value !== undefined && value !== "" ? value : undefined;
+}
+
+export type MergePullRequestResult =
+  | { readonly ok: true; readonly sha: string }
+  | { readonly ok: false; readonly error: string };
+
+function githubErrorMessage(status: number, text: string): string {
+  try {
+    const parsed = JSON.parse(text) as { message?: unknown };
+    if (typeof parsed.message === "string" && parsed.message.trim() !== "") return parsed.message.trim();
+  } catch {
+    const trimmed = text.trim();
+    if (trimmed !== "") return trimmed;
+  }
+  const trimmed = text.trim();
+  return trimmed === "" ? `GitHub merge failed with status ${status}.` : trimmed;
+}
+
+export async function mergePullRequest(input: {
+  readonly pullUrl: string;
+  readonly title?: string;
+}): Promise<MergePullRequestResult> {
+  const parsed = parsePullRequestUrl(input.pullUrl);
+  if (parsed === undefined) return { ok: false, error: "Fix: the pull request URL is missing." };
+  const auth = token();
+  if (auth === undefined) return { ok: false, error: "Fix: GITHUB_TOKEN is missing." };
+  const commitTitle = (input.title ?? "").replace(/\s+/g, " ").trim();
+  try {
+    const response = await fetch(
+      `https://api.github.com/repos/${parsed.owner}/${parsed.repo}/pulls/${parsed.number}/merge`,
+      {
+        method: "PUT",
+        headers: {
+          accept: "application/vnd.github+json",
+          authorization: `Bearer ${auth}`,
+          "content-type": "application/json",
+          "user-agent": "trio",
+          "x-github-api-version": "2022-11-28",
+        },
+        body: JSON.stringify({
+          merge_method: "squash",
+          ...(commitTitle === "" ? {} : { commit_title: commitTitle }),
+        }),
+      },
+    );
+    const text = await response.text();
+    if (!response.ok) return { ok: false, error: githubErrorMessage(response.status, text) };
+    let sha = "";
+    try {
+      const payload = JSON.parse(text) as { sha?: unknown };
+      if (typeof payload.sha === "string") sha = payload.sha;
+    } catch {
+      sha = "";
+    }
+    if (!isGitSha(sha)) {
+      return { ok: false, error: text.trim() === "" ? "GitHub merge did not return a commit SHA." : text.trim() };
+    }
+    return { ok: true, sha };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "GitHub merge request failed." };
+  }
 }
 
 export function deliveryMode(repos: readonly TargetRepo[]): DeliveryMode {
