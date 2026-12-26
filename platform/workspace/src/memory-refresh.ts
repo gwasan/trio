@@ -220,7 +220,7 @@ function refreshOneRoot(memory: WorkspaceMemory, team: string, targetRoot: strin
           type: "GlossaryTerm",
           title: rel,
           content: body.trim() === "" ? rel : body.trim().slice(0, 400),
-          team: input.team,
+          team,
           sourceRef: rel,
         });
         if (changed) written += 1;
@@ -231,7 +231,7 @@ function refreshOneRoot(memory: WorkspaceMemory, team: string, targetRoot: strin
           type: "GlossaryTerm",
           title: token.name,
           content: token.value,
-          team: input.team,
+          team,
           sourceRef: rel,
         });
         if (changed) written += 1;
