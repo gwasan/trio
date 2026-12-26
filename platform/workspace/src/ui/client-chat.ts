@@ -29,7 +29,7 @@ export function workspaceClientChat(): string {
       wrap.append(el("div", { class: "card" }, [
         el("h3", { text: "Customer-first flow" }),
         el("p", { text: ((payload.nodes || []).length) + " nodes from Customer" }),
-        el("button", { class: "ghost", text: "Open flow graph", onclick: () => { state.graphOpen = true; showTab("changes"); } }),
+        el("button", { class: "ghost", text: "Open flow graph", onclick: () => { state.graphOpen = true; showTab("changes"); writeUrl(true); } }),
       ]));
     } else if (block.kind === "completion") {
       wrap.append(el("div", { class: "card" }, [
@@ -166,11 +166,19 @@ function paintChatToolbar() {
   bar.replaceChildren();
   const search = el("input", { type: "search", "aria-label": "Search chat", placeholder: "Search chat" });
   search.value = state.chatQuery;
-  search.addEventListener("change", async () => {
+  const applySearch = async () => {
     state.chatQuery = search.value.trim();
     state.chatPage = 1;
+    writeUrl(true);
     await loadChat();
     paintChat();
+  };
+  search.addEventListener("change", applySearch);
+  search.addEventListener("keydown", async (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      await applySearch();
+    }
   });
   bar.append(search);
   bar.append(el("button", {
@@ -181,6 +189,7 @@ function paintChatToolbar() {
       const pages = Math.max(1, Math.ceil(((state.chat && state.chat.total) || 0) / state.chatPageSize));
       if (state.chatPage >= pages) return;
       state.chatPage += 1;
+      writeUrl(true);
       await loadChat();
       paintChat();
     },
@@ -191,6 +200,7 @@ function paintChatToolbar() {
     text: "Jump to latest",
     onclick: async () => {
       state.chatPage = 1;
+      writeUrl(true);
       await loadChat();
       paintChat();
     },
@@ -202,6 +212,7 @@ function paintChatToolbar() {
     onclick: async () => {
       state.chatArchived = !state.chatArchived;
       state.chatPage = 1;
+      writeUrl(true);
       await loadChat();
       paintChat();
     },
@@ -269,6 +280,7 @@ function paintSwitcher() {
       onclick: async () => {
         state.bot = bot.id;
         state.chatPage = 1;
+        writeUrl(true);
         state.snap = await api("/workspace?bot=" + encodeURIComponent(state.bot));
         await paint();
       },

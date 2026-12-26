@@ -56,6 +56,7 @@ export type CollectionQuery = {
   readonly archived?: boolean;
   readonly page?: number;
   readonly pageSize?: number;
+  readonly sort?: string;
 };
 
 export type CollectionPage<T> = {
@@ -232,6 +233,8 @@ export function openTeamStore(options: { readonly team: string; readonly dataDir
   const file = teamStorePath(dataDir, team);
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(file);
+  db.exec("PRAGMA journal_mode = WAL;");
+  db.exec("PRAGMA busy_timeout = 5000;");
   db.exec(`
     CREATE TABLE IF NOT EXISTS messages (
       id TEXT PRIMARY KEY,
@@ -372,6 +375,16 @@ export function openTeamStore(options: { readonly team: string; readonly dataDir
         const hay = `${task.title} ${task.status} ${task.issueUrl ?? ""} ${task.pullUrl ?? ""} ${task.qaVerdict ?? ""}`.toLowerCase();
         return hay.includes(needle);
       });
+    const sort = query?.sort ?? "newest";
+    rows.sort((left, right) => {
+      if (sort === "oldest") return left.updatedAt.localeCompare(right.updatedAt) || left.id.localeCompare(right.id);
+      if (sort === "failed") {
+        const leftFail = `${left.status} ${left.qaVerdict ?? ""}`.toLowerCase().includes("fail") ? 0 : 1;
+        const rightFail = `${right.status} ${right.qaVerdict ?? ""}`.toLowerCase().includes("fail") ? 0 : 1;
+        if (leftFail !== rightFail) return leftFail - rightFail;
+      }
+      return right.updatedAt.localeCompare(left.updatedAt) || right.id.localeCompare(left.id);
+    });
     return {
       items: rows.slice(paging.offset, paging.offset + paging.pageSize),
       total: rows.length,

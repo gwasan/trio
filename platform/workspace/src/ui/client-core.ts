@@ -14,16 +14,20 @@ const state = {
   taskPageSize: 20,
   taskQuery: "",
   taskStatus: "all",
+  taskSort: "newest",
   taskArchived: false,
   tasks: null,
   taskSelected: {},
   changePage: 1,
   changePageSize: 20,
   changeQuery: "",
+  changeSort: "newest",
   changeArchived: false,
   changes: null,
   changeSelected: {},
   graphOpen: false,
+  graphZoom: 1,
+  graphInspect: null,
   memoryView: "tree",
   memoryQuery: "",
   memoryType: "",
@@ -124,7 +128,138 @@ function selectedIds(map) {
   return Object.keys(map).filter((id) => map[id]);
 }
 
-function pager(host, page, total, pageSize, onPage) {
+function pageSizeOf(value) {
+  const size = Number(value);
+  return size === 50 || size === 100 ? size : 20;
+}
+
+function sortOf(value) {
+  return value === "oldest" || value === "failed" ? value : "newest";
+}
+
+function olderThan30d(value) {
+  const stamp = Date.parse(value || "");
+  return Number.isFinite(stamp) && stamp < Date.now() - 30 * 24 * 60 * 60 * 1000;
+}
+
+function isFailedRow(row) {
+  return (String(row.status || "") + " " + String(row.qaVerdict || "") + " " + String(row.title || "") + " " + String(row.content || "")).toLowerCase().includes("fail");
+}
+
+function currentPage() {
+  if (state.tab === "tasks") return state.taskPage;
+  if (state.tab === "changes") return state.changePage;
+  if (state.tab === "bots") return state.memoryPage;
+  return state.chatPage;
+}
+
+function currentQuery() {
+  if (state.tab === "tasks") return state.taskQuery;
+  if (state.tab === "changes") return state.changeQuery;
+  if (state.tab === "bots") return state.memoryQuery;
+  return state.chatQuery;
+}
+
+function currentStatus() {
+  if (state.tab === "tasks") return state.taskStatus;
+  if (state.tab === "bots") return state.memoryStatus;
+  return "";
+}
+
+function currentPageSize() {
+  if (state.tab === "tasks") return state.taskPageSize;
+  if (state.tab === "changes") return state.changePageSize;
+  if (state.tab === "bots") return state.memoryPageSize;
+  return state.chatPageSize;
+}
+
+function currentSort() {
+  if (state.tab === "tasks") return state.taskSort;
+  if (state.tab === "changes") return state.changeSort;
+  return "";
+}
+
+function currentArchived() {
+  if (state.tab === "tasks") return state.taskArchived;
+  if (state.tab === "changes") return state.changeArchived;
+  if (state.tab === "chat") return state.chatArchived;
+  return false;
+}
+
+function readUrl() {
+  const params = new URLSearchParams(location.search);
+  const tab = params.get("tab");
+  if (tab === "chat" || tab === "tasks" || tab === "changes" || tab === "bots") state.tab = tab;
+  const page = Number(params.get("page") || "1");
+  const pageSize = pageSizeOf(params.get("pageSize") || "20");
+  const query = params.get("q") || "";
+  const status = params.get("status") || "";
+  const sort = sortOf(params.get("sort") || "newest");
+  const archived = params.get("archived") === "1";
+  const view = params.get("view");
+  state.graphOpen = params.get("graph") === "1";
+  if (state.tab === "chat") {
+    state.chatPage = Number.isInteger(page) && page > 0 ? page : 1;
+    state.chatPageSize = pageSize;
+    state.chatQuery = query;
+    state.chatArchived = archived;
+  } else if (state.tab === "tasks") {
+    state.taskPage = Number.isInteger(page) && page > 0 ? page : 1;
+    state.taskPageSize = pageSize;
+    state.taskQuery = query;
+    state.taskStatus = status === "" ? "all" : status;
+    state.taskSort = sort;
+    state.taskArchived = archived;
+  } else if (state.tab === "changes") {
+    state.changePage = Number.isInteger(page) && page > 0 ? page : 1;
+    state.changePageSize = pageSize;
+    state.changeQuery = query;
+    state.changeSort = sort;
+    state.changeArchived = archived;
+  } else {
+    state.memoryPage = Number.isInteger(page) && page > 0 ? page : 1;
+    state.memoryPageSize = pageSize;
+    state.memoryQuery = query;
+    state.memoryStatus = status === "" ? "active" : status;
+    if (view === "tree" || view === "timeline" || view === "graph") state.memoryView = view;
+  }
+}
+
+function writeUrl(push) {
+  const params = new URLSearchParams();
+  params.set("tab", state.tab);
+  params.set("page", String(currentPage()));
+  params.set("pageSize", String(currentPageSize()));
+  if (currentQuery()) params.set("q", currentQuery());
+  if (currentStatus() && currentStatus() !== "all") params.set("status", currentStatus());
+  if (currentSort() && currentSort() !== "newest") params.set("sort", currentSort());
+  if (currentArchived()) params.set("archived", "1");
+  if (state.tab === "bots") params.set("view", state.memoryView);
+  if (state.tab === "changes" && state.graphOpen) params.set("graph", "1");
+  const next = location.pathname + "?" + params.toString();
+  if (push) history.pushState({}, "", next);
+  else history.replaceState({}, "", next);
+}
+
+function pageSizeSelect(current, onChange) {
+  const size = el("select", { "aria-label": "Page size" });
+  for (const value of ["20", "50", "100"]) size.append(el("option", { value, text: value }));
+  size.value = String(current);
+  size.addEventListener("change", () => onChange(pageSizeOf(size.value)));
+  return size;
+}
+
+function sortSelect(current, onChange) {
+  const sort = el("select", { "aria-label": "Sort" });
+  for (const value of [["newest", "Newest"], ["oldest", "Oldest"], ["failed", "Failed first"]]) {
+    sort.append(el("option", { value: value[0], text: value[1] }));
+  }
+  sort.value = current;
+  sort.addEventListener("change", () => onChange(sortOf(sort.value)));
+  return sort;
+}
+
+function pager(host, page, total, pageSize, onPage, onPageSize) {
   host.replaceChildren();
   const pages = Math.max(1, Math.ceil((total || 0) / pageSize));
   const start = total === 0 ? 0 : (page - 1) * pageSize + 1;
@@ -133,6 +268,7 @@ function pager(host, page, total, pageSize, onPage) {
   host.append(el("span", { text: "Showing " + start + "-" + end + " of " + (total || 0) }));
   host.append(el("button", { type: "button", class: "ghost", text: "Next", onclick: () => onPage(Math.min(pages, page + 1)) }));
   host.append(el("button", { type: "button", class: "ghost", text: "Load more", onclick: () => onPage(Math.min(pages, page + 1)) }));
+  if (onPageSize) host.append(pageSizeSelect(pageSize, onPageSize));
 }
 
 async function purgeSelected(path, ids, noun) {

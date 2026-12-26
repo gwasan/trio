@@ -27,6 +27,26 @@ function memoryMeta(node) {
   return (node.type || "") + " · " + (node.team || "") + " · " + (node.status || "");
 }
 
+function memoryHistory(node) {
+  const items = (state.memory && state.memory.items) || [];
+  const match = items.find((item) => item.node && item.node.id === node.id);
+  if (match && match.supersededTitle) return "Superseded " + match.supersededTitle;
+  const edges = (state.memory && state.memory.edges) || [];
+  const nodes = memoryNodesFromView();
+  const outgoing = edges.find((edge) => edge.fromId === node.id && edge.relation === "supersedes");
+  if (outgoing) {
+    const previous = nodes.find((item) => item.id === outgoing.toId);
+    return "Superseded " + (previous ? previous.title : outgoing.toId);
+  }
+  const incoming = edges.find((edge) => edge.toId === node.id && edge.relation === "supersedes");
+  if (incoming) {
+    const next = nodes.find((item) => item.id === incoming.fromId);
+    return "Superseded by " + (next ? next.title : incoming.fromId);
+  }
+  if (node.status === "superseded") return "Superseded";
+  return "No superseding history";
+}
+
 async function editMemory(node) {
   const next = window.prompt("Edit memory", node.content || "");
   if (next === null) return;
@@ -69,6 +89,9 @@ function paintMemoryNode(node, extra) {
   card.append(el("p", { class: "muted", text: memoryMeta(node) }));
   card.append(el("p", { text: node.content || "" }));
   if (extra) card.append(el("p", { class: "muted", text: extra }));
+  pick.addEventListener("click", (event) => {
+    event.stopPropagation();
+  });
   card.addEventListener("click", (event) => {
     if (event.target === pick) return;
     state.memoryInspect = node;
@@ -90,6 +113,7 @@ function paintMemory() {
       onclick: async () => {
         state.memoryView = view[0];
         state.memoryPage = 1;
+        writeUrl(true);
         await loadMemory();
         paintBots();
       },
@@ -102,6 +126,7 @@ function paintMemory() {
   const applySearch = async () => {
     state.memoryQuery = search.value.trim();
     state.memoryPage = 1;
+    writeUrl(true);
     await loadMemory();
     paintBots();
   };
@@ -120,6 +145,7 @@ function paintMemory() {
   type.addEventListener("change", async () => {
     state.memoryType = type.value;
     state.memoryPage = 1;
+    writeUrl(true);
     await loadMemory();
     paintBots();
   });
@@ -131,18 +157,42 @@ function paintMemory() {
   status.addEventListener("change", async () => {
     state.memoryStatus = status.value;
     state.memoryPage = 1;
+    writeUrl(true);
     await loadMemory();
     paintBots();
   });
-  const team = el("input", { type: "text", "aria-label": "Filter by team", placeholder: "Team" });
-  team.value = state.memoryTeam;
-  team.addEventListener("change", async () => {
-    state.memoryTeam = team.value.trim();
+  const teamFilter = el("input", { type: "text", "aria-label": "Filter by team", placeholder: "Team" });
+  teamFilter.value = state.memoryTeam;
+  teamFilter.addEventListener("change", async () => {
+    state.memoryTeam = teamFilter.value.trim();
     state.memoryPage = 1;
+    writeUrl(true);
     await loadMemory();
     paintBots();
   });
-  filters.append(search, type, status, team);
+  filters.append(search, type, status, teamFilter);
+  filters.append(el("button", {
+    type: "button",
+    class: "ghost",
+    text: "Select failed",
+    onclick: () => {
+      for (const node of memoryNodesFromView()) {
+        if (isFailedRow(node)) state.memorySelected[node.id] = true;
+      }
+      paintBots();
+    },
+  }));
+  filters.append(el("button", {
+    type: "button",
+    class: "ghost",
+    text: "Select older than 30d",
+    onclick: () => {
+      for (const node of memoryNodesFromView()) {
+        if (olderThan30d(node.updatedAt)) state.memorySelected[node.id] = true;
+      }
+      paintBots();
+    },
+  }));
   host.append(filters);
 
   if (state.memoryView === "tree") {
@@ -162,7 +212,8 @@ function paintMemory() {
     }
     host.append(list);
   } else {
-    const stage = el("div", { class: "memory-graph" });
+    const vertical = window.innerWidth < 640;
+    const stage = el("div", { class: "memory-graph" + (vertical ? " vertical" : "") });
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("class", "memory-edges");
     stage.append(svg);
@@ -208,6 +259,13 @@ function paintMemory() {
   const pagerHost = el("div", { class: "memory-toolbar" });
   pager(pagerHost, state.memoryPage, total, state.memoryPageSize, async (page) => {
     state.memoryPage = page;
+    writeUrl(true);
+    await loadMemory();
+    paintBots();
+  }, async (pageSize) => {
+    state.memoryPageSize = pageSize;
+    state.memoryPage = 1;
+    writeUrl(true);
     await loadMemory();
     paintBots();
   });
@@ -220,6 +278,8 @@ function paintMemory() {
       el("h3", { text: node.title || "Memory" }),
       el("p", { text: node.content || "" }),
       el("p", { class: "muted", text: memoryMeta(node) }),
+      el("p", { class: "muted", text: "Team: " + (node.team || "") }),
+      el("p", { class: "muted", text: memoryHistory(node) }),
       el("button", { type: "button", class: "ghost", text: "Edit", onclick: () => editMemory(node) }),
       el("button", { type: "button", class: "ghost", text: "Archive", onclick: () => archiveMemory(node) }),
       el("button", { type: "button", class: "ghost", text: "Bulk Purge", onclick: () => purgeMemory() }),
@@ -232,11 +292,14 @@ function paintMemory() {
 function paintBots() {
   const panel = document.getElementById("bots-panel");
   panel.replaceChildren();
+  const roster = el("details", { class: "roster", open: "open" });
+  roster.append(el("summary", { text: "Team Roster" }));
+  const rosterBody = el("div", { class: "stack" });
   const usage = (state.snap && state.snap.usage) || { units: 0, turns: 0 };
   const pct = Math.min(100, Math.round(((usage.units || 0) / 1000) * 100));
   const unitLabel = (usage.units || 0) === 1 ? "unit" : "units";
   const turnLabel = (usage.turns || 0) === 1 ? "turn" : "turns";
-  panel.append(el("div", { class: "card" }, [
+  rosterBody.append(el("div", { class: "card" }, [
     el("h3", { text: "Spend and usage" }),
     el("p", { text: (usage.units || 0) + " " + unitLabel + ", " + (usage.turns || 0) + " " + turnLabel }),
     el("div", { class: "meter" }, [el("span", { style: "width:" + pct + "%" })]),
@@ -248,7 +311,7 @@ function paintBots() {
     ]);
     if (repo.deployUrl) card.append(chipLink("Live", repo.deployUrl));
     else card.append(el("p", { class: "muted", text: "No live URL configured" }));
-    panel.append(card);
+    rosterBody.append(card);
   }
   for (const bot of (state.snap && state.snap.bots) || []) {
     const card = el("div", { class: "card" }, [
@@ -262,14 +325,20 @@ function paintBots() {
         onclick: async () => {
           state.bot = bot.id;
           showTab("chat");
+          writeUrl(true);
           state.snap = await api("/workspace?bot=" + encodeURIComponent(state.bot));
           await paint();
         },
       }),
     ]);
-    panel.append(card);
+    rosterBody.append(card);
   }
-  panel.append(paintMemory());
+  roster.append(rosterBody);
+  panel.append(roster);
+  const memory = el("details", { class: "roster", open: "open" });
+  memory.append(el("summary", { text: "Connected Workspace Memory" }));
+  memory.append(paintMemory());
+  panel.append(memory);
 }
 
 function showTab(tab) {
@@ -309,6 +378,9 @@ async function paint() {
 }
 
 async function boot() {
+  readUrl();
+  showTab(state.tab);
+  writeUrl(false);
   const switcher = document.getElementById("team-switch");
   if (switcher) {
     switcher.addEventListener("change", () => {
@@ -316,11 +388,24 @@ async function boot() {
     });
   }
   for (const button of document.querySelectorAll("nav.tabs button")) {
-    button.addEventListener("click", () => showTab(button.getAttribute("data-tab")));
+    button.addEventListener("click", () => {
+      showTab(button.getAttribute("data-tab"));
+      writeUrl(true);
+    });
   }
+  window.addEventListener("popstate", async () => {
+    readUrl();
+    showTab(state.tab);
+    await paint();
+  });
+  window.addEventListener("resize", () => {
+    if (state.tab === "changes" && state.graphOpen) paintGraph();
+    if (state.tab === "bots" && state.memoryView === "graph") paintBots();
+  });
   document.getElementById("show-graph").addEventListener("click", () => {
     state.graphOpen = true;
     showTab("changes");
+    writeUrl(true);
     paintGraph();
   });
   document.getElementById("expand-all").addEventListener("click", async () => {
@@ -336,6 +421,22 @@ async function boot() {
     paintChanges();
     paintGraph();
   });
+  document.getElementById("graph-zoom-in").addEventListener("click", () => {
+    state.graphZoom = Math.min(1.6, (state.graphZoom || 1) + 0.1);
+    paintGraph();
+  });
+  document.getElementById("graph-zoom-out").addEventListener("click", () => {
+    state.graphZoom = Math.max(0.5, (state.graphZoom || 1) - 0.1);
+    paintGraph();
+  });
+  document.getElementById("graph-fit").addEventListener("click", () => {
+    const canvas = document.getElementById("graph-canvas");
+    const stage = document.getElementById("graph-stage");
+    if (!canvas || !stage) return;
+    const width = parseFloat(stage.style.minWidth || "896") || 896;
+    state.graphZoom = Math.max(0.4, Math.min(1, canvas.clientWidth / width));
+    paintGraph();
+  });
   document.getElementById("chat-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const field = document.getElementById("message");
@@ -346,6 +447,7 @@ async function boot() {
     document.getElementById("chat-log").append(pending);
     state.snap = await api("/chat", { method: "POST", body: JSON.stringify({ bot: state.bot, message }) });
     state.chatPage = 1;
+    writeUrl(true);
     await paint();
   });
   state.snap = await api("/workspace?bot=" + encodeURIComponent(state.bot));

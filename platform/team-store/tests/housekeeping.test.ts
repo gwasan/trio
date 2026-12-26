@@ -70,6 +70,10 @@ test("tasks and changes paginate, archive, and purge without dropping unrelated 
     assert.equal(tasks.total, 22);
     const failed = store.pageTasks({ status: "failed", pageSize: 20 });
     assert.equal(failed.total, 1);
+    const oldest = store.pageTasks({ sort: "oldest", pageSize: 50 });
+    assert.equal(oldest.items[0]?.id, "task-0");
+    const failedFirst = store.pageTasks({ sort: "failed", pageSize: 50 });
+    assert.equal(failedFirst.items[0]?.id, "task-3");
     const changes = store.pageChanges({ page: 1, pageSize: 10 });
     assert.equal(changes.total, 18);
     assert.equal(changes.items.length, 10);

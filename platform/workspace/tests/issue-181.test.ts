@@ -69,6 +69,44 @@ test("chat, task, and change HTTP lists paginate and stay bounded", async () => 
   });
 });
 
+test("task HTTP lists honour oldest and failed-first sort", async () => {
+  await withPortal(
+    async ({ base }) => {
+      const headers = { authorization: "Bearer correct-horse" };
+      const oldest = await fetch(`${base}/team/payments/tasks?sort=oldest&pageSize=20`, { headers });
+      assert.equal(oldest.status, 200);
+      const oldestBody = (await oldest.json()) as { items: Array<{ id: string }> };
+      assert.equal(oldestBody.items[0]?.id, "sort-old");
+      const failed = await fetch(`${base}/team/payments/tasks?sort=failed&pageSize=20`, { headers });
+      const failedBody = (await failed.json()) as { items: Array<{ id: string }> };
+      assert.equal(failedBody.items[0]?.id, "sort-fail");
+    },
+    (dir) => {
+      const store = openTeamStore({ team: "payments", dataDir: dir });
+      store.upsertTask({
+        id: "sort-old",
+        title: "Older task",
+        status: "in-progress",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      });
+      store.upsertTask({
+        id: "sort-new",
+        title: "Newer task",
+        status: "in-progress",
+        updatedAt: "2026-12-01T00:00:00.000Z",
+      });
+      store.upsertTask({
+        id: "sort-fail",
+        title: "Failed task",
+        status: "qa-failed",
+        qaVerdict: "fail",
+        updatedAt: "2026-06-01T00:00:00.000Z",
+      });
+      store.close();
+    },
+  );
+});
+
 test("archive and purge HTTP endpoints cover chats, tasks, and changes", async () => {
   await withPortal(
     async ({ base }) => {

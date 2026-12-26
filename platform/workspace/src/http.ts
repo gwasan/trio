@@ -92,6 +92,7 @@ function collectionQuery(url: URL): {
   archived?: boolean;
   page?: number;
   pageSize?: number;
+  sort?: string;
 } {
   const bot = url.searchParams.get("bot") ?? "";
   const query = url.searchParams.get("q") ?? url.searchParams.get("query") ?? "";
@@ -99,6 +100,7 @@ function collectionQuery(url: URL): {
   const archived = url.searchParams.get("archived") ?? "";
   const page = Number(url.searchParams.get("page") ?? "");
   const pageSize = Number(url.searchParams.get("pageSize") ?? "");
+  const sort = url.searchParams.get("sort") ?? "";
   return {
     ...(bot === "" ? {} : { bot }),
     ...(query === "" ? {} : { query }),
@@ -106,6 +108,7 @@ function collectionQuery(url: URL): {
     ...(archived === "1" || archived === "true" ? { archived: true } : {}),
     ...(Number.isInteger(page) && page > 0 ? { page } : {}),
     ...(Number.isInteger(pageSize) && pageSize > 0 ? { pageSize } : {}),
+    ...(sort === "newest" || sort === "oldest" || sort === "failed" ? { sort } : {}),
   };
 }
 

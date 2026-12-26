@@ -70,8 +70,12 @@ export function renderWorkspace(input: {
         <button type="button" class="ghost" id="show-graph">Flow Graph</button>
         <button type="button" class="ghost" id="expand-all">Expand all</button>
         <button type="button" class="ghost" id="collapse-all">Collapse all</button>
+        <button type="button" class="ghost" id="graph-zoom-in">Zoom in</button>
+        <button type="button" class="ghost" id="graph-zoom-out">Zoom out</button>
+        <button type="button" class="ghost" id="graph-fit">Fit to screen</button>
       </div>
       <div class="graph-canvas" id="graph-canvas" hidden><div class="graph-stage" id="graph-stage"></div></div>
+      <div class="card graph-inspect" id="graph-inspect" hidden></div>
     </section>
     <section id="panel-bots" class="panel">
       <div id="bots-panel" class="stack"></div>

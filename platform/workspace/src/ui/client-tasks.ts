@@ -3,6 +3,7 @@ export function workspaceClientTasks(): string {
   const params = new URLSearchParams();
   params.set("page", String(state.taskPage));
   params.set("pageSize", String(state.taskPageSize));
+  params.set("sort", state.taskSort);
   if (state.taskQuery) params.set("q", state.taskQuery);
   if (state.taskStatus && state.taskStatus !== "all") params.set("status", state.taskStatus);
   if (state.taskArchived) params.set("archived", "1");
@@ -18,13 +19,28 @@ function paintTaskToolbar() {
   bar.replaceChildren();
   const search = el("input", { type: "search", "aria-label": "Search tasks", placeholder: "Search tasks" });
   search.value = state.taskQuery;
-  search.addEventListener("change", async () => {
+  const applySearch = async () => {
     state.taskQuery = search.value.trim();
     state.taskPage = 1;
+    writeUrl(true);
     await loadTasks();
     paintTasks();
+  };
+  search.addEventListener("change", applySearch);
+  search.addEventListener("keydown", async (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      await applySearch();
+    }
   });
   bar.append(search);
+  bar.append(sortSelect(state.taskSort, async (value) => {
+    state.taskSort = value;
+    state.taskPage = 1;
+    writeUrl(true);
+    await loadTasks();
+    paintTasks();
+  }));
   for (const status of [["all", "All"], ["progress", "In progress"], ["passed", "Passed"], ["failed", "Failed"]]) {
     bar.append(el("button", {
       type: "button",
@@ -34,6 +50,7 @@ function paintTaskToolbar() {
       onclick: async () => {
         state.taskStatus = status[0];
         state.taskPage = 1;
+        writeUrl(true);
         await loadTasks();
         paintTasks();
       },
@@ -46,7 +63,30 @@ function paintTaskToolbar() {
     onclick: async () => {
       state.taskArchived = !state.taskArchived;
       state.taskPage = 1;
+      writeUrl(true);
       await loadTasks();
+      paintTasks();
+    },
+  }));
+  bar.append(el("button", {
+    type: "button",
+    class: "ghost",
+    text: "Select failed",
+    onclick: () => {
+      for (const task of (state.tasks && state.tasks.items) || []) {
+        if (isFailedRow(task)) state.taskSelected[task.id] = true;
+      }
+      paintTasks();
+    },
+  }));
+  bar.append(el("button", {
+    type: "button",
+    class: "ghost",
+    text: "Select older than 30d",
+    onclick: () => {
+      for (const task of (state.tasks && state.tasks.items) || []) {
+        if (olderThan30d(task.updatedAt)) state.taskSelected[task.id] = true;
+      }
       paintTasks();
     },
   }));
@@ -114,6 +154,13 @@ function paintTasks() {
   }
   pager(document.getElementById("task-pager"), state.taskPage, (state.tasks && state.tasks.total) || 0, state.taskPageSize, async (page) => {
     state.taskPage = page;
+    writeUrl(true);
+    await loadTasks();
+    paintTasks();
+  }, async (pageSize) => {
+    state.taskPageSize = pageSize;
+    state.taskPage = 1;
+    writeUrl(true);
     await loadTasks();
     paintTasks();
   });
