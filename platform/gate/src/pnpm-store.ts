@@ -1,7 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
+
+import { createTempDir } from "./temp-dir.ts";
+
+let ownedShimDir: string | undefined;
 
 export function sharedPnpmStoreDir(): string {
   const named = process.env.TRIO_PNPM_STORE;
@@ -14,9 +18,24 @@ export function pnpmStoreEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.Proc
   const store = sharedPnpmStoreDir();
   return {
     ...base,
+    CI: "true",
     TRIO_PNPM_STORE: store,
     npm_config_store_dir: store,
   };
+}
+
+function processShimDir(): string {
+  if (ownedShimDir !== undefined) return ownedShimDir;
+  ownedShimDir = createTempDir("trio-pnpm-store-shim-");
+  return ownedShimDir;
+}
+
+function writeIfChanged(path: string, content: string, mode?: number): void {
+  if (existsSync(path) && readFileSync(path, "utf8") === content) return;
+  const tmp = `${path}.${process.pid}.tmp`;
+  writeFileSync(tmp, content);
+  if (mode !== undefined) chmodSync(tmp, mode);
+  renameSync(tmp, path);
 }
 
 function shimRealPath(pnpmPath: string): string | undefined {
@@ -29,10 +48,14 @@ function shimRealPath(pnpmPath: string): string | undefined {
 function resolveRealPnpm(path: string): string | undefined {
   let current = path;
   for (let depth = 0; depth < 8; depth += 1) {
-    const next = shimRealPath(current);
-    if (next === undefined) return existsSync(current) ? current : undefined;
-    if (next === current) return undefined;
-    current = next;
+    const sidecar = join(dirname(current), "pnpm.real");
+    if (existsSync(sidecar)) {
+      const next = shimRealPath(current);
+      if (next === undefined || next === current) return undefined;
+      current = next;
+      continue;
+    }
+    return existsSync(current) ? current : undefined;
   }
   return undefined;
 }
@@ -97,9 +120,8 @@ export function pnpmStoreShimDir(realPnpm: string, shimDir: string): string {
   if (resolved === shim) {
     throw new Error("Fix: the pnpm store shim cannot wrap itself.");
   }
-  writeFileSync(join(shimDir, "pnpm.real"), `${resolved}\n`);
-  writeFileSync(shim, shimScript(resolved, sharedPnpmStoreDir()));
-  chmodSync(shim, 0o755);
+  writeIfChanged(join(shimDir, "pnpm.real"), `${resolved}\n`);
+  writeIfChanged(shim, shimScript(resolved, sharedPnpmStoreDir()), 0o755);
   return shimDir;
 }
 
@@ -107,7 +129,7 @@ export function withSharedPnpmStore(base: NodeJS.ProcessEnv = process.env): Node
   const env = pnpmStoreEnv(base);
   const real = pnpmOnPath(env.PATH);
   if (real === undefined) return env;
-  const shimDir = pnpmStoreShimDir(real, join(tmpdir(), "trio-pnpm-store-shim"));
+  const shimDir = pnpmStoreShimDir(real, processShimDir());
   const parts = (env.PATH ?? "").split(delimiter).filter((part) => part !== "" && part !== shimDir);
   env.PATH = `${shimDir}${delimiter}${parts.join(delimiter)}`;
   return env;
