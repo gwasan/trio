@@ -232,11 +232,13 @@ test("Mermaid nodes keep generous padding and the memory graph keeps mobile top 
   assert.match(markdown, /function fitMermaidNodes/);
   assert.match(markdown, /padX = 22/);
   const memory = workspaceClientMemory();
-  assert.match(memory, /const topPad = window\.innerWidth < 768 \? 36 : 20/);
+  assert.match(memory, /const topPad = window\.innerWidth < 768 \? 16 : 12/);
   assert.match(memory, /viewBox", "0 " \+ String\(-topPad\)/);
+  assert.match(memory, /const viewH = height \+ topPad/);
+  assert.match(memory, /Math\.round\(viewH \* zoom\)/);
   const styles = workspaceStyles();
-  assert.match(styles, /\.memory-graph \{[^}]*padding: 1\.15rem/);
-  assert.match(styles, /\.memory-graph \{ padding-top: 1\.45rem; \}/);
+  assert.match(styles, /\.memory-graph \{[^}]*padding: 1\.05rem/);
+  assert.match(styles, /\.memory-graph \{ padding-top: 1\.2rem; \}/);
   assert.match(styles, /\.mermaid-block \{ padding: 0\.85rem; background: #fff; overflow: visible; \}/);
 });
 

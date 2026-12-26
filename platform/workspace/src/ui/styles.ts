@@ -466,7 +466,7 @@ export function workspaceStyles(): string {
     .memory-tree .memory-node { margin-top: 0.55rem; }
     .kind-pills { display: flex; gap: 0.4rem; flex-wrap: wrap; max-width: 100%; }
     .kind-pills button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); background: #f7f8fb; }
-    .memory-graph { position: relative; min-height: 16rem; overflow: auto; max-width: 100%; border: 1px solid var(--line); border-radius: 12px; background: #fff; padding: 1.15rem 0.7rem 0.85rem; scroll-margin-top: 4.5rem; }
+    .memory-graph { position: relative; min-height: 16rem; overflow: auto; max-width: 100%; border: 1px solid var(--line); border-radius: 12px; background: #fff; padding: 1.05rem 0.7rem 0.85rem; scroll-margin-top: 4.5rem; }
     .memory-layer, details.roster { scroll-margin-top: 4.5rem; }
     .memory-group-label { font-size: 10px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; fill: #57606a; }
     .memory-svg { display: block; overflow: visible; }
@@ -582,7 +582,7 @@ export function workspaceStyles(): string {
       .toolbar button, .memory-filters button { white-space: nowrap; }
       .toolbar input[type="search"], .memory-filters input[aria-label="Search memory"] { grid-column: 1 / -1; }
       .kind-pills { gap: 0.35rem; }
-      .memory-graph { padding-top: 1.45rem; }
+      .memory-graph { padding-top: 1.2rem; }
       .overflow {
         left: 0.5rem;
         right: 0.5rem;
