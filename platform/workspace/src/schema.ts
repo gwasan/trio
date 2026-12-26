@@ -66,6 +66,41 @@ export const visualBlockSchema = z
   })
   .strict();
 
+export const memoryNodeTypeSchema = z.enum([
+  "ProductCharter",
+  "DomainRule",
+  "GlossaryTerm",
+  "Repository",
+  "ServiceContract",
+  "Decision",
+  "Squad",
+]);
+
+export const memoryWriteSchema = z
+  .object({
+    id: z.string().regex(CARD_ID).optional(),
+    nodeKey: z.string().regex(/^[a-z][a-z0-9:._/-]{0,127}$/).optional(),
+    type: memoryNodeTypeSchema.optional(),
+    title: z.string().trim().min(1).max(200).optional(),
+    content: z.string().trim().min(1).max(4000),
+    sourceRef: z.string().trim().min(1).max(400).optional(),
+    supersedesId: z.string().regex(CARD_ID).optional(),
+  })
+  .strict();
+
+export const memoryArchiveSchema = z
+  .object({
+    id: z.string().regex(CARD_ID),
+  })
+  .strict();
+
+export const memoryPurgeSchema = z
+  .object({
+    ids: z.array(z.string().regex(CARD_ID)).max(200).optional(),
+    olderThan: z.string().min(1).max(40).optional(),
+  })
+  .strict();
+
 export const chatRequestSchema = z
   .object({
     bot: z.string().regex(BOT_ID).default("chief-of-staff"),
@@ -141,6 +176,9 @@ export type SelectRequest = z.infer<typeof selectRequestSchema>;
 export type CustomBotSetup = z.infer<typeof customBotSchema>;
 export type HandoffDraft = z.infer<typeof handoffDraftSchema>;
 export type FlowGraph = z.infer<typeof flowGraphSchema>;
+export type MemoryWrite = z.infer<typeof memoryWriteSchema>;
+export type MemoryArchive = z.infer<typeof memoryArchiveSchema>;
+export type MemoryPurge = z.infer<typeof memoryPurgeSchema>;
 export type GraphNode = z.infer<typeof graphNodeSchema>;
 export type GraphEdge = z.infer<typeof graphEdgeSchema>;
 

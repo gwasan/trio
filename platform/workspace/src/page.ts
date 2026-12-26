@@ -75,6 +75,20 @@ export function renderWorkspace(input: {
     .gnode button { margin-top: 0.4rem; font: inherit; font-size: 0.75rem; }
     svg.edges { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; pointer-events: none; }
     .edge-label { font-size: 11px; fill: #6b7280; paint-order: stroke; stroke: #f3f4f6; stroke-width: 3px; }
+    .memory-layer { display: grid; gap: 0.7rem; max-width: 100%; }
+    .memory-layer h2 { margin: 0.4rem 0 0; font-size: 1rem; }
+    .memory-toolbar, .memory-filters { display: flex; gap: 0.45rem; flex-wrap: wrap; align-items: center; max-width: 100%; }
+    .memory-filters input, .memory-filters select { min-height: 2.4rem; width: auto; flex: 1 1 8rem; max-width: 100%; }
+    .memory-tree { display: grid; gap: 0.7rem; }
+    .memory-tree details > summary { cursor: pointer; }
+    .memory-tree details h3 { display: inline; }
+    .memory-node { display: grid; gap: 0.25rem; }
+    .memory-node input { width: auto; min-height: 0; }
+    .muted { color: var(--muted); font-size: 0.8rem; }
+    .memory-graph { position: relative; min-height: 16rem; overflow: auto; max-width: 100%; border: 1px solid var(--line); border-radius: 0.9rem; background: #f8fafc; }
+    .memory-gnode { position: absolute; width: min(10.5rem, calc(50% - 1.2rem)); }
+    .memory-edges { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+    .memory-inspect { display: grid; gap: 0.45rem; }
     @media (max-width: 720px) {
       header { padding: 0.65rem 0.75rem; }
       .gnode { width: 13.25rem; }
