@@ -29,6 +29,11 @@ function start() {
       res.end(JSON.stringify({ status: "ok" }));
       return;
     }
+    if (req.url === "/favicon.ico") {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
     res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
     res.end("lookup");
   }).listen(port, "0.0.0.0");
@@ -85,7 +90,7 @@ test("engineer prompt prefers Node built-ins and requires a customer-facing page
             { path: "public/style.css", content: "body { color: #0b1f3f; background: #2bc4b8; }\n" },
             {
               path: "Dockerfile",
-              content: "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nEXPOSE 3000\nCMD [\"node\", \"server.js\"]\n",
+              content: "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nEXPOSE 3000\nUSER node\nHEALTHCHECK CMD true\nCMD [\"node\", \"server.js\"]\n",
             },
           ],
           summary: "Add a lookup health service with tests and a Dockerfile.",
@@ -156,7 +161,7 @@ function passingManifest(summary: string): string {
       },
       {
         path: "Dockerfile",
-        content: "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nEXPOSE 3000\nCMD [\"node\", \"server.js\"]\n",
+        content: "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nEXPOSE 3000\nUSER node\nHEALTHCHECK CMD true\nCMD [\"node\", \"server.js\"]\n",
       },
     ],
     summary,
@@ -225,7 +230,7 @@ test("server module loads", () => {});
               },
               {
                 path: "Dockerfile",
-                content: "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nEXPOSE 3000\nCMD [\"node\", \"server.js\"]\n",
+                content: "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nEXPOSE 3000\nUSER node\nHEALTHCHECK CMD true\nCMD [\"node\", \"server.js\"]\n",
               },
             ],
             summary: "Broken lookup server with mixed modules.",
@@ -308,7 +313,7 @@ test("generateProduct accepts a root test.js wired through package.json scripts.
             { path: "test.js", content: passingNodeTest },
             {
               path: "Dockerfile",
-              content: "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nEXPOSE 3000\nCMD [\"node\", \"server.js\"]\n",
+              content: "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nEXPOSE 3000\nUSER node\nHEALTHCHECK CMD true\nCMD [\"node\", \"server.js\"]\n",
             },
           ],
           summary: "Add a lookup service with a root test.js file.",
@@ -359,6 +364,11 @@ createServer((req, res) => {
     res.end(JSON.stringify({ status: "ok" }));
     return;
   }
+  if (req.url === "/favicon.ico") {
+    res.writeHead(204);
+    res.end();
+    return;
+  }
   res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
   res.end("lookup");
 }).listen(port, "0.0.0.0");
@@ -376,7 +386,7 @@ test("installed dependency is importable", () => {
             },
             {
               path: "Dockerfile",
-              content: "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nEXPOSE 3000\nCMD [\"node\", \"src/server.js\"]\n",
+              content: "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nEXPOSE 3000\nUSER node\nHEALTHCHECK CMD true\nCMD [\"node\", \"src/server.js\"]\n",
             },
           ],
           summary: "Add a lookup service that imports an installed dependency.",
@@ -452,7 +462,7 @@ test("generateProduct runs node --check and repairs a JavaScript syntax error", 
               },
               {
                 path: "Dockerfile",
-                content: "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nEXPOSE 3000\nCMD [\"node\", \"server.js\"]\n",
+                content: "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nEXPOSE 3000\nUSER node\nHEALTHCHECK CMD true\nCMD [\"node\", \"server.js\"]\n",
               },
             ],
             summary: "Broken lookup server with an unclosed string.",
@@ -518,7 +528,7 @@ test("failing assertion", () => {
               },
               {
                 path: "Dockerfile",
-                content: "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nEXPOSE 3000\nCMD [\"node\", \"server.js\"]\n",
+                content: "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nEXPOSE 3000\nUSER node\nHEALTHCHECK CMD true\nCMD [\"node\", \"server.js\"]\n",
               },
             ],
             summary: "Lookup health service with a failing assertion.",
@@ -697,7 +707,7 @@ test("generateProduct succeeds when the model returns a delimited manifest", asy
             { path: "tests/health.test.js", content: passingNodeTest },
             {
               path: "Dockerfile",
-              content: "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nEXPOSE 3000\nCMD [\"node\", \"server.js\"]\n",
+              content: "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nEXPOSE 3000\nUSER node\nHEALTHCHECK CMD true\nCMD [\"node\", \"server.js\"]\n",
             },
           ],
           "Add a lookup health service from a delimited manifest.",
@@ -758,7 +768,7 @@ function start() {
       return;
     }
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-    res.end("<!doctype html><html><body><form><input name=\\"q\\"><button>Go</button></form></body></html>");
+    res.end("<!doctype html><html lang=\\"en\\"><head><meta name=\\"viewport\\" content=\\"width=device-width, initial-scale=1\\"><title>Lookup</title></head><body><main><form><label for=\\"q\\">Query</label><input id=\\"q\\" name=\\"q\\"><button>Go</button></form></main></body></html>");
   }).listen(port, "0.0.0.0");
 }
 if (require.main === module) start();
@@ -828,7 +838,7 @@ test("generateProduct fails npm run gate when generated server.js contains a com
             { path: "tests/health.test.js", content: passingNodeTest },
             {
               path: "Dockerfile",
-              content: "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nEXPOSE 3000\nCMD [\"node\", \"server.js\"]\n",
+              content: "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nEXPOSE 3000\nUSER node\nHEALTHCHECK CMD true\nCMD [\"node\", \"server.js\"]\n",
             },
           ],
           summary: "Add a lookup health service with a comment in server.js.",

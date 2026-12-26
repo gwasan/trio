@@ -42,7 +42,7 @@ test("GitHub delivery pushes to the target repository from its own checkout, nev
     const remotes = join(scratch, "remotes");
     const remote = join(remotes, "example/shop.git");
     repository(join(scratch, "seed"), {
-      Dockerfile: "FROM scratch\nCMD [\"true\"]\n",
+      Dockerfile: "FROM scratch\nUSER 65534\nHEALTHCHECK CMD true\nCMD [\"true\"]\n",
       "tests/app.test.ts": "export {};\n",
       "package.json": `${JSON.stringify({ scripts: { test: "node --test" } })}\n`,
     });

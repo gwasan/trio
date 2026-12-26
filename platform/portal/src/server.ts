@@ -88,6 +88,19 @@ function sessionValue(team: string, password: string): string {
   return createHmac("sha256", password).update(team).digest("hex");
 }
 
+function requestIsHttps(req: IncomingMessage): boolean {
+  const socket = req.socket as { encrypted?: boolean };
+  if (socket.encrypted === true) return true;
+  const forwarded = req.headers["x-forwarded-proto"];
+  const value = Array.isArray(forwarded) ? forwarded[0] : forwarded;
+  return typeof value === "string" && value.split(",")[0]?.trim().toLowerCase() === "https";
+}
+
+function sessionCookie(team: string, password: string, req: IncomingMessage): string {
+  const secure = requestIsHttps(req) ? "; Secure" : "";
+  return `trio_${team}=${sessionValue(team, password)}; HttpOnly; SameSite=Lax; Path=/${secure}`;
+}
+
 function cookieValue(header: string | undefined, name: string): string | undefined {
   if (header === undefined) return undefined;
   for (const part of header.split(";")) {
@@ -340,7 +353,7 @@ async function handlePasswords(req: IncomingMessage, res: ServerResponse, site: 
   }
   const extra: Record<string, string> = {};
   if (req.method === "POST" && expected !== undefined) {
-    extra["set-cookie"] = `trio_${team}=${sessionValue(team, expected)}; HttpOnly; SameSite=Lax; Path=/`;
+    extra["set-cookie"] = sessionCookie(team, expected, req);
   }
   // The container installs only trio, so a screen that imports other packages is left out.
   const main = await screenHtml(root, team).catch(() => "");
@@ -578,7 +591,7 @@ async function handle(
   const extra: Record<string, string> = {};
   if (req.method === "POST") {
     const expected = passwordFor(link, secrets) ?? "";
-    extra["set-cookie"] = `trio_${team}=${sessionValue(team, expected)}; HttpOnly; SameSite=Lax; Path=/`;
+    extra["set-cookie"] = sessionCookie(team, expected, req);
   }
   send(res, 200, "text/html; charset=utf-8", html, extra);
 }

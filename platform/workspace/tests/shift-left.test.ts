@@ -29,8 +29,13 @@ function start() {
       res.end(JSON.stringify({ status: "ok" }));
       return;
     }
+    if (req.url === "/favicon.ico") {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-    res.end("<!doctype html><title>lookup</title><h1>Lookup</h1>");
+    res.end("<!doctype html><html lang=\\"en\\"><head><meta name=\\"viewport\\" content=\\"width=device-width, initial-scale=1\\"><title>lookup</title></head><body><main><h1>Lookup</h1></main></body></html>");
   }).listen(port, "0.0.0.0");
 }
 if (require.main === module) start();
@@ -63,7 +68,7 @@ function passingFiles(overrides: Record<string, string> = {}): { path: string; c
     "package.json": `${JSON.stringify({ scripts: { test: "node --test", start: "node server.js", gate: "npm test" } }, null, 2)}\n`,
     "server.js": passingServer,
     "tests/health.test.js": passingTest,
-    Dockerfile: "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nEXPOSE 3000\nCMD [\"node\", \"server.js\"]\n",
+    Dockerfile: "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nEXPOSE 3000\nUSER node\nHEALTHCHECK CMD true\nCMD [\"node\", \"server.js\"]\n",
     ...overrides,
   };
   return Object.entries(files).map(([path, content]) => ({ path, content }));
@@ -171,7 +176,7 @@ test("a Dockerfile without CMD or ENTRYPOINT fails deterministic validation", ()
     writeFileSync(join(checkout, "Dockerfile"), "FROM node:22-alpine\nWORKDIR /app\n");
     const problems = productDockerfileProblems(checkout, "Dockerfile");
     assert.equal(problems.length > 0, true);
-    writeFileSync(join(checkout, "Dockerfile"), "FROM node:22-alpine\nCMD [\"node\", \"server.js\"]\n");
+    writeFileSync(join(checkout, "Dockerfile"), "FROM node:22-alpine\nUSER node\nHEALTHCHECK CMD true\nCMD [\"node\", \"server.js\"]\n");
     assert.deepEqual(productDockerfileProblems(checkout, "Dockerfile"), []);
     writeFileSync(join(checkout, "Dockerfile"), "FROM node:22-alpine\nCOPY package.json.\nCOPY..\nCMD [\"node\", \"server.js\"]\n");
     const copyProblems = productDockerfileProblems(checkout, "Dockerfile");
@@ -179,7 +184,7 @@ test("a Dockerfile without CMD or ENTRYPOINT fails deterministic validation", ()
       copyProblems.some((line) => line.includes(`Fix: Dockerfile COPY/ADD instruction needs at least two space-separated paths, e.g. "COPY package.json ." or "COPY . .".`)),
       true,
     );
-    writeFileSync(join(checkout, "Dockerfile"), "FROM node:22-alpine\nCOPY package.json .\nCOPY [\"server.js\", \".\"]\nCMD [\"node\", \"server.js\"]\n");
+    writeFileSync(join(checkout, "Dockerfile"), "FROM node:22-alpine\nCOPY package.json .\nCOPY [\"server.js\", \".\"]\nUSER node\nHEALTHCHECK CMD true\nCMD [\"node\", \"server.js\"]\n");
     assert.deepEqual(productDockerfileProblems(checkout, "Dockerfile"), []);
   } finally {
     rmSync(checkout, { recursive: true, force: true });
@@ -278,14 +283,16 @@ test("generated product gate script exits 0 and does not flag itself", async () 
     });
     assert.equal(result.ok, true, result.detail);
     attachProductGate(checkout);
+    const env = { ...process.env, NODE_PATH: join(process.cwd(), "node_modules") };
     const ran = spawnSync(process.execPath, ["scripts/trio-product-gate.mjs"], {
       cwd: checkout,
       encoding: "utf8",
-      timeout: 20_000,
+      timeout: 30_000,
+      env,
     });
     assert.equal(ran.status, 0, `${ran.stdout}\n${ran.stderr}`);
     assert.match(`${ran.stdout}\n${ran.stderr}`, /trio-product-gate: ok/);
-    const gated = spawnSync("npm", ["run", "gate"], { cwd: checkout, encoding: "utf8", timeout: 30_000 });
+    const gated = spawnSync("npm", ["run", "gate"], { cwd: checkout, encoding: "utf8", timeout: 30_000, env });
     assert.equal(gated.status, 0, `${gated.stdout}\n${gated.stderr}`);
   } finally {
     rmSync(checkout, { recursive: true, force: true });

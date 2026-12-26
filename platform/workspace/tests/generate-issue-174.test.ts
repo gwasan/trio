@@ -32,7 +32,7 @@ function start() {
       return;
     }
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-    res.end("<!doctype html><html><body><form><input name=\\"q\\"><button>Go</button></form></body></html>");
+    res.end("<!doctype html><html lang=\\"en\\"><head><meta name=\\"viewport\\" content=\\"width=device-width, initial-scale=1\\"><title>Lookup</title></head><body><main><form><label for=\\"q\\">Query</label><input id=\\"q\\" name=\\"q\\"><button>Go</button></form></main></body></html>");
   }).listen(port, "0.0.0.0");
 }
 if (require.main === module) start();
@@ -133,7 +133,7 @@ test("failing tail assertion", () => {
               },
               {
                 path: "Dockerfile",
-                content: "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nEXPOSE 3000\nCMD [\"node\", \"server.js\"]\n",
+                content: "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nEXPOSE 3000\nUSER node\nHEALTHCHECK CMD true\nCMD [\"node\", \"server.js\"]\n",
               },
             ],
             summary: "Alerts health service with a failing tail assertion.",
@@ -158,6 +158,11 @@ function start() {
       res.end(JSON.stringify({ status: "ok" }));
       return;
     }
+    if (req.url === "/favicon.ico") {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
     res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
     res.end("alerts");
   }).listen(port, "0.0.0.0");
@@ -177,7 +182,7 @@ test("health payload is ok", () => {
             },
             {
               path: "Dockerfile",
-              content: "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nEXPOSE 3000\nCMD [\"node\", \"server.js\"]\n",
+              content: "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nEXPOSE 3000\nUSER node\nHEALTHCHECK CMD true\nCMD [\"node\", \"server.js\"]\n",
             },
           ],
           summary: "Repair the alerts health test.",

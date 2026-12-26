@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, globSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { z } from "zod";
 
@@ -447,6 +448,15 @@ function childEnv(): NodeJS.ProcessEnv {
   for (const key of Object.keys(env)) {
     if (key.startsWith("NODE_TEST_")) delete env[key];
   }
+  let dir = dirname(fileURLToPath(import.meta.url));
+  while (dir !== dirname(dir)) {
+    const modules = join(dir, "node_modules");
+    if (existsSync(join(modules, "playwright")) && existsSync(join(modules, "axe-core"))) {
+      env.NODE_PATH = env.NODE_PATH === undefined || env.NODE_PATH === "" ? modules : env.NODE_PATH + ":" + modules;
+      break;
+    }
+    dir = dirname(dir);
+  }
   return env;
 }
 
@@ -557,10 +567,10 @@ function engineerPrompt(input: {
     "Generated servers and tests must never hardcode port 3000 or 8080. Bind an ephemeral port with server.listen(0) and read server.address().port, or run node --test with --test-concurrency=1.",
     "Keep summary under 300 characters (1-2 sentences) and put all code inside files (at least 1 file).",
     "Keep files concise. Do not regenerate unchanged files like README.md unless asked. Always close every block with <<<END_FILE>>>. Implement real working feature logic matching the brief. Never ship placeholder or dummy logic.",
-    "Write ZERO code comments (no `//` or `/* */`) unless a comment contains an external `https://` URL for an upstream bug.",
+    "Write ZERO code comments (no `//` or `/* */`) unless a comment contains an external `http://` or `https://` URL for an upstream bug.",
     "Return HTTP 204 for GET /favicon.ico so browsers never log a 404.",
-    "For any web app, render a real interactive HTML <form> with <input> and <button> on GET / and include EVERY exact #rrggbb hex colour requested in the issue/mission in the CSS.",
-    "The Dockerfile must contain FROM and CMD or ENTRYPOINT on the first attempt. The Dockerfile CMD must start the server so it listens on process.env.PORT || 3000 when the container runs. If the server module exports start(), call it when the file is executed directly, for example if (require.main === module) start().",
+    "For any web app, render a real interactive HTML <form> with <input> and <button> on GET / and include EVERY exact #rrggbb hex colour requested in the issue/mission in the CSS. HTML pages must include html lang=en, a main landmark, labelled controls, and a viewport meta tag with width=device-width and initial-scale=1, and must not overflow horizontally at 390x844.",
+    "The Dockerfile must contain FROM, a non-root USER, HEALTHCHECK, and CMD or ENTRYPOINT on the first attempt. The Dockerfile CMD must start the server so it listens on process.env.PORT || 3000 when the container runs. If the server module exports start(), call it when the file is executed directly, for example if (require.main === module) start().",
     "Export start() from server.js, call it ONLY inside if (require.main === module) { start(); }, and in tests call server.closeAllConnections?.(); server.close(); inside after() so node --test exits immediately.",
     "The HTTP server must answer GET / and GET /health with HTTP 200.",
     "Use CommonJS (require / module.exports) by default. Do not set \"type\": \"module\" in package.json unless the brief explicitly requires ESM. Never mix require inside a package.json that sets \"type\": \"module\".",

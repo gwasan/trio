@@ -34,11 +34,12 @@ export function renderPage(
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${escapeHtml(team)}</title>
   <style>
-    body { font-family: Georgia, serif; margin: 0; color: #1c1917; background: #faf7f2; }
-    header, main, aside { padding: 1.25rem 1.5rem; }
+    * { box-sizing: border-box; }
+    body { font-family: Georgia, serif; margin: 0; color: #1c1917; background: #faf7f2; overflow-x: hidden; max-width: 100%; }
+    header, main, aside { padding: 1.25rem 1.5rem; max-width: 100%; }
     header { background: #1c1917; color: #faf7f2; }
     header a { color: #faf7f2; }
-    nav ul { display: flex; gap: 1rem; padding: 0; list-style: none; }
+    nav ul { display: flex; flex-wrap: wrap; gap: 1rem; padding: 0; list-style: none; }
     table { border-collapse: collapse; width: 100%; background: white; }
     th, td { text-align: left; padding: 0.5rem 0.75rem; border-bottom: 1px solid #e7e5e4; }
     aside { border-top: 1px solid #d6d3d1; background: white; }
@@ -71,11 +72,12 @@ function renderGraphicalPage(team: string, main: string, teams: readonly string[
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${escapeHtml(team)}</title>
   <style>
-    body { font-family: Georgia, serif; margin: 0; color: #1c1917; background: #faf7f2; }
-    header, main, aside { padding: 1.25rem 1.5rem; }
+    * { box-sizing: border-box; }
+    body { font-family: Georgia, serif; margin: 0; color: #1c1917; background: #faf7f2; overflow-x: hidden; max-width: 100%; }
+    header, main, aside { padding: 1.25rem 1.5rem; max-width: 100%; }
     header { background: #1c1917; color: #faf7f2; }
     header a { color: #faf7f2; }
-    nav ul { display: flex; gap: 1rem; padding: 0; list-style: none; }
+    nav ul { display: flex; flex-wrap: wrap; gap: 1rem; padding: 0; list-style: none; }
     table { border-collapse: collapse; width: 100%; background: white; }
     th, td { text-align: left; padding: 0.5rem 0.75rem; border-bottom: 1px solid #e7e5e4; }
     aside { border-top: 1px solid #d6d3d1; background: white; }

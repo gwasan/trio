@@ -60,6 +60,20 @@ test("flow graph starts at Customer and supports expand, collapse, and connectio
   await expect(page.locator(".gnode").nth(1)).toBeVisible();
 });
 
+async function mobileViewportFits(page: import("@playwright/test").Page): Promise<boolean> {
+  return (await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")) as boolean;
+}
+
+test("home and team pages stay within a 390px mobile viewport", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await expect(page.locator('meta[name="viewport"]')).toHaveAttribute("content", /width=device-width/);
+  expect(await mobileViewportFits(page)).toBe(true);
+  await signIn(page, "payments");
+  await expect(page.locator('meta[name="viewport"]')).toHaveAttribute("content", /width=device-width/);
+  expect(await mobileViewportFits(page)).toBe(true);
+});
+
 test("written handoff appears on the customer-first graph", async ({ page }) => {
   await signIn(page, "payments");
   await page.getByLabel("Message").fill("Need a cross-team handoff to orders for the receipt contract");

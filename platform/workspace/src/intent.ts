@@ -66,6 +66,34 @@ export function acceptanceCriteria(request: string): string[] {
   ];
 }
 
+function titleCase(value: string): string {
+  return value.replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+function structuredSkills(request: string): string {
+  const listed = /(?:with\s+)?skills?\s*:?\s+(.+)$/i.exec(request)?.[1]?.trim();
+  if (listed !== undefined && listed !== "") {
+    const parts = listed
+      .replace(/\band\b/gi, ",")
+      .split(",")
+      .map((part) => part.trim())
+      .filter((part) => part !== "");
+    if (parts.length > 0) {
+      const text = parts.join(", ");
+      return /[.!?]$/.test(text) ? text : `${text}.`;
+    }
+  }
+  const duty = /\bthat\s+(.+)$/i.exec(request)?.[1]?.trim();
+  if (duty !== undefined && duty !== "") {
+    const text = duty.charAt(0).toUpperCase() + duty.slice(1);
+    return /[.!?]$/.test(text) ? text : `${text}.`;
+  }
+  if (/\b(incident|alert|reliab|sre|watch)/i.test(request)) {
+    return "Watch incidents, gather evidence, and recommend a fix.";
+  }
+  return "Carry out the specialist work named in the setup.";
+}
+
 export function proposeCustomBot(request: string): {
   id: string;
   role: string;
@@ -74,19 +102,21 @@ export function proposeCustomBot(request: string): {
   triggers: string[];
   limits: string;
 } {
-  const named = /(?:add|create|set up|setup)\s+(?:a|an)\s+(.+?)\s+bot\b/i.exec(request)?.[1]?.trim();
-  const role = named === undefined || named === "" ? "Specialist" : named.replace(/\b\w/g, (ch) => ch.toUpperCase());
+  const named =
+    /(?:bot\s+(?:named|called)\s+)([A-Za-z][\w -]{0,60}?)(?:\s+with\b|\s+that\b|$)/i.exec(request)?.[1]?.trim() ??
+    /(?:add|create|set up|setup)\s+(?:a|an)\s+(.+?)\s+bot\b/i.exec(request)?.[1]?.trim();
+  const roleBase = named === undefined || named === "" ? "Specialist" : titleCase(named);
+  const role = /\bbot$/i.test(roleBase) ? roleBase : `${roleBase} bot`;
   const watches = /\b(incident|alert|reliab|sre|watch)/i.test(request);
   return {
-    id: role
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 48) || "specialist",
-    role: `${role} bot`,
-    skills: watches
-      ? "Watch incidents, gather evidence, and recommend a fix."
-      : `Carry out specialist work for: ${request.slice(0, 160)}`,
+    id:
+      roleBase
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 48) || "specialist",
+    role,
+    skills: structuredSkills(request),
     tools: watches ? ["logs", "secret://incident-channel"] : ["secret://github-token"],
     triggers: watches ? ["alert"] : ["chat"],
     limits: "Recommend only. Production changes need a human yes on a card.",

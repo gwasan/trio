@@ -54,6 +54,11 @@ createServer((req, res) => {
     res.end(JSON.stringify({ status: "ok" }));
     return;
   }
+  if (req.url === "/favicon.ico") {
+    res.writeHead(204);
+    res.end();
+    return;
+  }
   res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
   res.end("lookup");
 }).listen(port, "0.0.0.0");
@@ -70,7 +75,7 @@ test("health payload is ok", () => {
     },
     {
       path: "Dockerfile",
-      content: "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nEXPOSE 3000\nCMD [\"node\", \"src/server.js\"]\n",
+      content: "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nEXPOSE 3000\nUSER node\nHEALTHCHECK CMD true\nCMD [\"node\", \"src/server.js\"]\n",
     },
   ],
   summary: "Add a lookup HTTP service with /health, tests, and a Dockerfile.",
@@ -156,11 +161,11 @@ test("delivery inspects latest origin/main and keeps earlier teams' files", asyn
     const seed = join(scratch, "seed");
     repository(seed, {
       "README.md": "shop\n",
-      "lookup/contacts.js": "export const team = 'lookup';\n",
+      "lookup/contacts.js": "const team = 'lookup';\nvoid team;\n",
     });
     git(scratch, "clone", "--bare", seed, remote);
     githubEnv(scratch, remotes);
-    writeFileSync(join(seed, "lookup/contacts.js"), "export const team = 'lookup';\nexport const ready = true;\n");
+    writeFileSync(join(seed, "lookup/contacts.js"), "const team = 'lookup';\nconst ready = true;\nvoid team;\nvoid ready;\n");
     git(seed, "add", "lookup/contacts.js");
     git(seed, "commit", "-m", "lookup landed on main");
     git(seed, "remote", "add", "origin", remote);
@@ -179,7 +184,7 @@ test("delivery inspects latest origin/main and keeps earlier teams' files", asyn
           ...generatedApp,
           files: [
             ...generatedApp.files,
-            { path: "verification/check.js", content: "export const team = 'verification';\n" },
+            { path: "verification/check.js", content: "const team = 'verification';\nvoid team;\n" },
           ],
         });
       }),
@@ -283,7 +288,7 @@ test("missing model credentials fall back to marker delivery, and a live generat
     const remote = join(remotes, "example/shop.git");
     repository(join(scratch, "seed"), {
       "README.md": "shop\n",
-      Dockerfile: "FROM scratch\nCMD [\"true\"]\n",
+      Dockerfile: "FROM scratch\nUSER 65534\nHEALTHCHECK CMD true\nCMD [\"true\"]\n",
       "tests/app.test.ts": "export {};\n",
       "package.json": `${JSON.stringify({ scripts: { test: "node --test" } })}\n`,
     });
