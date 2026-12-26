@@ -40,11 +40,24 @@ test("graphical answers render, and a state click opens a row", { timeout: 120_0
     const page = await browser.newPage();
     await page.goto(`http://127.0.0.1:${address.port}/team/payments`);
     await page.locator("#password").fill("correct-horse");
-    await page.getByRole("button", { name: "Open" }).click();
-    await page.locator("#graphical-form").waitFor();
+    await page.getByRole("button", { name: "Open workspace" }).click();
+    await page.locator("#chat-form").waitFor();
+    await page.locator("#chat-form button").waitFor({ state: "visible" });
+    await page.waitForFunction(() => {
+      const button = document.querySelector("#chat-form button");
+      return button instanceof HTMLButtonElement && button.disabled === false;
+    });
 
     await ask(page, "show me a list of pull requests merged", "Table");
-    await page.locator("[data-answer='Table']").last().getByRole("button", { name: "18" }).waitFor();
+    const table = page.locator("#chat-log [data-answer='Table']").last();
+    await table.getByRole("button", { name: "18" }).waitFor();
+    if (await page.locator("#chat-form [data-answer]").count()) throw new Error("graphical answer rendered outside the chat stream");
+    const answerBox = await table.boundingBox();
+    const formBox = await page.locator("#chat-form").boundingBox();
+    if (answerBox === null || formBox === null || answerBox.y >= formBox.y) {
+      throw new Error("graphical answer is not inline above the composer");
+    }
+    if (await page.getByText("No screen in this step.").count()) throw new Error("detached empty screen pane is still rendered");
     await page.locator("[data-answer='Table']").last().screenshot({ path: join(shots, "merged-pull-requests.png") });
 
     await ask(page, "show me a list of big and small features", "GroupedList");
@@ -77,6 +90,6 @@ test("graphical answers render, and a state click opens a row", { timeout: 120_0
 
 async function ask(page: import("playwright").Page, text: string, intent: string): Promise<void> {
   await page.locator("#message").fill(text);
-  await page.locator("#graphical-form button").click();
+  await page.locator("#chat-form button").click();
   await page.locator(`[data-answer='${intent}'] h3`).waitFor();
 }

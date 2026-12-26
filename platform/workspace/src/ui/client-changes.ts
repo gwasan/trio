@@ -121,6 +121,14 @@ function paintChanges() {
     if (change.issueUrl) links.append(chipLink(shortRef(change.issueUrl, "Issue"), change.issueUrl));
     if (change.pullUrl) links.append(chipLink(shortRef(change.pullUrl, "PR"), change.pullUrl));
     card.append(links);
+    card.addEventListener("click", (event) => {
+      if (event.target.closest("input, a, button, summary")) return;
+      openInspector(change.title || "Change", [
+        pill(change.status, statusTone(change.status)),
+        change.issueUrl ? chipLink(shortRef(change.issueUrl, "Issue"), change.issueUrl) : el("span"),
+        change.pullUrl ? chipLink(shortRef(change.pullUrl, "PR"), change.pullUrl) : el("span"),
+      ]);
+    });
     if (change.qaEvidence) {
       const fold = el("details", { class: "fold" });
       fold.append(el("summary", { text: "Verification evidence" }));
@@ -157,6 +165,7 @@ function paintGraphInspect() {
   }
   host.hidden = false;
   host.replaceChildren();
+  openInspector(node.title || "Node", []);
   host.append(el("h3", { text: node.title || "Node" }));
   host.append(el("p", { text: node.path && node.path !== node.title ? node.path : (node.title || "") }));
   host.append(el("p", { class: "muted", text: "Team: " + (node.owner || team) }));

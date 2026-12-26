@@ -138,6 +138,15 @@ function paintTasks() {
     if (task.issueUrl) links.append(chipLink(shortRef(task.issueUrl, "Issue"), task.issueUrl));
     if (task.pullUrl) links.append(chipLink(shortRef(task.pullUrl, "PR"), task.pullUrl));
     card.append(links);
+    card.addEventListener("click", (event) => {
+      if (event.target.closest("input, a, button, summary")) return;
+      openInspector(task.title || "Task", [
+        el("p", { text: task.status || "" }),
+        task.qaVerdict ? pill("QA " + task.qaVerdict, statusTone(task.qaVerdict)) : el("span"),
+        task.issueUrl ? chipLink(shortRef(task.issueUrl, "Issue"), task.issueUrl) : el("span"),
+        task.pullUrl ? chipLink(shortRef(task.pullUrl, "PR"), task.pullUrl) : el("span"),
+      ]);
+    });
     if (task.qaEvidence) {
       let evidence = [];
       try { evidence = JSON.parse(task.qaEvidence); } catch { evidence = []; }

@@ -112,6 +112,7 @@ function paintMemory() {
       text: view[1],
       "aria-pressed": state.memoryView === view[0] ? "true" : "false",
       onclick: async () => {
+        closeInspector();
         state.memoryView = view[0];
         state.memoryPage = 1;
         writeUrl(true);
@@ -293,6 +294,10 @@ function paintMemory() {
       el("button", { type: "button", class: "ghost", text: "Bulk Purge", onclick: () => purgeMemory() }),
     ]);
     host.append(inspect);
+    openInspector(node.title || "Memory", [
+      el("p", { text: node.content || "" }),
+      el("p", { class: "muted", text: memoryMeta(node) }),
+    ]);
   }
   return host;
 }
@@ -352,9 +357,14 @@ function paintBots() {
 function showTab(tab) {
   state.tab = tab;
   document.body.setAttribute("data-tab", tab);
-  for (const button of document.querySelectorAll("nav.tabs button")) {
+  for (const button of document.querySelectorAll(".nav-view")) {
     button.setAttribute("aria-selected", button.getAttribute("data-tab") === tab ? "true" : "false");
   }
+  closeDrawer();
+  closeOverflow();
+  closeInspector();
+  if (tab !== "bots") state.memoryInspect = null;
+  if (tab !== "changes") state.graphInspect = null;
   for (const panel of document.querySelectorAll(".panel")) panel.classList.remove("active");
   const panel = document.getElementById(tab === "chat" ? "chat" : "panel-" + tab);
   if (panel) panel.classList.add("active");
@@ -387,15 +397,10 @@ async function paint() {
 
 async function boot() {
   readUrl();
+  bindShell();
   showTab(state.tab);
   writeUrl(false);
-  const switcher = document.getElementById("team-switch");
-  if (switcher) {
-    switcher.addEventListener("change", () => {
-      location.href = "/team/" + switcher.value;
-    });
-  }
-  for (const button of document.querySelectorAll("nav.tabs button")) {
+  for (const button of document.querySelectorAll(".nav-view")) {
     button.addEventListener("click", () => {
       showTab(button.getAttribute("data-tab"));
       writeUrl(true);
@@ -447,6 +452,7 @@ async function boot() {
   });
   document.getElementById("chat-form").addEventListener("submit", async (event) => {
     event.preventDefault();
+    if (document.body.getAttribute("data-graphical") === "1") return;
     const field = document.getElementById("message");
     const message = field.value.trim();
     if (!message) return;

@@ -99,7 +99,9 @@ test("the portal serves seeded payments and the chat panel", async () => {
     const orders = await fetch(`http://127.0.0.1:${port}/team/orders`, {
       headers: { authorization: "Bearer other-horse" },
     });
-    assert.match(await orders.text(), /No screen in this step/);
+    const ordersHtml = await orders.text();
+    assert.match(ordersHtml, /orders workspace/);
+    assert.equal(ordersHtml.includes("No screen in this step."), false);
   } finally {
     server.close();
     await once(server, "close");

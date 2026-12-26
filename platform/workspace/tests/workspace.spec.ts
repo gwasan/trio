@@ -15,8 +15,14 @@ function password(team: string): string {
 async function signIn(page: import("@playwright/test").Page, team: string): Promise<void> {
   await page.goto(`/team/${team}`);
   await page.getByLabel("Password").fill(password(team));
-  await page.getByRole("button", { name: "Open" }).click();
+  await page.getByRole("button", { name: "Open workspace" }).click();
   await expect(page.getByRole("heading", { name: `${team} workspace` })).toBeVisible();
+}
+
+async function goView(page: import("@playwright/test").Page, name: string): Promise<void> {
+  const width = page.viewportSize()?.width ?? 1280;
+  if (width < 768) await page.getByRole("button", { name: "Open menu" }).click();
+  await page.getByRole("button", { name, exact: true }).click();
 }
 
 test("ranked option cards persist across reload and custom bots stay on this team", async ({ page }) => {
@@ -26,7 +32,7 @@ test("ranked option cards persist across reload and custom bots stay on this tea
   const later = page.getByRole("button", { name: /Ask me later/ });
   if (await later.count()) await later.last().click();
   await expect(page.getByRole("button", { name: /Approve and build/ }).first()).toBeVisible();
-  await expect(page.getByText("Primary / Recommended").first()).toBeVisible();
+  await expect(page.locator("#chat-log [data-rank='1'] .badge-rec").first()).toHaveText("Recommended");
   await page.getByRole("button", { name: /Approve and build/ }).last().click();
   await expect(page.getByText("Selected: Approve and build").first()).toBeVisible();
   await expect(page.getByText("approve-build", { exact: true })).toHaveCount(0);
@@ -45,7 +51,7 @@ test("ranked option cards persist across reload and custom bots stay on this tea
 test("flow graph starts at Customer and supports expand, collapse, and connection toggles", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await signIn(page, "payments");
-  await page.getByRole("button", { name: "Changes", exact: true }).click();
+  await goView(page, "Changes");
   await page.getByRole("button", { name: "Flow Graph", exact: true }).click();
   await expect(page.getByRole("button", { name: "Expand all" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Collapse all" })).toBeVisible();
@@ -91,7 +97,7 @@ test("written handoff appears on the customer-first graph", async ({ page }) => 
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await page.getByRole("button", { name: /Create written handoff/ }).last().click();
   await expect(page.getByText("Wrote the cross-team handoff issue.").first()).toBeVisible();
-  await page.getByRole("button", { name: "Changes", exact: true }).click();
+  await goView(page, "Changes");
   await page.getByRole("button", { name: "Flow Graph", exact: true }).click();
   const customer = page.locator("[data-node='customer']");
   await customer.scrollIntoViewIfNeeded();

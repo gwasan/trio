@@ -16,11 +16,11 @@ const shown = /^[A-Za-z0-9 .,'’:-]{1,200}$/;
 const catalog = buildCatalog(renderers, __TRIO_CATALOG_PARTS__);
 
 function boot(): void {
-  const form = document.querySelector("#graphical-form");
-  const log = document.querySelector("#graphical-log");
+  const form = document.querySelector("#graphical-form") ?? document.querySelector("#chat-form");
+  const log = document.querySelector("#graphical-log") ?? document.querySelector("#chat-log");
   const field = document.querySelector("#message");
   if (!(form instanceof HTMLFormElement) || !(log instanceof HTMLElement) || !(field instanceof HTMLTextAreaElement)) return;
-  const team = form.dataset.team ?? "";
+  const team = form.dataset.team ?? location.pathname.split("/")[2] ?? "";
   bindAction((name, context) => {
     void post(team, log, {
       version: "v0.9",
@@ -68,6 +68,7 @@ async function post(team: string, log: HTMLElement, body: unknown): Promise<void
   const intent = typeof record.intent === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(record.intent) ? record.intent : "answer";
   const section = document.createElement("section");
   section.dataset.answer = intent;
+  section.className = log.id === "chat-log" ? "bubble assistant graphical-answer" : "";
   log.append(section);
   let rendered = false;
   const accepted = acceptForRender(__TRIO_CATALOG_SCHEMA__, record.messages, () => {
@@ -101,6 +102,16 @@ async function post(team: string, log: HTMLElement, body: unknown): Promise<void
       return;
     }
     createRoot(section).render(createElement(A2uiSurface, { surface }));
+    requestAnimationFrame(() => {
+      const host = section.closest("#chat-log");
+      if (!(host instanceof HTMLElement)) {
+        section.scrollIntoView({ block: "start", inline: "nearest" });
+        return;
+      }
+      const logBox = host.getBoundingClientRect();
+      const nodeBox = section.getBoundingClientRect();
+      host.scrollTop += nodeBox.top - logBox.top - 8;
+    });
   } catch {
     note(section, "The answer did not match the catalog and was not rendered.");
   }

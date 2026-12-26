@@ -15,8 +15,14 @@ function password(team: string): string {
 async function signIn(page: import("@playwright/test").Page, team: string): Promise<void> {
   await page.goto(`/team/${team}`);
   await page.getByLabel("Password").fill(password(team));
-  await page.getByRole("button", { name: "Open" }).click();
+  await page.getByRole("button", { name: "Open workspace" }).click();
   await expect(page.getByRole("heading", { name: `${team} workspace` })).toBeVisible();
+}
+
+async function goView(page: import("@playwright/test").Page, name: string): Promise<void> {
+  const width = page.viewportSize()?.width ?? 1280;
+  if (width < 768) await page.getByRole("button", { name: "Open menu" }).click();
+  await page.getByRole("button", { name, exact: true }).click();
 }
 
 async function assertNoOverflow(page: import("@playwright/test").Page): Promise<void> {
@@ -52,7 +58,7 @@ for (const viewport of [
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect(page.getByText("Saved to team memory.").first()).toBeVisible();
 
-    await page.getByRole("button", { name: "Bots & Memory", exact: true }).click();
+    await goView(page, "Memory & Bots");
     await expect(page.getByRole("heading", { name: "Spend and usage" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Tree", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Timeline", exact: true })).toBeVisible();
@@ -95,7 +101,7 @@ test("orders sees a fact remembered by payments in workspace memory", async ({ p
   await expect(page.getByText("Saved to team memory.").first()).toBeVisible();
 
   await signIn(page, "orders");
-  await page.getByRole("button", { name: "Bots & Memory", exact: true }).click();
+  await goView(page, "Memory & Bots");
   await expect(page.locator("#panel-bots").getByText("shared charter mission").first()).toBeVisible();
   await assertNoOverflow(page);
 });
