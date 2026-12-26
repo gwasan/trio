@@ -22,7 +22,7 @@ function stubProvider(reply: (message: string) => string): ModelProvider {
   };
 }
 
-test("plan chat prose strips mermaid fences and ranked plan lists when option cards render", async () => {
+test("plan chat prose keeps the mermaid diagram and strips ranked plan lists when option cards render", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "trio-plan-hygiene-"));
   const store = openTeamStore({ team: "lookup", dataDir });
   try {
@@ -46,7 +46,8 @@ test("plan chat prose strips mermaid fences and ranked plan lists when option ca
     await handleChat(ctx, "chief-of-staff", "Build a contact lookup web app with a backend search API");
     const last = store.listMessages("chief-of-staff").filter((message) => message.role === "assistant").at(-1);
     assert.ok(last !== undefined);
-    assert.equal(last.text.includes("```mermaid"), false);
+    assert.equal(last.text.includes("```mermaid"), true);
+    assert.match(last.text, /Customer-->Lookup/);
     assert.equal(/Ranked plans:/i.test(last.text), false);
     assert.equal(/^\s*1\.\s+Minimal MVP/m.test(last.text), false);
     const card = optionCardSchema.parse(last.blocks.find((block) => block.kind === "option-card")?.payload);

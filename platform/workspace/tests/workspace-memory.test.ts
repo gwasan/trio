@@ -221,6 +221,7 @@ test("repo refresh writes deterministic repository, route, schema, and package n
     writeFileSync(join(root, "packages", "ledger", "package.json"), JSON.stringify({ name: "@shop/ledger" }));
     writeFileSync(join(root, "src", "routes", "health.ts"), "export const path = '/health';\n");
     writeFileSync(join(root, "schemas", "contact.schema.json"), JSON.stringify({ title: "Contact" }));
+    writeFileSync(join(root, "openapi.yaml"), "openapi: 3.0.3\npaths:\n  /health:\n    get:\n      responses:\n        '200':\n          description: up\n");
     const first = refreshRepoMemory(memory, {
       team: "payments",
       targetRoot: root,
@@ -232,14 +233,23 @@ test("repo refresh writes deterministic repository, route, schema, and package n
     assert.equal(keys.some((key) => key.startsWith("route:")), true);
     assert.equal(keys.some((key) => key.startsWith("schema:")), true);
     assert.equal(keys.some((key) => key.startsWith("package:")), true);
+    assert.equal(keys.some((key) => key.startsWith("api:")), true);
+    const nodes = memory.listNodes({ status: "active", pageSize: 100 }).items;
+    const repo = nodes.find((node) => node.nodeKey === "repo:shop");
+    const pkg = nodes.find((node) => node.nodeKey.startsWith("package:"));
+    const route = nodes.find((node) => node.nodeKey.startsWith("route:"));
+    assert.ok(repo !== undefined && pkg !== undefined && route !== undefined);
+    const edges = memory.listEdges();
+    assert.equal(edges.some((edge) => edge.fromId === repo.id && edge.toId === pkg.id && edge.relation === "owns"), true);
+    assert.equal(edges.some((edge) => edge.fromId === repo.id && edge.toId === route.id && edge.relation === "implements"), true);
     writeFileSync(join(root, "src", "routes", "health.ts"), "export const path = '/healthz';\n");
     refreshRepoMemory(memory, {
       team: "payments",
       targetRoot: root,
       targetRepos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
     });
-    const route = memory.listNodes({ status: "active", query: "health", pageSize: 20 }).items.find((node) => node.nodeKey.startsWith("route:"));
-    assert.equal(route?.content.includes("/healthz"), true);
+    const refreshedRoute = memory.listNodes({ status: "active", query: "health", pageSize: 20 }).items.find((node) => node.nodeKey.startsWith("route:"));
+    assert.equal(refreshedRoute?.content.includes("/healthz"), true);
     const superseded = memory.listNodes({ status: "superseded", pageSize: 50 }).items.filter((node) => node.nodeKey.startsWith("route:"));
     assert.equal(superseded.length >= 1, true);
   } finally {

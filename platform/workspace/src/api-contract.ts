@@ -1,6 +1,8 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
+import { parse } from "yaml";
+
 import type { WorkspaceMemory } from "../../team-store/src/workspace-memory.ts";
 
 const SKIP = new Set([".git", "node_modules", "dist", "test-results", "coverage", ".next", ".trio", ".trio-delivery"]);
@@ -74,28 +76,43 @@ function dtoFields(text: string): string[] {
   return [...new Set(fields)];
 }
 
-function openApiContracts(file: string, text: string): ApiContract[] {
+function openApiDoc(text: string): { paths?: Record<string, Record<string, unknown>> } | undefined {
   try {
-    const doc = JSON.parse(text) as { paths?: Record<string, Record<string, unknown>> };
-    const paths = doc.paths ?? {};
-    const contracts: ApiContract[] = [];
-    for (const [path, methods] of Object.entries(paths)) {
-      if (methods === null || typeof methods !== "object") continue;
-      for (const method of Object.keys(methods)) {
-        if (!/^(get|post|put|patch|delete)$/i.test(method)) continue;
-        const upper = method.toUpperCase();
-        contracts.push({
-          nodeKey: `api:${slug(upper)}:${slug(path)}`,
-          title: `${upper} ${path}`,
-          content: JSON.stringify({ method: upper, path, source: "openapi", body: text.slice(0, 400) }),
-          sourceRef: file,
-        });
-      }
+    const parsed = JSON.parse(text) as unknown;
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+      return parsed as { paths?: Record<string, Record<string, unknown>> };
     }
-    return contracts;
   } catch {
-    return [];
   }
+  try {
+    const parsed = parse(text) as unknown;
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+      return parsed as { paths?: Record<string, Record<string, unknown>> };
+    }
+  } catch {
+  }
+  return undefined;
+}
+
+function openApiContracts(file: string, text: string): ApiContract[] {
+  const doc = openApiDoc(text);
+  if (doc === undefined) return [];
+  const paths = doc.paths ?? {};
+  const contracts: ApiContract[] = [];
+  for (const [path, methods] of Object.entries(paths)) {
+    if (methods === null || typeof methods !== "object") continue;
+    for (const method of Object.keys(methods)) {
+      if (!/^(get|post|put|patch|delete)$/i.test(method)) continue;
+      const upper = method.toUpperCase();
+      contracts.push({
+        nodeKey: `api:${slug(upper)}:${slug(path)}`,
+        title: `${upper} ${path}`,
+        content: JSON.stringify({ method: upper, path, source: "openapi", body: text.slice(0, 400) }),
+        sourceRef: file,
+      });
+    }
+  }
+  return contracts;
 }
 
 export function extractApiContracts(root: string): ApiContract[] {
@@ -110,7 +127,7 @@ export function extractApiContracts(root: string): ApiContract[] {
     } catch {
       continue;
     }
-    if (/(?:openapi|swagger)\.json$/i.test(rel)) {
+    if (/(?:openapi|swagger)\.(json|ya?ml)$/i.test(rel)) {
       for (const contract of openApiContracts(rel, text)) contracts.set(contract.nodeKey, contract);
     }
     if (/\.dto\.ts$/i.test(rel) || /\/dto\//i.test(rel)) {

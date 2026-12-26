@@ -19,10 +19,10 @@ test.afterAll(() => {
 test("AC1", async ({ page }) => {
   const secret = password();
   await page.goto("/team/payments");
-  await expect(page.getByRole("heading", { name: "Password" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
   await page.getByLabel("Password").fill("not-the-password");
   await page.getByRole("button", { name: "Open workspace" }).click();
-  await expect(page.getByRole("heading", { name: "Password" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
   await page.getByLabel("Password").fill(secret);
   await page.getByRole("button", { name: "Open workspace" }).click();
   await expect(page.getByRole("heading", { name: "payments workspace" })).toBeVisible();

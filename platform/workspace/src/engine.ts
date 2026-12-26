@@ -563,10 +563,16 @@ export function stripMermaidFences(diagram: string): string {
 
 function stripPlanProse(replyText: string): string {
   return replyText
-    .replace(/```mermaid[\s\S]*?```/gi, "")
     .replace(/\n*Ranked plans:\s*(?:\n\s*\d+\.\s+[^\n]+)+/gi, "")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+}
+
+function withDiagram(text: string, modeled: ModelChat | undefined): string {
+  const diagram = modeled?.diagram === undefined ? "" : stripMermaidFences(modeled.diagram);
+  if (diagram === "") return text;
+  if (text.includes("```mermaid") || text.includes(diagram)) return text;
+  return `${text}\n\n\`\`\`mermaid\n${diagram}\n\`\`\``.trim();
 }
 
 function optionFitScore(
@@ -593,9 +599,9 @@ export function rankPlanOptions(
 }
 
 function renderModeledReply(modeled: ModelChat | undefined, fallback: string, cardsShown: boolean): string {
-  if (modeled === undefined || modeled.reply === "") return fallback;
-  if (cardsShown) return stripPlanProse(modeled.reply);
-  return modeled.reply;
+  if (modeled === undefined || modeled.reply === "") return withDiagram(fallback, modeled);
+  const prose = cardsShown ? stripPlanProse(modeled.reply) : modeled.reply;
+  return withDiagram(prose, modeled);
 }
 
 function rankedOptions(

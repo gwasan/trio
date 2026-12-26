@@ -33,7 +33,7 @@ export function planCard(
     openEnded: true,
     purpose: "plan",
     options: ranked([
-      { id: "approve-build", label: "Approve and build", detail: "Recommended. Dispatch Engineer, then Quality Assurance." },
+      { id: "approve-build", label: "Approve and build", detail: "Dispatch Engineer, then Quality Assurance." },
       { id: "adjust-scope", label: "Adjust scope", detail: "Keep chatting to narrow or widen the request." },
       { id: "hold", label: "Hold for now", detail: "Save the plan without starting work." },
     ]),
@@ -60,7 +60,7 @@ export function customBotCard(cardId: string, setup: Record<string, unknown>): O
     openEnded: false,
     purpose: "custom-bot",
     options: ranked([
-      { id: "approve-bot", label: "Approve and add bot", detail: "Recommended. Persist this bot in this team only." },
+      { id: "approve-bot", label: "Approve and add bot", detail: "Persist this bot in this team only." },
       { id: "revise-bot", label: "Revise setup", detail: "Describe the change in chat." },
       { id: "cancel-bot", label: "Cancel", detail: "Do not add a bot." },
     ]),
@@ -78,7 +78,7 @@ export function handoffCard(cardId: string, draft: Record<string, unknown>): Opt
     openEnded: false,
     purpose: "handoff",
     options: ranked([
-      { id: "approve-handoff", label: "Create written handoff", detail: "Recommended. Record an auditable issue." },
+      { id: "approve-handoff", label: "Create written handoff", detail: "Record an auditable issue." },
       { id: "revise-handoff", label: "Revise handoff", detail: "Change the target team or contract." },
       { id: "cancel-handoff", label: "Cancel", detail: "Do not open a handoff." },
     ]),
@@ -96,7 +96,7 @@ export function deployCard(cardId: string, taskId: string): OptionCard {
     openEnded: false,
     purpose: "deploy",
     options: ranked([
-      { id: "merge-deploy", label: "Merge and deploy", detail: "Recommended. QA evidence is recorded." },
+      { id: "merge-deploy", label: "Merge and deploy", detail: "QA evidence is recorded." },
       { id: "hold-release", label: "Hold release", detail: "Keep the pull request open." },
     ]),
     context: { taskId },

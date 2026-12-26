@@ -11,7 +11,7 @@ import { handleWorkspaceRequest, renderWorkspace } from "../../workspace/src/ind
 import { missingPortalSettings } from "./access.ts";
 import { portalLinks, type PortalLink } from "./links.ts";
 import { loadPasswordFile, passwordMatches, presentedPassword, type TeamPasswords } from "./passwords.ts";
-import { renderIndex, renderPage, renderPassword } from "./page.ts";
+import { renderIndex, renderNotFound, renderPage, renderPassword } from "./page.ts";
 
 export type PortalOptions = {
   readonly root?: string;
@@ -317,7 +317,7 @@ async function handlePasswords(req: IncomingMessage, res: ServerResponse, site: 
   const nested = /^\/team\/([a-z][a-z0-9-]{0,31})(\/.*)?$/.exec(path);
   const team = nested?.[1];
   if (team === undefined || !Object.hasOwn(passwords, team)) {
-    send(res, 404, "text/plain; charset=utf-8", "Not found");
+    send(res, 404, "text/html; charset=utf-8", renderNotFound());
     return;
   }
   const expected = passwords[team];
@@ -349,7 +349,7 @@ async function handlePasswords(req: IncomingMessage, res: ServerResponse, site: 
       return;
     }
     if (req.method === "POST") {
-      send(res, 401, "text/html; charset=utf-8", renderPassword(team, teams));
+      send(res, 401, "text/html; charset=utf-8", renderPassword(team, teams, [], "That password did not match. Try again."));
       return;
     }
     send(res, 200, "text/html; charset=utf-8", renderPassword(team, teams));
@@ -555,12 +555,12 @@ async function handle(
   const listed = /^\/v1\/([a-z][a-z0-9-]{0,31})$/.exec(path)?.[1];
   const team = listed ?? /^\/team\/([a-z][a-z0-9-]{0,31})$/.exec(path)?.[1];
   if (team === undefined) {
-    send(res, 404, "text/plain; charset=utf-8", "Not found");
+    send(res, 404, "text/html; charset=utf-8", renderNotFound());
     return;
   }
   const link = linkFor(root, team);
   if (link === undefined) {
-    send(res, 404, "text/plain; charset=utf-8", "Not found");
+    send(res, 404, listed === undefined ? "text/html; charset=utf-8" : "text/plain; charset=utf-8", listed === undefined ? renderNotFound() : "Not found");
     return;
   }
   let presented = bearer(req.headers.authorization);
@@ -575,7 +575,7 @@ async function handle(
     const browserPage =
       listed === undefined && req.method !== "POST" && bearer(authorization) === undefined && !basicAttempt;
     if (!browserPage) {
-      send(res, 401, listed !== undefined ? "text/plain; charset=utf-8" : "text/html; charset=utf-8", listed !== undefined ? unauthorized(missing) : renderPassword(team, teams, missing));
+      send(res, 401, listed !== undefined ? "text/plain; charset=utf-8" : "text/html; charset=utf-8", listed !== undefined ? unauthorized(missing) : renderPassword(team, teams, missing, req.method === "POST" ? "That password did not match. Try again." : ""));
       return;
     }
     send(res, 200, "text/html; charset=utf-8", renderPassword(team, teams, missing));

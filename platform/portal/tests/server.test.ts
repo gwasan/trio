@@ -60,7 +60,8 @@ test("the portal serves seeded payments and the chat panel", async () => {
     assert.match(html, /pay_test_1001/);
     assert.match(html, /Test fare, harbour ferry/);
     assert.match(html, /id="chat"/);
-    assert.equal(html.includes("disabled"), false);
+    assert.equal(/<textarea id="message"[^>]*disabled/.test(html), false);
+    assert.equal(/<button class="send"[^>]*disabled/.test(html), false);
     assert.match(html, /Message the chief of staff for payments/);
     assert.match(html, /payments workspace/);
     assert.match(html, />Tasks</);

@@ -8,6 +8,7 @@ import {
   type MemoryStatus,
 } from "../../team-store/src/workspace-memory.ts";
 import { workspaceClientSource } from "./client.ts";
+import { mermaidClientSource } from "./mermaid-bundle.ts";
 import { loadConfiguredTeams, loadTargetRepos, resolveDataDir, resolveTargetRoot } from "./config.ts";
 import { productCheckoutPath } from "./generate-products.ts";
 import { loadProductWorkspace, productsForTeam, roleModel } from "./product-config.ts";
@@ -81,6 +82,29 @@ function contextFor(team: string, root: string, dataDir: string | undefined): En
     actor: team,
     onProgress: () => notify(team),
   };
+}
+
+function refreshConnectedMemory(memory: ReturnType<typeof openWorkspaceMemory>, root: string, dataDir: string | undefined): void {
+  const resolved = resolveDataDir(dataDir, root);
+  const workspace = loadProductWorkspace(root);
+  for (const team of loadConfiguredTeams(root)) {
+    const repos = loadTargetRepos(root, team);
+    const store = openTeamStore({ team, dataDir: resolved });
+    try {
+      const targetRoot = resolveTargetRoot(team, repos, root, dirname(store.file));
+      refreshRepoMemory(memory, {
+        team,
+        targetRepos: repos,
+        targetRoots: [
+          ...(targetRoot === undefined ? [] : [targetRoot]),
+          ...productsForTeam(workspace, team).map((product) => productCheckoutPath(root, product)),
+        ],
+        ...(targetRoot === undefined ? {} : { targetRoot }),
+      });
+    } finally {
+      store.close();
+    }
+  }
 }
 
 function notify(team: string): void {
@@ -177,6 +201,15 @@ export async function handleWorkspaceRequest(input: {
     return true;
   }
 
+  if (rest === "/mermaid.js") {
+    try {
+      send(input.res, 200, "text/javascript; charset=utf-8", await mermaidClientSource());
+    } catch {
+      send(input.res, 500, "text/plain; charset=utf-8", "The diagram script could not be built.");
+    }
+    return true;
+  }
+
   if (rest === "/events") {
     input.res.writeHead(200, {
       "content-type": "text/event-stream",
@@ -197,8 +230,19 @@ export async function handleWorkspaceRequest(input: {
   try {
     if (rest === "/workspace" && (input.req.method === "GET" || input.req.method === "HEAD")) {
       const bot = new URL(input.req.url ?? "/", "http://127.0.0.1").searchParams.get("bot") ?? undefined;
-      send(input.res, 200, "application/json; charset=utf-8", JSON.stringify(snapshot(ctx, bot ?? undefined)));
-      return true;
+      let lastError: unknown;
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        try {
+          send(input.res, 200, "application/json; charset=utf-8", JSON.stringify(snapshot(ctx, bot ?? undefined)));
+          return true;
+        } catch (error) {
+          lastError = error;
+          const message = error instanceof Error ? error.message : String(error);
+          if (!message.includes("locked") && !message.includes("busy")) throw error;
+          await new Promise((resolveWait) => setTimeout(resolveWait, 40 * (attempt + 1)));
+        }
+      }
+      throw lastError instanceof Error ? lastError : new Error("Fix: workspace stayed locked.");
     }
     if (rest === "/messages" && (input.req.method === "GET" || input.req.method === "HEAD")) {
       const query = collectionQuery(new URL(input.req.url ?? "/", "http://127.0.0.1"));
@@ -307,15 +351,7 @@ export async function handleWorkspaceRequest(input: {
       for (let attempt = 0; attempt < 8; attempt += 1) {
         const memory = openWorkspaceMemory({ dataDir: resolveDataDir(input.dataDir, input.root) });
         try {
-          refreshRepoMemory(memory, {
-            team: input.team,
-            targetRepos: ctx.targetRepos,
-            targetRoots: [
-              ...(ctx.targetRoot === undefined ? [] : [ctx.targetRoot]),
-              ...productsForTeam(loadProductWorkspace(input.root), input.team).map((product) => productCheckoutPath(input.root, product)),
-            ],
-            ...(ctx.targetRoot === undefined ? {} : { targetRoot: ctx.targetRoot }),
-          });
+          refreshConnectedMemory(memory, input.root, input.dataDir);
           if (query.view === "tree") {
             send(input.res, 200, "application/json; charset=utf-8", JSON.stringify(memory.tree(listQuery)));
             return true;

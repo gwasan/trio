@@ -259,7 +259,7 @@ test("a 401 names each missing portal setting and never the secret", () => {
       const names = missing.every((name) => html.includes(`Set ${name}.`));
       const hidden = !html.includes(sample.secret);
       const statusIsDenied = missing.length === 0 || names;
-      return hidden && statusIsDenied && html.includes("<h1>Password</h1>");
+      return hidden && statusIsDenied && html.includes("<h1>Sign in</h1>");
     }),
     { seed: SEED, numRuns: RUNS },
   );

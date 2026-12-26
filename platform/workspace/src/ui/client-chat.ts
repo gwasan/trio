@@ -25,24 +25,43 @@ function renderBlocks(blocks) {
     const payload = block.payload || {};
     if (block.kind === "option-card") wrap.append(renderCard(payload));
     else if (block.kind === "plan") {
-      const card = el("div", { class: "card" }, [el("h3", { text: "Plan" })]);
-      const details = el("details", { class: "fold" });
+      const card = el("div", { class: "card plan-card" }, [el("h3", { text: "Plan" })]);
+      if (payload.humanGoal || payload.request) card.append(el("p", { text: payload.humanGoal || payload.request }));
+      const details = el("details", { class: "fold", open: "open" });
       details.append(el("summary", { text: "Acceptance criteria" }));
-      if (payload.humanGoal || payload.request) details.append(el("p", { text: "Human goal: " + (payload.humanGoal || payload.request) }));
-      if (payload.engineeringBrief) details.append(el("p", { text: payload.engineeringBrief }));
-      const checks = el("ul", { class: "checklist" });
-      for (const item of payload.criteria || []) checks.append(el("li", { text: item }));
-      if ((payload.criteria || []).length > 0) details.append(checks);
+      if (payload.engineeringBrief) details.append(el("p", { class: "muted", text: payload.engineeringBrief }));
+      if ((payload.criteria || []).length > 0) {
+        const checks = el("ul", { class: "checklist" });
+        for (const item of payload.criteria || []) checks.append(el("li", { text: item }));
+        details.append(checks);
+      }
       card.append(details);
+      const planFiles = fileList(payload.files);
+      if (planFiles) {
+        card.append(el("p", { class: "skill-label", text: "Files" }));
+        card.append(planFiles);
+      }
       wrap.append(card);
     } else if (block.kind === "qa-evidence") {
-      const card = el("div", { class: "card" }, [
-        el("h3", { text: "QA evidence" }),
-        pill(verdictLabel(payload.verdict), statusTone(payload.verdict)),
+      const card = el("div", { class: "card qa-card" }, [
+        el("div", { class: "card-head" }, [
+          el("h3", { text: "QA evidence" }),
+          pill(verdictLabel(payload.verdict), statusTone(payload.verdict)),
+        ]),
       ]);
-      const logs = el("details", { class: "fold" });
-      logs.append(el("summary", { text: "Raw logs" }));
-      for (const item of payload.evidence || []) logs.append(el("p", { text: (item.assertion || "") + " (" + (item.status || "") + ")" }));
+      const rows = evidenceRows(payload.evidence || [], true);
+      if (rows) card.append(rows);
+      else card.append(el("p", { class: "muted", text: "No checks recorded yet." }));
+      const logs = el("details", { class: "fold raw-logs" });
+      const summary = el("summary", { text: "Show raw logs" });
+      logs.append(summary);
+      logs.addEventListener("toggle", () => {
+        summary.textContent = logs.open ? "Hide raw logs" : "Show raw logs";
+        if (logs.open) logs.scrollIntoView({ block: "nearest", inline: "nearest" });
+      });
+      const items = payload.evidence || [];
+      if (items.length === 0) logs.append(el("p", { class: "muted", text: "No log lines recorded." }));
+      for (const item of items) logs.append(el("p", { text: (item.assertion || item.name || "check") + " · " + evidenceLabel(item.status) }));
       card.append(logs);
       wrap.append(card);
     } else if (block.kind === "spend") {
@@ -59,19 +78,27 @@ function renderBlocks(blocks) {
         el("button", { class: "ghost", text: "Open flow graph", onclick: () => { state.graphOpen = true; showTab("changes"); writeUrl(true); } }),
       ]));
     } else if (block.kind === "completion") {
-      const card = el("div", { class: "card" }, [
-        el("h3", { text: "Shipped" }),
-        pill(verdictLabel(payload.qaVerdict), statusTone(payload.qaVerdict)),
+      const card = el("div", { class: "card shipped-card" }, [
+        el("div", { class: "card-head" }, [
+          el("h3", { text: "Shipped" }),
+          pill(verdictLabel(payload.qaVerdict), statusTone(payload.qaVerdict)),
+        ]),
       ]);
       const links = el("div", { class: "row-actions" });
       if (payload.liveUrl) links.append(chipLink("Live preview", payload.liveUrl));
       if (payload.issueUrl) links.append(chipLink(shortRef(payload.issueUrl, "Issue"), payload.issueUrl));
       if (payload.pullUrl) links.append(chipLink(shortRef(payload.pullUrl, "PR"), payload.pullUrl));
       card.append(links);
+      const shippedFiles = fileList(payload.files);
+      if (shippedFiles) {
+        card.append(el("p", { class: "skill-label", text: "Changed files" }));
+        card.append(shippedFiles);
+      }
       const template = document.getElementById("live-screen");
       if (template) {
         const preview = el("div", { class: "live-product" });
         preview.append(template.content.cloneNode(true));
+        presentLiveProduct(preview);
         card.append(preview);
         card.append(el("button", {
           class: "ghost",
@@ -82,6 +109,7 @@ function renderBlocks(blocks) {
             if (!host) return;
             host.hidden = false;
             host.replaceChildren(template.content.cloneNode(true));
+            presentLiveProduct(host);
             openInspector("Screen preview", [host]);
           },
         }));
@@ -138,16 +166,41 @@ function chosenOptionIds(cardId) {
   return ids;
 }
 
+function latestChatFocus() {
+  const log = document.getElementById("chat-log");
+  if (!log) return null;
+  const bubbles = log.querySelectorAll("[data-message]");
+  const last = bubbles.length > 0 ? bubbles[bubbles.length - 1] : null;
+  if (!last) return null;
+  return last.querySelector("[data-card]") || last.querySelector("[data-answer]") || last.querySelector(".card") || last;
+}
+
 function revealInChat(node) {
   const log = document.getElementById("chat-log");
   if (!log) return;
-  if (!node) {
+  const focus = node && node.isConnected ? node : latestChatFocus();
+  if (!focus) {
     log.scrollTop = log.scrollHeight;
     return;
   }
+  const bubble = focus.closest("[data-message]") || focus;
+  const target = focus.closest("[data-card], [data-answer], .card") || focus;
   const logBox = log.getBoundingClientRect();
-  const nodeBox = node.getBoundingClientRect();
-  log.scrollTop += nodeBox.top - logBox.top - 8;
+  const pad = 8;
+  const fits = (box) => box.height > 0 && box.height <= log.clientHeight - pad * 2;
+  const pin = (box) => {
+    log.scrollTop += box.top - logBox.top - pad;
+  };
+  const bubbleBox = bubble.getBoundingClientRect();
+  if (fits(bubbleBox)) {
+    pin(bubbleBox);
+    return;
+  }
+  const targetBox = target.getBoundingClientRect();
+  pin(fits(targetBox) ? targetBox : bubbleBox);
+  const settled = target.getBoundingClientRect();
+  const overflow = settled.bottom - (log.getBoundingClientRect().bottom - pad);
+  if (fits(targetBox) && overflow > 0) log.scrollTop += overflow;
 }
 
 function renderCard(card) {
@@ -184,7 +237,7 @@ function renderCard(card) {
         head.append(el("span", { class: "badge-rec", text: "Recommended" }));
       }
       button.append(head);
-      if (option.detail) button.append(el("div", { class: "option-detail", text: option.detail }));
+      if (option.detail) button.append(el("div", { class: "option-detail", text: String(option.detail).replace(/^Recommended\\.\\s*/i, "") }));
       button.addEventListener("click", async () => {
         if (card.mode === "multi") {
           if (selected.has(option.id)) selected.delete(option.id);
@@ -218,9 +271,11 @@ function renderCard(card) {
   }
   if (card.skippable) box.append(el("button", { class: "ghost", type: "button", text: "Skip", onclick: () => choose(card.id, [], true) }));
   if (card.openEnded) {
+    const custom = el("div", { class: "custom-answer" });
     const input = el("input", { type: "text", placeholder: "Optional custom answer" });
-    box.append(input);
-    box.append(el("button", { class: "ghost", type: "button", text: "Send custom", onclick: () => choose(card.id, [], false, input.value) }));
+    custom.append(input);
+    custom.append(el("button", { class: "ghost", type: "button", text: "Send custom", onclick: () => choose(card.id, [], false, input.value) }));
+    box.append(custom);
   }
   return box;
 }
@@ -270,7 +325,7 @@ async function loadChat() {
 function paintChatToolbar() {
   const bar = document.getElementById("chat-toolbar");
   bar.replaceChildren();
-  const search = el("input", { type: "search", "aria-label": "Search chat", placeholder: "Search chat" });
+  const search = el("input", { type: "search", "aria-label": "Search chat", placeholder: "Filter messages" });
   search.value = state.chatQuery;
   const applySearch = async () => {
     state.chatQuery = search.value.trim();
@@ -290,7 +345,7 @@ function paintChatToolbar() {
     type: "button",
     class: "ghost",
     text: "Search chat",
-    onclick: () => { search.focus(); },
+    onclick: () => { void applySearch(); },
   }));
   bar.append(search);
   bar.append(el("button", {
@@ -317,6 +372,8 @@ function paintChatToolbar() {
       writeUrl(true);
       await loadChat();
       paintChat();
+      const latest = document.getElementById("chat-log");
+      if (latest) latest.scrollTop = latest.scrollHeight;
     },
   }));
   bar.append(el("button", {
@@ -367,7 +424,27 @@ function paintChat() {
   const log = document.getElementById("chat-log");
   log.replaceChildren();
   const messages = (state.chat && state.chat.items) || [];
-  if (messages.length === 0) log.append(el("p", { class: "empty", text: "No messages yet. Send a request to start." }));
+  if (messages.length === 0) {
+    const empty = el("div", { class: "card empty-card" }, [
+      el("h3", { text: state.chatQuery ? "No matching messages" : "No messages yet" }),
+      el("p", { class: "muted", text: state.chatQuery ? "Try a different search, or clear the query to see the full chat." : "Send a request to start." }),
+    ]);
+    if (state.chatQuery) {
+      empty.append(el("button", {
+        type: "button",
+        class: "solid",
+        text: "Clear search",
+        onclick: async () => {
+          state.chatQuery = "";
+          state.chatPage = 1;
+          writeUrl(true);
+          await loadChat();
+          paintChat();
+        },
+      }));
+    }
+    log.append(empty);
+  }
   for (const message of messages) {
     const bubble = el("div", { class: "bubble " + message.role, "data-message": message.id });
     const pick = el("input", { type: "checkbox", "aria-label": "Select chat item" });
@@ -375,36 +452,65 @@ function paintChat() {
     pick.addEventListener("change", () => { state.chatSelected[message.id] = pick.checked; });
     const pickWrap = el("label", { class: "pick" });
     pickWrap.append(pick);
+    pickWrap.append(el("span", { class: "pick-label", text: "Select" }));
     const who = el("div", { class: "who" });
-    who.append(el("span", { text: message.role === "user" ? "You" : botName(message.bot) }));
-    who.append(el("span", { text: (message.createdAt || "").replace("T", " ").slice(0, 16) }));
-    bubble.append(pickWrap);
+    const identity = el("div", { class: "who-id" });
+    if (message.role === "user") identity.append(monogram("user", "YO"));
+    else identity.append(monogram(message.bot));
+    identity.append(el("span", { class: "who-name", text: message.role === "user" ? "You" : botName(message.bot) }));
+    who.append(identity);
+    who.append(el("span", { class: "who-time", text: formatStamp(message.createdAt) }));
+    who.append(pickWrap);
     bubble.append(who);
     if (message.selection) bubble.append(el("span", { class: "pill", text: "Selected: " + selectionLabel(message.selection) }));
-    else if (message.text) bubble.append(renderMarkdown(message.text));
+    else if (message.text) {
+      const prose = renderMarkdown(message.text);
+      if (message.role === "user") bubble.append(prose);
+      else {
+        const body = el("div", { class: "card message-card" });
+        body.append(prose);
+        bubble.append(body);
+      }
+    }
     bubble.append(renderBlocks(message.blocks));
     if (message.role !== "user") {
       bubble.addEventListener("click", (event) => {
         if (event.target.closest("button, input, a, summary, textarea")) return;
+        const card = event.target.closest("[data-card], .qa-card, .card:not(.message-card)");
+        if (card) {
+          openInspector(card.querySelector("h3") ? card.querySelector("h3").textContent : botName(message.bot), [inspectClone(card)]);
+          return;
+        }
         if (!message.blocks || message.blocks.length === 0) return;
         openInspector(botName(message.bot), [renderBlocks(message.blocks)]);
       });
     }
     log.append(bubble);
   }
-  const last = log.querySelector("[data-message]:last-child");
-  const focus = last && (last.querySelector("[data-card]") || last.querySelector("[data-answer]") || last.querySelector(".card") || last);
+  void hydrateMermaid(log);
+  const focus = latestChatFocus();
   revealInChat(focus);
+  requestAnimationFrame(() => revealInChat(latestChatFocus()));
+}
+
+function shortRole(role) {
+  if (role === "Chief of Staff") return "Chief";
+  if (role === "Compliance & Site Reliability") return "SRE";
+  if (role === "Quality Assurance") return "QA";
+  return role;
 }
 
 function paintSwitcher() {
   const bar = document.getElementById("bot-switcher");
-  bar.replaceChildren();
+  if (!bar) return;
   const bots = (state.snap && state.snap.bots) || [];
+  if (bots.length === 0) return;
+  bar.replaceChildren();
+  const compact = window.innerWidth < 768 || document.body.getAttribute("data-inspect") === "open";
   for (const bot of bots) {
-    bar.append(el("button", {
+    const button = el("button", {
       type: "button",
-      text: bot.role,
+      "aria-label": bot.role,
       "aria-pressed": bot.id === state.bot ? "true" : "false",
       onclick: async () => {
         state.bot = bot.id;
@@ -413,7 +519,10 @@ function paintSwitcher() {
         state.snap = await api("/workspace?bot=" + encodeURIComponent(state.bot));
         await paint();
       },
-    }));
+    });
+    button.append(monogram(bot.id));
+    button.append(el("span", { class: "switcher-label", text: compact ? shortRole(bot.role) : bot.role }));
+    bar.append(button);
   }
 }
 `;

@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
-import type { MemoryNodeType, WorkspaceMemory } from "../../team-store/src/workspace-memory.ts";
+import type { MemoryNode, MemoryNodeType, WorkspaceMemory } from "../../team-store/src/workspace-memory.ts";
 import { recordApiContracts } from "./api-contract.ts";
 import type { TargetRepo } from "./schema.ts";
 
@@ -129,12 +129,75 @@ export function refreshRepoMemory(memory: WorkspaceMemory, input: RepoRefreshInp
   const roots = [...new Set([...(input.targetRoots ?? []), ...(input.targetRoot === undefined ? [] : [input.targetRoot])])].filter(
     (root) => existsSync(root),
   );
-  if (roots.length === 0) return { written };
-
   for (const root of roots) {
     written += refreshOneRoot(memory, input.team, root);
   }
+  linkWorkspaceMemory(memory);
   return { written };
+}
+
+function allActiveNodes(memory: WorkspaceMemory) {
+  const items: MemoryNode[] = [];
+  let page = 1;
+  for (;;) {
+    const listed = memory.listNodes({ status: "active", page, pageSize: 100 });
+    items.push(...listed.items);
+    if (listed.items.length === 0 || items.length >= listed.total) break;
+    page += 1;
+  }
+  return items;
+}
+
+function ensureEdge(
+  memory: WorkspaceMemory,
+  fromId: string,
+  toId: string,
+  relation: "owns" | "depends_on" | "implements" | "constrains" | "supersedes",
+): void {
+  if (fromId === toId) return;
+  const exists = memory.listEdges({ relation }).some((edge) => edge.fromId === fromId && edge.toId === toId);
+  if (!exists) memory.addEdge({ fromId, toId, relation });
+}
+
+function linkWorkspaceMemory(memory: WorkspaceMemory): void {
+  const nodes = allActiveNodes(memory);
+  const squads = nodes.filter((node) => node.type === "Squad");
+  const repos = nodes.filter((node) => node.type === "Repository" && node.nodeKey.startsWith("repo:"));
+  const packages = nodes.filter((node) => node.nodeKey.startsWith("package:"));
+  const contracts = nodes.filter((node) => node.type === "ApiContract" || node.type === "ServiceContract");
+  const charters = nodes.filter((node) => node.type === "ProductCharter");
+  const rules = nodes.filter((node) => node.type === "DomainRule");
+  const glossary = nodes.filter((node) => node.nodeKey.startsWith("glossary:"));
+  const tokens = nodes.filter((node) => node.nodeKey.startsWith("token:"));
+  const decisions = nodes.filter((node) => node.type === "Decision");
+  const architecture = charters.find((node) => node.nodeKey === "charter:architecture") ?? charters[0];
+  const product = charters.find((node) => node.nodeKey === "charter:product-name") ?? charters[0];
+
+  for (const squad of squads) {
+    for (const repo of repos.filter((node) => node.team === squad.team)) {
+      ensureEdge(memory, squad.id, repo.id, "owns");
+    }
+    for (const decision of decisions.filter((node) => node.team === squad.team)) {
+      ensureEdge(memory, squad.id, decision.id, "owns");
+    }
+  }
+  for (const repo of repos) {
+    for (const pkg of packages.filter((node) => node.team === repo.team)) {
+      ensureEdge(memory, repo.id, pkg.id, "owns");
+    }
+    for (const contract of contracts.filter((node) => node.team === repo.team)) {
+      ensureEdge(memory, repo.id, contract.id, "implements");
+    }
+    for (const token of tokens.filter((node) => node.team === repo.team)) {
+      ensureEdge(memory, repo.id, token.id, "owns");
+    }
+  }
+  if (architecture !== undefined) {
+    for (const rule of rules) ensureEdge(memory, architecture.id, rule.id, "constrains");
+  }
+  if (product !== undefined) {
+    for (const term of glossary) ensureEdge(memory, product.id, term.id, "constrains");
+  }
 }
 
 function refreshOneRoot(memory: WorkspaceMemory, team: string, targetRoot: string): number {

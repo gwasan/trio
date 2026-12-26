@@ -60,6 +60,11 @@ function nodeId(prefix: string, value: string): string {
   return raw.slice(0, 128);
 }
 
+function handoffTitle(source: string, target: string): string {
+  const cap = (value: string) => value.replace(/\b\w/g, (letter) => letter.toUpperCase());
+  return `${cap(source)} → ${cap(target)}`;
+}
+
 export function buildFlowGraph(input: GraphInput): FlowGraph {
   const changedPaths = input.changedPaths ?? [];
   const nodes: GraphNode[] = [
@@ -172,7 +177,7 @@ export function buildFlowGraph(input: GraphInput): FlowGraph {
     const node: GraphNode = {
       id: nodeId("handoff:", handoff.id),
       type: "handoff",
-      title: `${handoff.sourceTeam} to ${handoff.targetTeam}`,
+      title: handoffTitle(handoff.sourceTeam, handoff.targetTeam),
       path: handoff.issueUrl.slice(0, 240),
       owner: handoff.targetTeam,
       attributes: [
@@ -239,8 +244,8 @@ export function buildCustomerFlowGraph(input: GraphInput & { readonly title?: st
     {
       id: "page",
       type: "service",
-      title: "GET /",
-      path: "http:/",
+      title: "Home page",
+      path: "/",
       owner: input.team,
       attributes: [{ label: "Route", value: "GET /" }],
       changed: false,
@@ -249,8 +254,8 @@ export function buildCustomerFlowGraph(input: GraphInput & { readonly title?: st
     {
       id: "health",
       type: "service",
-      title: "GET /health",
-      path: "http:/health",
+      title: "Health check",
+      path: "/health",
       owner: input.team,
       attributes: [{ label: "Route", value: "GET /health" }],
       changed: false,
@@ -267,7 +272,7 @@ export function buildCustomerFlowGraph(input: GraphInput & { readonly title?: st
     const node: GraphNode = {
       id: nodeId("handoff:", handoff.id),
       type: "handoff",
-      title: `${handoff.sourceTeam} to ${handoff.targetTeam}`,
+      title: handoffTitle(handoff.sourceTeam, handoff.targetTeam),
       path: handoff.issueUrl.slice(0, 240),
       owner: handoff.targetTeam,
       attributes: [

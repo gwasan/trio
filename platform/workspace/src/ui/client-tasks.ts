@@ -68,6 +68,7 @@ function paintTaskToolbar() {
       paintTasks();
     },
   }));
+  if (((state.tasks && state.tasks.items) || []).length === 0) return;
   bar.append(el("button", {
     type: "button",
     class: "ghost",
@@ -82,7 +83,7 @@ function paintTaskToolbar() {
   bar.append(el("button", {
     type: "button",
     class: "ghost",
-    text: "Select older than 30d",
+    text: "Older than 30 days",
     onclick: () => {
       for (const task of (state.tasks && state.tasks.items) || []) {
         if (olderThan30d(task.updatedAt)) state.taskSelected[task.id] = true;
@@ -121,18 +122,20 @@ function paintTasks() {
   const list = document.getElementById("task-list");
   list.replaceChildren();
   const items = (state.tasks && state.tasks.items) || [];
-  if (items.length === 0) list.append(el("p", { class: "empty", text: "No tasks yet. Approve a plan in Chat to start delivery." }));
+  if (items.length === 0) list.append(el("div", { class: "card empty-card" }, [
+    el("h3", { text: "No tasks yet" }),
+    el("p", { class: "empty", text: "Approve a plan in Chat to start delivery." }),
+  ]));
   for (const task of items) {
     const card = el("article", { class: "card", "data-task": task.id });
     const pick = el("input", { type: "checkbox", "aria-label": "Select task" });
     pick.checked = !!state.taskSelected[task.id];
     pick.addEventListener("change", () => { state.taskSelected[task.id] = pick.checked; });
-    card.append(pick);
-    card.append(el("h3", { text: task.title }));
+    card.append(cardHead(task.title, pick));
     const meta = el("div", { class: "row-actions" });
-    meta.append(pill(task.status, statusTone(task.status)));
-    if (task.qaVerdict) meta.append(pill("QA " + task.qaVerdict, statusTone(task.qaVerdict)));
-    meta.append(el("span", { class: "muted", text: (task.updatedAt || "").replace("T", " ").slice(0, 16) }));
+    meta.append(pill(statusLabel(task.status), statusTone(task.status)));
+    if (showQaPill(task.status, task.qaVerdict)) meta.append(pill(qaLabel(task.qaVerdict), statusTone(task.qaVerdict)));
+    meta.append(el("span", { class: "muted", text: formatStamp(task.updatedAt) }));
     card.append(meta);
     const links = el("div", { class: "row-actions" });
     if (task.issueUrl) links.append(chipLink(shortRef(task.issueUrl, "Issue"), task.issueUrl));
@@ -140,22 +143,32 @@ function paintTasks() {
     card.append(links);
     card.addEventListener("click", (event) => {
       if (event.target.closest("input, a, button, summary")) return;
-      openInspector(task.title || "Task", [
-        el("p", { text: task.status || "" }),
-        task.qaVerdict ? pill("QA " + task.qaVerdict, statusTone(task.qaVerdict)) : el("span"),
-        task.issueUrl ? chipLink(shortRef(task.issueUrl, "Issue"), task.issueUrl) : el("span"),
-        task.pullUrl ? chipLink(shortRef(task.pullUrl, "PR"), task.pullUrl) : el("span"),
-      ]);
+      const inspect = [
+        pill(statusLabel(task.status), statusTone(task.status)),
+        el("p", { class: "muted", text: formatStamp(task.updatedAt) }),
+      ];
+      if (showQaPill(task.status, task.qaVerdict)) inspect.push(pill(qaLabel(task.qaVerdict), statusTone(task.qaVerdict)));
+      const inspectLinks = el("div", { class: "row-actions" });
+      if (task.issueUrl) inspectLinks.append(chipLink(shortRef(task.issueUrl, "Issue"), task.issueUrl));
+      if (task.pullUrl) inspectLinks.append(chipLink(shortRef(task.pullUrl, "PR"), task.pullUrl));
+      if (inspectLinks.childNodes.length > 0) inspect.push(inspectLinks);
+      const rows = evidenceRows(task.qaEvidence, true);
+      if (rows) inspect.push(rows);
+      openInspector(task.title || "Task", inspect);
     });
     if (task.qaEvidence) {
-      let evidence = [];
-      try { evidence = JSON.parse(task.qaEvidence); } catch { evidence = []; }
+      const rows = evidenceRows(task.qaEvidence, true);
+      if (rows) card.append(rows);
       const fold = el("details", { class: "fold" });
-      fold.append(el("summary", { text: "View raw logs" }));
-      if (Array.isArray(evidence) && evidence.length > 0) {
-        for (const item of evidence) fold.append(el("p", { text: (item.assertion || item.name || "check") + " (" + (item.status || "") + ")" }));
+      const summary = el("summary", { text: "Show raw logs" });
+      fold.append(summary);
+      fold.addEventListener("toggle", () => { summary.textContent = fold.open ? "Hide raw logs" : "Show raw logs"; });
+      if (rows) {
+        let evidence = [];
+        try { evidence = JSON.parse(task.qaEvidence); } catch { evidence = []; }
+        for (const item of evidence) fold.append(el("p", { text: (item.assertion || item.name || "check") + " · " + evidenceLabel(item.status) }));
       } else {
-        fold.append(el("p", { text: task.qaEvidence }));
+        fold.append(el("p", { class: "muted", text: "Evidence is stored with this task." }));
       }
       card.append(fold);
     }
