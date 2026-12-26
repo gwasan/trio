@@ -161,20 +161,54 @@ export function loadProductWorkspace(root: string): ProductWorkspace {
 
 const BACKEND_REQUEST = /\b(backend|data apis?|apis?|endpoints?|data[- ]models?|nestjs|controllers?|dtos?)\b/i;
 const FRONTEND_REQUEST = /\b(frontend|user interface|ui|pages?|screens?|next\.?js)\b/i;
+const CHARTER_LINE =
+  /^\s*(resolved workspace charter:|active workspace memory:|-\s*\[(?:ProductCharter|GlossaryTerm|DomainRule)\])/i;
+
+export function requestWithoutCharter(text: string): string {
+  return text
+    .split(/\r?\n/)
+    .filter((line) => !CHARTER_LINE.test(line) && !/\bworkspace charter\b/i.test(line))
+    .join("\n");
+}
+
+function namedRepos(request: string, repos: readonly TargetRepo[]): TargetRepo[] {
+  const hay = request.toLowerCase();
+  return repos.filter((repo) => {
+    if (hay.includes(repo.repo.toLowerCase())) return true;
+    const name = repo.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`\\b${name}\\b`, "i").test(request);
+  });
+}
 
 export function selectDeliveryRepos(request: string, repos: readonly TargetRepo[]): TargetRepo[] {
   if (repos.length <= 1) return [...repos];
-  const backend = BACKEND_REQUEST.test(request);
-  const frontend = FRONTEND_REQUEST.test(request);
+  const text = requestWithoutCharter(request);
+  const named = namedRepos(text, repos);
+  if (named.length === 1) return named;
+  const pool = named.length > 1 ? named : repos;
+  const backend = BACKEND_REQUEST.test(text);
+  const frontend = FRONTEND_REQUEST.test(text);
   if (backend && !frontend) {
-    const picked = repos.filter((repo) => repo.role === "backend" || repo.stack === "nestjs");
+    const picked = pool.filter((repo) => repo.role === "backend" || repo.stack === "nestjs");
     if (picked.length > 0) return picked;
   }
   if (frontend && !backend) {
-    const picked = repos.filter((repo) => repo.role === "frontend" || repo.stack === "nextjs");
+    const picked = pool.filter((repo) => repo.role === "frontend" || repo.stack === "nextjs");
     if (picked.length > 0) return picked;
   }
-  return [...repos];
+  return [...pool];
+}
+
+export function resolvePlanTarget(
+  request: string,
+  repos: readonly TargetRepo[],
+): { readonly repos: TargetRepo[]; readonly targetProductId?: string; readonly targetRepo?: string } {
+  const picked = selectDeliveryRepos(request, repos);
+  const unique = picked.length === 1 ? picked[0] : undefined;
+  return {
+    repos: picked,
+    ...(unique === undefined ? {} : { targetProductId: unique.name, targetRepo: unique.repo }),
+  };
 }
 
 export function productsForTeam(workspace: ProductWorkspace, team: string): ProductRepo[] {

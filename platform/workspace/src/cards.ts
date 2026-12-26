@@ -16,7 +16,13 @@ export function planCard(
   cardId: string,
   request: string,
   criteria: readonly string[],
-  extra: { readonly engineeringBrief?: string; readonly files?: readonly string[]; readonly contracts?: readonly string[] } = {},
+  extra: {
+    readonly engineeringBrief?: string;
+    readonly files?: readonly string[];
+    readonly contracts?: readonly string[];
+    readonly targetProductId?: string;
+    readonly targetRepo?: string;
+  } = {},
 ): OptionCard {
   return {
     id: cardId,
@@ -38,6 +44,8 @@ export function planCard(
       ...(extra.engineeringBrief === undefined ? {} : { engineeringBrief: extra.engineeringBrief }),
       ...(extra.files === undefined ? {} : { files: extra.files }),
       ...(extra.contracts === undefined ? {} : { contracts: extra.contracts }),
+      ...(extra.targetProductId === undefined ? {} : { targetProductId: extra.targetProductId }),
+      ...(extra.targetRepo === undefined ? {} : { targetRepo: extra.targetRepo }),
     },
   };
 }

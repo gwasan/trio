@@ -24,7 +24,7 @@ services:
       AWS_REGION: ${AWS_REGION}
       AWS_DEFAULT_REGION: ${AWS_REGION}
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
-      TRIO_DELIVERY_MODE: ${TRIO_DELIVERY_MODE:-local}
+      TRIO_DELIVERY_MODE: ${TRIO_DELIVERY_MODE:-github}
       TRIO_TARGET_ROOT: ${TRIO_TARGET_ROOT:-/opt/trio}
     volumes:
       - /var/lib/trio/passwords.json:/run/trio/passwords.json:ro
@@ -81,7 +81,7 @@ services:
       AWS_REGION: ${AWS_REGION}
       AWS_DEFAULT_REGION: ${AWS_REGION}
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
-      TRIO_DELIVERY_MODE: ${TRIO_DELIVERY_MODE:-local}
+      TRIO_DELIVERY_MODE: ${TRIO_DELIVERY_MODE:-github}
       TRIO_TARGET_ROOT: ${TRIO_TARGET_ROOT:-/opt/trio}
     volumes:
       - /opt/trio:/opt/trio
@@ -112,7 +112,7 @@ services:
       AWS_REGION: ${AWS_REGION}
       AWS_DEFAULT_REGION: ${AWS_REGION}
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
-      TRIO_DELIVERY_MODE: ${TRIO_DELIVERY_MODE:-local}
+      TRIO_DELIVERY_MODE: ${TRIO_DELIVERY_MODE:-github}
       TRIO_TARGET_ROOT: ${TRIO_TARGET_ROOT:-/opt/trio}
     volumes:
       - /opt/trio:/opt/trio
@@ -143,7 +143,7 @@ services:
       AWS_REGION: ${AWS_REGION}
       AWS_DEFAULT_REGION: ${AWS_REGION}
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
-      TRIO_DELIVERY_MODE: ${TRIO_DELIVERY_MODE:-local}
+      TRIO_DELIVERY_MODE: ${TRIO_DELIVERY_MODE:-github}
       TRIO_TARGET_ROOT: ${TRIO_TARGET_ROOT:-/opt/trio}
     volumes:
       - /opt/trio:/opt/trio

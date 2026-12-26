@@ -117,6 +117,10 @@ test("an external-repo workspace renders no app services, and every COPY source 
     assert.equal(stack.services.portal?.environment?.TRIO_MODEL, models[0]);
     assert.equal(stack.services.portal?.environment?.TRIO_MODELS, models.join(","));
     assert.deepEqual(Object.keys(stack.services).sort(), ["agent", "caddy", "portal"]);
+    assert.equal(stack.services.portal?.environment?.TRIO_DELIVERY_MODE, "${TRIO_DELIVERY_MODE:-github}");
+    assert.equal(stack.services.agent?.environment?.TRIO_DELIVERY_MODE, "${TRIO_DELIVERY_MODE:-github}");
+    assert.equal(stack.services.portal?.environment?.GITHUB_TOKEN, "${GITHUB_TOKEN:-}");
+    assert.equal(stack.services.agent?.environment?.GITHUB_TOKEN, "${GITHUB_TOKEN:-}");
     assert.deepEqual(upstreams(stack.caddyfile), ["agent", "portal"]);
     assert.deepEqual(Object.keys(stack.services.caddy?.depends_on ?? {}).sort(), ["agent", "portal"]);
     assert.deepEqual(dockerfileProblems(join(dir, "deploy/stack.compose.yaml"), stack.services), []);
@@ -150,6 +154,8 @@ test("a workspace with local apps keeps its web and api services and copies tgz/
       "portal",
     ]);
     assert.equal(stack.services.portal?.environment?.TRIO_EXTERNAL_TEAMS, undefined);
+    assert.equal(stack.services.portal?.environment?.TRIO_DELIVERY_MODE, "${TRIO_DELIVERY_MODE:-local}");
+    assert.equal(stack.services.agent?.environment?.TRIO_DELIVERY_MODE, "${TRIO_DELIVERY_MODE:-local}");
     assert.equal(stack.services.portal?.environment?.TRIO_TARGET_ROOT, "${TRIO_TARGET_ROOT:-/opt/trio}");
     assert.deepEqual(dockerfileProblems(join(dir, "deploy/stack.compose.yaml"), stack.services), []);
     const local = localCompose(dir);

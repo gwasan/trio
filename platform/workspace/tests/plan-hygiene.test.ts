@@ -75,7 +75,7 @@ test("customer-first mermaid starts at Customer on the left", () => {
   assert.equal(diagram.includes("quality-assurance"), false);
 });
 
-test("after QA pass the chief emits a Customer-first mermaid flow", async () => {
+test("after local stub delivery the chief does not claim QA passed", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "trio-plan-complete-"));
   const store = openTeamStore({ team: "payments", dataDir });
   try {
@@ -89,20 +89,14 @@ test("after QA pass the chief emits a Customer-first mermaid flow", async () => 
       store.listMessages("chief-of-staff").flatMap((message) => message.blocks).find((block) => block.kind === "option-card")?.payload,
     );
     await handleSelect(ctx, "chief-of-staff", { cardId: card.id, optionIds: ["approve-build"] });
-    const passed = store.listMessages("chief-of-staff").filter((message) => message.role === "assistant").at(-1);
-    assert.ok(passed !== undefined);
-    assert.match(passed.text, /```mermaid/);
-    assert.match(passed.text, /flowchart LR/);
-    assert.match(passed.text, /Customer/);
-    assert.equal(/apps\/|platform\/workspace|agent directory/i.test(passed.text), false);
-    const graph = passed.blocks.find((block) => block.kind === "flow-preview")?.payload as { nodes?: { id?: string; title?: string; path?: string }[] };
-    assert.equal(graph?.nodes?.[0]?.id, "customer");
-    assert.equal(graph?.nodes?.some((node) => node.path === "web" || node.path === "api"), false);
+    const stubbed = store.listMessages("chief-of-staff").filter((message) => message.role === "assistant").at(-1);
+    assert.ok(stubbed !== undefined);
+    assert.match(stubbed.text, /local stub mode/i);
+    assert.equal(/Quality Assurance passed/i.test(stubbed.text), false);
+    assert.equal(stubbed.blocks.some((block) => block.kind === "option-card" && optionCardSchema.parse(block.payload).purpose === "deploy"), false);
     const tab = snapshot(ctx);
-    assert.equal(tab.graph.nodes[0]?.id, "customer");
-    assert.equal(tab.graph.nodes.some((node) => node.title === "GET /health"), true);
-    assert.equal(tab.graph.nodes.some((node) => node.path === "web" || node.path === "api" || node.type === "agent"), false);
-    assert.equal(tab.graph.nodes.some((node) => /apps\/|platform\//.test(node.path ?? "")), false);
+    assert.equal(tab.tasks[0]?.status, "local-stub");
+    assert.equal(tab.tasks[0]?.qaVerdict, "stub");
   } finally {
     store.close();
     rmSync(dataDir, { recursive: true, force: true });
