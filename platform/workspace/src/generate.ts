@@ -12,6 +12,7 @@ import {
   bootProductHttp,
   generatedTestProblems,
   productCharterProblems,
+  productCheckEnv,
   productDockerfileProblems,
 } from "./product-gate.ts";
 import { formatCharterContext, loadResolvedCharter, writeCharterSnapshot } from "./charter.ts";
@@ -490,10 +491,7 @@ function packageJsonNeedsInstall(root: string): boolean {
 }
 
 function childEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env, CI: "1", NODE_ENV: "development" };
-  for (const key of Object.keys(env)) {
-    if (key.startsWith("NODE_TEST_")) delete env[key];
-  }
+  const env: NodeJS.ProcessEnv = productCheckEnv({ ...process.env, NODE_ENV: "development" });
   let dir = dirname(fileURLToPath(import.meta.url));
   while (dir !== dirname(dir)) {
     const modules = join(dir, "node_modules");

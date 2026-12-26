@@ -143,9 +143,26 @@ export async function upgrade(version: string | undefined, root: string, env: No
   }
   if (moveOldBinaries) moveBinaries(root, binary);
   writePin(root, target);
+  refreshRuntimePin(root, target);
   refreshDeployTemplates(root, trio);
   console.log(`upgraded ${current} -> ${target}`);
   return 0;
+}
+
+function refreshRuntimePin(root: string, version: string): void {
+  const workspace = join(root, "pnpm-workspace.yaml");
+  if (existsSync(workspace)) {
+    const text = readFileSync(workspace, "utf8");
+    const next = text.replace(/("@trio\/runtime":\s*")[0-9]+\.[0-9]+\.[0-9]+(")/g, `$1${version}$2`);
+    if (next !== text) writeFileSync(workspace, next);
+  }
+  const readme = join(root, "README.md");
+  if (!existsSync(readme)) return;
+  const text = readFileSync(readme, "utf8");
+  const next = text
+    .replaceAll(/trio-runtime-[0-9]+\.[0-9]+\.[0-9]+\.tgz/g, `trio-runtime-${version}.tgz`)
+    .replaceAll(/releases\/download\/v[0-9]+\.[0-9]+\.[0-9]+\/trio-runtime-/g, `releases/download/v${version}/trio-runtime-`);
+  if (next !== text) writeFileSync(readme, next);
 }
 
 function refreshDeployTemplates(root: string, trio: string): void {

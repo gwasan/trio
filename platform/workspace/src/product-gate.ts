@@ -141,12 +141,26 @@ export function productDockerfileProblems(root: string, dockerfilePath = "Docker
   return problems;
 }
 
-function childEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env, CI: "1" };
+function dockerAvailable(): boolean {
+  const result = spawnSync("docker", ["info"], { encoding: "utf8", timeout: 10_000 });
+  return result.status === 0;
+}
+
+export function productCheckEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...base };
   for (const key of Object.keys(env)) {
     if (key.startsWith("NODE_TEST_")) delete env[key];
   }
+  if (env.GITHUB_ACTIONS === "true" && dockerAvailable()) {
+    if (env.CI === undefined || env.CI === "") env.CI = "1";
+  } else {
+    delete env.CI;
+  }
   return env;
+}
+
+function childEnv(): NodeJS.ProcessEnv {
+  return productCheckEnv();
 }
 
 export function freePort(): Promise<number> {

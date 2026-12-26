@@ -24,22 +24,103 @@ export type EngineerResult = {
   readonly checks: readonly { name: string; ok: boolean; detail: string }[];
 };
 
-export function githubIssueTitle(humanGoal: string, plan = ""): string {
-  const collapsed = humanGoal.replace(/\s+/g, " ").trim();
-  const sentences = collapsed.split(/(?<=[.!?])\s+/).map((part) => part.trim()).filter((part) => part !== "");
-  let title = sentences[0] ?? collapsed;
-  if (title.length > 80) {
-    const planned = plan.replace(/\s+/g, " ").trim().split(/(?<=[.!?])\s+/)[0]?.trim() ?? "";
-    if (planned !== "" && planned.length <= 80 && !/^human goal:/i.test(planned) && !/^acceptance:/i.test(planned)) {
-      title = planned;
+const FILLER_SENTENCE =
+  /^(?:thanks|thank you|great|sounds good|sure|okay|ok|yes|yep|yeah|perfect|awesome|cool|got it|alright|all right|love that)(?:[.!]+)?$/i;
+
+function clipTitle(title: string): string {
+  if (title.length <= 80) return title;
+  const cut = title.slice(0, 80);
+  const space = cut.lastIndexOf(" ");
+  return (space >= 40 ? cut.slice(0, space) : cut).trim();
+}
+
+function sentences(text: string): string[] {
+  return text
+    .replace(/\s+/g, " ")
+    .trim()
+    .split(/(?<=[.!?])\s+/)
+    .map((part) => part.trim())
+    .filter((part) => part !== "");
+}
+
+function stripConversationalLead(text: string): string {
+  let value = text.replace(/\s+/g, " ").trim();
+  for (let step = 0; step < 8; step += 1) {
+    const next = value
+      .replace(
+        /^(?:thanks|thank you|great|sounds good|sure|okay|ok|yes|yep|yeah|perfect|awesome|cool|got it|alright|all right|love that)(?:[,.!]+|\s+)+/i,
+        "",
+      )
+      .replace(/^(?:please\s+)?(?:can you\s+)?open the github issue(?:\s+and put together a grounded plan)?(?:\s+for)?\s*/i, "")
+      .replace(/^(?:please\s+)?put together a grounded plan[.!]?\s*/i, "")
+      .replace(/^can you open the github issue and put together a grounded plan[?]?\s*/i, "")
+      .trim();
+    if (next === value) break;
+    value = next;
+  }
+  return value.replace(/[?]+$/, "").trim();
+}
+
+function usefulTitle(text: string): string {
+  for (const sentence of sentences(text)) {
+    if (FILLER_SENTENCE.test(sentence)) continue;
+    if (/^(?:can you|please) open the github issue/i.test(sentence) && stripConversationalLead(sentence) === sentence) continue;
+    const cleaned = stripConversationalLead(sentence).replace(/[.]+$/, "").trim();
+    if (cleaned === "" || FILLER_SENTENCE.test(cleaned)) continue;
+    if (/^(?:human goal|chief of staff plan|acceptance(?: criteria)?|repository index|active workspace memory)\s*:?\s*$/i.test(cleaned)) {
+      continue;
+    }
+    if (/^human goal:/i.test(cleaned)) {
+      const nested = usefulTitle(cleaned.replace(/^human goal:\s*/i, ""));
+      if (nested !== "") return nested;
+      continue;
+    }
+    return cleaned;
+  }
+  return stripConversationalLead(text).replace(/[.]+$/, "").trim();
+}
+
+function planTitle(plan: string): string {
+  const lines = plan
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
+  for (const line of lines) {
+    const titled = /^(?:title|feature|summary)\s*:\s*(.+)$/i.exec(line);
+    if (titled?.[1] === undefined) continue;
+    const cleaned = usefulTitle(titled[1]);
+    if (cleaned !== "") return cleaned;
+  }
+  const planHeader = lines.findIndex((line) => /^chief of staff plan:?$/i.test(line));
+  if (planHeader >= 0) {
+    for (const line of lines.slice(planHeader + 1)) {
+      if (/^(?:acceptance(?: criteria)?|repository index|active workspace memory|human goal)\s*:/i.test(line)) break;
+      if (/^work in /i.test(line) || /^inspect the target repository/i.test(line)) continue;
+      if (/^affected contracts:/i.test(line) || /^no existing routes/i.test(line)) continue;
+      const cleaned = usefulTitle(line);
+      if (cleaned !== "") return cleaned;
     }
   }
-  if (title.length > 80) {
-    const cut = title.slice(0, 80);
-    const space = cut.lastIndexOf(" ");
-    title = (space >= 40 ? cut.slice(0, space) : cut).trim();
+  const collapsed = plan.replace(/\s+/g, " ").trim();
+  if (collapsed !== "" && !/^human goal:/i.test(collapsed) && lines.length <= 2) {
+    const cleaned = usefulTitle(collapsed);
+    if (cleaned !== "" && !/^acceptance:/i.test(cleaned)) return cleaned;
   }
-  return title === "" ? "Approved plan" : title;
+  const human = lines.find((line) => /^human goal:/i.test(line));
+  if (human !== undefined) {
+    const cleaned = usefulTitle(human.replace(/^human goal:\s*/i, ""));
+    if (cleaned !== "") return cleaned;
+  }
+  return usefulTitle(plan);
+}
+
+export function githubIssueTitle(humanGoal: string, plan = ""): string {
+  const fromPlan = plan.trim() === "" ? "" : planTitle(plan);
+  const fromGoal = usefulTitle(humanGoal);
+  let title = fromPlan !== "" ? fromPlan : fromGoal;
+  if (title === "" || FILLER_SENTENCE.test(title)) title = fromGoal;
+  title = clipTitle(title);
+  return title === "" || FILLER_SENTENCE.test(title) ? "Approved plan" : title;
 }
 
 function acceptanceLines(plan: string, humanGoal: string): string[] {
