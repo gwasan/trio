@@ -36,6 +36,28 @@ An organisation that adopts trio accepts the conditions below. Each one is marke
 
 Node.js 22.18 or newer and pnpm 10.x (>= 10.33.4) or pnpm 12.x.
 
+## How a product gets built
+
+Each feature moves from a short human chat through shared workspace memory, a GitHub issue, a grounded Chief of Staff plan, deterministic product gates, and empirical QA verification before merging:
+
+```mermaid
+flowchart TD
+    A["Short human chat with Chief of Staff<br/>(plain language, ask for suggestions & research)"] --> B["Workspace Charter & Shared Memory<br/>(SQLite /var/lib/trio/workspace-memory.sqlite)<br/>Chief reads repo + existing contracts/rules"]
+    B --> C["GitHub Issue created first<br/>(plain-English goal + acceptance criteria)"]
+    C --> D["Chief of Staff grounded plan card<br/>(exact repo files, frontend/backend scope, research backing)"]
+    D --> E["Human approves or nudges in short reply"]
+    E --> F["Engineer builds on feature branch<br/>(backend Data APIs repo or frontend repo)"]
+    F --> G["Deterministic Product Gate<br/>(typecheck, lint, build, unit/API tests, Playwright 360/390/1280 + axe, Docker build)"]
+    G --> H{"Gate passes?"}
+    H -- "No" --> F
+    H -- "Yes" --> I["Pull Request opened linked to Issue<br/>(backend updates ApiContract in shared memory)"]
+    I --> J["QA Agent verifies live behavior<br/>(empirical evidence + verdict at commit SHA)"]
+    J --> K{"QA PASS?"}
+    K -- "No" --> F
+    K -- "Yes" --> L["PR merged & Issue closed<br/>(frontend squad automatically reads new ApiContract)"]
+    L --> M["Next short human chat -> Next Issue"]
+```
+
 ## How work moves
 
 A work item starts in the first state in `config/transitions.yaml` and stops in a state with no way out. That file is the only list of states and moves. This chart is generated from it. The TLA+ model in `specs/platform/model/` lists the same states and moves. The gate prints a diff when they disagree, then runs TLC. TLC fails the gate on an invariant violation or a deadlock the model has not declared.
