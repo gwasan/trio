@@ -55,14 +55,14 @@ function start() {
       return;
     }
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-    res.end("<!doctype html><html><body><h1>Lookup</h1></body></html>");
+    res.end("<!doctype html><html lang='en'><head><meta name='viewport' content='width=device-width, initial-scale=1'><title>Lookup</title></head><body><main><h1>Lookup</h1></main></body></html>");
   }).listen(port, "0.0.0.0");
 }
 if (require.main === module) start();
 module.exports = { start };
 `,
   );
-  writeCheckoutFile(root, "public/index.html", "<!doctype html><html><body><h1>Lookup</h1><form id=\"lookup-form\"></form></body></html>\n");
+  writeCheckoutFile(root, "public/index.html", "<!doctype html><html lang=\"en\"><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Lookup</title></head><body><main><h1>Lookup</h1><form id=\"lookup-form\"><label for=\"q\">Query</label><input id=\"q\" name=\"q\"></form></main></body></html>\n");
   writeCheckoutFile(root, "public/style.css", "body { color: #123456; }\n");
   writeCheckoutFile(
     root,
@@ -74,7 +74,7 @@ test("lookup route exists", () => {
 });
 `,
   );
-  writeCheckoutFile(root, "Dockerfile", "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nCMD [\"node\", \"server.js\"]\n");
+  writeCheckoutFile(root, "Dockerfile", "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nUSER node\nHEALTHCHECK CMD true\nCMD [\"node\", \"server.js\"]\n");
   writeCheckoutFile(root, "schemas/contact.schema.json", `${JSON.stringify({ title: "Contact", type: "object" })}\n`);
 }
 
@@ -123,7 +123,7 @@ function start() {
       return;
     }
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-    res.end("<!doctype html><html><body><form id='search'><input name='q'><button>Search</button></form><p id='feedback'></p></body></html>");
+    res.end("<!doctype html><html lang='en'><head><meta name='viewport' content='width=device-width, initial-scale=1'><title>Lookup</title></head><body><main><form id='search'><label for='q'>Query</label><input id='q' name='q'><button type='submit'>Search</button></form><p id='feedback'></p></main></body></html>");
   }).listen(port, "0.0.0.0");
 }
 if (require.main === module) start();
@@ -155,8 +155,8 @@ test("health payload is ok", () => {
 });
 `,
     },
-    { path: "Dockerfile", content: 'FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nCMD ["node", "server.js"]\n' },
-    { path: "public/index.html", content: '<!doctype html><html><body><form id="search"><input name="q"><button>Search</button></form><p id="feedback"></p></body></html>\n' },
+    { path: "Dockerfile", content: 'FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nUSER node\nHEALTHCHECK CMD true\nCMD ["node", "server.js"]\n' },
+    { path: "public/index.html", content: '<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Lookup</title></head><body><main><form id="search"><label for="q">Query</label><input id="q" name="q"><button type="submit">Search</button></form><p id="feedback"></p></main></body></html>\n' },
     ...extra,
   ];
 }
@@ -237,7 +237,7 @@ test("incremental second task preserves and builds on the first task files", asy
   const checkout = mkdtempSync(join(tmpdir(), "trio-178-inc-"));
   try {
     seedLookupCheckout(checkout);
-    writeCheckoutFile(checkout, "legacy/keep.js", "module.exports = { kept: true };\n");
+    writeCheckoutFile(checkout, "legacy/keep.txt", "kept: true\n");
     const first = await generateProduct({
       checkout,
       team: "lookup",
@@ -252,7 +252,7 @@ test("incremental second task preserves and builds on the first task files", asy
     });
     assert.equal(first.ok, true, first.detail);
     assert.equal(existsSync(join(checkout, "public/search.js")), true);
-    assert.equal(readFileSync(join(checkout, "legacy/keep.js"), "utf8").includes("kept: true"), true);
+    assert.equal(readFileSync(join(checkout, "legacy/keep.txt"), "utf8").includes("kept: true"), true);
 
     const index = indexRepository(checkout);
     assert.equal(index.files.includes("public/search.js"), true);
@@ -271,7 +271,7 @@ test("incremental second task preserves and builds on the first task files", asy
         id: "openai-compatible",
         modelId: "stub-engineer",
         async complete(request) {
-          assert.match(request.message, /public\/search\.js|legacy\/keep\.js|server\.js/);
+          assert.match(request.message, /public\/search\.js|legacy\/keep\.txt|server\.js/);
           return engineerManifest(
             [{ path: "public/empty.js", content: "window.lookupEmpty = 'No matches';\n" }],
             "Added an empty-state message.",
@@ -282,7 +282,7 @@ test("incremental second task preserves and builds on the first task files", asy
     assert.equal(second.ok, true, second.detail);
     assert.equal(existsSync(join(checkout, "public/search.js")), true);
     assert.equal(existsSync(join(checkout, "public/empty.js")), true);
-    assert.equal(readFileSync(join(checkout, "legacy/keep.js"), "utf8").includes("kept: true"), true);
+    assert.equal(readFileSync(join(checkout, "legacy/keep.txt"), "utf8").includes("kept: true"), true);
     assert.equal(readFileSync(join(checkout, "public/search.js"), "utf8").includes("lookupSearch"), true);
   } finally {
     rmSync(checkout, { recursive: true, force: true });
