@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 
 import type { ModelProvider } from "../../model-provider/src/index.ts";
+import { resolveStackAdapter } from "./adapters/index.ts";
 import {
   attachProductGate,
   bootProductHttp,
@@ -336,7 +337,7 @@ function snippetExcluded(file: string): boolean {
 function snippetEligible(file: string): boolean {
   if (snippetExcluded(file)) return false;
   if (file === "Dockerfile" || file.endsWith("/Dockerfile") || file === "trio.config.yaml") return true;
-  return /\.(?:js|ts|mjs|cjs|html|css|json|md)$/i.test(file);
+  return /\.(?:js|ts|tsx|mjs|cjs|html|css|json|md)$/i.test(file);
 }
 
 function inspectTestFile(file: string): boolean {
@@ -346,7 +347,7 @@ function inspectTestFile(file: string): boolean {
 function snippetRank(file: string): number {
   if (file === "package.json") return 0;
   if (file === "Dockerfile" || file.endsWith("/Dockerfile")) return 1;
-  if (!inspectTestFile(file) && /\.(?:js|ts|mjs|cjs|html|css)$/i.test(file)) return 2;
+  if (!inspectTestFile(file) && /\.(?:js|ts|tsx|mjs|cjs|html|css)$/i.test(file)) return 2;
   if (inspectTestFile(file)) return 3;
   return 4;
 }
@@ -555,34 +556,47 @@ function engineerPrompt(input: {
   readonly repoContext: string;
   readonly issues: string;
   readonly charter?: string;
+  readonly stack: string;
+  readonly contracts: string;
   readonly repair?: string;
 }): string {
-  return [
+  const adapter = resolveStackAdapter(input.stack);
+  const shared = [
     "SUMMARY: Ship a lookup HTTP service with tests.\nTEST_COMMAND: npm test\nDOCKERFILE_PATH: Dockerfile\n\n<<<FILE: server.js>>>\nmodule.exports = {};\n<<<END_FILE>>>",
     "You are the Trio Engineer. Return only a plain-text delimited multi-file manifest. Do not wrap file contents in JSON.",
     "Use this format with zero JSON escaping:\nSUMMARY: <1-2 sentences, under 300 characters>\nTEST_COMMAND: npm test\nDOCKERFILE_PATH: Dockerfile\n\n<<<FILE: relative/path>>>\n<raw file contents without JSON escaping>\n<<<END_FILE>>>",
     "Paths are relative. Do not write inside .git or use parent directory segments. Close every <<<END_FILE>>> marker.",
     "Follow Inverse Pyramid: deterministic code, strict schemas, layered automated tests.",
     "Ship a modular runnable app, a Dockerfile with a /health HTTP endpoint, and a local test command.",
-    "Place automated tests in tests/*.test.js or test/*.test.js and wire package.json scripts.test to run them.",
-    "Use \"node --test\" (or \"npm test\" with \"test\": \"node --test\") rather than shell globs like node tests/*.test.js.",
-    "Generated tests must load node:test with CommonJS by default: const { test, describe, before, after } = require(\"node:test\"); const assert = require(\"node:assert/strict\"); Never use ESM import unless package.json explicitly sets \"type\": \"module\". Never use Jest beforeAll, afterAll, test.beforeAll, or test.afterAll.",
-    "Generated servers and tests must never hardcode port 3000 or 8080. Bind an ephemeral port with server.listen(0) and read server.address().port, or run node --test with --test-concurrency=1.",
     "Keep summary under 300 characters (1-2 sentences) and put all code inside files (at least 1 file).",
     "Keep files concise. Do not regenerate unchanged files like README.md unless asked. Always close every block with <<<END_FILE>>>. Implement real working feature logic matching the brief. Never ship placeholder or dummy logic.",
     "Write ZERO code comments (no `//` or `/* */`) unless a comment contains an external `http://` or `https://` URL for an upstream bug.",
-    "Return HTTP 204 for GET /favicon.ico so browsers never log a 404.",
-    "For any web app, render a real interactive HTML <form> with <input> and <button> on GET / and include EVERY exact #rrggbb hex colour requested in the issue/mission in the CSS. HTML pages must include html lang=en, a main landmark, labelled controls, and a viewport meta tag with width=device-width and initial-scale=1, and must not overflow horizontally at 390x844.",
-    "The Dockerfile must contain FROM, a non-root USER, HEALTHCHECK, and CMD or ENTRYPOINT on the first attempt. The Dockerfile CMD must start the server so it listens on process.env.PORT || 3000 when the container runs. If the server module exports start(), call it when the file is executed directly, for example if (require.main === module) start().",
-    "Export start() from server.js, call it ONLY inside if (require.main === module) { start(); }, and in tests call server.closeAllConnections?.(); server.close(); inside after() so node --test exits immediately.",
     "The HTTP server must answer GET / and GET /health with HTTP 200.",
-    "Use CommonJS (require / module.exports) by default. Do not set \"type\": \"module\" in package.json unless the brief explicitly requires ESM. Never mix require inside a package.json that sets \"type\": \"module\".",
-    "Prefer zero-dependency Node.js built-ins (node:http, node:test, node:assert) so apps and tests are fast, portable, and self-contained.",
-    "When the brief asks for a web app, customer page, UI, colours, or visual design, you MUST ship a real customer-facing HTML + CSS + interactive client-side JS web interface served at GET / (implementing the requested colours, typography, copy, and mobile-first layout) alongside JSON API endpoints and GET /health, and include an automated test asserting GET / returns HTTP 200 HTML with the requested UI elements and GET /health returns HTTP 200.",
-    "If GET / serves HTML that references local CSS or JS files such as /style.css or /client.js, the HTTP server MUST serve those static files with the correct Content-Type header, and include an automated test asserting GET / and those static assets return HTTP 200.",
     "Write valid Dockerfile syntax. Always put a space between COPY source and destination, for example COPY public ./public, never COPY public./public.",
     "Extend the existing repository. Do not delete or overwrite another team's files unless the brief requires an integration edit.",
     "Preserve files from earlier tasks. Discover existing routes, components, and tests, then change only what the brief needs.",
+  ];
+  const nodeLines =
+    adapter.id === "node"
+      ? [
+          "Place automated tests in tests/*.test.js or test/*.test.js and wire package.json scripts.test to run them.",
+          "Use \"node --test\" (or \"npm test\" with \"test\": \"node --test\") rather than shell globs like node tests/*.test.js.",
+          "Generated tests must load node:test with CommonJS by default: const { test, describe, before, after } = require(\"node:test\"); const assert = require(\"node:assert/strict\"); Never use ESM import unless package.json explicitly sets \"type\": \"module\". Never use Jest beforeAll, afterAll, test.beforeAll, or test.afterAll.",
+          "Generated servers and tests must never hardcode port 3000 or 8080. Bind an ephemeral port with server.listen(0) and read server.address().port, or run node --test with --test-concurrency=1.",
+          "Return HTTP 204 for GET /favicon.ico so browsers never log a 404.",
+          "For any web app, render a real interactive HTML <form> with <input> and <button> on GET / and include EVERY exact #rrggbb hex colour requested in the issue/mission in the CSS. HTML pages must include html lang=en, a main landmark, labelled controls, and a viewport meta tag with width=device-width and initial-scale=1, and must not overflow horizontally at 390x844.",
+          "The Dockerfile must contain FROM, a non-root USER, HEALTHCHECK, and CMD or ENTRYPOINT on the first attempt. The Dockerfile CMD must start the server so it listens on process.env.PORT || 3000 when the container runs. If the server module exports start(), call it when the file is executed directly, for example if (require.main === module) start().",
+          "Export start() from server.js, call it ONLY inside if (require.main === module) { start(); }, and in tests call server.closeAllConnections?.(); server.close(); inside after() so node --test exits immediately.",
+          "Use CommonJS (require / module.exports) by default. Do not set \"type\": \"module\" in package.json unless the brief explicitly requires ESM. Never mix require inside a package.json that sets \"type\": \"module\".",
+          "Prefer zero-dependency Node.js built-ins (node:http, node:test, node:assert) so apps and tests are fast, portable, and self-contained.",
+          "When the brief asks for a web app, customer page, UI, colours, or visual design, you MUST ship a real customer-facing HTML + CSS + interactive client-side JS web interface served at GET / (implementing the requested colours, typography, copy, and mobile-first layout) alongside JSON API endpoints and GET /health, and include an automated test asserting GET / returns HTTP 200 HTML with the requested UI elements and GET /health returns HTTP 200.",
+          "If GET / serves HTML that references local CSS or JS files such as /style.css or /client.js, the HTTP server MUST serve those static files with the correct Content-Type header, and include an automated test asserting GET / and those static assets return HTTP 200.",
+        ]
+      : [...adapter.engineerInstructions()];
+  return [
+    ...shared,
+    ...nodeLines,
+    input.contracts,
     `Team: ${input.team}`,
     `Feature brief: ${input.title}`,
     input.charter === undefined || input.charter === "" ? "" : input.charter,
@@ -723,6 +737,8 @@ export async function generateProduct(input: {
   readonly provider: ModelProvider;
   readonly issues?: string;
   readonly dataDir?: string;
+  readonly stack?: string;
+  readonly contracts?: string;
 }): Promise<GenerateResult> {
   let repair: string | undefined;
   let lastError = "Fix: code generation did not run.";
@@ -736,6 +752,7 @@ export async function generateProduct(input: {
   for (let attempt = 0; attempt < MAX_GENERATION_ATTEMPTS; attempt += 1) {
     const n = attempt + 1;
     try {
+      const adapter = resolveStackAdapter(input.stack, input.checkout);
       const reply = await input.provider.complete({
         message: engineerPrompt({
           team: input.team,
@@ -743,6 +760,8 @@ export async function generateProduct(input: {
           repoContext: inspectCheckout(input.checkout),
           issues: input.issues ?? "",
           ...(charterText === "" ? {} : { charter: charterText }),
+          stack: adapter.id,
+          contracts: input.contracts ?? "",
           ...(repair === undefined ? {} : { repair }),
         }),
         maxTokens: 8192,
@@ -759,6 +778,7 @@ export async function generateProduct(input: {
       }
       writeManifest(input.checkout, manifest);
       for (const file of manifest.files) written.add(file.path);
+      const writtenAdapter = resolveStackAdapter(input.stack, input.checkout);
       ensureNodeModulesIgnored(input.checkout);
       const writtenNow = writtenFiles();
       const writtenContext = writtenNow.map((path) => ({ path, content: "" }));
@@ -776,7 +796,7 @@ export async function generateProduct(input: {
       if (!checkoutHasAutomatedTests(input.checkout, writtenNow)) {
         throw new Error("Fix: add automated tests for the product.");
       }
-      const hygiene = generatedTestProblems(input.checkout);
+      const hygiene = writtenAdapter.skipNodeHygiene ? [] : generatedTestProblems(input.checkout);
       if (hygiene.length > 0) {
         lastError = hygiene.join("\n");
         notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} failed: ${capTestFailure(lastError, TEST_FAILURE_CAP)}`);
@@ -799,7 +819,7 @@ export async function generateProduct(input: {
           continue;
         }
       }
-      const attached = attachProductGate(input.checkout, charterHints);
+      const attached = attachProductGate(input.checkout, charterHints, writtenAdapter.id);
       for (const file of attached) written.add(file);
       const verified = await verifyGeneratedProduct({
         root: input.checkout,

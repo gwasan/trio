@@ -7,6 +7,7 @@ import { devPortsFile, packagesFromApp, planDev, portalPort, readDevPorts, spend
 
 import { addTeam, type AreaStacks } from "./add-team.ts";
 import { check } from "./check.ts";
+import { generateWorkspaceProducts } from "../../../platform/workspace/src/generate-products.ts";
 import { initWorkspace } from "./init.ts";
 import { createApp, type CreateAppIdentity } from "./new-app.ts";
 import { parseTargetRepoList, type TargetRepo } from "./target-repo.ts";
@@ -168,6 +169,17 @@ export async function main(argv: readonly string[]): Promise<number> {
     }
   }
   if (command === "init") return initWorkspace(rest);
+  if (command === "generate") {
+    const positional = rest[0] !== undefined && !rest[0].startsWith("--") ? rest[0] : undefined;
+    const dir = positional === undefined ? directory(rest) : resolve(positional);
+    const generated = generateWorkspaceProducts(dir);
+    if (generated.products.length === 0) {
+      console.error("Fix: trio generate needs products or repos in trio.config.yaml.");
+      return 1;
+    }
+    console.log(`generated ${generated.products.join(", ")}`);
+    return 0;
+  }
   const teamArgs = teamRequest(command, rest);
   if (teamArgs !== undefined) {
     const parsed = nameAndStack(teamArgs);
@@ -240,7 +252,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     printVersion();
     return 0;
   }
-  console.error("Fix: use trio init <dir> [--teams <list>] [--target-repo <repo>] [--tgz-dir <dir>] [--region <region>] [--models <list>] [--git-url <url>] [--app <name>], trio new <dir> [--repo <url>] [--owner <login>], trio add team <name> [--stack <id> | --web-stack <id> --api-stack <id>] [--target-repo <repo>], trio add-team <name> [--stack <id> | --web-stack <id> --api-stack <id>] [--target-repo <repo>], trio check, trio gate, trio upgrade [version], trio dev, trio run <team> \"<request>\", trio deploy aws, trio deploy smoke, or trio destroy aws.");
+  console.error("Fix: use trio init <dir> [--teams <list>] [--target-repo <repo>] [--frontend-repo <repo> --backend-repo <repo>] [--tgz-dir <dir>] [--region <region>] [--models <list>] [--git-url <url>] [--app <name>], trio generate [dir], trio new <dir> [--repo <url>] [--owner <login>], trio add team <name> [--stack <id> | --web-stack <id> --api-stack <id>] [--target-repo <repo>], trio add-team <name> [--stack <id> | --web-stack <id> --api-stack <id>] [--target-repo <repo>], trio check, trio gate, trio upgrade [version], trio dev, trio run <team> \"<request>\", trio deploy aws, trio deploy smoke, or trio destroy aws.");
   return 1;
 }
 

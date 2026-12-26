@@ -4,8 +4,8 @@ function bedrockRegion(): string {
   return process.env.AWS_REGION ?? process.env.AWS_DEFAULT_REGION ?? "";
 }
 
-function listedModels(): string[] {
-  const named = process.env.TRIO_MODEL ?? "";
+function listedModels(preferred?: string): string[] {
+  const named = preferred ?? process.env.TRIO_MODEL ?? "";
   const listed = (process.env.TRIO_MODELS ?? "")
     .split(",")
     .map((part) => part.trim())
@@ -60,11 +60,11 @@ function withModelFallback(providers: readonly ModelProvider[]): ModelProvider {
   };
 }
 
-export function createWorkspaceProvider(): ModelProvider | undefined {
+export function createWorkspaceProvider(preferredModel?: string): ModelProvider | undefined {
   const selected = process.env.TRIO_PROVIDER ?? "";
   if (selected === "openai-compatible" || selected === "litellm" || selected === "portkey") {
     const baseUrl = process.env.TRIO_BASE_URL ?? "";
-    const modelId = process.env.TRIO_MODEL ?? "";
+    const modelId = preferredModel ?? process.env.TRIO_MODEL ?? "";
     const apiKey = process.env.TRIO_API_KEY ?? "";
     if (baseUrl === "" || modelId === "" || apiKey === "") return undefined;
     return createModelProvider({
@@ -73,7 +73,7 @@ export function createWorkspaceProvider(): ModelProvider | undefined {
     });
   }
   if (wantsBedrock()) {
-    const models = listedModels();
+    const models = listedModels(preferredModel);
     const region = bedrockRegion();
     if (models.length === 0 || region === "") return undefined;
     const credentials = bedrockCredentials();

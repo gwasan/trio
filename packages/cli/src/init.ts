@@ -6,6 +6,8 @@ import { openWorkspaceMemory } from "../../../platform/team-store/src/workspace-
 import { ensureCharterPlaceholders } from "../../../platform/workspace/src/charter.ts";
 import { addTeam } from "./add-team.ts";
 import { createApp, type CreateAppIdentity } from "./new-app.ts";
+import { dualMonorepoProducts, productConfigYaml } from "../../../platform/workspace/src/product-config.ts";
+import { generateWorkspaceProducts } from "../../../platform/workspace/src/generate-products.ts";
 import { parseTargetRepoList, type TargetRepo } from "./target-repo.ts";
 
 export type InitRequest = {
@@ -14,6 +16,8 @@ export type InitRequest = {
   readonly teams: readonly string[];
   readonly targetRepos: readonly TargetRepo[] | undefined;
   readonly tgzDir: string | undefined;
+  readonly frontendRepo: string | undefined;
+  readonly backendRepo: string | undefined;
 };
 
 function flagValue(args: readonly string[], index: number, flag: string): string {
@@ -37,6 +41,8 @@ export function parseInitRequest(args: readonly string[]): InitRequest {
   let region: string | undefined;
   let models: string[] | undefined;
   let tgzDir: string | undefined;
+  let frontendRepo: string | undefined;
+  let backendRepo: string | undefined;
   const teams: string[] = [];
   const targetRepoSpecs: string[] = [];
   for (let index = 0; index < args.length; index += 1) {
@@ -51,6 +57,8 @@ export function parseInitRequest(args: readonly string[]): InitRequest {
       token === "--teams" ||
       token === "--target-repo" ||
       token === "--tgz-dir" ||
+      token === "--frontend-repo" ||
+      token === "--backend-repo" ||
       token === "--dir"
     ) {
       const value = flagValue(args, index, token);
@@ -76,6 +84,12 @@ export function parseInitRequest(args: readonly string[]): InitRequest {
       } else if (token === "--tgz-dir") {
         if (tgzDir !== undefined) throw new Error("Fix: --tgz-dir was given more than once.");
         tgzDir = value;
+      } else if (token === "--frontend-repo") {
+        if (frontendRepo !== undefined) throw new Error("Fix: --frontend-repo was given more than once.");
+        frontendRepo = value;
+      } else if (token === "--backend-repo") {
+        if (backendRepo !== undefined) throw new Error("Fix: --backend-repo was given more than once.");
+        backendRepo = value;
       } else {
         if (dir !== undefined) throw new Error("Fix: trio init takes one directory.");
         dir = value;
@@ -85,7 +99,7 @@ export function parseInitRequest(args: readonly string[]): InitRequest {
     }
     if (token !== undefined && token.startsWith("--")) {
       throw new Error(
-        `Fix: ${token} is not a trio init option. Pass the directory, --teams, --target-repo, --tgz-dir, --region, --models, --git-url, --app, --repo, and --owner.`,
+        `Fix: ${token} is not a trio init option. Pass the directory, --teams, --target-repo, --frontend-repo, --backend-repo, --tgz-dir, --region, --models, --git-url, --app, --repo, and --owner.`,
       );
     }
     if (dir !== undefined) throw new Error("Fix: trio init takes one directory.");
@@ -114,6 +128,8 @@ export function parseInitRequest(args: readonly string[]): InitRequest {
     teams: uniqueTeams,
     targetRepos: targetRepoSpecs.length === 0 ? undefined : parseTargetRepoList(targetRepoSpecs),
     tgzDir,
+    frontendRepo,
+    backendRepo,
   };
 }
 
@@ -135,14 +151,43 @@ export function initWorkspace(args: readonly string[], env: NodeJS.ProcessEnv = 
   if (created !== 0) return created;
   const root = request.dir;
   if (root === undefined) return 1;
-  if (request.targetRepos !== undefined) {
+  const dual =
+    request.frontendRepo !== undefined && request.backendRepo !== undefined
+      ? dualMonorepoProducts({ frontendRepo: request.frontendRepo, backendRepo: request.backendRepo })
+      : undefined;
+  if (request.frontendRepo !== undefined && request.backendRepo === undefined) {
+    console.error("Fix: --frontend-repo needs --backend-repo.");
+    return 1;
+  }
+  if (request.backendRepo !== undefined && request.frontendRepo === undefined) {
+    console.error("Fix: --backend-repo needs --frontend-repo.");
+    return 1;
+  }
+  const targetRepos =
+    dual === undefined
+      ? request.targetRepos
+      : dual.map((product) => ({
+          name: product.name,
+          repo: product.repo,
+          defaultBranch: product.defaultBranch,
+          role: product.role,
+          stack: product.stack,
+          ...(product.path === undefined ? {} : { path: product.path }),
+        }));
+  if (targetRepos !== undefined) {
     const apps = join(root, "apps");
     if (existsSync(apps)) rmSync(apps, { recursive: true, force: true });
   }
+  if (dual !== undefined) {
+    const configPath = join(root, "trio.config.yaml");
+    const current = readFileSync(configPath, "utf8");
+    writeFileSync(configPath, current.endsWith("\n") ? `${current}${productConfigYaml(dual)}` : `${current}\n${productConfigYaml(dual)}`);
+  }
   for (const team of request.teams) {
-    const added = addTeam(team, root, "plain", request.targetRepos === undefined ? {} : { targetRepos: request.targetRepos });
+    const added = addTeam(team, root, "plain", targetRepos === undefined ? {} : { targetRepos });
     if (added !== 0) return added;
   }
+  if (dual !== undefined) generateWorkspaceProducts(root);
   const firstTeam = request.teams[0];
   if (firstTeam !== undefined) writeReadmeTeam(root, firstTeam);
   if (firstTeam !== undefined) {

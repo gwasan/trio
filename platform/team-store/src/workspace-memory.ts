@@ -11,6 +11,7 @@ export const MEMORY_NODE_TYPES = [
   "GlossaryTerm",
   "Repository",
   "ServiceContract",
+  "ApiContract",
   "Decision",
   "Squad",
 ] as const;
@@ -133,7 +134,7 @@ const RELATION_SET = new Set<string>(MEMORY_RELATIONS);
 const TREE_GROUPS: readonly { id: MemoryTreeGroup["id"]; title: string; types: readonly MemoryNodeType[] }[] = [
   { id: "charter", title: "Product & Charter", types: ["ProductCharter"] },
   { id: "domain", title: "Domain & Glossary", types: ["DomainRule", "GlossaryTerm"] },
-  { id: "architecture", title: "Architecture & Contracts", types: ["Repository", "ServiceContract"] },
+  { id: "architecture", title: "Architecture & Contracts", types: ["Repository", "ServiceContract", "ApiContract"] },
   { id: "squads", title: "Squads & Rules", types: ["Squad", "Decision"] },
 ];
 

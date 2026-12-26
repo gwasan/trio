@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import { parse } from "yaml";
 
+import { loadProductWorkspace, productsForTeam, targetReposFromProducts } from "./product-config.ts";
 import { targetRepoSchema, type TargetRepo } from "./schema.ts";
 
 function envList(name: string): string[] {
@@ -39,6 +40,34 @@ export function loadConfiguredTeams(root: string): string[] {
   return [...names];
 }
 
+function parseTeamRepos(document: { targetRepos?: unknown }): TargetRepo[] {
+  if (!Array.isArray(document.targetRepos)) return [];
+  const repos: TargetRepo[] = [];
+  for (const entry of document.targetRepos) {
+    const parsed = targetRepoSchema.safeParse(entry);
+    if (parsed.success) repos.push(parsed.data);
+  }
+  return repos;
+}
+
+function enrichRepos(repos: readonly TargetRepo[], root: string, team: string): TargetRepo[] {
+  const workspace = loadProductWorkspace(root);
+  const products = productsForTeam(workspace, team);
+  if (products.length === 0) return [...repos];
+  const byName = new Map(products.map((product) => [product.name, product]));
+  if (repos.length === 0) return targetReposFromProducts(products);
+  return repos.map((repo) => {
+    const product = byName.get(repo.name);
+    if (product === undefined) return repo;
+    return {
+      ...repo,
+      role: repo.role ?? product.role,
+      stack: repo.stack ?? product.stack,
+      ...(repo.path === undefined && product.path !== undefined ? { path: product.path } : {}),
+    };
+  });
+}
+
 export function loadTargetRepos(root: string, team: string): TargetRepo[] {
   const candidates = [
     join(root, "config/teams", team, "team.yaml"),
@@ -47,14 +76,11 @@ export function loadTargetRepos(root: string, team: string): TargetRepo[] {
   for (const file of candidates) {
     if (!existsSync(file)) continue;
     const document = parse(readFileSync(file, "utf8")) as { targetRepos?: unknown };
-    if (!Array.isArray(document.targetRepos)) continue;
-    const repos: TargetRepo[] = [];
-    for (const entry of document.targetRepos) {
-      const parsed = targetRepoSchema.safeParse(entry);
-      if (parsed.success) repos.push(parsed.data);
-    }
-    if (repos.length > 0) return repos;
+    const repos = parseTeamRepos(document);
+    if (repos.length > 0) return enrichRepos(repos, root, team);
   }
+  const fromProducts = enrichRepos([], root, team);
+  if (fromProducts.length > 0) return fromProducts;
   return [{ name: team, repo: `local/${team}`, defaultBranch: "main" }];
 }
 
@@ -77,6 +103,11 @@ export function resolveTargetRoot(
     if (existsSync(nested)) return nested;
   }
   if (root !== undefined) {
+    for (const repo of repos) {
+      if (repo.path === undefined || repo.path === "") continue;
+      const local = join(root, repo.path);
+      if (existsSync(local)) return local;
+    }
     const local = join(root, "apps", team);
     if (existsSync(local)) return local;
   }

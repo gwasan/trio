@@ -4,6 +4,7 @@ import { createServer } from "node:net";
 import { dirname, join, relative } from "node:path";
 
 import { readCharterSnapshot, writeCharterSnapshot } from "./charter.ts";
+import { resolveStackAdapter } from "./adapters/index.ts";
 import { loadProductPolicyFile, type QualityTools } from "./policy.ts";
 
 const HARDCODED_PORT = /(?:listen\s*\(\s*(?:3000|8080)\b)|(?::(?:3000|8080)\b)|(?:PORT\s*(?:\|\||\?\?|=)\s*(?:3000|8080)\b)/;
@@ -265,7 +266,14 @@ export async function bootProductHttp(root: string): Promise<{ ok: boolean; out:
   }
 }
 
-function productGateScript(): string {
+export function productGateScript(stack = "node"): string {
+  const adapter = resolveStackAdapter(stack);
+  const viewports =
+    adapter.id === "nextjs"
+      ? "[{ width: 360, height: 800 }, { width: 390, height: 844 }, { width: 1280, height: 800 }]"
+      : "[{ width: 390, height: 844 }, { width: 1280, height: 800 }]";
+  const extras = adapter.gateExtras();
+  const skipUnused = adapter.id === "nextjs" || adapter.id === "nestjs";
   return `import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -503,6 +511,7 @@ for (const file of files) {
   if (!/\\.(?:js|mjs|cjs|ts|tsx)$/i.test(file)) continue;
   texts.set(file, readFileSync(file, "utf8"));
 }
+if (!${skipUnused ? "true" : "false"}) {
 for (const [file, text] of texts) {
   const rel = relative(root, file).replaceAll("\\\\", "/");
   if (isTestPath(rel) || rel === "scripts/trio-product-gate.mjs") continue;
@@ -524,6 +533,7 @@ for (const [file, text] of texts) {
     const hits = text.match(new RegExp("\\\\b" + name + "\\\\b", "g")) ?? [];
     if (hits.length < 2) fail("Fix: " + rel + " has unused function " + name + ".");
   }
+}
 }
 
 for (const file of files) {
@@ -658,7 +668,7 @@ try {
     }
     if (browser === undefined && requireBrowser) fail("Fix: Chromium is required for the browser check.");
     if (browser !== undefined) {
-      for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 }]) {
+      for (const viewport of ${viewports}) {
         const page = await browser.newPage({ viewport });
         const problems = [];
         page.on("console", (msg) => {
@@ -675,7 +685,7 @@ try {
           lang: document.documentElement.getAttribute("lang") || "",
           hasMain: Boolean(document.querySelector("main, [role='main']")),
         }));
-        if (viewport.width === 390 && metrics.scrollWidth > metrics.innerWidth) {
+        if ((${adapter.id === "nextjs" ? "true" : "viewport.width === 390"}) && metrics.scrollWidth > metrics.innerWidth) {
           fail("Fix: mobile viewport overflow " + metrics.scrollWidth + " > " + metrics.innerWidth + ".");
         }
         if (htmlHome) {
@@ -738,6 +748,7 @@ try {
   }
 }
 
+${extras}
 console.log("trio-product-gate: ok");
 `;
 }
@@ -799,12 +810,16 @@ ${extra === "" ? "" : `${extra}\n`}`;
 
 export function attachProductGate(
   root: string,
-  charter: readonly { type: string; title: string; content: string }[] = [],
+  charterOrStack: readonly { type: string; title: string; content: string }[] | string = [],
+  stack?: string,
 ): string[] {
+  const charter = typeof charterOrStack === "string" ? [] : charterOrStack;
+  const resolvedStack = typeof charterOrStack === "string" ? charterOrStack : stack;
   const written: string[] = [];
   const snapshot = writeCharterSnapshot(root, charter);
   if (snapshot !== undefined) written.push(snapshot);
   const policy = loadProductPolicyFile(root);
+  const adapter = resolveStackAdapter(resolvedStack, root);
   const workflowPath = join(root, ".github/workflows/trio-product-gate.yml");
   mkdirSync(dirname(workflowPath), { recursive: true });
   writeFileSync(workflowPath, workflowText(policy.qualityTools));
@@ -812,7 +827,7 @@ export function attachProductGate(
 
   const scriptPath = join(root, "scripts/trio-product-gate.mjs");
   mkdirSync(dirname(scriptPath), { recursive: true });
-  writeFileSync(scriptPath, productGateScript());
+  writeFileSync(scriptPath, productGateScript(adapter.id));
   written.push("scripts/trio-product-gate.mjs");
 
   const pkgPath = join(root, "package.json");
