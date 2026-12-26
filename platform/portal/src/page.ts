@@ -35,14 +35,16 @@ export function renderPage(
   <title>${escapeHtml(team)}</title>
   <style>
     * { box-sizing: border-box; }
-    body { font-family: Georgia, serif; margin: 0; color: #1c1917; background: #faf7f2; overflow-x: hidden; max-width: 100%; }
-    header, main, aside { padding: 1.25rem 1.5rem; max-width: 100%; }
-    header { background: #1c1917; color: #faf7f2; }
-    header a { color: #faf7f2; }
-    nav ul { display: flex; flex-wrap: wrap; gap: 1rem; padding: 0; list-style: none; }
+    html, body { max-width: 100%; overflow-x: hidden; }
+    body { font-family: ui-sans-serif, system-ui, sans-serif; margin: 0; color: #1c1917; background: #f6f5f2; }
+    header, main, aside { padding: 1rem 1rem; max-width: 100%; }
+    header { background: #111827; color: #f9fafb; }
+    header a { color: #dbeafe; }
+    nav ul { display: flex; flex-wrap: wrap; gap: 0.75rem; padding: 0; list-style: none; }
     table { border-collapse: collapse; width: 100%; background: white; }
     th, td { text-align: left; padding: 0.5rem 0.75rem; border-bottom: 1px solid #e7e5e4; }
-    aside { border-top: 1px solid #d6d3d1; background: white; }
+    aside { border-top: 1px solid #e7e5e4; background: white; }
+    textarea, input, button { font: inherit; min-height: 44px; }
     textarea { width: 100%; min-height: 4rem; }
   </style>
 </head>
@@ -73,14 +75,16 @@ function renderGraphicalPage(team: string, main: string, teams: readonly string[
   <title>${escapeHtml(team)}</title>
   <style>
     * { box-sizing: border-box; }
-    body { font-family: Georgia, serif; margin: 0; color: #1c1917; background: #faf7f2; overflow-x: hidden; max-width: 100%; }
-    header, main, aside { padding: 1.25rem 1.5rem; max-width: 100%; }
-    header { background: #1c1917; color: #faf7f2; }
-    header a { color: #faf7f2; }
-    nav ul { display: flex; flex-wrap: wrap; gap: 1rem; padding: 0; list-style: none; }
+    html, body { max-width: 100%; overflow-x: hidden; }
+    body { font-family: ui-sans-serif, system-ui, sans-serif; margin: 0; color: #1c1917; background: #f6f5f2; }
+    header, main, aside { padding: 1rem 1rem; max-width: 100%; }
+    header { background: #111827; color: #f9fafb; }
+    header a { color: #dbeafe; }
+    nav ul { display: flex; flex-wrap: wrap; gap: 0.75rem; padding: 0; list-style: none; }
     table { border-collapse: collapse; width: 100%; background: white; }
     th, td { text-align: left; padding: 0.5rem 0.75rem; border-bottom: 1px solid #e7e5e4; }
-    aside { border-top: 1px solid #d6d3d1; background: white; }
+    aside { border-top: 1px solid #e7e5e4; background: white; }
+    textarea, input, button { font: inherit; min-height: 44px; }
     textarea { width: 100%; min-height: 4rem; }
     button { font: inherit; }
     .graphical-answer button { background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; }

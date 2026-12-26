@@ -63,7 +63,8 @@ test("the portal serves seeded payments and the chat panel", async () => {
     assert.equal(html.includes("disabled"), false);
     assert.match(html, /Message the chief of staff for payments/);
     assert.match(html, /payments workspace/);
-    assert.match(html, /Tasks &amp; Evidence/);
+    assert.match(html, />Tasks</);
+    assert.match(html, />Changes</);
 
     const noPassword = await fetch(`http://127.0.0.1:${port}/team/payments/chat`, {
       method: "POST",

@@ -12,7 +12,15 @@ import { loadConfiguredTeams, loadTargetRepos, resolveDataDir, resolveTargetRoot
 import { handleChat, handleSelect, saveGraphUi, snapshot, type EngineContext } from "./engine.ts";
 import { refreshRepoMemory } from "./memory-refresh.ts";
 import { createWorkspaceProvider } from "./provider.ts";
-import { chatRequestSchema, memoryArchiveSchema, memoryPurgeSchema, memoryWriteSchema, selectRequestSchema } from "./schema.ts";
+import {
+  chatRequestSchema,
+  collectionArchiveSchema,
+  collectionPurgeSchema,
+  memoryArchiveSchema,
+  memoryPurgeSchema,
+  memoryWriteSchema,
+  selectRequestSchema,
+} from "./schema.ts";
 
 const listeners = new Map<string, Set<ServerResponse>>();
 
@@ -75,6 +83,30 @@ function notify(team: string): void {
 
 function notifyAll(): void {
   for (const team of listeners.keys()) notify(team);
+}
+
+function collectionQuery(url: URL): {
+  bot?: string;
+  query?: string;
+  status?: string;
+  archived?: boolean;
+  page?: number;
+  pageSize?: number;
+} {
+  const bot = url.searchParams.get("bot") ?? "";
+  const query = url.searchParams.get("q") ?? url.searchParams.get("query") ?? "";
+  const status = url.searchParams.get("status") ?? "";
+  const archived = url.searchParams.get("archived") ?? "";
+  const page = Number(url.searchParams.get("page") ?? "");
+  const pageSize = Number(url.searchParams.get("pageSize") ?? "");
+  return {
+    ...(bot === "" ? {} : { bot }),
+    ...(query === "" ? {} : { query }),
+    ...(status === "" ? {} : { status }),
+    ...(archived === "1" || archived === "true" ? { archived: true } : {}),
+    ...(Number.isInteger(page) && page > 0 ? { page } : {}),
+    ...(Number.isInteger(pageSize) && pageSize > 0 ? { pageSize } : {}),
+  };
 }
 
 function memoryQuery(url: URL): {
@@ -150,6 +182,63 @@ export async function handleWorkspaceRequest(input: {
     if (rest === "/workspace" && (input.req.method === "GET" || input.req.method === "HEAD")) {
       const bot = new URL(input.req.url ?? "/", "http://127.0.0.1").searchParams.get("bot") ?? undefined;
       send(input.res, 200, "application/json; charset=utf-8", JSON.stringify(snapshot(ctx, bot ?? undefined)));
+      return true;
+    }
+    if (rest === "/messages" && (input.req.method === "GET" || input.req.method === "HEAD")) {
+      const query = collectionQuery(new URL(input.req.url ?? "/", "http://127.0.0.1"));
+      send(input.res, 200, "application/json; charset=utf-8", JSON.stringify(ctx.store.pageMessages(query)));
+      return true;
+    }
+    if (rest === "/messages/archive" && input.req.method === "POST") {
+      const parsed = collectionArchiveSchema.parse(JSON.parse(await readBody(input.req)) as unknown);
+      const result = ctx.store.archiveMessages(parsed.ids);
+      notify(input.team);
+      send(input.res, 200, "application/json; charset=utf-8", JSON.stringify(result));
+      return true;
+    }
+    if (rest === "/messages/purge" && input.req.method === "POST") {
+      const parsed = collectionPurgeSchema.parse(JSON.parse(await readBody(input.req)) as unknown);
+      const result = ctx.store.purgeMessages(parsed);
+      notify(input.team);
+      send(input.res, 200, "application/json; charset=utf-8", JSON.stringify(result));
+      return true;
+    }
+    if (rest === "/tasks" && (input.req.method === "GET" || input.req.method === "HEAD")) {
+      const query = collectionQuery(new URL(input.req.url ?? "/", "http://127.0.0.1"));
+      send(input.res, 200, "application/json; charset=utf-8", JSON.stringify(ctx.store.pageTasks(query)));
+      return true;
+    }
+    if (rest === "/tasks/archive" && input.req.method === "POST") {
+      const parsed = collectionArchiveSchema.parse(JSON.parse(await readBody(input.req)) as unknown);
+      const result = ctx.store.archiveTasks(parsed.ids);
+      notify(input.team);
+      send(input.res, 200, "application/json; charset=utf-8", JSON.stringify(result));
+      return true;
+    }
+    if (rest === "/tasks/purge" && input.req.method === "POST") {
+      const parsed = collectionPurgeSchema.parse(JSON.parse(await readBody(input.req)) as unknown);
+      const result = ctx.store.purgeTasks(parsed);
+      notify(input.team);
+      send(input.res, 200, "application/json; charset=utf-8", JSON.stringify(result));
+      return true;
+    }
+    if (rest === "/changes" && (input.req.method === "GET" || input.req.method === "HEAD")) {
+      const query = collectionQuery(new URL(input.req.url ?? "/", "http://127.0.0.1"));
+      send(input.res, 200, "application/json; charset=utf-8", JSON.stringify(ctx.store.pageChanges(query)));
+      return true;
+    }
+    if (rest === "/changes/archive" && input.req.method === "POST") {
+      const parsed = collectionArchiveSchema.parse(JSON.parse(await readBody(input.req)) as unknown);
+      const result = ctx.store.archiveChanges(parsed.ids);
+      notify(input.team);
+      send(input.res, 200, "application/json; charset=utf-8", JSON.stringify(result));
+      return true;
+    }
+    if (rest === "/changes/purge" && input.req.method === "POST") {
+      const parsed = collectionPurgeSchema.parse(JSON.parse(await readBody(input.req)) as unknown);
+      const result = ctx.store.purgeChanges(parsed);
+      notify(input.team);
+      send(input.res, 200, "application/json; charset=utf-8", JSON.stringify(result));
       return true;
     }
     if (rest === "/chat" && input.req.method === "POST") {

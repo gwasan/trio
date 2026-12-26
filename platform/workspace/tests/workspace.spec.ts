@@ -43,13 +43,14 @@ test("ranked option cards persist across reload and custom bots stay on this tea
 test("flow graph starts at Customer and supports expand, collapse, and connection toggles", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await signIn(page, "payments");
+  await page.getByRole("button", { name: "Changes", exact: true }).click();
   await page.getByRole("button", { name: "Flow Graph", exact: true }).click();
   await expect(page.getByRole("button", { name: "Expand all" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Collapse all" })).toBeVisible();
   const customer = page.locator("[data-node='customer']");
   await customer.scrollIntoViewIfNeeded();
   await expect(customer).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Customer" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Customer", exact: true })).toBeVisible();
   const hide = page.getByRole("button", { name: "Hide connections" }).first();
   await hide.scrollIntoViewIfNeeded();
   await hide.click();
@@ -74,12 +75,21 @@ test("home and team pages stay within a 390px mobile viewport", async ({ page })
   expect(await mobileViewportFits(page)).toBe(true);
 });
 
+test("home and team pages stay within a 360px mobile viewport", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto("/");
+  expect(await mobileViewportFits(page)).toBe(true);
+  await signIn(page, "payments");
+  expect(await mobileViewportFits(page)).toBe(true);
+});
+
 test("written handoff appears on the customer-first graph", async ({ page }) => {
   await signIn(page, "payments");
   await page.getByLabel("Message").fill("Need a cross-team handoff to orders for the receipt contract");
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await page.getByRole("button", { name: /Create written handoff/ }).last().click();
   await expect(page.getByText("Wrote the cross-team handoff issue.").first()).toBeVisible();
+  await page.getByRole("button", { name: "Changes", exact: true }).click();
   await page.getByRole("button", { name: "Flow Graph", exact: true }).click();
   const customer = page.locator("[data-node='customer']");
   await customer.scrollIntoViewIfNeeded();

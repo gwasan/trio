@@ -101,6 +101,19 @@ export const memoryPurgeSchema = z
   })
   .strict();
 
+export const collectionArchiveSchema = z
+  .object({
+    ids: z.array(z.string().regex(CARD_ID)).min(1).max(200),
+  })
+  .strict();
+
+export const collectionPurgeSchema = z
+  .object({
+    ids: z.array(z.string().regex(CARD_ID)).min(1).max(200),
+    confirmCount: z.number().int().nonnegative(),
+  })
+  .strict();
+
 export const chatRequestSchema = z
   .object({
     bot: z.string().regex(BOT_ID).default("chief-of-staff"),

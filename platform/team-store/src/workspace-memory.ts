@@ -86,6 +86,9 @@ export type MemoryTreeGroup = {
 
 export type MemoryTree = {
   readonly groups: readonly MemoryTreeGroup[];
+  readonly total: number;
+  readonly page: number;
+  readonly pageSize: number;
 };
 
 export type MemoryTimelineItem = {
@@ -104,6 +107,9 @@ export type MemoryTimeline = {
 export type MemoryGraph = {
   readonly nodes: readonly MemoryNode[];
   readonly edges: readonly MemoryEdge[];
+  readonly total: number;
+  readonly page: number;
+  readonly pageSize: number;
 };
 
 export type WorkspaceMemory = {
@@ -390,13 +396,16 @@ export function openWorkspaceMemory(options: { readonly dataDir?: string } = {})
       return edge;
     },
     tree(query) {
-      const listed = listFiltered({ ...query, page: 1, pageSize: 100 }, true);
+      const listed = listFiltered(query, false);
       return {
         groups: TREE_GROUPS.map((group) => ({
           id: group.id,
           title: group.title,
           nodes: listed.items.filter((node) => group.types.includes(node.type)),
         })),
+        total: listed.total,
+        page: listed.page,
+        pageSize: listed.pageSize,
       };
     },
     timeline(query) {
@@ -418,14 +427,14 @@ export function openWorkspaceMemory(options: { readonly dataDir?: string } = {})
       };
     },
     graph(query) {
-      const listed = listFiltered({ status: "active", ...query, page: 1, pageSize: 100 }, true);
+      const listed = listFiltered({ status: "active", ...query }, false);
       const ids = new Set(listed.items.map((node) => node.id));
       const edges = db
         .prepare("SELECT * FROM memory_edges ORDER BY created_at, id")
         .all()
         .map((row) => edgeFromRow(row))
         .filter((edge) => ids.has(edge.fromId) && ids.has(edge.toId));
-      return { nodes: listed.items, edges };
+      return { nodes: listed.items, edges, total: listed.total, page: listed.page, pageSize: listed.pageSize };
     },
     activeContext(input) {
       assertTeam(input.team);
