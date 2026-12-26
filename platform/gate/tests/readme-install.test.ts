@@ -5,7 +5,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { envWithPnpmStore } from "../src/pnpm-store.ts";
 import { repoRoot } from "../src/repo-root.ts";
+import { spawnText } from "../src/spawn-text.ts";
 import { createTempDir, deleteTempDir } from "../src/temp-dir.ts";
 
 const root = repoRoot(import.meta.url);
@@ -81,80 +83,83 @@ test(
     assert.equal(script.includes("blockExoticSubdeps"), false);
     const schema = join(root, ".venv/bin/check-jsonschema");
     try {
-      // pnpm 12 is first so a returning exotic subdependency fails before the longer install.
-      for (const pnpmVersion of ["12.29.0", "10.33.4"]) {
-        const home = createTempDir("trio-readme-home-");
-        const parent = createTempDir("trio-readme-app-");
-        const appPort = pnpmVersion.startsWith("12.") ? "18781" : "18780";
-        try {
-          const env: NodeJS.ProcessEnv = {
-            ...process.env,
-            HOME: home,
-            XDG_DATA_HOME: join(home, "xdg"),
-            PNPM_HOME: join(home, "pnpm-home"),
-            npm_config_cache: join(home, "npm-cache"),
-            npm_config_store_dir: join(home, "store"),
-            PATH: `${pnpmBin(pnpmVersion, home)}:${process.env.PATH ?? ""}`,
-            PORT: appPort,
-            CI: "1",
-          };
-          if (existsSync(schema)) env.TRIO_JSONSCHEMA_BIN = schema;
-          const started = Date.now();
-          const walk = spawnSync("sh", ["-c", script], {
-            cwd: parent,
-            encoding: "utf8",
-            env,
-            timeout: 420_000,
-            maxBuffer: 20 * 1024 * 1024,
-          });
-          const output = `${walk.stdout ?? ""}\n${walk.stderr ?? ""}`;
-          const elapsed = Date.now() - started;
-          assert.equal(walk.status, 0, `${pnpmVersion} ${elapsed}ms\n${output}`);
-          assert.equal(output.includes("ERR_PNPM_EXOTIC_SUBDEP"), false, pnpmVersion);
-          assert.equal(output.includes("ERR_PNPM_IGNORED_BUILDS"), false, pnpmVersion);
-          assert.match(output, /check: ok/);
-          assert.match(output, /\{"status":"ok"\}/);
-          const runnerPkg = JSON.parse(readFileSync(join(parent, "runner/package.json"), "utf8")) as {
-            dependencies?: Record<string, string>;
-          };
-          const appPkg = JSON.parse(readFileSync(join(parent, "trio-demo/package.json"), "utf8")) as {
-            dependencies?: Record<string, string>;
-          };
-          for (const name of ["trio", "@trio/runtime", "@trio/gate"]) {
-            directTarball(runnerPkg.dependencies, name);
-            directTarball(appPkg.dependencies, name);
+      await Promise.all(
+        ["12.29.0", "10.33.4"].map(async (pnpmVersion) => {
+          const home = createTempDir("trio-readme-home-");
+          const parent = createTempDir("trio-readme-app-");
+          const appPort = pnpmVersion.startsWith("12.") ? "18781" : "18780";
+          try {
+            const binDir = pnpmBin(pnpmVersion, home);
+            const env = envWithPnpmStore(
+              {
+                ...process.env,
+                HOME: home,
+                XDG_DATA_HOME: join(home, "xdg"),
+                PNPM_HOME: join(home, "pnpm-home"),
+                npm_config_cache: join(home, "npm-cache"),
+                PATH: `${binDir}:${process.env.PATH ?? ""}`,
+                PORT: appPort,
+                CI: "1",
+              },
+              join(binDir, "pnpm"),
+              join(home, "store-shim"),
+            );
+            if (existsSync(schema)) env.TRIO_JSONSCHEMA_BIN = schema;
+            const started = Date.now();
+            const walk = await spawnText("sh", ["-c", script], {
+              cwd: parent,
+              env,
+              timeout: 420_000,
+              maxBuffer: 20 * 1024 * 1024,
+            });
+            const output = `${walk.stdout}\n${walk.stderr}`;
+            const elapsed = Date.now() - started;
+            assert.equal(walk.status, 0, `${pnpmVersion} ${elapsed}ms\n${output}`);
+            assert.equal(output.includes("ERR_PNPM_EXOTIC_SUBDEP"), false, pnpmVersion);
+            assert.equal(output.includes("ERR_PNPM_IGNORED_BUILDS"), false, pnpmVersion);
+            assert.match(output, /check: ok/);
+            assert.match(output, /\{"status":"ok"\}/);
+            const runnerPkg = JSON.parse(readFileSync(join(parent, "runner/package.json"), "utf8")) as {
+              dependencies?: Record<string, string>;
+            };
+            const appPkg = JSON.parse(readFileSync(join(parent, "trio-demo/package.json"), "utf8")) as {
+              dependencies?: Record<string, string>;
+            };
+            for (const name of ["trio", "@trio/runtime", "@trio/gate"]) {
+              directTarball(runnerPkg.dependencies, name);
+              directTarball(appPkg.dependencies, name);
+            }
+            const runnerWorkspace = readFileSync(join(parent, "runner/pnpm-workspace.yaml"), "utf8");
+            assert.match(runnerWorkspace, /allowBuilds:[\s\S]*\n {2}esbuild: true/);
+            assert.equal(runnerWorkspace.includes("blockExoticSubdeps"), false, runnerWorkspace);
+            const appWorkspace = readFileSync(join(parent, "trio-demo/pnpm-workspace.yaml"), "utf8");
+            assert.match(appWorkspace, /esbuild: true/);
+            assert.equal(appWorkspace.includes("blockExoticSubdeps"), false, appWorkspace);
+            assert.match(appWorkspace, new RegExp(`"@trio/runtime": "${version}"`));
+            assert.equal(output.includes("ELIFECYCLE"), false, `${pnpmVersion}\n${output}`);
+            assert.equal(output.includes("peer @trio/runtime"), false, `${pnpmVersion}\n${output}`);
+            const appDir = join(parent, "trio-demo");
+            assert.equal(existsSync(join(appDir, "apps/payments/web/node_modules/next/package.json")), true, pnpmVersion);
+            assert.equal(existsSync(join(appDir, "apps/payments/api/node_modules/@nestjs/cli/package.json")), true, pnpmVersion);
+            const frameworkStarted = Date.now();
+            const framework = await spawnText("pnpm", ["-r", "--workspace-concurrency=2", "run", "build:framework"], {
+              cwd: appDir,
+              env,
+              timeout: 180_000,
+              maxBuffer: 20 * 1024 * 1024,
+            });
+            const frameworkOutput = `${framework.stdout}\n${framework.stderr}`;
+            const frameworkElapsed = Date.now() - frameworkStarted;
+            assert.equal(framework.status, 0, `${pnpmVersion} build:framework ${frameworkElapsed}ms\n${frameworkOutput}`);
+            assert.equal(frameworkOutput.includes("next: not found"), false, pnpmVersion);
+            assert.equal(frameworkOutput.includes("nest: not found"), false, pnpmVersion);
+            console.log(`readme install ${pnpmVersion} ${elapsed}ms framework ${frameworkElapsed}ms`);
+          } finally {
+            deleteTempDir(home);
+            deleteTempDir(parent);
           }
-          const runnerWorkspace = readFileSync(join(parent, "runner/pnpm-workspace.yaml"), "utf8");
-          assert.match(runnerWorkspace, /allowBuilds:[\s\S]*\n {2}esbuild: true/);
-          assert.equal(runnerWorkspace.includes("blockExoticSubdeps"), false, runnerWorkspace);
-          const appWorkspace = readFileSync(join(parent, "trio-demo/pnpm-workspace.yaml"), "utf8");
-          assert.match(appWorkspace, /esbuild: true/);
-          assert.equal(appWorkspace.includes("blockExoticSubdeps"), false, appWorkspace);
-          assert.match(appWorkspace, new RegExp(`"@trio/runtime": "${version}"`));
-          assert.equal(output.includes("ELIFECYCLE"), false, `${pnpmVersion}\n${output}`);
-          assert.equal(output.includes("peer @trio/runtime"), false, `${pnpmVersion}\n${output}`);
-          const appDir = join(parent, "trio-demo");
-          assert.equal(existsSync(join(appDir, "apps/payments/web/node_modules/next/package.json")), true, pnpmVersion);
-          assert.equal(existsSync(join(appDir, "apps/payments/api/node_modules/@nestjs/cli/package.json")), true, pnpmVersion);
-          const frameworkStarted = Date.now();
-          const framework = spawnSync("pnpm", ["-r", "--workspace-concurrency=2", "run", "build:framework"], {
-            cwd: appDir,
-            encoding: "utf8",
-            env,
-            timeout: 180_000,
-            maxBuffer: 20 * 1024 * 1024,
-          });
-          const frameworkOutput = `${framework.stdout ?? ""}\n${framework.stderr ?? ""}`;
-          const frameworkElapsed = Date.now() - frameworkStarted;
-          assert.equal(framework.status, 0, `${pnpmVersion} build:framework ${frameworkElapsed}ms\n${frameworkOutput}`);
-          assert.equal(frameworkOutput.includes("next: not found"), false, pnpmVersion);
-          assert.equal(frameworkOutput.includes("nest: not found"), false, pnpmVersion);
-          console.log(`readme install ${pnpmVersion} ${elapsed}ms framework ${frameworkElapsed}ms`);
-        } finally {
-          deleteTempDir(home);
-          deleteTempDir(parent);
-        }
-      }
+        }),
+      );
     } finally {
       server.kill("SIGTERM");
       deleteTempDir(packed);

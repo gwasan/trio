@@ -11,7 +11,9 @@ import { createTempDir, deleteTempDir } from "./temp-dir.ts";
 import { changedPaths } from "./pr-diff.ts";
 import { repoRoot } from "./repo-root.ts";
 import { isDeclaredBuildOutput } from "./stack-profile.ts";
+import { withSharedPnpmStore } from "./pnpm-store.ts";
 import { explainNodeTests, formatTestSelection } from "./select-tests.ts";
+import { scaffoldingTestFiles, shardTestFiles, testShardFromEnv } from "./test-shard.ts";
 
 // Longer than the README walkthrough (about 7 minutes on CI). A hung test fails by name.
 const testTimeoutMs = 900_000;
@@ -35,7 +37,7 @@ export function gateTestEnvironment(): NodeJS.ProcessEnv {
   }
   // packages/cli/src/gate-pack.ts reads this. Generated apps install a tarball of this commit.
   env.TRIO_GATE_PACK = "1";
-  return env;
+  return withSharedPnpmStore(env);
 }
 
 function testEnv(): NodeJS.ProcessEnv {
@@ -506,7 +508,7 @@ function warmReadmeStore(root: string): number {
       "--eval",
       `import { warmReadmeStore } from ${JSON.stringify(pathToFileURL(behaviour).href)}; warmReadmeStore();`,
     ],
-    { cwd: root, stdio: "inherit" },
+    { cwd: root, stdio: "inherit", env: gateTestEnvironment() },
   );
   return result.status ?? 1;
 }
@@ -515,13 +517,21 @@ async function runGate(): Promise<void> {
   const root = repoRoot(import.meta.url);
   const selection = explainNodeTests(nodeTestFiles(root), changedPaths(root, process.env));
   writeFully(2, formatTestSelection(selection));
-  const files = selection.files.map((file) => join(root, file));
+  const shard = testShardFromEnv(process.env);
+  const selected = shard === undefined ? selection.files : shardTestFiles(selection.files, shard.shard, shard.shards);
+  if (shard !== undefined) {
+    writeFully(2, `shard ${shard.shard}/${shard.shards}: ${selected.length} test files\n`);
+  }
+  const files = selected.map((file) => join(root, file));
   const problems = [...retryProblems(root), ...unrunTestProblems(root)];
   // The README property installs a real app, and the release property packs a
   // tarball. Each runs alone, through the live runner, after the store is warm.
   const alone = files.filter((file) => /bug-properties-(?:readme|release)\.test\.ts$/.test(file));
   const rest = files.filter((file) => !alone.includes(file));
-  if (files.some((file) => /bug-properties-(?:readme|git|release)\.test\.ts$/.test(file))) {
+  const needsWarmStore =
+    files.some((file) => /bug-properties-(?:readme|git|release)\.test\.ts$/.test(file)) ||
+    selected.some((file) => scaffoldingTestFiles.includes(file));
+  if (needsWarmStore) {
     const warmed = warmReadmeStore(root);
     if (warmed !== 0) process.exit(warmed);
   }

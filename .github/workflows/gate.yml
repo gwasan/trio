@@ -1,6 +1,5 @@
 # Branch protection: require the status checks named gate and playwright-mcp.
-# This job is a normal job, so the reported check name is gate.
-# The adopt job calls the reusable workflow. That check is named adopt / gate.
+# The job named gate waits for every parallel gate job and fails unless each one succeeded.
 # tester is a commit status the tester posts with the runtime token.
 # This workflow does not post it and does not grant statuses: write.
 # Steps live in packages/cli/src/gate-steps.ts. pnpm gate and trio check both run that list.
@@ -25,8 +24,96 @@ permissions:
   pull-requests: read
 
 jobs:
-  gate:
-    name: gate
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install JavaScript dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Validation round dry run
+        run: bash scripts/validation-round.sh --dry-run 1
+
+      - name: Gate
+        env:
+          CI: "true"
+          TRIO_GATE_STEPS: lint,imports,typecheck,boundaries
+        run: pnpm gate
+
+  tests:
+    name: tests
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install JavaScript dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install check-jsonschema
+        run: |
+          for file in /etc/apt/sources.list.d/*; do
+            if [ -f "$file" ] && grep -q packages.microsoft.com "$file"; then
+              sudo rm -f "$file"
+            fi
+          done
+          sudo apt-get update
+          sudo apt-get install -y python3-venv
+          python3 -m venv .venv
+          .venv/bin/pip install -r platform/gate/requirements.txt
+
+      - name: Gate
+        env:
+          CI: "true"
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REF: ${{ github.head_ref }}
+          REPOSITORY: ${{ github.repository }}
+          TRIO_GATE_STEPS: tests
+          TRIO_TEST_SHARD: ${{ matrix.shard }}
+          TRIO_TEST_SHARDS: "4"
+          TRIO_PNPM_STORE: ${{ github.workspace }}/.pnpm-shared-store
+        run: pnpm gate
+
+  checks:
+    name: checks
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -61,14 +148,88 @@ jobs:
           python3 -m venv .venv
           .venv/bin/pip install -r platform/gate/requirements.txt
 
+      - name: Cache check tools
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/trio
+          key: trio-check-tools-v1
+
+      - name: Gate
+        env:
+          CI: "true"
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REF: ${{ github.head_ref }}
+          REPOSITORY: ${{ github.repository }}
+          TRIO_GATE_STEPS: counterexamples,secrets,openapi,ownership,evidence,acceptance,named-evidence,gitleaks,timers,specs
+        run: pnpm gate
+
+  browser:
+    name: browser
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install JavaScript dependencies
+        run: pnpm install --frozen-lockfile
+
       - name: Install Playwright
         run: pnpm exec playwright install --with-deps chromium
 
-      - name: Set up Java
-        uses: actions/setup-java@v4
+      - name: Gate
+        env:
+          CI: "true"
+          TRIO_GATE_STEPS: smoke,browser-evidence
+        run: pnpm gate
+
+      - name: Upload browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
-          distribution: temurin
-          java-version: "21"
+          name: test-results
+          path: test-results/
+          if-no-files-found: error
+
+  aws:
+    name: aws
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install JavaScript dependencies
+        run: pnpm install --frozen-lockfile
 
       - name: Cache check tools
         uses: actions/cache@v4
@@ -76,10 +237,205 @@ jobs:
           path: ~/.cache/trio
           key: trio-check-tools-v1
 
-      - name: Validation round dry run
-        run: bash scripts/validation-round.sh --dry-run 1
+      - name: Gate
+        env:
+          CI: "true"
+          TRIO_GATE_STEPS: aws
+        run: pnpm gate
+
+  helm:
+    name: helm
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install JavaScript dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Cache check tools
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/trio
+          key: trio-check-tools-v1
 
       - name: Gate
+        env:
+          CI: "true"
+          TRIO_GATE_STEPS: helm
+        run: pnpm gate
+
+  compose:
+    name: compose
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install JavaScript dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Gate
+        env:
+          CI: "true"
+          TRIO_GATE_STEPS: images,compose
+        run: pnpm gate
+
+  tla:
+    name: tla
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install JavaScript dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install check-jsonschema
+        run: |
+          for file in /etc/apt/sources.list.d/*; do
+            if [ -f "$file" ] && grep -q packages.microsoft.com "$file"; then
+              sudo rm -f "$file"
+            fi
+          done
+          sudo apt-get update
+          sudo apt-get install -y python3-venv
+          python3 -m venv .venv
+          .venv/bin/pip install -r platform/gate/requirements.txt
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Gate
+        env:
+          CI: "true"
+          TRIO_GATE_STEPS: work-item
+        run: pnpm gate
+
+  spike:
+    name: spike
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install JavaScript dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Gate
+        env:
+          CI: "true"
+          TRIO_GATE_STEPS: spike
+        run: pnpm gate
+
+  gate:
+    name: gate
+    if: always()
+    needs: [lint, tests, checks, browser, aws, helm, compose, tla, spike]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install JavaScript dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Require every gate job
+        env:
+          LINT: ${{ needs.lint.result }}
+          TESTS: ${{ needs.tests.result }}
+          CHECKS: ${{ needs.checks.result }}
+          BROWSER: ${{ needs.browser.result }}
+          AWS: ${{ needs.aws.result }}
+          HELM: ${{ needs.helm.result }}
+          COMPOSE: ${{ needs.compose.result }}
+          TLA: ${{ needs.tla.result }}
+          SPIKE: ${{ needs.spike.result }}
+        run: |
+          failed=0
+          for result in "$LINT" "$TESTS" "$CHECKS" "$BROWSER" "$AWS" "$HELM" "$COMPOSE" "$TLA" "$SPIKE"; do
+            if [ "$result" != "success" ]; then
+              echo "Fix: a gate job finished with ${result}."
+              failed=1
+            fi
+          done
+          exit "$failed"
+
+      - name: Scope
+        if: github.event.pull_request.number
         env:
           CI: "true"
           GH_TOKEN: ${{ github.token }}
@@ -91,15 +447,9 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           HEAD_REF: ${{ github.head_ref }}
           REPOSITORY: ${{ github.repository }}
+          TRIO_GATE_STEPS: none
+          TRIO_GATE_SCOPE: "1"
         run: pnpm gate
-
-      - name: Upload browser evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-results
-          path: test-results/
-          if-no-files-found: error
 
   playwright-mcp:
     name: playwright-mcp

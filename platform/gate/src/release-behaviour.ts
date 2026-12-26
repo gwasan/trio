@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { allowBuildsYaml, supportedPnpm } from "../../../packages/cli/src/git-build.ts";
+import { withSharedPnpmStore } from "./pnpm-store.ts";
 import { repoRoot } from "./repo-root.ts";
 import { createTempDir } from "./temp-dir.ts";
 
@@ -380,15 +381,12 @@ function stopPortals(root: string): boolean {
 
 function pnpmEnv(): NodeJS.ProcessEnv {
   const pnpm = pnpmCommand("10.33.4");
-  const env: NodeJS.ProcessEnv = {
+  const env: NodeJS.ProcessEnv = withSharedPnpmStore({
     ...process.env,
     PATH: `${dirname(pnpm)}:${process.env.PATH ?? ""}`,
     CI: "1",
-  };
+  });
   delete env.PORT;
-  // A private store does not separate pnpm 12: that version uses store/v11 and
-  // ignores npm_config_store_dir. Copying v10 also blows the property file budget.
-  delete env.npm_config_store_dir;
   return env;
 }
 
