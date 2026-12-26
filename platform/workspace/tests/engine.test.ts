@@ -37,18 +37,16 @@ test("plain-English feature requests produce a ranked plan card and persist the 
     const after = snapshot(ctx, "chief-of-staff");
     assert.equal(after.approvals[0]?.optionIds[0], "approve-build");
     assert.equal(after.tasks.length > 0, true);
-    assert.equal(after.tasks[0]?.qaVerdict, "pass");
+    assert.equal(after.tasks[0]?.status, "local-stub");
+    assert.equal(after.tasks[0]?.qaVerdict, "stub");
     const deploy = after.messages.flatMap((message) => message.blocks).find((block) => block.kind === "option-card" && optionCardSchema.parse(block.payload).purpose === "deploy");
-    assert.ok(deploy !== undefined);
-    const deployCard = optionCardSchema.parse(deploy.payload);
-    await handleSelect(ctx, "chief-of-staff", { cardId: deployCard.id, optionIds: ["merge-deploy"] });
-    const done = snapshot(ctx, "chief-of-staff");
-    assert.equal(done.tasks[0]?.status, "deployed");
-    assert.equal(done.messages.some((message) => message.blocks.some((block) => block.kind === "completion")), true);
+    assert.equal(deploy, undefined);
+    assert.equal(after.messages.some((message) => /Merge and deploy/.test(message.text)), false);
+    assert.equal(after.messages.some((message) => /local stub mode/i.test(message.text)), true);
     const reopened = openTeamStore({ team: "payments", dataDir });
     try {
-      assert.equal(reopened.listMessages("chief-of-staff").length, done.messages.length);
-      assert.equal(reopened.listApprovals().length >= 2, true);
+      assert.equal(reopened.listMessages("chief-of-staff").length, after.messages.length);
+      assert.equal(reopened.listApprovals().length >= 1, true);
     } finally {
       reopened.close();
     }

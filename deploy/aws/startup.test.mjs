@@ -44,7 +44,7 @@ test("the AWS portal compose receives Bedrock and GitHub delivery settings", () 
   assert.match(compose, /TRIO_MODELS: \$\{TRIO_MODELS:-\}/);
   assert.match(compose, /AWS_REGION: \$\{AWS_REGION\}/);
   assert.match(compose, /GITHUB_TOKEN: \$\{GITHUB_TOKEN:-\}/);
-  assert.match(compose, /TRIO_DELIVERY_MODE: \$\{TRIO_DELIVERY_MODE:-local\}/);
+  assert.match(compose, /TRIO_DELIVERY_MODE: \$\{TRIO_DELIVERY_MODE:-github\}/);
   assert.match(compose, /TRIO_TARGET_ROOT: \$\{TRIO_TARGET_ROOT:-\/opt\/trio\}/);
   assert.match(compose, /\/opt\/trio:\/opt\/trio/);
   assert.equal(compose.includes("AWS_ACCESS_KEY_ID"), false);

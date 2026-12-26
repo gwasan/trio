@@ -150,7 +150,17 @@ function healthcheck(url) {
       start_period: 20s`;
 }
 
-export function renderStack({ appName, teams, appTeams = teams, host, region, modelId: model, modelIds, acme = "" }) {
+export function renderStack({
+  appName,
+  teams,
+  appTeams = teams,
+  host,
+  region,
+  modelId: model,
+  modelIds,
+  acme = "",
+  githubDelivery = false,
+}) {
   if (!appNamePattern.test(appName)) fail("app must be a lowercase name.");
   if (!Array.isArray(teams) || teams.length === 0) fail("teams must list at least one team. Add a team before deploying.");
   const seen = new Set();
@@ -169,6 +179,7 @@ export function renderStack({ appName, teams, appTeams = teams, host, region, mo
 
   const local = teams.filter((team) => appTeams.includes(team));
   const external = teams.filter((team) => !appTeams.includes(team));
+  const deliveryDefault = githubDelivery === true || external.length > 0 ? "github" : "local";
 
   const blocks = [`name: ${appName}`, "", "services:"];
   for (const team of local) {
@@ -218,7 +229,7 @@ export function renderStack({ appName, teams, appTeams = teams, host, region, mo
     `      TRIO_MODEL: ${primary}`,
     `      TRIO_MODELS: ${listed.join(",")}`,
     "      GITHUB_TOKEN: ${GITHUB_TOKEN:-}",
-    "      TRIO_DELIVERY_MODE: ${TRIO_DELIVERY_MODE:-local}",
+    `      TRIO_DELIVERY_MODE: \${TRIO_DELIVERY_MODE:-${deliveryDefault}}`,
     // An external team's code is not in the workspace, so the workspace is not its target.
     ...(external.length > 0 ? [] : ["      TRIO_TARGET_ROOT: ${TRIO_TARGET_ROOT:-/opt/trio}"]),
     "    volumes:",
@@ -239,7 +250,7 @@ export function renderStack({ appName, teams, appTeams = teams, host, region, mo
     `      TRIO_MODEL: ${primary}`,
     `      TRIO_MODELS: ${listed.join(",")}`,
     "      GITHUB_TOKEN: ${GITHUB_TOKEN:-}",
-    "      TRIO_DELIVERY_MODE: ${TRIO_DELIVERY_MODE:-local}",
+    `      TRIO_DELIVERY_MODE: \${TRIO_DELIVERY_MODE:-${deliveryDefault}}`,
     "      TRIO_TARGET_ROOT: ${TRIO_TARGET_ROOT:-/opt/trio}",
     "    volumes:",
     "      - /opt/trio:/opt/trio",

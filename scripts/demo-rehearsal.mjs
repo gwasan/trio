@@ -223,7 +223,7 @@ try {
   await page.getByLabel("Message").fill(prompt);
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await page.getByRole("button", { name: /Approve and build/ }).first().click();
-  await page.getByRole("button", { name: /Merge and deploy/ }).first().waitFor({ timeout: 120_000 });
+  await page.getByText(/local stub mode/i).first().waitFor({ timeout: 120_000 });
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.getByRole("button", { name: "Changes", exact: true }).click();
   await page.getByRole("button", { name: "Flow Graph", exact: true }).click();

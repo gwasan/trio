@@ -55,7 +55,7 @@ export function buildPullRequestBody(input: {
 }
 
 export type QaResult = {
-  readonly verdict: "pass" | "fail";
+  readonly verdict: "pass" | "fail" | "stub";
   readonly evidence: readonly { name: string; status: number; assertion: string; ok: boolean }[];
 };
 
@@ -472,6 +472,7 @@ export async function runQualityAssurance(input: {
   readonly commit: string;
   readonly checks: readonly { name: string; ok: boolean; detail: string }[];
   readonly urls: readonly string[];
+  readonly mode?: DeliveryMode;
 }): Promise<QaResult> {
   const evidence: { name: string; status: number; assertion: string; ok: boolean }[] = [];
   for (const check of input.checks) {
@@ -512,6 +513,19 @@ export async function runQualityAssurance(input: {
       assertion: `Exact commit ${input.commit} recorded for independent review.`,
       ok: input.commit.length === 64,
     });
+  }
+  const stub =
+    input.mode === "local" ||
+    input.urls.some((url) => url.startsWith("local://")) ||
+    input.checks.some((check) => check.name === "local-record");
+  if (stub) {
+    evidence.push({
+      name: "local-stub",
+      status: 0,
+      assertion: "Delivery ran in local stub mode without a real GitHub pull request or QA verification.",
+      ok: false,
+    });
+    return { verdict: "stub", evidence };
   }
   return { verdict: evidence.every((item) => item.ok) ? "pass" : "fail", evidence };
 }

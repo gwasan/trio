@@ -38,10 +38,12 @@ test("ranked option cards persist across reload and custom bots stay on this tea
   await page.getByRole("button", { name: /Approve and build/ }).last().click();
   await expect(page.getByText("Selected: Approve and build").first()).toBeVisible();
   await expect(page.getByText("approve-build", { exact: true })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: /Merge and deploy/ }).first()).toBeVisible();
+  await expect(page.getByText(/local stub mode/i).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: /Merge and deploy/ })).toHaveCount(0);
   await page.reload();
   await expect(page.getByText("Selected: Approve and build").first()).toBeVisible();
-  await expect(page.getByRole("button", { name: /Merge and deploy/ }).first()).toBeVisible();
+  await expect(page.getByText(/local stub mode/i).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: /Merge and deploy/ })).toHaveCount(0);
 
   await page.getByLabel("Message").fill("add a site reliability bot that watches incidents");
   await page.getByRole("button", { name: "Send", exact: true }).click();
