@@ -251,7 +251,7 @@ export function workspaceStyles(): string {
     .copy-code { flex: 0 0 auto; min-height: 36px; min-width: 4.6rem; padding: 0.3rem 0.75rem; }
     .code-block pre, .diagram-fallback { margin: 0; padding: 0.75rem 0.85rem; overflow: auto; max-width: 100%; }
     .code-block code, .diagram-fallback code { background: transparent; padding: 0; }
-    .mermaid-block { padding: 0.7rem; background: #fff; overflow: hidden; }
+    .mermaid-block { padding: 0.85rem; background: #fff; overflow: visible; }
     .mermaid-block svg { display: block; width: 100%; max-width: 100%; height: auto; min-width: 0; margin: 0 auto; }
     .table-wrap table { width: 100%; border-collapse: collapse; }
     .table-wrap th, .table-wrap td { text-align: left; padding: 0.5rem 0.7rem; border-bottom: 1px solid var(--line); font-size: 0.9rem; }
@@ -466,7 +466,7 @@ export function workspaceStyles(): string {
     .memory-tree .memory-node { margin-top: 0.55rem; }
     .kind-pills { display: flex; gap: 0.4rem; flex-wrap: wrap; max-width: 100%; }
     .kind-pills button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); background: #f7f8fb; }
-    .memory-graph { position: relative; min-height: 16rem; overflow: auto; max-width: 100%; border: 1px solid var(--line); border-radius: 12px; background: #fff; padding: 0.9rem 0.7rem 0.85rem; scroll-margin-top: 4.5rem; }
+    .memory-graph { position: relative; min-height: 16rem; overflow: auto; max-width: 100%; border: 1px solid var(--line); border-radius: 12px; background: #fff; padding: 1.15rem 0.7rem 0.85rem; scroll-margin-top: 4.5rem; }
     .memory-layer, details.roster { scroll-margin-top: 4.5rem; }
     .memory-group-label { font-size: 10px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; fill: #57606a; }
     .memory-svg { display: block; overflow: visible; }
@@ -582,6 +582,7 @@ export function workspaceStyles(): string {
       .toolbar button, .memory-filters button { white-space: nowrap; }
       .toolbar input[type="search"], .memory-filters input[aria-label="Search memory"] { grid-column: 1 / -1; }
       .kind-pills { gap: 0.35rem; }
+      .memory-graph { padding-top: 1.45rem; }
       .overflow {
         left: 0.5rem;
         right: 0.5rem;

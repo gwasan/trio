@@ -391,6 +391,7 @@ function paintMemoryGraph(host) {
   }
   const compact = window.innerWidth < 768 && layers.length >= 2;
   const stacked = !compact && layers.length < 2;
+  const topPad = window.innerWidth < 768 ? 36 : 20;
   const gutter = stacked ? 28 : compact ? 16 : 12;
   const colGap = stacked ? 0 : compact ? 10 : 28;
   const compactCols = 2;
@@ -413,8 +414,8 @@ function paintMemoryGraph(host) {
   const positions = {};
   const groupLabels = [];
   const gapY = stacked ? 22 : 16;
-  let y = 28;
-  let maxBottom = 28;
+  let y = 28 + topPad;
+  let maxBottom = 28 + topPad;
   if (stacked) {
     for (const layer of layers) {
       groupLabels.push({ x: gutter, y: y + 12, text: memoryLayerLabel(layer.id) });
@@ -436,9 +437,9 @@ function paintMemoryGraph(host) {
     const leftX = gutter;
     const rightX = gutter + nodeW + colGap;
     const placed = new Set();
-    groupLabels.push({ x: leftX, y: 18, text: "Team" });
-    groupLabels.push({ x: rightX, y: 18, text: "Owned" });
-    let bandY = 32;
+    groupLabels.push({ x: leftX, y: 18 + topPad, text: "Team" });
+    groupLabels.push({ x: rightX, y: 18 + topPad, text: "Owned" });
+    let bandY = 32 + topPad;
     const placeGrid = (items, startY) => {
       let cursor = startY;
       items.forEach((node, index) => {
@@ -484,7 +485,7 @@ function paintMemoryGraph(host) {
       const layer = layers[index];
       const x = gutter + index * (nodeW + colGap);
       layerX[layer.id] = x;
-      groupLabels.push({ x: x, y: 18, text: memoryLayerLabel(layer.id) });
+      groupLabels.push({ x: x, y: 18 + topPad, text: memoryLayerLabel(layer.id) });
     }
     const teamLayer = layers.find((layer) => layer.id === "team");
     const repoLayer = layers.find((layer) => layer.id === "repo");
@@ -492,7 +493,7 @@ function paintMemoryGraph(host) {
     const contractLayer = layers.find((layer) => layer.id === "contract");
     const decisionLayer = layers.find((layer) => layer.id === "decision");
     const placed = new Set();
-    let bandY = 32;
+    let bandY = 32 + topPad;
     if (teamLayer && layerX.team != null) {
       for (const teamNode of teamLayer.items) {
         const teamKey = memoryTeamKey(teamNode);
@@ -535,7 +536,7 @@ function paintMemoryGraph(host) {
     }
     for (const layer of layers) {
       const x = layerX[layer.id];
-      let colY = layer.id === "charter" ? 32 : bandY;
+      let colY = layer.id === "charter" ? 32 + topPad : bandY;
       for (const node of layer.items) {
         if (placed.has(node.id)) continue;
         positions[node.id] = { x: x, y: colY, w: nodeW, h: nodeH };
@@ -544,8 +545,8 @@ function paintMemoryGraph(host) {
       maxBottom = Math.max(maxBottom, colY);
     }
   }
-  const height = Math.max(280, maxBottom + 12);
-  svg.setAttribute("viewBox", "0 0 " + canvasW + " " + height);
+  const height = Math.max(280, maxBottom + 12 + topPad);
+  svg.setAttribute("viewBox", "0 " + String(-topPad) + " " + canvasW + " " + (height + topPad));
 
   const defs = document.createElementNS("http://www.w3.org/2000/svg", "defs");
   const marker = document.createElementNS("http://www.w3.org/2000/svg", "marker");

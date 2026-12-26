@@ -151,6 +151,8 @@ export function productCheckEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.P
   for (const key of Object.keys(env)) {
     if (key.startsWith("NODE_TEST_")) delete env[key];
   }
+  delete env.PORT;
+  delete env.HOST;
   if (env.GITHUB_ACTIONS === "true" && dockerAvailable()) {
     if (env.CI === undefined || env.CI === "") env.CI = "1";
   } else {

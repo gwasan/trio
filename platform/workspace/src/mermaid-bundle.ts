@@ -22,7 +22,7 @@ mermaid.initialize({
   securityLevel: "strict",
   theme: "base",
   fontFamily: "Inter, system-ui, sans-serif",
-  flowchart: { htmlLabels: false, curve: "basis", padding: 12, nodeSpacing: 28, rankSpacing: 36, useMaxWidth: true },
+  flowchart: { htmlLabels: false, curve: "basis", padding: 28, nodeSpacing: 36, rankSpacing: 40, wrappingWidth: 240, useMaxWidth: true },
   sequence: { actorMargin: 36, messageMargin: 28, mirrorActors: false },
   themeVariables: {
     background: "#ffffff",
