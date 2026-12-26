@@ -72,6 +72,16 @@ export function ensureCharterPlaceholders(memory: WorkspaceMemory, team: string)
   }
 }
 
+export function seedCharterPlaceholders(dataDir: string, team: string): void {
+  const memory = openWorkspaceMemory({ dataDir });
+  try {
+    const missing = CHARTER_SLOTS.every((slot) => activeByKey(memory, slot.nodeKey) === undefined);
+    if (missing) ensureCharterPlaceholders(memory, team);
+  } finally {
+    memory.close();
+  }
+}
+
 export function unresolvedCharterSlots(memory: WorkspaceMemory): CharterSlot[] {
   return CHARTER_SLOTS.filter((slot) => {
     const node = activeByKey(memory, slot.nodeKey);

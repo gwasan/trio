@@ -124,11 +124,17 @@ expect_page /team/lookup "lookup workspace" -c "$jar" --data-urlencode "password
 grep -q trio_lookup "$jar"
 expect_page /team/lookup/workspace '"team":"lookup"' -b "$jar"
 expect_page /team/lookup/workspace.js "/graph-state" -b "$jar"
-expect_page /team/lookup/chat '"approve-build"' "${json[@]}" \
+expect_page /team/lookup/chat '"skip-slot"' "${json[@]}" \
   --data '{"bot":"chief-of-staff","message":"Add a CSV export button"}'
 select_body=$(node -e '
 const { messages } = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
-const card = messages.flatMap((message) => message.blocks).find((block) => block.kind === "option-card");
+const card = messages.flatMap((message) => message.blocks).findLast((block) => block.kind === "option-card");
+console.log(JSON.stringify({ bot: "chief-of-staff", cardId: card.payload.id, optionIds: ["skip-slot"] }));
+' "$work/body")
+expect_page /team/lookup/select '"approve-build"' "${json[@]}" --data "$select_body"
+select_body=$(node -e '
+const { messages } = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+const card = messages.flatMap((message) => message.blocks).findLast((block) => block.kind === "option-card");
 console.log(JSON.stringify({ bot: "chief-of-staff", cardId: card.payload.id, optionIds: ["hold"] }));
 ' "$work/body")
 expect_page /team/lookup/select '"team":"lookup"' "${json[@]}" --data "$select_body"
@@ -187,7 +193,7 @@ const manifest = JSON.stringify({
     },
     {
       path: "Dockerfile",
-      content: "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nCMD [\"node\", \"server.js\"]\n",
+      content: "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nUSER node\nHEALTHCHECK CMD node -e \"fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\"\nCMD [\"node\", \"server.js\"]\n",
     },
   ],
   summary: "Add a generated proof file, tests, and keep the Dockerfile.",
@@ -267,7 +273,7 @@ base="http://$("${delivery[@]}" port portal 8080)"
 git init -q -b main /tmp/seed
 cd /tmp/seed
 mkdir src tests
-printf '%s\n' 'FROM scratch' 'CMD ["true"]' > Dockerfile
+printf '%s\n' 'FROM scratch' 'USER 65534' 'HEALTHCHECK CMD true' 'CMD ["true"]' > Dockerfile
 echo 'export {};' > src/app.ts
 printf '%s\n' 'const { test } = require("node:test");' 'test("seed", () => {});' > tests/app.test.js
 echo '{"scripts":{"test":"node --test","start":"node server.js"}}' > package.json
@@ -311,8 +317,14 @@ base="http://$("${apps[@]}" port portal 8080)"
 expect_page / 'href="/payments"'
 expect_page /team/payments 'href="/payments"' --data-urlencode "password=proof-payments"
 expect_page /team/payments/workspace '"team":"payments"' -u "trio:proof-payments"
-expect_page /team/payments/chat '"approve-build"' -u "trio:proof-payments" -H "content-type: application/json" \
+expect_page /team/payments/chat '"skip-slot"' -u "trio:proof-payments" -H "content-type: application/json" \
   --data '{"bot":"chief-of-staff","message":"Add a CSV export button"}'
+select_body=$(node -e '
+const { messages } = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+const card = messages.flatMap((message) => message.blocks).findLast((block) => block.kind === "option-card");
+console.log(JSON.stringify({ bot: "chief-of-staff", cardId: card.payload.id, optionIds: ["skip-slot"] }));
+' "$work/body")
+expect_page /team/payments/select '"approve-build"' -u "trio:proof-payments" -H "content-type: application/json" --data "$select_body"
 docker image ls --format 'image size: {{.Repository}} {{.Size}}' | grep -E "trio-proof-$$-.*portal"
 
 echo "container proof: ok"

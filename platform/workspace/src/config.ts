@@ -55,7 +55,8 @@ function enrichRepos(repos: readonly TargetRepo[], root: string, team: string): 
   const products = productsForTeam(workspace, team);
   if (products.length === 0) return [...repos];
   const byName = new Map(products.map((product) => [product.name, product]));
-  if (repos.length === 0) return targetReposFromProducts(products);
+  const configured = new Set(products.map((product) => product.repo));
+  if (repos.length === 0 || repos.some((repo) => !configured.has(repo.repo))) return targetReposFromProducts(products);
   return repos.map((repo) => {
     const product = byName.get(repo.name);
     if (product === undefined) return repo;

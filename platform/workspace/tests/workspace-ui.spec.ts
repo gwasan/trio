@@ -155,6 +155,8 @@ for (const viewport of [
 
     await page.locator("#message").fill("Add a receipt note on the fare");
     await page.getByRole("button", { name: "Send", exact: true }).click();
+    const later = page.getByRole("button", { name: /Ask me later/ });
+    if (await later.count()) await later.last().click();
     await expect(page.getByRole("button", { name: /Approve and build/ }).first()).toBeVisible();
     await expect(page.locator("#chat-form")).toBeVisible();
     await assertComposerInViewport(page);

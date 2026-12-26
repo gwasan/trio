@@ -223,7 +223,7 @@ export function renderStack({ appName, teams, appTeams = teams, host, region, mo
     ...(external.length > 0 ? [] : ["      TRIO_TARGET_ROOT: ${TRIO_TARGET_ROOT:-/opt/trio}"]),
     "    volumes:",
     "      - /var/lib/trio/passwords.json:/run/trio/passwords.json:ro",
-    "      - /var/lib/trio/teams:/var/lib/trio/teams",
+    "      - /var/lib/trio:/var/lib/trio",
     "      - /opt/trio:/opt/trio:ro",
     "    restart: unless-stopped",
     healthcheck("http://127.0.0.1:8080/health"),

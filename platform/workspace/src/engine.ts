@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { dirname } from "node:path";
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 import type { ModelProvider } from "../../model-provider/src/index.ts";
 import type { CustomBot, TeamStore, VisualBlock } from "../../team-store/src/index.ts";
@@ -15,7 +16,7 @@ import { customBotCard, deployCard, handoffCard, handoffTargetCard, planCard, st
 import { extractJsonObject } from "./generate.ts";
 import { createHandoffIssue, runEngineer, runQualityAssurance } from "./delivery.ts";
 import { buildCustomerFlowGraph, buildFlowGraph, customerFlowMermaid } from "./graph.ts";
-import { acceptanceCriteria, classifyIntent, proposeCustomBot } from "./intent.ts";
+import { acceptanceCriteria, classifyIntent, proposeCustomBot, type IntentPrior } from "./intent.ts";
 import {
   charterCard,
   charterMemoryHints,
@@ -35,7 +36,7 @@ import { formatRepoIndex, indexRepository } from "./repo-index.ts";
 import { resolveStackAdapter } from "./adapters/index.ts";
 import { apiContractPrompt } from "./api-contract.ts";
 import { productCheckoutPath } from "./generate-products.ts";
-import { loadProductWorkspace, productsForTeam } from "./product-config.ts";
+import { loadProductWorkspace, productsForTeam, selectDeliveryRepos } from "./product-config.ts";
 import { completeOrFallback } from "./provider.ts";
 import {
   customBotSchema,
@@ -270,6 +271,51 @@ function historyText(ctx: EngineContext, bot: string): string {
     .join("\n");
 }
 
+function priorTurn(ctx: EngineContext, bot: string): IntentPrior {
+  const messages = ctx.store.listMessages(bot);
+  const priorAssistant = [...messages].reverse().find((item) => item.role === "assistant")?.text;
+  const priorUser = messages.filter((item) => item.role === "user").at(-2)?.text;
+  const prior: { priorUser?: string; priorAssistant?: string } = {};
+  if (priorUser !== undefined) prior.priorUser = priorUser;
+  if (priorAssistant !== undefined) prior.priorAssistant = priorAssistant;
+  return prior;
+}
+
+function selectionText(ctx: EngineContext, bot: string, text: string): string {
+  return `${historyText(ctx, bot)}\n${text}`;
+}
+
+function planningRepos(ctx: EngineContext, bot: string, text: string) {
+  return selectDeliveryRepos(selectionText(ctx, bot, text), ctx.targetRepos);
+}
+
+function planningRoot(ctx: EngineContext, repos: readonly { readonly path?: string | undefined; readonly name: string }[]): string | undefined {
+  const configRoot = ctx.configRoot ?? ctx.targetRoot;
+  if (configRoot !== undefined) {
+    for (const repo of repos) {
+      if (repo.path === undefined || repo.path === "") continue;
+      const local = join(configRoot, repo.path);
+      if (existsSync(local)) return local;
+    }
+  }
+  return ctx.targetRoot;
+}
+
+const GITHUB_DELIVERY_URL = /https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/(?:issues|pull)\/\d+/gi;
+const FABRICATED_DELIVERY =
+  /https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/(?:issues|pull)\/\d+|\bthe issue is created at\b|\b(?:issue|pull request) (?:is|was) created\b/i;
+
+function honestPlanPrompt(): string {
+  return "No GitHub issue exists yet. Approve the grounded plan so Trio can create the issue.";
+}
+
+function guardChatReply(text: string): string {
+  if (!FABRICATED_DELIVERY.test(text)) return text;
+  const cleaned = text.replace(GITHUB_DELIVERY_URL, "").replace(/\bthe issue is created at\b[:\s]*/gi, "").trim();
+  if (cleaned === "" || FABRICATED_DELIVERY.test(cleaned)) return honestPlanPrompt();
+  return `${cleaned} ${honestPlanPrompt()}`.trim();
+}
+
 export const CHAT_MAX_TOKENS = 4096;
 
 function qaPromptLines(ctx: EngineContext): string {
@@ -288,9 +334,15 @@ function chatPrompt(ctx: EngineContext, bot: string, text: string): string {
     `You are the ${bot} bot for the ${ctx.team} team.`,
     `Configured teams: ${(configuredTeams(ctx).join(", ") || ctx.team)}`,
     `Target repositories: ${repos || "none"}`,
-    ctx.targetRoot === undefined ? "Repository index: none" : `Repository index:\n${formatRepoIndex(indexRepository(ctx.targetRoot))}`,
+    (() => {
+      const root = planningRoot(ctx, planningRepos(ctx, bot, text));
+      return root === undefined ? "Repository index: none" : `Repository index:\n${formatRepoIndex(indexRepository(root))}`;
+    })(),
     memoryPromptLines(ctx, text),
     bot === "quality-assurance" ? qaPromptLines(ctx) : "",
+    chief
+      ? "Never claim a GitHub issue or pull request was created, and never invent a https://github.com issue or pull URL. Trio creates those only after a human approves a grounded plan."
+      : "",
     chief
       ? "Return only JSON with keys reply, diagram, and options. options items use id, label, and detail."
       : "Reply in plain English. When a decision is useful, include ranked options with the recommended choice at rank 1.",
@@ -517,19 +569,64 @@ function rankedOptions(
   }));
 }
 
-function currentBrief(ctx: EngineContext, request: string): EngineeringBrief {
+function currentBrief(ctx: EngineContext, request: string, selection = request): EngineeringBrief {
+  const repos = selectDeliveryRepos(selection, ctx.targetRepos);
+  const root = planningRoot(ctx, repos);
   return withWorkspaceMemory(ctx, (memory) => {
     refreshRepoMemory(memory, {
       team: ctx.team,
-      targetRepos: ctx.targetRepos,
-      ...(ctx.targetRoot === undefined ? {} : { targetRoot: ctx.targetRoot }),
+      targetRepos: repos,
+      ...(root === undefined ? {} : { targetRoot: root }),
     });
     return draftEngineeringBrief({
       request,
-      index: indexRepository(ctx.targetRoot),
+      index: indexRepository(root),
       memory: charterMemoryHints(memory),
     });
   });
+}
+
+function replyPlan(
+  ctx: EngineContext,
+  request: string,
+  brief: EngineeringBrief,
+  card: OptionCard,
+  text: string,
+): void {
+  reply(
+    ctx,
+    "chief-of-staff",
+    text,
+    blocks(
+      {
+        kind: "plan",
+        payload: {
+          request,
+          humanGoal: brief.humanGoal,
+          engineeringBrief: brief.briefText,
+          files: brief.files,
+          contracts: brief.contracts,
+          criteria: brief.criteria,
+        },
+      },
+      { kind: "option-card", payload: card },
+    ),
+  );
+}
+
+function proposalPlanRequest(
+  ctx: EngineContext,
+  card: OptionCard,
+  option: OptionCard["options"][number] | undefined,
+): string {
+  const prior = ctx.store
+    .listMessages("chief-of-staff")
+    .filter((message) => message.role === "user")
+    .map((message) => message.text)
+    .slice(-4)
+    .join(" ");
+  const chosen = option === undefined ? card.title : `${option.label}${option.detail === undefined ? "" : ` ${option.detail}`}`;
+  return `${prior} ${chosen}`.trim().slice(0, 4000);
 }
 
 function tailoredPlanCard(
@@ -639,25 +736,7 @@ function finishCharterTurn(ctx: EngineContext, pendingRequest?: string): void {
     if (pendingRequest !== undefined && pendingRequest !== "") {
       const brief = currentBrief(ctx, pendingRequest);
       const next = tailoredPlanCard(cardId("plan"), pendingRequest, brief.criteria, undefined, brief);
-      reply(
-        ctx,
-        "chief-of-staff",
-        "I drafted a short plan with acceptance criteria.",
-        blocks(
-          {
-            kind: "plan",
-            payload: {
-              request: pendingRequest,
-              humanGoal: brief.humanGoal,
-              engineeringBrief: brief.briefText,
-              files: brief.files,
-              contracts: brief.contracts,
-              criteria: brief.criteria,
-            },
-          },
-          { kind: "option-card", payload: next },
-        ),
-      );
+      replyPlan(ctx, pendingRequest, brief, next, "I drafted a short plan with acceptance criteria.");
       return;
     }
     reply(ctx, "chief-of-staff", "Saved the workspace charter to shared memory.", blocks({ kind: "status", payload: { state: "charter-ready" } }));
@@ -668,7 +747,7 @@ function applyCharterChat(ctx: EngineContext, text: string): boolean {
   const update = parseCharterUpdate(text);
   const inferred = inferCharterFromMessage(text);
   const pending = pendingCharterCard(ctx);
-  const intent = classifyIntent(text, configuredTeams(ctx));
+  const intent = classifyIntent(text, configuredTeams(ctx), priorTurn(ctx, "chief-of-staff"));
   const plainPending =
     pending !== undefined &&
     inferred.length === 0 &&
@@ -769,7 +848,7 @@ export async function handleChat(ctx: EngineContext, bot: string, message: strin
     if (applyCharterChat(ctx, text)) {
       return { messages: ctx.store.listMessages(bot), snapshot: snapshot(ctx, bot) };
     }
-    const intentPreview = classifyIntent(text, configuredTeams(ctx));
+    const intentPreview = classifyIntent(text, configuredTeams(ctx), priorTurn(ctx, bot));
     const deferred = withWorkspaceMemory(ctx, (memory) => charterQaDeferred(memory));
     if (
       intentPreview.kind !== "remember" &&
@@ -795,7 +874,7 @@ export async function handleChat(ctx: EngineContext, bot: string, message: strin
     return { messages: ctx.store.listMessages(bot), snapshot: snapshot(ctx, bot) };
   }
 
-  const intent = classifyIntent(text, configuredTeams(ctx));
+  const intent = classifyIntent(text, configuredTeams(ctx), priorTurn(ctx, bot));
   if (intent.kind === "remember") {
     ctx.store.remember(intent.text, "chief-of-staff");
     rememberWorkspaceFact(ctx, intent.text, `chat:${ctx.team}`);
@@ -852,11 +931,11 @@ export async function handleChat(ctx: EngineContext, bot: string, message: strin
       );
     }
   } else if (intent.kind === "feature") {
-    const brief = currentBrief(ctx, intent.request);
+    const brief = currentBrief(ctx, intent.request, selectionText(ctx, bot, intent.request));
     const criteria = brief.criteria.length > 0 ? brief.criteria : acceptanceCriteria(intent.request);
     const card = tailoredPlanCard(cardId("plan"), intent.request, criteria, modeled, brief);
     const fallback = "I drafted a short plan with acceptance criteria.";
-    const answer = renderModeledReply(modeled, fallback, true);
+    const answer = guardChatReply(renderModeledReply(modeled, fallback, true));
     reply(
       ctx,
       bot,
@@ -880,7 +959,7 @@ export async function handleChat(ctx: EngineContext, bot: string, message: strin
   } else {
     const fallback = "Tell me the feature to build, a specialist bot to add, or a cross-team handoff to write.";
     const cardsShown = modeled?.options !== undefined && modeled.options.length > 0;
-    const answer = renderModeledReply(modeled, fallback, cardsShown);
+    const answer = guardChatReply(renderModeledReply(modeled, fallback, cardsShown));
     const visual: VisualBlock[] = [{ kind: "status", payload: { state: "ready" } }];
     if (modeled?.options !== undefined && modeled.options.length > 0) {
       visual.push({
@@ -917,6 +996,8 @@ function findCard(store: TeamStore, bot: string, id: string): OptionCard | undef
 
 async function runDelivery(ctx: EngineContext, request: string, humanGoal = request, taskTitle = humanGoal): Promise<void> {
   const taskId = `task-${randomUUID().slice(0, 8)}`;
+  const repos = selectDeliveryRepos(`${humanGoal}\n${request}`, ctx.targetRepos);
+  const root = planningRoot(ctx, repos);
   ctx.store.upsertTask({ id: taskId, title: taskTitle.slice(0, 120), status: "building" });
   reply(
     ctx,
@@ -931,10 +1012,10 @@ async function runDelivery(ctx: EngineContext, request: string, humanGoal = requ
     title: request,
     humanGoal,
     plan: request,
-    repos: ctx.targetRepos,
+    repos,
     teamDir: dirname(ctx.store.file),
     dataDir: memoryDataDir(ctx),
-    ...(ctx.targetRoot === undefined ? {} : { targetRoot: ctx.targetRoot }),
+    ...(root === undefined ? {} : { targetRoot: root }),
     ...(engineerProvider === undefined ? {} : { provider: engineerProvider }),
     ...(ctx.dataDir === undefined ? {} : { dataDir: ctx.dataDir }),
     ...(ctx.configRoot === undefined ? {} : { configRoot: ctx.configRoot }),
@@ -1206,6 +1287,11 @@ export async function handleSelect(
   } else if (card.purpose === "deploy" && chosen === "merge-deploy") {
     const taskId = String(card.context?.taskId ?? "");
     completeTask(ctx, taskId);
+  } else if (card.purpose === "generic" && !isPlanHold(chosen, selected)) {
+    const request = proposalPlanRequest(ctx, card, selected);
+    const brief = currentBrief(ctx, request, selectionText(ctx, bot, request));
+    const next = tailoredPlanCard(cardId("plan"), request, brief.criteria, undefined, brief);
+    replyPlan(ctx, request, brief, next, "I drafted a short plan with acceptance criteria.");
   } else {
     reply(
       ctx,

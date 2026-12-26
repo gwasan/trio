@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import type { ModelProvider } from "../../model-provider/src/index.ts";
@@ -166,6 +166,10 @@ const CREDENTIAL = "credential.helper=!gh auth git-credential";
 function prepareCheckout(repo: TargetRepo, dir: string, branch: string): { ok: boolean; out: string } {
   const url = `https://github.com/${repo.repo}.git`;
   mkdirSync(dirname(dir), { recursive: true });
+  if (existsSync(join(dir, ".git"))) {
+    const origin = run("git", ["-C", dir, "remote", "get-url", "origin"]);
+    if (!origin.ok || !origin.out.includes(repo.repo)) rmSync(dir, { recursive: true, force: true });
+  }
   const synced = existsSync(join(dir, ".git"))
     ? run("git", ["-C", dir, "fetch", "--prune", "origin", repo.defaultBranch], 120_000)
     : run("git", ["clone", "--no-single-branch", "-c", CREDENTIAL, url, dir], 120_000);

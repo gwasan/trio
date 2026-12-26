@@ -532,11 +532,13 @@ export function diffModels(yamlText: string, tlaText: string, cfgText: string): 
 }
 
 function mermaidFence(text: string, file: string): string {
-  const fences = [...text.matchAll(/```mermaid\r?\n([\s\S]*?)```/g)];
+  const fences = [...text.matchAll(/```mermaid\r?\n([\s\S]*?)```/g)]
+    .map((match) => match[1] ?? "")
+    .filter((body) => body.includes("stateDiagram-v2"));
   if (fences.length !== 1) {
     fail(`${file} must contain one mermaid statechart generated from config/transitions.yaml. Found ${fences.length}.`);
   }
-  return fences[0]?.[1] ?? "";
+  return fences[0] ?? "";
 }
 
 function readRequired(root: string, relative: string): string {
@@ -574,10 +576,13 @@ function writeDiagram(root: string): void {
   for (const relative of [SPEC_PATH, README_PATH]) {
     const path = join(root, relative);
     const text = readRequired(root, relative);
-    if ([...text.matchAll(/```mermaid/g)].length !== 1) {
-      fail(`${relative} must already contain one mermaid fence. The generator replaces that fence and does not insert a new one.`);
+    const charts = [...text.matchAll(/```mermaid\r?\n([\s\S]*?)```/g)].filter((match) =>
+      (match[1] ?? "").includes("stateDiagram-v2"),
+    );
+    if (charts.length !== 1 || charts[0] === undefined) {
+      fail(`${relative} must already contain one mermaid statechart. The generator replaces that fence and does not insert a new one.`);
     }
-    writeFileSync(path, text.replace(/```mermaid\r?\n[\s\S]*?```/, `\`\`\`mermaid\n${diagram}\`\`\``));
+    writeFileSync(path, text.replace(charts[0][0], `\`\`\`mermaid\n${diagram}\`\`\``));
   }
 }
 

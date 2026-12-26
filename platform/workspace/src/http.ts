@@ -11,6 +11,7 @@ import { workspaceClientSource } from "./client.ts";
 import { loadConfiguredTeams, loadTargetRepos, resolveDataDir, resolveTargetRoot } from "./config.ts";
 import { productCheckoutPath } from "./generate-products.ts";
 import { loadProductWorkspace, productsForTeam, roleModel } from "./product-config.ts";
+import { seedCharterPlaceholders } from "./charter.ts";
 import { handleChat, handleSelect, saveGraphUi, snapshot, type EngineContext } from "./engine.ts";
 import { refreshRepoMemory } from "./memory-refresh.ts";
 import { createWorkspaceProvider } from "./provider.ts";
@@ -50,8 +51,10 @@ function readBody(req: IncomingMessage, limit = 32768): Promise<string> {
 }
 
 function contextFor(team: string, root: string, dataDir: string | undefined): EngineContext {
+  const resolved = resolveDataDir(dataDir, root);
+  seedCharterPlaceholders(resolved, team);
   const repos = loadTargetRepos(root, team);
-  const store = openTeamStore({ team, dataDir: resolveDataDir(dataDir, root) });
+  const store = openTeamStore({ team, dataDir: resolved });
   const targetRoot = resolveTargetRoot(team, repos, root, dirname(store.file));
   const workspace = loadProductWorkspace(root);
   const chatModel = roleModel(workspace, "chat") ?? roleModel(workspace, "chief_of_staff");

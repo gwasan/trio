@@ -199,6 +199,26 @@ test("the repository copies list the same states and transitions", () => {
   assert.equal(workItemDrift(root), "");
 });
 
+test("a flowchart mermaid fence does not hide the generated statechart", () => {
+  const dir = createTempDir("trio-chart-flow-");
+  try {
+    mkdirSync(join(dir, "config"), { recursive: true });
+    mkdirSync(join(dir, "specs/platform/model"), { recursive: true });
+    writeFileSync(join(dir, "config/transitions.yaml"), yaml);
+    writeFileSync(join(dir, "specs/platform/model/WorkItem.tla"), matchingTla);
+    writeFileSync(join(dir, "specs/platform/model/WorkItem.cfg"), matchingCfg);
+    const diagram = mermaidDiagram(yaml);
+    const chart = `\`\`\`mermaid\n${diagram}\`\`\`\n`;
+    const page = `\`\`\`mermaid\nflowchart TD\n    A --> B\n\`\`\`\n\n${chart}`;
+    writeFileSync(join(dir, "specs/platform/2026-12-16-prototype-design.md"), chart);
+    writeFileSync(join(dir, "README.md"), page);
+    writeMachines(dir, matchingSpike, matchingRuntime);
+    assert.equal(workItemDrift(dir), "");
+  } finally {
+    deleteTempDir(dir);
+  }
+});
+
 test("a runtime move outside the yaml list fails with a diff", () => {
   const dir = createTempDir("trio-runtime-");
   try {

@@ -240,8 +240,19 @@ test("the external-repo portal serves each team workspace, and trio deploy smoke
       headers: { cookie, "content-type": "application/json" },
       body: JSON.stringify({ bot: "chief-of-staff", message: "Add a CSV export button" }),
     });
-    const reply = await turn.text();
-    assert.equal(turn.status, 200, reply);
+    const asked = await turn.text();
+    assert.equal(turn.status, 200, asked);
+    const charter = JSON.parse(asked) as {
+      messages: Array<{ blocks: Array<{ kind: string; payload: { id?: string } }> }>;
+    };
+    const charterCard = charter.messages.flatMap((message) => message.blocks).filter((block) => block.kind === "option-card").at(-1);
+    const planned = await fetch(`${base}/team/lookup/select`, {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ bot: "chief-of-staff", cardId: charterCard?.payload.id, optionIds: ["skip-slot"] }),
+    });
+    const reply = await planned.text();
+    assert.equal(planned.status, 200, reply);
     assert.match(reply, /approve-build/);
     assert.match(reply, /gwasan\/trio-demo-truecontact/);
     const graph = await fetch(`${base}/team/lookup/graph-state`, { headers: { cookie } });
