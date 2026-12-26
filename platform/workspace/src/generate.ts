@@ -14,6 +14,7 @@ import {
   productCharterProblems,
   productCheckEnv,
   productDockerfileProblems,
+  productNameScanHint,
 } from "./product-gate.ts";
 import { formatCharterContext, loadResolvedCharter, writeCharterSnapshot } from "./charter.ts";
 
@@ -743,6 +744,17 @@ export function repairHints(output: string): string[] {
   if (/EADDRINUSE/.test(output)) {
     hints.push("Hint: bind an ephemeral port with listen(0) or app.listen(0); do not hardcode port 3000.");
   }
+  if (/include the resolved product name/i.test(output)) {
+    const named = /include the resolved product name (.+?) in the product/i.exec(output)?.[1]?.trim() ?? "";
+    hints.push(
+      named === ""
+        ? "Hint: put the resolved product name in openapi.json (info.title), package.json (description or name), src/ controller or page text, or an HTML page title."
+        : `Hint: ${productNameScanHint(named)}`,
+    );
+  }
+  if (/dist\/src\//.test(output) && /(?:ERR_)?MODULE_NOT_FOUND/.test(output)) {
+    hints.push("Hint: nest build emits src/app.module.ts to dist/app.module.js, not dist/src/app.module.js.");
+  }
   return hints;
 }
 
@@ -869,6 +881,11 @@ export async function generateProduct(input: {
   const writtenFiles = (): string[] => [...written].sort();
   const charterHints = loadResolvedCharter(input.dataDir);
   const charterText = formatCharterContext(charterHints);
+  const productName = charterHints.find((slot) => slot.title === "Product name")?.content.trim() ?? "";
+  const productNameReminder =
+    productName === ""
+      ? ""
+      : `Include the resolved product name ${productName} in the repo primary surface or spec file: ${productNameScanHint(productName)}`;
   const snapshot = writeCharterSnapshot(input.checkout, charterHints);
   if (snapshot !== undefined) written.add(snapshot);
   for (let attempt = 0; attempt < MAX_GENERATION_ATTEMPTS; attempt += 1) {
@@ -885,7 +902,9 @@ export async function generateProduct(input: {
             : { requirements: input.requirements }),
           repoContext: generationContext(input.checkout),
           issues: input.issues ?? "",
-          ...(charterText === "" ? {} : { charter: charterText }),
+          ...(charterText === "" && productNameReminder === ""
+            ? {}
+            : { charter: [charterText, productNameReminder].filter((part) => part !== "").join("\n") }),
           stack: adapter.id,
           contracts: input.contracts ?? "",
           ...(repair === undefined ? {} : { repair }),
