@@ -32,6 +32,9 @@ export const nestjsAdapter: StackAdapter = {
       "Bind an ephemeral port with app.listen(0) and read the assigned port from app.getHttpServer().address(). Never hardcode port 3000.",
       "Import compiled code from ../dist/... after build. When the package is ESM, include the .js extension on those imports.",
       "When an endpoint, DTO, or OpenAPI contract changes, keep the schema exact so Trio can record the ApiContract.",
+      "Only import packages already listed in package.json. Do not import class-validator or class-transformer unless they are present in package.json; validate inputs with plain TypeScript checks and BadRequestException.",
+      "Under strict TypeScript, declare DTOs as an interface or with optional or definite-assignment properties (prop!: string or prop?: string) so TS2564 never triggers.",
+      "NestJS @Post() endpoints return HTTP 201 by default. Expect 201 in tests unless @HttpCode(200) is explicitly set.",
     ];
   },
   qaInstructions() {

@@ -39,11 +39,29 @@ const APPROVAL_LEAD_IN =
 const OPTION_APPROVAL =
   /\b(?:option|plan|approach|choice)\b.+\b(?:sounds|looks)\s+(?:right|good)\b/i;
 
+const GREETING_SENTENCE =
+  /^(?:hi|hello|hey|good morning|morning)(?:\s*,)?(?:\s+(?:there|team|folks|everyone|all|[a-z][\w'-]*(?:\s+team)?))?[.!]*$/i;
+
+const DANGLING_TITLE_WORD = /^(?:in|for|to|of|with|on|at|by|from|and|or|the|a|an)$/i;
+
 function clipTitle(title: string): string {
-  if (title.length <= 80) return title;
-  const cut = title.slice(0, 80);
+  let value = title.replace(/\s+/g, " ").trim();
+  if (value.length <= 80) return value;
+  let cut = value.slice(0, 80);
   const space = cut.lastIndexOf(" ");
-  return (space >= 40 ? cut.slice(0, space) : cut).trim();
+  if (space > 0) cut = cut.slice(0, space);
+  cut = cut.replace(/[.,;:!?-]+$/g, "").trim();
+  const words = cut.split(" ").filter((word) => word !== "");
+  while (words.length > 1 && DANGLING_TITLE_WORD.test(words[words.length - 1] ?? "")) {
+    words.pop();
+  }
+  return words.join(" ");
+}
+
+function isGreetingSentence(text: string): boolean {
+  const value = text.replace(/\s+/g, " ").trim();
+  if (value === "") return false;
+  return GREETING_SENTENCE.test(value);
 }
 
 function sentences(text: string): string[] {
@@ -97,7 +115,7 @@ export function isConversationalTurn(text: string): boolean {
 function conversationalTitle(text: string): boolean {
   const value = text.replace(/\s+/g, " ").trim();
   if (value === "") return true;
-  if (FILLER_SENTENCE.test(value) || isConversationalTurn(value) || isApprovalLeadIn(value)) return true;
+  if (FILLER_SENTENCE.test(value) || isGreetingSentence(value) || isConversationalTurn(value) || isApprovalLeadIn(value)) return true;
   return /^(?:that sounds right|sounds good|sounds right|let'?s proceed|great,? let'?s proceed)$/i.test(value);
 }
 
@@ -131,10 +149,10 @@ function stripPlanRequestPhrasing(text: string): string {
 
 function usefulTitle(text: string): string {
   for (const sentence of sentences(text)) {
-    if (FILLER_SENTENCE.test(sentence) || conversationalTitle(sentence) || isApprovalLeadIn(sentence) || boilerplatePlanLine(sentence)) continue;
+    if (FILLER_SENTENCE.test(sentence) || isGreetingSentence(sentence) || conversationalTitle(sentence) || isApprovalLeadIn(sentence) || boilerplatePlanLine(sentence)) continue;
     if (/^(?:can you|please) open the github issue/i.test(sentence) && stripConversationalLead(sentence) === sentence) continue;
     const cleaned = stripPlanRequestPhrasing(stripConversationalLead(sentence).replace(/[.]+$/, "").trim());
-    if (cleaned === "" || FILLER_SENTENCE.test(cleaned) || conversationalTitle(cleaned) || isApprovalLeadIn(cleaned) || boilerplatePlanLine(cleaned)) continue;
+    if (cleaned === "" || FILLER_SENTENCE.test(cleaned) || isGreetingSentence(cleaned) || conversationalTitle(cleaned) || isApprovalLeadIn(cleaned) || boilerplatePlanLine(cleaned)) continue;
     if (/^(?:human goal|chief of staff plan|acceptance(?: criteria)?|repository index|active workspace memory)\s*:?\s*$/i.test(cleaned)) {
       continue;
     }
@@ -151,7 +169,7 @@ function usefulTitle(text: string): string {
     return cleaned;
   }
   const leftover = stripPlanRequestPhrasing(stripConversationalLead(text).replace(/[.]+$/, "").trim());
-  if (leftover === "" || conversationalTitle(leftover) || isApprovalLeadIn(leftover) || boilerplatePlanLine(leftover)) return "";
+  if (leftover === "" || isGreetingSentence(leftover) || conversationalTitle(leftover) || isApprovalLeadIn(leftover) || boilerplatePlanLine(leftover)) return "";
   if (/^(?:human goal|chief of staff plan|acceptance(?: criteria)?|repository index|active workspace memory)\s*:/i.test(leftover)) {
     return "";
   }

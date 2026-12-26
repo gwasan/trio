@@ -159,8 +159,13 @@ export function loadProductWorkspace(root: string): ProductWorkspace {
   return parseProductWorkspace(readFileSync(file, "utf8"));
 }
 
-const BACKEND_REQUEST = /\b(backend|data apis?|apis?|endpoints?|data[- ]models?|nestjs|controllers?|dtos?)\b/i;
-const FRONTEND_REQUEST = /\b(frontend|user interface|ui|pages?|screens?|next\.?js)\b/i;
+const BACKEND_REQUEST =
+  /\b(?:nestjs|backend|data apis?|apis?|endpoints?|data[- ]models?|controllers?|dtos?|services?)\b|(?:\b(?:GET|POST|PUT|PATCH|DELETE)\s+\/api\b)/i;
+const FRONTEND_REQUEST =
+  /\b(?:frontend|user interface|ui|pages?|screens?|next\.?js|components?|react|web|search ui)\b/i;
+const UI_BUILD = /\b(?:frontend|user interface|ui|pages?|screens?|next\.?js|components?|react|search ui)\b/i;
+const BACKEND_BUILD = /\b(?:nestjs|backend|controllers?|dtos?|endpoints?|data[- ]models?)\b/i;
+const GENERIC_REPO_TOKEN = /^(?:api|web|ui|app|frontend|backend)$/i;
 const CHARTER_LINE =
   /^\s*(resolved workspace charter:|active workspace memory:|-\s*\[(?:ProductCharter|GlossaryTerm|DomainRule)\])/i;
 
@@ -171,13 +176,58 @@ export function requestWithoutCharter(text: string): string {
     .join("\n");
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function repoSlug(repo: TargetRepo): string {
+  return repo.repo.split("/")[1] ?? repo.repo;
+}
+
+function tokenMentioned(request: string, token: string): boolean {
+  if (token.trim() === "") return false;
+  return new RegExp(`(?<![A-Za-z0-9_/-])${escapeRegExp(token)}(?![A-Za-z0-9_-])`, "i").test(request);
+}
+
+function genericRepoMentioned(request: string, token: string): boolean {
+  const escaped = escapeRegExp(token);
+  return new RegExp(
+    `\\b(?:(?:in|into|on|for)\\s+(?:the\\s+)?)?${escaped}\\s+repo(?:sitory)?\\b|\\brepo(?:sitory)?\\s+${escaped}\\b`,
+    "i",
+  ).test(request);
+}
+
 function namedRepos(request: string, repos: readonly TargetRepo[]): TargetRepo[] {
   const hay = request.toLowerCase();
   return repos.filter((repo) => {
     if (hay.includes(repo.repo.toLowerCase())) return true;
-    const name = repo.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    return new RegExp(`\\b${name}\\b`, "i").test(request);
+    const tokens = [...new Set([repo.name, repoSlug(repo)])];
+    return tokens.some((token) => {
+      if (GENERIC_REPO_TOKEN.test(token)) return genericRepoMentioned(request, token);
+      return tokenMentioned(request, token);
+    });
   });
+}
+
+function isFrontendRepo(repo: TargetRepo): boolean {
+  if (repo.role === "frontend" || repo.stack === "nextjs") return true;
+  const slug = repoSlug(repo);
+  return /(?:^|-)(?:web|ui|frontend)$/i.test(repo.name) || /(?:^|-)(?:web|ui|frontend)$/i.test(slug);
+}
+
+function isBackendRepo(repo: TargetRepo): boolean {
+  if (repo.role === "backend" || repo.stack === "nestjs") return true;
+  const slug = repoSlug(repo);
+  return /(?:^|-)(?:api|backend)$/i.test(repo.name) || /(?:^|-)(?:api|backend)$/i.test(slug);
+}
+
+function pickSurface(pool: readonly TargetRepo[], kind: "frontend" | "backend"): TargetRepo[] {
+  return pool.filter((repo) => (kind === "frontend" ? isFrontendRepo(repo) : isBackendRepo(repo)));
+}
+
+function primaryRepo(pool: readonly TargetRepo[], repos: readonly TargetRepo[]): TargetRepo[] {
+  const primary = pool[0] ?? repos[0];
+  return primary === undefined ? [...repos] : [primary];
 }
 
 export function selectDeliveryRepos(request: string, repos: readonly TargetRepo[]): TargetRepo[] {
@@ -185,15 +235,29 @@ export function selectDeliveryRepos(request: string, repos: readonly TargetRepo[
   const text = requestWithoutCharter(request);
   const named = namedRepos(text, repos);
   if (named.length === 1) return named;
-  const pool = named.length > 1 ? named : repos;
-  const backend = BACKEND_REQUEST.test(text);
+  const pool = named.length > 1 ? named : [...repos];
+  const uiBuild = UI_BUILD.test(text);
+  const backendBuild = BACKEND_BUILD.test(text);
   const frontend = FRONTEND_REQUEST.test(text);
-  if (backend && !frontend) {
-    const picked = pool.filter((repo) => repo.role === "backend" || repo.stack === "nestjs");
+  const backend = BACKEND_REQUEST.test(text);
+  if (uiBuild) {
+    const picked = pickSurface(pool, "frontend");
+    if (picked.length > 0) return picked;
+  }
+  if (backendBuild && !uiBuild) {
+    const picked = pickSurface(pool, "backend");
     if (picked.length > 0) return picked;
   }
   if (frontend && !backend) {
-    const picked = pool.filter((repo) => repo.role === "frontend" || repo.stack === "nextjs");
+    const picked = pickSurface(pool, "frontend");
+    if (picked.length > 0) return picked;
+  }
+  if (backend && !frontend) {
+    const picked = pickSurface(pool, "backend");
+    if (picked.length > 0) return picked;
+  }
+  if (frontend && backend) {
+    const picked = pickSurface(pool, "frontend");
     if (picked.length > 0) return picked;
   }
   return [...pool];
@@ -204,9 +268,9 @@ export function resolvePlanTarget(
   repos: readonly TargetRepo[],
 ): { readonly repos: TargetRepo[]; readonly targetProductId?: string; readonly targetRepo?: string } {
   const picked = selectDeliveryRepos(request, repos);
-  const unique = picked.length === 1 ? picked[0] : undefined;
+  const unique = picked.length === 1 ? picked[0] : primaryRepo(picked, repos)[0];
   return {
-    repos: picked,
+    repos: unique === undefined ? picked : [unique],
     ...(unique === undefined ? {} : { targetProductId: unique.name, targetRepo: unique.repo }),
   };
 }

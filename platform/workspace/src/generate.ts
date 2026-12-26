@@ -755,6 +755,21 @@ export function repairHints(output: string): string[] {
   if (/dist\/src\//.test(output) && /(?:ERR_)?MODULE_NOT_FOUND/.test(output)) {
     hints.push("Hint: nest build emits src/app.module.ts to dist/app.module.js, not dist/src/app.module.js.");
   }
+  if (/class-validator|class-transformer/i.test(output)) {
+    hints.push(
+      "Hint: do not import class-validator or class-transformer unless they are listed in package.json; validate inputs with plain TypeScript checks and BadRequestException.",
+    );
+  }
+  if (/\bTS2564\b/.test(output) || /has no initializer/i.test(output)) {
+    hints.push("Hint: declare DTOs as an interface or add !: or ? so strict TypeScript does not raise TS2564.");
+  }
+  if (
+    /(?:\b201\b\s*!==\s*\b200\b|\b200\b\s*!==\s*\b201\b)/.test(output) ||
+    (/\bexpected:?\s*200\b/i.test(output) && /\b(?:actual|received|got):?\s*201\b/i.test(output)) ||
+    (/\b(?:actual|received|got):?\s*201\b/i.test(output) && /\bexpected:?\s*200\b/i.test(output))
+  ) {
+    hints.push("Hint: NestJS @Post() returns HTTP 201 by default unless @HttpCode(200) is set.");
+  }
   return hints;
 }
 
