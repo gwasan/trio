@@ -103,7 +103,7 @@ const RELATIVE_IMPORT = /(?:^|[^\w$])(?:from|import)\s*(?:\(\s*)?["'](\.[^"']+)[
 
 function sourceFiles(root: string, dir: string, out: string[]): void {
   for (const name of readdirSync(dir)) {
-    if (name === "node_modules" || name === ".turbo") continue;
+    if (name === "node_modules" || name === ".turbo" || name === ".pnpm-shared-store") continue;
     const path = join(dir, name);
     const rel = relative(root, path).replaceAll("\\", "/");
     if (isDeclaredBuildOutput(root, rel)) continue;

@@ -15,7 +15,7 @@ function skip(root: string, rel: string): boolean {
 
 function walk(dir: string, root: string, files: string[]): void {
   for (const name of readdirSync(dir)) {
-    if (name === "node_modules") continue;
+    if (name === "node_modules" || name === ".pnpm-shared-store") continue;
     const path = join(dir, name);
     const rel = relative(root, path).replaceAll("\\", "/");
     if (isDeclaredBuildOutput(root, rel) || skip(root, rel)) continue;

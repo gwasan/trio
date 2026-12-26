@@ -13,7 +13,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 
+import { sharedPnpmStoreDir } from "../src/pnpm-store.ts";
 import { repoRoot } from "../src/repo-root.ts";
+import { spawnText } from "../src/spawn-text.ts";
 import { readmeReleaseWorkspace, tarballInstallNoise } from "../src/tarball-build.ts";
 import { createTempDir, deleteTempDir } from "../src/temp-dir.ts";
 
@@ -93,12 +95,11 @@ function evidence(output: string): string {
   return [...hits, ...lines.slice(-30)].join("\n");
 }
 
-function coldInstall(pnpmVersion: string, packed: string): void {
+async function coldInstall(pnpmVersion: string, packed: string): Promise<void> {
   const base = createTempDir("trio-cold-");
-  const store = join(base, "store");
+  const store = sharedPnpmStoreDir();
   const cache = join(base, "cache");
   const bin = join(base, "bin");
-  mkdirSync(store);
   mkdirSync(cache);
   mkdirSync(bin);
   const shim = join(bin, "pnpm");
@@ -112,14 +113,13 @@ function coldInstall(pnpmVersion: string, packed: string): void {
   try {
     const make = spawnSync("sh", ["-c", "command -v make"], { env, encoding: "utf8" });
     assert.notEqual(make.status, 0, `${pnpmVersion} can still see make`);
-    const ran = spawnSync("sh", ["-c", installScript(packed)], {
+    const ran = await spawnText("sh", ["-c", installScript(packed)], {
       cwd: base,
       env,
-      encoding: "utf8",
       timeout: 600_000,
       maxBuffer: 32 * 1024 * 1024,
     });
-    const output = `${ran.stdout ?? ""}\n${ran.stderr ?? ""}`;
+    const output = `${ran.stdout}\n${ran.stderr}`;
     const shown = evidence(output);
     assert.equal(ran.status, 0, `${pnpmVersion}\n${shown}`);
     assert.equal(tarballInstallNoise(output), false, `${pnpmVersion}\n${shown}`);
@@ -141,10 +141,10 @@ function coldInstall(pnpmVersion: string, packed: string): void {
   }
 }
 
-test("a cold install of the README release step prints no gyp error", { timeout: 900_000 }, () => {
+test("a cold install of the README release step prints no gyp error", { timeout: 900_000 }, async () => {
   const packed = packRelease();
   try {
-    for (const pnpmVersion of ["12.29.0", "10.33.4"]) coldInstall(pnpmVersion, packed);
+    await Promise.all(["12.29.0", "10.33.4"].map((pnpmVersion) => coldInstall(pnpmVersion, packed)));
   } finally {
     deleteTempDir(packed);
   }

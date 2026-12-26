@@ -41,7 +41,7 @@ function extendsBase(root: string, file: string, extendsPath: string): boolean {
 function walk(dir: string, root: string, found: string[]): void {
   if (!existsSync(dir)) return;
   for (const name of readdirSync(dir)) {
-    if (name === "node_modules" || name === "fixtures") continue;
+    if (name === "node_modules" || name === "fixtures" || name === ".pnpm-shared-store") continue;
     const path = join(dir, name);
     const rel = relative(root, path).replaceAll("\\", "/");
     if (isDeclaredBuildOutput(root, rel)) continue;
@@ -156,7 +156,7 @@ export function suppressionProblems(dir: string): readonly StrictProblem[] {
 function scanSuppressions(dir: string, root: string, problems: StrictProblem[]): void {
   if (!existsSync(dir)) return;
   for (const name of readdirSync(dir)) {
-    if (name === "node_modules" || name === "fixtures") continue;
+    if (name === "node_modules" || name === "fixtures" || name === ".pnpm-shared-store") continue;
     const path = join(dir, name);
     const rel = relative(root, path).replaceAll("\\", "/");
     if (isDeclaredBuildOutput(root, rel)) continue;

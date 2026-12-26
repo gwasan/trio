@@ -554,13 +554,44 @@ function pullRequest(): boolean {
   return value !== undefined && /^[0-9]+$/.test(value);
 }
 
+function selectedGateSteps(): readonly (typeof gateSteps)[number][] | undefined {
+  const raw = process.env.TRIO_GATE_STEPS;
+  if (raw === undefined || raw.trim() === "") return gateSteps;
+  if (raw.trim() === "none") return [];
+  const wanted = raw
+    .split(",")
+    .map((name) => name.trim())
+    .filter((name) => name !== "");
+  if (wanted.length === 0) {
+    console.error("Fix: TRIO_GATE_STEPS is empty.");
+    return undefined;
+  }
+  const known = new Set(gateSteps.map((step) => step.name));
+  const unknown = wanted.filter((name) => !known.has(name));
+  if (unknown.length > 0) {
+    console.error(`Fix: unknown gate step ${unknown.join(", ")}.`);
+    return undefined;
+  }
+  const selected = new Set(wanted);
+  return gateSteps.filter((step) => selected.has(step.name));
+}
+
+function shouldRunScope(): boolean {
+  if (!pullRequest()) return false;
+  const raw = process.env.TRIO_GATE_STEPS;
+  if (raw === undefined || raw.trim() === "") return true;
+  return process.env.TRIO_GATE_SCOPE === "1";
+}
+
 function checkFramework(root: string): number {
-  for (const step of gateSteps) {
+  const steps = selectedGateSteps();
+  if (steps === undefined) return 1;
+  for (const step of steps) {
     console.log(`step: ${step.name}`);
     const status = run(step.command, step.args, root);
     if (status !== 0) return status;
   }
-  if (pullRequest()) {
+  if (shouldRunScope()) {
     const scope = runScopeCheck(root, process.env);
     if (scope.length > 0) {
       for (const problem of scope) console.error(problem);
