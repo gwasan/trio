@@ -186,6 +186,7 @@ async function hydrateMermaid(root) {
       block.insertAdjacentHTML("beforeend", rendered.svg);
       const svg = block.querySelector("svg");
       if (svg) {
+        fitMermaidNodes(svg);
         const view = svg.viewBox && svg.viewBox.baseVal ? svg.viewBox.baseVal.width : 0;
         svg.removeAttribute("height");
         svg.removeAttribute("width");
@@ -199,6 +200,44 @@ async function hydrateMermaid(root) {
     } catch {
       fallbackDiagram(block, source);
     }
+  }
+}
+
+function fitMermaidNodes(svg) {
+  const padX = 22;
+  const padY = 12;
+  let minX = 0;
+  let minY = 0;
+  let maxX = svg.viewBox && svg.viewBox.baseVal ? svg.viewBox.baseVal.width : 0;
+  let maxY = svg.viewBox && svg.viewBox.baseVal ? svg.viewBox.baseVal.height : 0;
+  for (const node of svg.querySelectorAll("g.node")) {
+    const shape = node.querySelector("rect");
+    const label = node.querySelector("text");
+    if (!shape || !label || typeof label.getBBox !== "function" || typeof shape.getBBox !== "function") continue;
+    const textBox = label.getBBox();
+    const shapeBox = shape.getBBox();
+    const needW = Math.ceil(textBox.width + padX * 2);
+    const needH = Math.ceil(textBox.height + padY * 2);
+    if (needW > shapeBox.width + 0.5) {
+      const extra = needW - shapeBox.width;
+      const x = Number(shape.getAttribute("x") || shapeBox.x);
+      shape.setAttribute("width", String(needW));
+      shape.setAttribute("x", String(x - extra / 2));
+    }
+    if (needH > shapeBox.height + 0.5) {
+      const extra = needH - shapeBox.height;
+      const y = Number(shape.getAttribute("y") || shapeBox.y);
+      shape.setAttribute("height", String(needH));
+      shape.setAttribute("y", String(y - extra / 2));
+    }
+    const grown = shape.getBBox();
+    minX = Math.min(minX, grown.x - 8);
+    minY = Math.min(minY, grown.y - 8);
+    maxX = Math.max(maxX, grown.x + grown.width + 8);
+    maxY = Math.max(maxY, grown.y + grown.height + 8);
+  }
+  if (maxX > 0 && maxY > 0) {
+    svg.setAttribute("viewBox", minX + " " + minY + " " + (maxX - minX) + " " + (maxY - minY));
   }
 }
 

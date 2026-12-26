@@ -25,7 +25,13 @@ export type EngineerResult = {
 };
 
 const FILLER_SENTENCE =
-  /^(?:thanks|thank you|great|sounds good|sure|okay|ok|yes|yep|yeah|perfect|awesome|cool|got it|alright|all right|love that)(?:[.!]+)?$/i;
+  /^(?:thanks|thank you|great|sounds good|that sounds right|sounds right|that works|sure|okay|ok|yes|yep|yeah|perfect|awesome|cool|got it|alright|all right|love that|great[,.]?\s+let'?s proceed|let'?s proceed|let'?s go ahead)(?:[.!]+)?$/i;
+
+const CONVERSATIONAL_LEAD =
+  /^(?:thanks|thank you|great|sounds good|that sounds right|sounds right|that works|sure|okay|ok|yes|yep|yeah|perfect|awesome|cool|got it|alright|all right|love that)(?:[,.!]+|\s+)+/i;
+
+const TECHNICAL_MARK =
+  /\b(?:get|post|put|patch|delete)\b|\/[a-z0-9._~!$&'()*+,;=:@%/-]+|\?[a-z0-9_]+=|\b(?:endpoint|route|query|param|api|search|lookup)\b/i;
 
 function clipTitle(title: string): string {
   if (title.length <= 80) return title;
@@ -47,10 +53,8 @@ function stripConversationalLead(text: string): string {
   let value = text.replace(/\s+/g, " ").trim();
   for (let step = 0; step < 8; step += 1) {
     const next = value
-      .replace(
-        /^(?:thanks|thank you|great|sounds good|sure|okay|ok|yes|yep|yeah|perfect|awesome|cool|got it|alright|all right|love that)(?:[,.!]+|\s+)+/i,
-        "",
-      )
+      .replace(CONVERSATIONAL_LEAD, "")
+      .replace(/^(?:that sounds right|sounds right|that works|let'?s proceed|let'?s go ahead)(?:[,.!]+|\s+)*/i, "")
       .replace(/^(?:please\s+)?(?:can you\s+)?open the github issue(?:\s+and put together a grounded plan)?(?:\s+for)?\s*/i, "")
       .replace(/^(?:please\s+)?put together a grounded plan[.!]?\s*/i, "")
       .replace(/^can you open the github issue and put together a grounded plan[?]?\s*/i, "")
@@ -61,12 +65,26 @@ function stripConversationalLead(text: string): string {
   return value.replace(/[?]+$/, "").trim();
 }
 
+export function isConversationalTurn(text: string): boolean {
+  const cleaned = stripConversationalLead(text).replace(/[.!]+$/g, "").trim();
+  if (cleaned === "" || FILLER_SENTENCE.test(cleaned) || FILLER_SENTENCE.test(text.trim())) return true;
+  if (/^(?:please\s+)?(?:can you\s+)?open the github issue/i.test(cleaned) && !TECHNICAL_MARK.test(cleaned)) return true;
+  return false;
+}
+
+function conversationalTitle(text: string): boolean {
+  const value = text.replace(/\s+/g, " ").trim();
+  if (value === "") return true;
+  if (FILLER_SENTENCE.test(value) || isConversationalTurn(value)) return true;
+  return /^(?:that sounds right|sounds good|sounds right|let'?s proceed|great,? let'?s proceed)$/i.test(value);
+}
+
 function usefulTitle(text: string): string {
   for (const sentence of sentences(text)) {
-    if (FILLER_SENTENCE.test(sentence)) continue;
+    if (FILLER_SENTENCE.test(sentence) || conversationalTitle(sentence)) continue;
     if (/^(?:can you|please) open the github issue/i.test(sentence) && stripConversationalLead(sentence) === sentence) continue;
     const cleaned = stripConversationalLead(sentence).replace(/[.]+$/, "").trim();
-    if (cleaned === "" || FILLER_SENTENCE.test(cleaned)) continue;
+    if (cleaned === "" || FILLER_SENTENCE.test(cleaned) || conversationalTitle(cleaned)) continue;
     if (/^(?:human goal|chief of staff plan|acceptance(?: criteria)?|repository index|active workspace memory)\s*:?\s*$/i.test(cleaned)) {
       continue;
     }
@@ -77,7 +95,8 @@ function usefulTitle(text: string): string {
     }
     return cleaned;
   }
-  return stripConversationalLead(text).replace(/[.]+$/, "").trim();
+  const leftover = stripConversationalLead(text).replace(/[.]+$/, "").trim();
+  return leftover === "" || conversationalTitle(leftover) ? "" : leftover;
 }
 
 function planTitle(plan: string): string {
@@ -89,7 +108,7 @@ function planTitle(plan: string): string {
     const titled = /^(?:title|feature|summary)\s*:\s*(.+)$/i.exec(line);
     if (titled?.[1] === undefined) continue;
     const cleaned = usefulTitle(titled[1]);
-    if (cleaned !== "") return cleaned;
+    if (cleaned !== "" && !conversationalTitle(cleaned)) return cleaned;
   }
   const planHeader = lines.findIndex((line) => /^chief of staff plan:?$/i.test(line));
   if (planHeader >= 0) {
@@ -98,29 +117,57 @@ function planTitle(plan: string): string {
       if (/^work in /i.test(line) || /^inspect the target repository/i.test(line)) continue;
       if (/^affected contracts:/i.test(line) || /^no existing routes/i.test(line)) continue;
       const cleaned = usefulTitle(line);
-      if (cleaned !== "") return cleaned;
+      if (cleaned !== "" && !conversationalTitle(cleaned)) return cleaned;
+    }
+  }
+  const acceptanceHeader = lines.findIndex((line) => /^acceptance(?: criteria)?:?$/i.test(line) || /^acceptance:/i.test(line));
+  if (acceptanceHeader >= 0) {
+    const header = lines[acceptanceHeader] ?? "";
+    const inline = header.replace(/^acceptance(?: criteria)?:\s*/i, "").trim();
+    if (inline !== "" && !/^acceptance(?: criteria)?:?$/i.test(header)) {
+      const cleaned = usefulTitle(inline.replace(/^-+\s*/, ""));
+      if (cleaned !== "" && !conversationalTitle(cleaned)) return cleaned;
+    }
+    for (const line of lines.slice(acceptanceHeader + 1)) {
+      if (line === "") continue;
+      if (/^[A-Z][\w ]+:$/.test(line)) break;
+      const cleaned = usefulTitle(line.replace(/^-+\s*/, ""));
+      if (cleaned !== "" && !conversationalTitle(cleaned) && !/^the change fulfills this/i.test(cleaned)) return cleaned;
     }
   }
   const collapsed = plan.replace(/\s+/g, " ").trim();
   if (collapsed !== "" && !/^human goal:/i.test(collapsed) && lines.length <= 2) {
     const cleaned = usefulTitle(collapsed);
-    if (cleaned !== "" && !/^acceptance:/i.test(cleaned)) return cleaned;
+    if (cleaned !== "" && !/^acceptance:/i.test(cleaned) && !conversationalTitle(cleaned)) return cleaned;
   }
   const human = lines.find((line) => /^human goal:/i.test(line));
   if (human !== undefined) {
     const cleaned = usefulTitle(human.replace(/^human goal:\s*/i, ""));
-    if (cleaned !== "") return cleaned;
+    if (cleaned !== "" && !conversationalTitle(cleaned)) return cleaned;
   }
-  return usefulTitle(plan);
+  const fallback = usefulTitle(plan);
+  return conversationalTitle(fallback) ? "" : fallback;
 }
 
 export function githubIssueTitle(humanGoal: string, plan = ""): string {
   const fromPlan = plan.trim() === "" ? "" : planTitle(plan);
   const fromGoal = usefulTitle(humanGoal);
-  let title = fromPlan !== "" ? fromPlan : fromGoal;
-  if (title === "" || FILLER_SENTENCE.test(title)) title = fromGoal;
+  let title = fromPlan !== "" && !conversationalTitle(fromPlan) ? fromPlan : fromGoal;
+  if (title === "" || conversationalTitle(title)) title = fromGoal;
+  if (title === "" || conversationalTitle(title)) title = fromPlan;
   title = clipTitle(title);
-  return title === "" || FILLER_SENTENCE.test(title) ? "Approved plan" : title;
+  return title === "" || conversationalTitle(title) ? "Approved plan" : title;
+}
+
+export function featureRequirementTurns(turns: readonly string[]): string {
+  const kept: string[] = [];
+  for (const turn of turns) {
+    const text = turn.replace(/\s+/g, " ").trim();
+    if (text === "") continue;
+    if (isConversationalTurn(text) && !TECHNICAL_MARK.test(text)) continue;
+    if (!kept.includes(text)) kept.push(text);
+  }
+  return kept.join("\n").slice(0, 4000);
 }
 
 function acceptanceLines(plan: string, humanGoal: string): string[] {
@@ -371,6 +418,7 @@ async function deliverOnGitHub(input: {
   readonly title: string;
   readonly humanGoal: string;
   readonly plan: string;
+  readonly requirements?: string;
   readonly repo: TargetRepo;
   readonly checkout: string;
   readonly id: string;
@@ -399,6 +447,10 @@ async function deliverOnGitHub(input: {
       checkout,
       team: input.team,
       title: input.title,
+      plan: input.plan,
+      ...(input.requirements === undefined || input.requirements.trim() === ""
+        ? {}
+        : { requirements: input.requirements }),
       provider: input.provider,
       issues: openHandoffIssues(repo),
       ...(input.dataDir === undefined ? {} : { dataDir: input.dataDir }),
@@ -518,6 +570,7 @@ export async function runEngineer(input: {
   readonly title: string;
   readonly humanGoal?: string;
   readonly plan?: string;
+  readonly requirements?: string;
   readonly repos: readonly TargetRepo[];
   readonly teamDir: string;
   readonly targetRoot?: string;
@@ -542,6 +595,9 @@ export async function runEngineer(input: {
           title: input.title,
           humanGoal,
           plan,
+          ...(input.requirements === undefined || input.requirements.trim() === ""
+            ? {}
+            : { requirements: input.requirements }),
           repo: target,
           checkout,
           id,
@@ -600,6 +656,10 @@ export async function runEngineer(input: {
           checkout: local.checkout,
           team: input.team,
           title: input.title,
+          plan,
+          ...(input.requirements === undefined || input.requirements.trim() === ""
+            ? {}
+            : { requirements: input.requirements }),
           provider: input.provider,
           ...(input.dataDir === undefined ? {} : { dataDir: input.dataDir }),
           ...(local.repo?.stack === undefined ? {} : { stack: local.repo.stack }),

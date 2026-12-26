@@ -391,6 +391,7 @@ function paintMemoryGraph(host) {
   }
   const compact = window.innerWidth < 768 && layers.length >= 2;
   const stacked = !compact && layers.length < 2;
+  const topPad = window.innerWidth < 768 ? 16 : 12;
   const gutter = stacked ? 28 : compact ? 16 : 12;
   const colGap = stacked ? 0 : compact ? 10 : 28;
   const compactCols = 2;
@@ -412,7 +413,7 @@ function paintMemoryGraph(host) {
   }
   const positions = {};
   const groupLabels = [];
-  const gapY = stacked ? 22 : 16;
+  const gapY = stacked ? 22 : compact ? 12 : 16;
   let y = 28;
   let maxBottom = 28;
   if (stacked) {
@@ -545,7 +546,8 @@ function paintMemoryGraph(host) {
     }
   }
   const height = Math.max(280, maxBottom + 12);
-  svg.setAttribute("viewBox", "0 0 " + canvasW + " " + height);
+  const viewH = height + topPad;
+  svg.setAttribute("viewBox", "0 " + String(-topPad) + " " + canvasW + " " + viewH);
 
   const defs = document.createElementNS("http://www.w3.org/2000/svg", "defs");
   const marker = document.createElementNS("http://www.w3.org/2000/svg", "marker");
@@ -722,7 +724,7 @@ function paintMemoryGraph(host) {
   const availW = Math.max(240, stage.clientWidth || width);
   if (state.memoryFit !== false) {
     const fitW = availW / canvasW;
-    const fitH = availH / height;
+    const fitH = availH / viewH;
     const inspecting = document.body.getAttribute("data-inspect") === "open";
     const fit = window.innerWidth < 768 && !inspecting ? Math.min(1, fitW) : Math.min(1, fitW, fitH);
     const floor = window.innerWidth < 768 && !inspecting ? 0.92 : inspecting ? 0.48 : 0.62;
@@ -730,9 +732,9 @@ function paintMemoryGraph(host) {
   }
   const zoom = state.memoryZoom || 1;
   svg.setAttribute("width", String(Math.round(canvasW * zoom)));
-  svg.setAttribute("height", String(Math.round(height * zoom)));
+  svg.setAttribute("height", String(Math.round(viewH * zoom)));
   svg.style.width = Math.round(canvasW * zoom) + "px";
-  svg.style.height = Math.round(height * zoom) + "px";
+  svg.style.height = Math.round(viewH * zoom) + "px";
   svg.style.maxWidth = "none";
 }
 

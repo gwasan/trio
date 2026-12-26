@@ -634,6 +634,8 @@ function writeManifest(root: string, manifest: FileManifest): void {
 function engineerPrompt(input: {
   readonly team: string;
   readonly title: string;
+  readonly plan?: string;
+  readonly requirements?: string;
   readonly repoContext: string;
   readonly issues: string;
   readonly charter?: string;
@@ -684,6 +686,11 @@ function engineerPrompt(input: {
     input.contracts,
     `Team: ${input.team}`,
     `Feature brief: ${input.title}`,
+    input.plan === undefined || input.plan.trim() === "" ? "" : `Approved plan:\n${input.plan.trim()}`,
+    input.requirements === undefined || input.requirements.trim() === ""
+      ? ""
+      : `Recent feature requirements:\n${input.requirements.trim()}`,
+    "Implement the exact routes, query parameter names, and domain data from the approved plan and recent feature requirements.",
     input.charter === undefined || input.charter === "" ? "" : input.charter,
     input.issues === "" ? "Open handoff issues: none listed." : `Open handoff issues:\n${input.issues}`,
     `Repository context:\n${input.repoContext}`,
@@ -819,6 +826,8 @@ export async function generateProduct(input: {
   readonly checkout: string;
   readonly team: string;
   readonly title: string;
+  readonly plan?: string;
+  readonly requirements?: string;
   readonly provider: ModelProvider;
   readonly issues?: string;
   readonly dataDir?: string;
@@ -842,6 +851,10 @@ export async function generateProduct(input: {
         message: engineerPrompt({
           team: input.team,
           title: input.title,
+          ...(input.plan === undefined || input.plan.trim() === "" ? {} : { plan: input.plan }),
+          ...(input.requirements === undefined || input.requirements.trim() === ""
+            ? {}
+            : { requirements: input.requirements }),
           repoContext: generationContext(input.checkout),
           issues: input.issues ?? "",
           ...(charterText === "" ? {} : { charter: charterText }),

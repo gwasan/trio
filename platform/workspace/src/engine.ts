@@ -14,7 +14,7 @@ import { defaultBotsFor, knownBotIds, slugBotId } from "./bots.ts";
 import { loadProductPolicyFile } from "./policy.ts";
 import { customBotCard, deployCard, handoffCard, handoffTargetCard, planCard, steppedCard } from "./cards.ts";
 import { extractJsonObject } from "./generate.ts";
-import { createHandoffIssue, runEngineer, runQualityAssurance } from "./delivery.ts";
+import { createHandoffIssue, featureRequirementTurns, isConversationalTurn, runEngineer, runQualityAssurance } from "./delivery.ts";
 import { buildCustomerFlowGraph, buildFlowGraph, customerFlowMermaid } from "./graph.ts";
 import { acceptanceCriteria, classifyIntent, proposeCustomBot, type IntentPrior } from "./intent.ts";
 import {
@@ -616,6 +616,17 @@ function rankedOptions(
   }));
 }
 
+function specificationRequest(ctx: EngineContext, bot: string, current: string): string {
+  if (!isConversationalTurn(current)) return current;
+  const prior = ctx.store
+    .listMessages(bot)
+    .filter((item) => item.role === "user")
+    .map((item) => item.text)
+    .filter((text) => text !== current);
+  const recovered = featureRequirementTurns(prior);
+  return recovered === "" ? current : recovered;
+}
+
 function currentBrief(ctx: EngineContext, request: string, selection = request): EngineeringBrief {
   const repos = selectDeliveryRepos(requestWithoutCharter(selection), ctx.targetRepos);
   const root = planningRoot(ctx, repos);
@@ -985,11 +996,12 @@ export async function handleChat(ctx: EngineContext, bot: string, message: strin
       );
     }
   } else if (intent.kind === "feature") {
-    const selection = selectionText(ctx, bot, intent.request);
-    const brief = currentBrief(ctx, intent.request, selection);
-    const criteria = brief.criteria.length > 0 ? brief.criteria : acceptanceCriteria(intent.request);
+    const specification = specificationRequest(ctx, bot, intent.request);
+    const selection = selectionText(ctx, bot, specification);
+    const brief = currentBrief(ctx, specification, selection);
+    const criteria = brief.criteria.length > 0 ? brief.criteria : acceptanceCriteria(specification);
     const target = planTargetFields(ctx, selection);
-    const card = tailoredPlanCard(cardId("plan"), intent.request, criteria, modeled, brief, target);
+    const card = tailoredPlanCard(cardId("plan"), specification, criteria, modeled, brief, target);
     const fallback = "I drafted a short plan with acceptance criteria.";
     const answer = guardChatReply(renderModeledReply(modeled, fallback, true));
     reply(
@@ -1000,7 +1012,7 @@ export async function handleChat(ctx: EngineContext, bot: string, message: strin
         {
           kind: "plan",
           payload: {
-            request: intent.request,
+            request: specification,
             humanGoal: brief.humanGoal,
             engineeringBrief: brief.briefText,
             files: brief.files,
@@ -1070,11 +1082,22 @@ async function runDelivery(
   );
 
   const engineerProvider = ctx.engineerProvider ?? ctx.provider;
+  const requirements = featureRequirementTurns(
+    ctx.store
+      .listMessages("chief-of-staff")
+      .filter((item) => item.role === "user")
+      .map((item) => item.text),
+  );
+  const approvedPlan =
+    typeof plan?.context?.engineeringBrief === "string" && plan.context.engineeringBrief.trim() !== ""
+      ? plan.context.engineeringBrief
+      : request;
   const engineered = await runEngineer({
     team: ctx.team,
-    title: request,
+    title: approvedPlan,
     humanGoal,
-    plan: request,
+    plan: approvedPlan,
+    ...(requirements === "" ? {} : { requirements }),
     repos,
     teamDir: dirname(ctx.store.file),
     dataDir: memoryDataDir(ctx),
