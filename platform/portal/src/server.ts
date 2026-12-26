@@ -5,6 +5,8 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 
 import { answerTurn, clientSource, liveModel, readGraphicalConfig, type GraphicalConfig } from "../../graphical-answers/src/index.ts";
+import { loadConfiguredTeams, resolveDataDir } from "../../workspace/src/config.ts";
+import { seedCharterPlaceholders } from "../../workspace/src/charter.ts";
 import { handleWorkspaceRequest, renderWorkspace } from "../../workspace/src/index.ts";
 import { missingPortalSettings } from "./access.ts";
 import { portalLinks, type PortalLink } from "./links.ts";
@@ -251,12 +253,14 @@ function startWithTeamPasswords(port: number, passwords: TeamPasswords): Server 
   if (unset.length > 0) throw new Error(`Fix: add a password for ${unset.join(", ")} to TRIO_TEAM_PASSWORDS_FILE.`);
   const external = new Set(envList("TRIO_EXTERNAL_TEAMS"));
   const appRoot = process.env.TRIO_APP_ROOT ?? "";
+  const root = appRoot === "" ? demoRoot() : resolve(appRoot);
+  seedCharterPlaceholders(resolveDataDir(undefined, root), teams[0] ?? "workspace");
   const site: PasswordSite = {
     passwords,
     teams,
     // Only the rendered stack sets TRIO_TEAMS. It serves a web app at /<team> for each team that is not external.
     webApps: new Set(configured.filter((team) => !external.has(team))),
-    root: appRoot === "" ? demoRoot() : resolve(appRoot),
+    root,
   };
   const server = createServer((req, res) => {
     void handlePasswords(req, res, site).catch((error: unknown) => {
@@ -370,6 +374,7 @@ export function start(port = 8080, options: PortalOptions | TeamPasswords | null
   if (isTeamPasswords(given)) return startWithTeamPasswords(port, given);
   const portal = given;
   const root = resolveRoot(portal.root);
+  seedCharterPlaceholders(resolveDataDir(portal.dataDir, root), loadConfiguredTeams(root)[0] ?? "workspace");
   const secretsFile = portal.secretsFile ?? (process.env.TRIO_SECRETS_FILE === "" ? undefined : process.env.TRIO_SECRETS_FILE);
   if (secretsFile !== undefined) ensureDevSecrets(root, secretsFile);
   const secrets = loadSecrets(root, secretsFile);

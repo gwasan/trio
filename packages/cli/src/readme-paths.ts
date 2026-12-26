@@ -20,7 +20,7 @@ function readmePaths(readme: string): string[] {
   const pattern = /(?:^|[\s`"'(=])((?:[\w.-]+\/)+[\w*.@-]*)/g;
   for (const match of readme.matchAll(pattern)) {
     const token = (match[1] ?? "").replace(/\/$/, "").replace(/[.,;:]+$/, "");
-    if (token === "" || token.endsWith(".tgz") || token.includes("<")) continue;
+    if (token === "" || token.endsWith(".tgz") || token.includes("<") || /^\d+(?:\/\d+)+$/.test(token)) continue;
     const start = match.index ?? 0;
     const before = readme.slice(Math.max(0, start - 12), start);
     if (before.includes("://")) continue;

@@ -7,9 +7,21 @@ export type Intent =
   | { readonly kind: "chat"; readonly request: string };
 
 const FEATURE = /\b(add|build|create|implement|fix|change|ship|feature|update)\b/i;
+const DELIVERY =
+  /\b(?:open|file|log|raise|create)\b[\s\S]{0,48}\b(?:github\s+)?issues?\b|\b(?:grounded|engineering)\s+plan\b|\b(?:put together|draft|make|write)\b[\s\S]{0,40}\bplan\b|\bstart the first issue\b|\bkick off\b|\blet'?s go ahead\b|\bproceed with\b/i;
+const START_WORK = /\blet'?s start with\b/i;
+const DESIGN_ASK =
+  /\b(?:what .{0,80}(?:suggest|recommend)|would you suggest|how should|what do you think|which .{0,40}(?:model|endpoint|approach))\b/i;
+const AGREEMENT = /\b(?:love that|yes[,.]?\s+do that|sounds good|that works|go with that|let'?s keep it lean|keep it lean)\b/i;
+const PRIOR_DESIGN = /\b(?:suggest|recommend|data model|endpoint|architecture|api|design)\b/i;
 const CUSTOM_BOT = /\b(add|create|set up|setup)\b[\s\S]{0,80}\b(bot|specialist|agent)\b/i;
 const REMEMBER = /^(remember|note that|keep in mind)\b/i;
 const STATUS = /\b(status|progress|what.?s going on|tasks?)\b/i;
+
+export type IntentPrior = {
+  readonly priorUser?: string;
+  readonly priorAssistant?: string;
+};
 const EXPLICIT_HANDOFF =
   /\b(?:write|create|send|raise|open|make|need)\b[\s\S]{0,80}\b(?:cross[- ]team\s+)?(?:handoff|hand[- ]off)\b|\bcross[- ]team handoff\b|^(?:please\s+)?(?:handoff|hand off)\b/i;
 const LATER_HANDOFF = /\b(?:later|afterwards|after that)\b/i;
@@ -41,7 +53,13 @@ function explicitHandoff(text: string): boolean {
   return true;
 }
 
-export function classifyIntent(message: string, teams: readonly string[] = []): Intent {
+function agreedAfterDesign(text: string, prior: IntentPrior | undefined): boolean {
+  if (prior?.priorAssistant === undefined || prior.priorAssistant.trim() === "") return false;
+  if (!PRIOR_DESIGN.test(prior.priorAssistant) && !PRIOR_DESIGN.test(prior.priorUser ?? "")) return false;
+  return AGREEMENT.test(text) || DELIVERY.test(text) || START_WORK.test(text);
+}
+
+export function classifyIntent(message: string, teams: readonly string[] = [], prior?: IntentPrior): Intent {
   const text = message.trim();
   if (CUSTOM_BOT.test(text)) return { kind: "custom-bot", request: text };
   if (explicitHandoff(text)) {
@@ -50,7 +68,10 @@ export function classifyIntent(message: string, teams: readonly string[] = []): 
   }
   if (REMEMBER.test(text)) return { kind: "remember", text: text.replace(REMEMBER, "").trim() || text };
   if (STATUS.test(text) && text.length < 80) return { kind: "status" };
-  if (FEATURE.test(text)) return { kind: "feature", request: text };
+  if (DESIGN_ASK.test(text) && !DELIVERY.test(text) && !FEATURE.test(text)) return { kind: "chat", request: text };
+  if (FEATURE.test(text) || DELIVERY.test(text) || START_WORK.test(text) || agreedAfterDesign(text, prior)) {
+    return { kind: "feature", request: text };
+  }
   return { kind: "chat", request: text };
 }
 

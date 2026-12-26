@@ -159,6 +159,24 @@ export function loadProductWorkspace(root: string): ProductWorkspace {
   return parseProductWorkspace(readFileSync(file, "utf8"));
 }
 
+const BACKEND_REQUEST = /\b(backend|data apis?|apis?|endpoints?|data[- ]models?|nestjs|controllers?|dtos?)\b/i;
+const FRONTEND_REQUEST = /\b(frontend|user interface|ui|pages?|screens?|next\.?js)\b/i;
+
+export function selectDeliveryRepos(request: string, repos: readonly TargetRepo[]): TargetRepo[] {
+  if (repos.length <= 1) return [...repos];
+  const backend = BACKEND_REQUEST.test(request);
+  const frontend = FRONTEND_REQUEST.test(request);
+  if (backend && !frontend) {
+    const picked = repos.filter((repo) => repo.role === "backend" || repo.stack === "nestjs");
+    if (picked.length > 0) return picked;
+  }
+  if (frontend && !backend) {
+    const picked = repos.filter((repo) => repo.role === "frontend" || repo.stack === "nextjs");
+    if (picked.length > 0) return picked;
+  }
+  return [...repos];
+}
+
 export function productsForTeam(workspace: ProductWorkspace, team: string): ProductRepo[] {
   const scoped = workspace.teamRepos[team];
   return workspace.products.filter((product) => {
