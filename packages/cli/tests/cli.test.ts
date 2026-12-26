@@ -350,14 +350,14 @@ test("a README path with a missing first folder fails", () => {
   assert.ok(missingReadmePaths(readme, trio).includes("docs/qa-bogus-path/missing.md"));
 });
 
-test("a viewport size list is not a missing README path", () => {
-  const readme = `${readFileSync(join(trio, "README.md"), "utf8")}\nPlaywright 360/390/1280.\n`;
-  assert.equal(missingReadmePaths(readme, trio).includes("360/390/1280"), false);
-});
-
 test("an unversioned GitHub Action name is not a missing README path", () => {
   const readme = `${readFileSync(join(trio, "README.md"), "utf8")}\nSee \`actions/checkout\`.\n`;
   assert.equal(missingReadmePaths(readme, trio).includes("actions/checkout"), false);
+});
+
+test("a viewport size list is not a missing README path", () => {
+  const readme = `${readFileSync(join(trio, "README.md"), "utf8")}\nPlaywright 360/390/1280\n`;
+  assert.equal(missingReadmePaths(readme, trio).includes("360/390/1280"), false);
 });
 
 test("a README path with dotdot other than ../trio-demo fails", () => {

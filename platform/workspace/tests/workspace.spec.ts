@@ -29,6 +29,8 @@ test("ranked option cards persist across reload and custom bots stay on this tea
   await signIn(page, "payments");
   await page.getByLabel("Message").fill("Add a receipt note on the fare");
   await page.getByRole("button", { name: "Send", exact: true }).click();
+  const choice = page.getByRole("button", { name: /Ask me later|Approve and build/ });
+  await expect(choice.first()).toBeVisible();
   const later = page.getByRole("button", { name: /Ask me later/ });
   if (await later.count()) await later.last().click();
   await expect(page.getByRole("button", { name: /Approve and build/ }).first()).toBeVisible();

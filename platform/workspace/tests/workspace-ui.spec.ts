@@ -141,6 +141,13 @@ function seedScaleOnce(dataDir: string): void {
   }
 }
 
+async function dismissCharterIfAsked(page: import("@playwright/test").Page): Promise<void> {
+  const choice = page.getByRole("button", { name: /Ask me later|Approve and build/ });
+  await expect(choice.first()).toBeVisible();
+  const later = page.getByRole("button", { name: /Ask me later/ });
+  if (await later.count()) await later.last().click();
+}
+
 async function assertComposerInViewport(page: import("@playwright/test").Page): Promise<void> {
   const viewport = page.viewportSize();
   expect(viewport).not.toBeNull();
@@ -182,8 +189,7 @@ for (const viewport of [
 
     await page.locator("#message").fill("Add a receipt note on the fare");
     await page.getByRole("button", { name: "Send", exact: true }).click();
-    const later = page.getByRole("button", { name: /Ask me later/ });
-    if (await later.count()) await later.last().click();
+    await dismissCharterIfAsked(page);
     await expect(page.getByRole("button", { name: /Approve and build/ }).first()).toBeVisible();
     await expect(page.locator("#chat-form")).toBeVisible();
     await assertComposerInViewport(page);
@@ -367,8 +373,7 @@ test("ranked option cards stay inline and one-tap on 390x844", async ({ page }) 
   await signIn(page, "payments");
   await page.locator("#message").fill("Add a receipt note on the fare");
   await page.getByRole("button", { name: "Send", exact: true }).click();
-  const later = page.getByRole("button", { name: /Ask me later/ });
-  if (await later.count()) await later.last().click();
+  await dismissCharterIfAsked(page);
   const turn = page.locator("#chat-log [data-message]").last();
   const card = turn.locator("[data-card]").first();
   await expect(card).toBeVisible();
