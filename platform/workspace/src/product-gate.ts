@@ -102,6 +102,13 @@ export function productDockerfileProblems(root: string, dockerfilePath = "Docker
   const problems: string[] = [];
   if (!/^\s*FROM\s+\S+/m.test(text)) problems.push(`Fix: ${dockerfilePath} must contain FROM.`);
   if (!/^\s*(?:CMD|ENTRYPOINT)\s+/m.test(text)) problems.push(`Fix: ${dockerfilePath} must contain CMD or ENTRYPOINT.`);
+  const user = /^\s*USER\s+(\S+)/im.exec(text)?.[1] ?? "";
+  if (user === "" || /^(?:root|0)$/i.test(user)) {
+    problems.push(`Fix: ${dockerfilePath} must switch to a non-root USER.`);
+  }
+  if (!/^\s*HEALTHCHECK\s+/im.test(text)) {
+    problems.push(`Fix: ${dockerfilePath} must contain HEALTHCHECK.`);
+  }
   problems.push(...copyAddProblems(text));
   return problems;
 }
@@ -204,6 +211,18 @@ export async function bootProductHttp(root: string): Promise<{ ok: boolean; out:
       if (icon.status >= 400) {
         return { ok: false, out: "Fix: Serve HTTP 204 for GET /favicon.ico" };
       }
+      if (!/<meta\s+name=["']viewport["']\s+content=["']width=device-width,\s*initial-scale=1["']/i.test(homeBody)) {
+        return { ok: false, out: 'Fix: HTML products must include <meta name="viewport" content="width=device-width, initial-scale=1">.' };
+      }
+    }
+    try {
+      const healthResponse = await fetch(`http://127.0.0.1:${port}/health`, { redirect: "manual" });
+      const healthJson = (await healthResponse.json()) as { status?: unknown };
+      if (typeof healthJson.status !== "string" || healthJson.status === "") {
+        return { ok: false, out: "Fix: GET /health must return JSON with a status string." };
+      }
+    } catch {
+      return { ok: false, out: "Fix: GET /health must return JSON with a status string." };
     }
     return { ok: true, out: `GET / HTTP 200\nGET /health HTTP 200` };
   } finally {
@@ -227,6 +246,7 @@ function productGateScript(): string {
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join, relative } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const SECRET = /(?:AKIA|ASIA)[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----/;
 
@@ -317,7 +337,7 @@ function walk(dir, files) {
 }
 
 function commentAllowed(raw) {
-  if (/https:\\/\\//.test(raw)) return true;
+  if (/https?:\\/\\//.test(raw)) return true;
   if (/SPDX-License-Identifier|\\bLicense\\b/.test(raw)) return true;
   if (/eslint-|@ts-|@tsx-|<reference|biome-ignore|v8 ignore|istanbul ignore/.test(raw)) return true;
   return false;
@@ -344,7 +364,7 @@ for (const file of files) {
   if (SECRET.test(text)) fail("Fix: " + relative(root, file) + " contains a hardcoded secret.");
   const comments = commentsIn(text);
   for (const raw of comments) {
-    if (!commentAllowed(raw)) fail("Fix: " + relative(root, file) + " has a comment. Only an external https:// URL may stay.");
+    if (!commentAllowed(raw)) fail("Fix: " + relative(root, file) + " has a comment. Only an external http:// or https:// URL may stay.");
   }
 }
 
@@ -353,6 +373,113 @@ if (!existsSync(docker)) fail("Fix: Dockerfile is missing.");
 const dockerText = readFileSync(docker, "utf8");
 if (!/^\\s*FROM\\s+\\S+/m.test(dockerText) || !/^\\s*(?:CMD|ENTRYPOINT)\\s+/m.test(dockerText)) {
   fail("Fix: Dockerfile must contain FROM and CMD or ENTRYPOINT.");
+}
+const dockerUser = /^\\s*USER\\s+(\\S+)/im.exec(dockerText)?.[1] ?? "";
+if (dockerUser === "" || /^(?:root|0)$/i.test(dockerUser)) fail("Fix: Dockerfile must switch to a non-root USER.");
+if (!/^\\s*HEALTHCHECK\\s+/im.test(dockerText)) fail("Fix: Dockerfile must contain HEALTHCHECK.");
+
+function gitOut(args) {
+  return spawnSync("git", args, { cwd: root, encoding: "utf8" });
+}
+
+function isGitRepo() {
+  const ran = gitOut(["rev-parse", "--is-inside-work-tree"]);
+  return ran.status === 0 && String(ran.stdout).trim() === "true";
+}
+
+function isTestPath(rel) {
+  return new RegExp("(?:^|/)tests?/").test(rel) || new RegExp("\\\\.(?:test|spec)\\\\.", "i").test(rel);
+}
+
+function isGatePath(rel) {
+  return rel === "scripts/trio-product-gate.mjs" || rel.startsWith(".github/") || rel === "package.json";
+}
+
+function isSourcePath(rel) {
+  if (isTestPath(rel) || isGatePath(rel)) return false;
+  return new RegExp("\\\\.(?:js|mjs|cjs|ts|tsx|html|css|json)$", "i").test(rel) || rel === "Dockerfile";
+}
+
+if (isGitRepo()) {
+  const head = gitOut(["rev-parse", "--verify", "HEAD"]);
+  if (head.status === 0) {
+    const changed = new Set();
+    for (const args of [
+      ["diff", "--name-only", "HEAD"],
+      ["diff", "--name-only", "--cached"],
+      ["ls-files", "--others", "--exclude-standard"],
+    ]) {
+      const ran = gitOut(args);
+      if (ran.status !== 0) continue;
+      for (const line of String(ran.stdout).split(/\\n/)) {
+        const rel = line.trim().replaceAll("\\\\", "/");
+        if (rel !== "") changed.add(rel);
+      }
+    }
+    const sourceChanged = [...changed].some((rel) => isSourcePath(rel));
+    const testChanged = [...changed].some((rel) => isTestPath(rel));
+    if (sourceChanged && !testChanged) {
+      fail("Fix: product source changed without adding or updating an automated test under tests/.");
+    }
+  }
+}
+
+function exportedNames(text) {
+  const names = new Set();
+  for (const match of text.matchAll(/\\bexports\\.([A-Za-z_$][\\w$]*)\\s*=/g)) names.add(match[1]);
+  const block = /module\\.exports\\s*=\\s*\\{([^}]+)\\}/.exec(text);
+  if (block !== null) {
+    for (const part of block[1].split(",")) {
+      const name = part.trim().split(":")[0]?.trim();
+      if (name && /^[A-Za-z_$][\\w$]*$/.test(name)) names.add(name);
+    }
+  }
+  for (const match of text.matchAll(/\\bexport\\s+(?:async\\s+)?(?:function|class|const|let|var)\\s+([A-Za-z_$][\\w$]*)/g)) names.add(match[1]);
+  const named = /\\bexport\\s*\\{([^}]+)\\}/.exec(text);
+  if (named !== null) {
+    for (const part of named[1].split(",")) {
+      const name = part.trim().split(/\\s+as\\s+/).at(-1)?.trim();
+      if (name && /^[A-Za-z_$][\\w$]*$/.test(name)) names.add(name);
+    }
+  }
+  return [...names];
+}
+
+const texts = new Map();
+for (const file of files) {
+  if (!/\\.(?:js|mjs|cjs|ts|tsx)$/i.test(file)) continue;
+  texts.set(file, readFileSync(file, "utf8"));
+}
+for (const [file, text] of texts) {
+  const rel = relative(root, file).replaceAll("\\\\", "/");
+  if (isTestPath(rel) || rel === "scripts/trio-product-gate.mjs") continue;
+  for (const name of exportedNames(text)) {
+    if (name === "start") continue;
+    let used = false;
+    for (const [other, body] of texts) {
+      if (other === file) continue;
+      if (new RegExp("\\\\b" + name + "\\\\b").test(body)) {
+        used = true;
+        break;
+      }
+    }
+    if (!used) fail("Fix: " + rel + " exports unused " + name + ".");
+  }
+  const declared = [...text.matchAll(/\\bfunction\\s+([A-Za-z_$][\\w$]*)\\s*\\(/g)].map((match) => match[1]);
+  for (const name of declared) {
+    if (name === "start") continue;
+    const hits = text.match(new RegExp("\\\\b" + name + "\\\\b", "g")) ?? [];
+    if (hits.length < 2) fail("Fix: " + rel + " has unused function " + name + ".");
+  }
+}
+
+for (const file of files) {
+  if (!/\\.html$/i.test(file)) continue;
+  const text = readFileSync(file, "utf8");
+  if (!/<!doctype html|<html[\\s>]/i.test(text)) continue;
+  if (!/<meta\\s+name=["']viewport["']\\s+content=["']width=device-width,\\s*initial-scale=1["']/i.test(text)) {
+    fail("Fix: " + relative(root, file) + " is missing the mobile viewport meta tag.");
+  }
 }
 
 const tla = files.filter((file) => file.endsWith(".tla"));
@@ -396,6 +523,114 @@ try {
   const home = await waitFor("http://127.0.0.1:" + port + "/");
   const health = await waitFor("http://127.0.0.1:" + port + "/health");
   if (home !== 200 || health !== 200) fail("Fix: live boot expected HTTP 200 on GET / and GET /health.");
+  const homeResponse = await fetch("http://127.0.0.1:" + port + "/");
+  const homeType = homeResponse.headers.get("content-type") ?? "";
+  const homeBody = await homeResponse.text();
+  const htmlHome = /text\\/html/i.test(homeType) || /<!doctype html|<html[\\s>]/i.test(homeBody);
+  if (htmlHome && !/<meta\\s+name=["']viewport["']\\s+content=["']width=device-width,\\s*initial-scale=1["']/i.test(homeBody)) {
+    fail("Fix: HTML products must include the mobile viewport meta tag.");
+  }
+  const healthResponse = await fetch("http://127.0.0.1:" + port + "/health");
+  let healthJson;
+  try {
+    healthJson = await healthResponse.json();
+  } catch {
+    fail("Fix: GET /health must return JSON with a status string.");
+  }
+  if (typeof healthJson.status !== "string" || healthJson.status === "") {
+    fail("Fix: GET /health must return JSON with a status string.");
+  }
+  const contractPath = join(root, "api-contract.json");
+  if (existsSync(contractPath)) {
+    const contract = JSON.parse(readFileSync(contractPath, "utf8"));
+    for (const endpoint of contract.endpoints ?? []) {
+      const response = await fetch("http://127.0.0.1:" + port + endpoint.path, { method: endpoint.method ?? "GET" });
+      if (response.status !== 200) fail("Fix: " + endpoint.path + " did not return HTTP 200.");
+      const body = await response.json();
+      for (const key of endpoint.required ?? []) {
+        if (!(key in body)) fail("Fix: " + endpoint.path + " is missing " + key + ".");
+      }
+    }
+  }
+  let playwright;
+  const playwrightHrefs = ["playwright"];
+  for (const dir of [join(root, "node_modules"), ...(process.env.NODE_PATH ?? "").split(":")]) {
+    if (dir === "") continue;
+    playwrightHrefs.push(pathToFileURL(join(dir, "playwright/index.mjs")).href);
+    playwrightHrefs.push(pathToFileURL(join(dir, "playwright/index.js")).href);
+  }
+  for (const href of playwrightHrefs) {
+    try {
+      playwright = await import(href);
+      break;
+    } catch {
+      playwright = undefined;
+    }
+  }
+  if (playwright !== undefined) {
+    let browser;
+    try {
+      browser = await playwright.chromium.launch({ headless: true });
+    } catch {
+      browser = undefined;
+    }
+    if (browser !== undefined) {
+      for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 }]) {
+        const page = await browser.newPage({ viewport });
+        const problems = [];
+        page.on("console", (msg) => {
+          if (msg.type() === "error") problems.push(msg.text());
+        });
+        page.on("pageerror", (error) => problems.push(String(error)));
+        page.on("response", (response) => {
+          if (response.status() >= 400) problems.push(response.url() + " " + response.status());
+        });
+        await page.goto("http://127.0.0.1:" + port + "/", { waitUntil: "networkidle" });
+        const metrics = await page.evaluate(() => ({
+          scrollWidth: document.documentElement.scrollWidth,
+          innerWidth: window.innerWidth,
+          lang: document.documentElement.getAttribute("lang") || "",
+          hasMain: Boolean(document.querySelector("main, [role='main']")),
+        }));
+        if (viewport.width === 390 && metrics.scrollWidth > metrics.innerWidth) {
+          fail("Fix: mobile viewport overflow " + metrics.scrollWidth + " > " + metrics.innerWidth + ".");
+        }
+        if (htmlHome) {
+          if (metrics.lang === "") fail("Fix: HTML products must set html lang.");
+          if (!metrics.hasMain) fail("Fix: HTML products must include a main landmark.");
+          const unlabeled = await page.evaluate(() => {
+            const bad = [];
+            for (const input of document.querySelectorAll("input, select, textarea")) {
+              const id = input.getAttribute("id");
+              const labelled = (id && document.querySelector("label[for='" + id + "']")) || input.getAttribute("aria-label") || input.closest("label");
+              if (!labelled) bad.push(input.outerHTML);
+            }
+            for (const image of document.querySelectorAll("img")) {
+              if (!image.getAttribute("alt")) bad.push(image.outerHTML);
+            }
+            return bad;
+          });
+          if (unlabeled.length > 0) fail("Fix: accessibility labels or alt text are missing.");
+          const button = page.locator("button, [type='submit'], a[href]").first();
+          if (await button.count()) {
+            await button.focus();
+            const focused = await page.evaluate(() => document.activeElement && document.activeElement !== document.body);
+            if (!focused) fail("Fix: primary controls must be keyboard focusable.");
+          }
+        }
+        try {
+          const axe = await import("axe-core");
+          await page.addScriptTag({ content: axe.source });
+          const axeResult = await page.evaluate(async () => await window.axe.run());
+          const serious = (axeResult.violations || []).filter((item) => item.impact === "serious" || item.impact === "critical");
+          if (serious.length > 0) fail("Fix: axe-core found serious accessibility violations.");
+        } catch {}
+        if (problems.length > 0) fail("Fix: browser errors: " + problems.join("; "));
+        await page.close();
+      }
+      await browser.close();
+    }
+  }
 } finally {
   if (child.pid) {
     try { process.kill(-child.pid, "SIGTERM"); } catch { try { child.kill("SIGTERM"); } catch {} }

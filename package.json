@@ -68,6 +68,7 @@
     "test:spike": "npm ci --prefix spikes/runtime && npm test --prefix spikes/runtime",
     "test:timers": "npm ci --prefix spikes/runtime && npm run timers --prefix spikes/runtime",
     "prepare": "node scripts/build-dist.js",
+    "rehearsal": "node scripts/demo-rehearsal.mjs",
     "gate": "node --experimental-strip-types packages/cli/src/check.ts"
   },
   "dependencies": {
