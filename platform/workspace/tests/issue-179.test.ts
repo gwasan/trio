@@ -224,6 +224,13 @@ test("trio generate writes Next.js and NestJS monorepos from config", () => {
     assert.equal(readFileSync(join(root, "products/api/src/items.controller.ts"), "utf8").includes("@Post()"), true);
     assert.equal(apiPkg.includes("@nestjs/core"), true);
     assert.equal(apiPkg.includes("@nestjs/platform-express"), true);
+    for (const name of ["web", "api"]) {
+      const ignore = readFileSync(join(root, "products", name, ".gitignore"), "utf8");
+      assert.equal(ignore.includes("node_modules/"), true);
+      assert.equal(ignore.includes(".next/"), true);
+      assert.equal(ignore.includes("dist/"), true);
+      assert.equal(ignore.includes("next-env.d.ts"), true);
+    }
     const loaded = loadProductWorkspace(root);
     assert.equal(loaded.products.length, 2);
   } finally {
@@ -271,6 +278,11 @@ test("generated Next.js and NestJS product gates pass on scaffolded repos", () =
       const ran = runGate(checkout);
       assert.equal(ran.status, 0, `${name}\n${ran.stdout}\n${ran.stderr}`);
       assert.match(`${ran.stdout}\n${ran.stderr}`, /trio-product-gate: ok/);
+      if (name === "web") {
+        const again = runGate(checkout);
+        assert.equal(again.status, 0, `web second gate\n${again.stdout}\n${again.stderr}`);
+        assert.match(`${again.stdout}\n${again.stderr}`, /trio-product-gate: ok/);
+      }
     }
   } finally {
     rmSync(root, { recursive: true, force: true });

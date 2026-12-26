@@ -287,6 +287,10 @@ test("openapi lists health and items contracts", () => {
 `,
       },
       {
+        path: ".gitignore",
+        content: "node_modules/\n.next/\ndist/\nnext-env.d.ts\n",
+      },
+      {
         path: ".dockerignore",
         content: "node_modules\ndist\n.git\n",
       },

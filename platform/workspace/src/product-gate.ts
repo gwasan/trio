@@ -392,11 +392,13 @@ for (const file of files) {
 
 for (const file of files) {
   if (!/\\.(?:js|mjs|cjs|ts|tsx)$/i.test(file)) continue;
+  const rel = relative(root, file).replaceAll("\\\\", "/");
   const text = readFileSync(file, "utf8");
-  if (SECRET.test(text)) fail("Fix: " + relative(root, file) + " contains a hardcoded secret.");
+  if (SECRET.test(text)) fail("Fix: " + rel + " contains a hardcoded secret.");
+  if (rel === "next-env.d.ts" || rel.endsWith("/next-env.d.ts")) continue;
   const comments = commentsIn(text);
   for (const raw of comments) {
-    if (!commentAllowed(raw)) fail("Fix: " + relative(root, file) + " has a comment. Only an external http:// or https:// URL may stay.");
+    if (!commentAllowed(raw)) fail("Fix: " + rel + " has a comment. Only an external http:// or https:// URL may stay.");
   }
 }
 
