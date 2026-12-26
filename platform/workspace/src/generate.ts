@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, globSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, globSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -370,6 +370,30 @@ export function inspectCheckout(root: string): string {
   return [`Files:\n${files.join("\n") || "(empty)"}`, ...snippets].join("\n\n");
 }
 
+export function generationContext(root: string): string {
+  const extras: string[] = [];
+  const pkg = readPackageJson(root);
+  if (pkg !== undefined) {
+    extras.push(
+      `Target package.json:\n${JSON.stringify(
+        {
+          scripts: pkg.scripts ?? {},
+          dependencies: pkg.dependencies ?? {},
+          devDependencies: pkg.devDependencies ?? {},
+          packageManager: pkg.packageManager ?? "",
+        },
+        null,
+        2,
+      )}`,
+    );
+  }
+  const sample = listCheckoutFiles(root, Number.POSITIVE_INFINITY).find((file) => /(?:^|\/)tests\/.+\.test\.js$/i.test(file));
+  if (sample !== undefined) {
+    extras.push(`Existing test sample ${sample}:\n${readFileSync(join(root, sample), "utf8").slice(0, INSPECT_FILE_CAP)}`);
+  }
+  return [inspectCheckout(root), ...extras].join("\n\n");
+}
+
 function dockerfileValid(root: string, dockerfilePath: string): boolean {
   return productDockerfileProblems(root, dockerfilePath).length === 0;
 }
@@ -417,10 +441,14 @@ export function checkoutHasAutomatedTests(root: string, files: readonly string[]
   return scriptTestFiles(root).some((file) => file !== "" && existsSync(join(root, file)));
 }
 
+function declaredDependencyNames(pkg: { dependencies?: unknown; devDependencies?: unknown }): string[] {
+  const names = (value: unknown): string[] =>
+    value !== null && typeof value === "object" ? Object.keys(value as Record<string, unknown>) : [];
+  return [...names(pkg.dependencies), ...names(pkg.devDependencies)];
+}
+
 function declaredDependencyCount(pkg: { dependencies?: unknown; devDependencies?: unknown }): number {
-  const count = (value: unknown): number =>
-    value !== null && typeof value === "object" ? Object.keys(value as Record<string, unknown>).length : 0;
-  return count(pkg.dependencies) + count(pkg.devDependencies);
+  return declaredDependencyNames(pkg).length;
 }
 
 export function ensureNodeModulesIgnored(root: string): void {
@@ -431,23 +459,38 @@ export function ensureNodeModulesIgnored(root: string): void {
   writeFileSync(path, `${prefix}node_modules\n`);
 }
 
-function packageJsonNeedsInstall(root: string): boolean {
+function readPackageJson(root: string): {
+  scripts?: Record<string, unknown>;
+  dependencies?: unknown;
+  devDependencies?: unknown;
+  packageManager?: unknown;
+} | undefined {
   const pkgPath = join(root, "package.json");
-  if (!existsSync(pkgPath)) return false;
-  let pkg: { dependencies?: unknown; devDependencies?: unknown };
+  if (!existsSync(pkgPath)) return undefined;
   try {
-    pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { dependencies?: unknown; devDependencies?: unknown };
+    return JSON.parse(readFileSync(pkgPath, "utf8")) as {
+      scripts?: Record<string, unknown>;
+      dependencies?: unknown;
+      devDependencies?: unknown;
+      packageManager?: unknown;
+    };
   } catch {
-    return false;
+    return undefined;
   }
+}
+
+function packageJsonNeedsInstall(root: string): boolean {
+  const pkg = readPackageJson(root);
+  if (pkg === undefined) return false;
   if (declaredDependencyCount(pkg) === 0) return false;
   const modules = join(root, "node_modules");
   if (!existsSync(modules)) return true;
-  return statSync(pkgPath).mtimeMs > statSync(modules).mtimeMs;
+  if (declaredDependencyNames(pkg).some((name) => !existsSync(join(modules, name)))) return true;
+  return statSync(join(root, "package.json")).mtimeMs > statSync(modules).mtimeMs;
 }
 
 function childEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env, CI: "1" };
+  const env: NodeJS.ProcessEnv = { ...process.env, CI: "1", NODE_ENV: "development" };
   for (const key of Object.keys(env)) {
     if (key.startsWith("NODE_TEST_")) delete env[key];
   }
@@ -463,14 +506,50 @@ function childEnv(): NodeJS.ProcessEnv {
   return env;
 }
 
+function commandAvailable(bin: string): boolean {
+  const result = spawnSync(bin, ["--version"], { encoding: "utf8", timeout: 10_000, env: childEnv() });
+  return result.status === 0;
+}
+
+function repoUsesPnpm(root: string): boolean {
+  if (existsSync(join(root, "pnpm-workspace.yaml")) || existsSync(join(root, "pnpm-lock.yaml"))) return true;
+  const manager = readPackageJson(root)?.packageManager;
+  return typeof manager === "string" && manager.startsWith("pnpm");
+}
+
+function packageManagerBin(root: string): "pnpm" | "npm" {
+  return repoUsesPnpm(root) && commandAvailable("pnpm") ? "pnpm" : "npm";
+}
+
+function dropStrayNpmLock(root: string, originallyPresent: boolean): void {
+  if (originallyPresent || !repoUsesPnpm(root)) return;
+  const lock = join(root, "package-lock.json");
+  if (existsSync(lock)) unlinkSync(lock);
+}
+
 function installDependencies(root: string): { ok: boolean; out: string } {
-  const usePnpm = existsSync(join(root, "pnpm-lock.yaml"));
-  const bin = usePnpm ? "pnpm" : "npm";
-  const args = usePnpm ? ["install"] : ["install", "--no-audit", "--no-fund"];
+  const hadNpmLock = existsSync(join(root, "package-lock.json"));
+  const bin = packageManagerBin(root);
+  const args = bin === "pnpm" ? ["install", "--prod=false"] : ["install", "--include=dev", "--no-audit", "--no-fund"];
   const result = spawnSync(bin, args, {
     cwd: root,
     encoding: "utf8",
     timeout: 120_000,
+    env: childEnv(),
+  });
+  dropStrayNpmLock(root, hadNpmLock);
+  const out = `${result.stdout ?? ""}${result.stderr ?? ""}`.trim();
+  return { ok: result.status === 0, out: out === "" ? `exit ${result.status ?? "missing"}` : out };
+}
+
+function runBuildIfPresent(root: string): { ok: boolean; out: string } {
+  const build = readPackageJson(root)?.scripts?.build;
+  if (typeof build !== "string" || build.trim() === "") return { ok: true, out: "" };
+  const bin = packageManagerBin(root);
+  const result = spawnSync(bin, ["run", "build"], {
+    cwd: root,
+    encoding: "utf8",
+    timeout: 180_000,
     env: childEnv(),
   });
   const out = `${result.stdout ?? ""}${result.stderr ?? ""}`.trim();
@@ -505,7 +584,11 @@ export function runTests(root: string, command: string): { ok: boolean; out: str
   if (packageJsonNeedsInstall(root)) {
     const installed = installDependencies(root);
     if (!installed.ok) return { ok: false, out: `Fix: dependency install failed.\n${installed.out}` };
+  } else {
+    dropStrayNpmLock(root, existsSync(join(root, "package-lock.json")));
   }
+  const built = runBuildIfPresent(root);
+  if (!built.ok) return { ok: false, out: `Fix: build failed.\n${built.out}` };
   const parts = command.trim().split(/\s+/);
   const bin = parts[0];
   if (bin === undefined) return { ok: false, out: "Fix: testCommand is empty." };
@@ -575,6 +658,10 @@ function engineerPrompt(input: {
     "Write valid Dockerfile syntax. Always put a space between COPY source and destination, for example COPY public ./public, never COPY public./public.",
     "Extend the existing repository. Do not delete or overwrite another team's files unless the brief requires an integration edit.",
     "Preserve files from earlier tasks. Discover existing routes, components, and tests, then change only what the brief needs.",
+    "Read the target package.json scripts, dependencies, devDependencies, and packageManager before writing files.",
+    "When scripts.test is node --test, write plain JavaScript tests under tests/*.test.js that import compiled ../dist/... after build, or inspect contract and source files the same way the existing tests/*.test.js sample does.",
+    "Never require('../src/*.ts') or import TypeScript source from a plain Node test.",
+    "Never copy packages from devDependencies into dependencies.",
   ];
   const nodeLines =
     adapter.id === "node"
@@ -757,7 +844,7 @@ export async function generateProduct(input: {
         message: engineerPrompt({
           team: input.team,
           title: input.title,
-          repoContext: inspectCheckout(input.checkout),
+          repoContext: generationContext(input.checkout),
           issues: input.issues ?? "",
           ...(charterText === "" ? {} : { charter: charterText }),
           stack: adapter.id,
@@ -796,7 +883,10 @@ export async function generateProduct(input: {
       if (!checkoutHasAutomatedTests(input.checkout, writtenNow)) {
         throw new Error("Fix: add automated tests for the product.");
       }
-      const hygiene = writtenAdapter.skipNodeHygiene ? [] : generatedTestProblems(input.checkout);
+      const reported = generatedTestProblems(input.checkout);
+      const hygiene = writtenAdapter.skipNodeHygiene
+        ? reported.filter((problem) => problem.includes("must not load TypeScript source"))
+        : reported;
       if (hygiene.length > 0) {
         lastError = hygiene.join("\n");
         notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} failed: ${capTestFailure(lastError, TEST_FAILURE_CAP)}`);

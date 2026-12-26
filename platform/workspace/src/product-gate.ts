@@ -73,6 +73,9 @@ export function generatedTestProblems(root: string): string[] {
     if (!moduleType && /\.js$/i.test(path) && ESM_IMPORT_FROM.test(text)) {
       problems.push(`Fix: ${rel} uses ESM import without "type": "module" in package.json; use CommonJS require(...) instead.`);
     }
+    if (/\.(?:js|mjs|cjs)$/i.test(path) && /(?:require\(|from\s+)['"][^'"]*\/src\/[^'"]+\.ts['"]/.test(text)) {
+      problems.push(`Fix: ${rel} must not load TypeScript source. Import compiled dist files or inspect contract files.`);
+    }
   }
   return problems;
 }

@@ -1087,7 +1087,9 @@ async function runDelivery(
   reply(
     ctx,
     "engineer",
-    `Recorded commit ${engineered.commit.slice(0, 12)} on ${engineered.branch}.`,
+    engineered.commit === ""
+      ? `Engineer stopped on ${engineered.branch} without a recorded commit.`
+      : `Recorded commit ${engineered.commit.slice(0, 12)} on ${engineered.branch}.`,
     blocks({
       kind: "status",
       payload: { state: "engineered", ...engineered },
