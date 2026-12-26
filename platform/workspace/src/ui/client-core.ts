@@ -524,8 +524,7 @@ function presentLiveProduct(host) {
     const value = String(cell.textContent || "").trim();
     if (/^(captured|refunded|pending|failed)$/i.test(value)) cell.textContent = statusLabel(value);
   }
-  const inInspector = host.id === "live-product" || !!host.closest("#inspector");
-  if (window.innerWidth >= 768 && !inInspector) return;
+  if (window.innerWidth >= 768) return;
   const table = host.querySelector("table");
   if (!table || host.querySelector(".product-rows")) return;
   const headers = [...table.querySelectorAll("thead th")].map((cell) => cell.textContent || "");

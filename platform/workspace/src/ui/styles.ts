@@ -588,6 +588,7 @@ export function workspaceStyles(): string {
         width: auto;
         top: 56px;
       }
+      #chat-log { padding-bottom: 5.5rem; scroll-padding-bottom: 5.5rem; }
       .inspector {
         top: auto;
         bottom: 0;
