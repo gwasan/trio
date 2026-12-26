@@ -1082,16 +1082,26 @@ async function runDelivery(
   );
 
   const engineerProvider = ctx.engineerProvider ?? ctx.provider;
-  const requirements = featureRequirementTurns(
-    ctx.store
+  const engineeringBrief =
+    typeof plan?.context?.engineeringBrief === "string" && plan.context.engineeringBrief.trim() !== ""
+      ? plan.context.engineeringBrief.trim()
+      : "";
+  const selectedPlan = request.trim();
+  const approvedPlan =
+    selectedPlan !== "" && engineeringBrief !== "" && selectedPlan !== engineeringBrief
+      ? `${engineeringBrief}\nSelected plan option: ${selectedPlan}`.slice(0, 8000)
+      : selectedPlan !== ""
+        ? selectedPlan
+        : engineeringBrief !== ""
+          ? engineeringBrief
+          : humanGoal;
+  const requirements = featureRequirementTurns([
+    ...ctx.store
       .listMessages("chief-of-staff")
       .filter((item) => item.role === "user")
       .map((item) => item.text),
-  );
-  const approvedPlan =
-    typeof plan?.context?.engineeringBrief === "string" && plan.context.engineeringBrief.trim() !== ""
-      ? plan.context.engineeringBrief
-      : request;
+    ...(selectedPlan !== "" && selectedPlan !== engineeringBrief ? [selectedPlan] : []),
+  ]);
   const engineered = await runEngineer({
     team: ctx.team,
     title: approvedPlan,
