@@ -46,6 +46,8 @@ function renderBlocks(blocks) {
     if (block.kind === "option-card") wrap.append(renderCard(payload));
     else if (block.kind === "plan") {
       const card = el("div", { class: "card" }, [el("h3", { text: "Plan and acceptance criteria" })]);
+      if (payload.humanGoal || payload.request) card.append(el("p", { text: "Human goal: " + (payload.humanGoal || payload.request) }));
+      if (payload.engineeringBrief) card.append(el("p", { text: payload.engineeringBrief }));
       for (const item of payload.criteria || []) card.append(el("p", { text: item }));
       wrap.append(card);
     } else if (block.kind === "qa-evidence") {

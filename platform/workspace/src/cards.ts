@@ -12,7 +12,12 @@ function ranked(
   }));
 }
 
-export function planCard(cardId: string, request: string, criteria: readonly string[]): OptionCard {
+export function planCard(
+  cardId: string,
+  request: string,
+  criteria: readonly string[],
+  extra: { readonly engineeringBrief?: string; readonly files?: readonly string[]; readonly contracts?: readonly string[] } = {},
+): OptionCard {
   return {
     id: cardId,
     title: "Plan ready",
@@ -26,7 +31,14 @@ export function planCard(cardId: string, request: string, criteria: readonly str
       { id: "adjust-scope", label: "Adjust scope", detail: "Keep chatting to narrow or widen the request." },
       { id: "hold", label: "Hold for now", detail: "Save the plan without starting work." },
     ]),
-    context: { request, criteria },
+    context: {
+      request,
+      humanGoal: request,
+      criteria,
+      ...(extra.engineeringBrief === undefined ? {} : { engineeringBrief: extra.engineeringBrief }),
+      ...(extra.files === undefined ? {} : { files: extra.files }),
+      ...(extra.contracts === undefined ? {} : { contracts: extra.contracts }),
+    },
   };
 }
 

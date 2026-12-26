@@ -10,8 +10,10 @@ import {
   attachProductGate,
   bootProductHttp,
   generatedTestProblems,
+  productCharterProblems,
   productDockerfileProblems,
 } from "./product-gate.ts";
+import { formatCharterContext, loadResolvedCharter, writeCharterSnapshot } from "./charter.ts";
 
 const manifestSchema = z
   .object({
@@ -552,6 +554,7 @@ function engineerPrompt(input: {
   readonly title: string;
   readonly repoContext: string;
   readonly issues: string;
+  readonly charter?: string;
   readonly repair?: string;
 }): string {
   return [
@@ -579,8 +582,10 @@ function engineerPrompt(input: {
     "If GET / serves HTML that references local CSS or JS files such as /style.css or /client.js, the HTTP server MUST serve those static files with the correct Content-Type header, and include an automated test asserting GET / and those static assets return HTTP 200.",
     "Write valid Dockerfile syntax. Always put a space between COPY source and destination, for example COPY public ./public, never COPY public./public.",
     "Extend the existing repository. Do not delete or overwrite another team's files unless the brief requires an integration edit.",
+    "Preserve files from earlier tasks. Discover existing routes, components, and tests, then change only what the brief needs.",
     `Team: ${input.team}`,
     `Feature brief: ${input.title}`,
+    input.charter === undefined || input.charter === "" ? "" : input.charter,
     input.issues === "" ? "Open handoff issues: none listed." : `Open handoff issues:\n${input.issues}`,
     `Repository context:\n${input.repoContext}`,
     input.repair === undefined ? "" : input.repair,
@@ -706,6 +711,8 @@ export async function verifyGeneratedProduct(input: {
     const gated = runTests(input.root, "npm run gate");
     if (!gated.ok) return { ok: false, out: gated.out };
   }
+  const charterProblems = productCharterProblems(input.root);
+  if (charterProblems.length > 0) return { ok: false, out: charterProblems.join("\n") };
   return { ok: true, out: booted.out };
 }
 
@@ -715,12 +722,17 @@ export async function generateProduct(input: {
   readonly title: string;
   readonly provider: ModelProvider;
   readonly issues?: string;
+  readonly dataDir?: string;
 }): Promise<GenerateResult> {
   let repair: string | undefined;
   let lastError = "Fix: code generation did not run.";
   const notes: string[] = [];
   const written = new Set<string>();
   const writtenFiles = (): string[] => [...written].sort();
+  const charterHints = loadResolvedCharter(input.dataDir);
+  const charterText = formatCharterContext(charterHints);
+  const snapshot = writeCharterSnapshot(input.checkout, charterHints);
+  if (snapshot !== undefined) written.add(snapshot);
   for (let attempt = 0; attempt < MAX_GENERATION_ATTEMPTS; attempt += 1) {
     const n = attempt + 1;
     try {
@@ -730,6 +742,7 @@ export async function generateProduct(input: {
           title: input.title,
           repoContext: inspectCheckout(input.checkout),
           issues: input.issues ?? "",
+          ...(charterText === "" ? {} : { charter: charterText }),
           ...(repair === undefined ? {} : { repair }),
         }),
         maxTokens: 8192,
@@ -786,7 +799,7 @@ export async function generateProduct(input: {
           continue;
         }
       }
-      const attached = attachProductGate(input.checkout);
+      const attached = attachProductGate(input.checkout, charterHints);
       for (const file of attached) written.add(file);
       const verified = await verifyGeneratedProduct({
         root: input.checkout,

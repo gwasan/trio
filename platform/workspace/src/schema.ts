@@ -43,7 +43,7 @@ export const optionCardSchema = z
           .strict(),
       )
       .optional(),
-    purpose: z.enum(["plan", "custom-bot", "handoff", "deploy", "scope", "generic"]),
+    purpose: z.enum(["plan", "custom-bot", "handoff", "deploy", "scope", "generic", "charter"]),
     context: z.record(z.string(), z.unknown()).optional(),
   })
   .strict();

@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { createServer } from "node:net";
 import { dirname, join, relative } from "node:path";
 
+import { readCharterSnapshot, writeCharterSnapshot } from "./charter.ts";
 import { loadProductPolicyFile, type QualityTools } from "./policy.ts";
 
 const HARDCODED_PORT = /(?:listen\s*\(\s*(?:3000|8080)\b)|(?::(?:3000|8080)\b)|(?:PORT\s*(?:\|\||\?\?|=)\s*(?:3000|8080)\b)/;
@@ -90,6 +91,29 @@ function copyAddProblems(text: string): string[] {
       problems.push(
         `Fix: Dockerfile COPY/ADD instruction needs at least two space-separated paths, e.g. "COPY package.json ." or "COPY . .".`,
       );
+    }
+  }
+  return problems;
+}
+
+export function productCharterProblems(root: string): string[] {
+  const slots = readCharterSnapshot(root);
+  if (slots.length === 0) return [];
+  const files: string[] = [];
+  walkFiles(root, files);
+  const haystack = files
+    .filter((path) => {
+      const rel = relative(root, path).replaceAll("\\", "/");
+      if (rel === ".trio/charter.json" || rel.startsWith(".trio/")) return false;
+      return /\.(?:html|js|css|md|json)$/i.test(path) || path.endsWith("Dockerfile");
+    })
+    .map((path) => readFileSync(path, "utf8"))
+    .join("\n")
+    .toLowerCase();
+  const problems: string[] = [];
+  for (const slot of slots) {
+    if (slot.title === "Product name" && !haystack.includes(slot.content.toLowerCase())) {
+      problems.push(`Fix: include the resolved product name ${slot.content} in the product.`);
     }
   }
   return problems;
@@ -511,6 +535,33 @@ for (const file of files) {
   }
 }
 
+const charterPath = join(root, ".trio/charter.json");
+if (existsSync(charterPath)) {
+  let slots = [];
+  try {
+    const parsed = JSON.parse(readFileSync(charterPath, "utf8"));
+    slots = Array.isArray(parsed.slots) ? parsed.slots : [];
+  } catch {
+    slots = [];
+  }
+  const haystack = files.filter((file) => {
+    const rel = relative(root, file).replaceAll("\\\\", "/");
+    return rel !== ".trio/charter.json" && !rel.startsWith(".trio/");
+  }).map((file) => {
+    try {
+      return readFileSync(file, "utf8");
+    } catch {
+      return "";
+    }
+  }).join("\\n").toLowerCase();
+  for (const slot of slots) {
+    if (!slot || typeof slot.content !== "string" || slot.content.trim() === "" || /^(unset|deferred|placeholder|todo|tbd|unconfigured)$/i.test(slot.content.trim())) continue;
+    if (slot.title === "Product name" && !haystack.includes(slot.content.toLowerCase())) {
+      fail("Fix: include the resolved product name " + slot.content + " in the product.");
+    }
+  }
+}
+
 const tla = files.filter((file) => file.endsWith(".tla"));
 for (const file of tla) {
   const text = readFileSync(file, "utf8");
@@ -746,8 +797,13 @@ jobs:
 ${extra === "" ? "" : `${extra}\n`}`;
 }
 
-export function attachProductGate(root: string): string[] {
+export function attachProductGate(
+  root: string,
+  charter: readonly { type: string; title: string; content: string }[] = [],
+): string[] {
   const written: string[] = [];
+  const snapshot = writeCharterSnapshot(root, charter);
+  if (snapshot !== undefined) written.push(snapshot);
   const policy = loadProductPolicyFile(root);
   const workflowPath = join(root, ".github/workflows/trio-product-gate.yml");
   mkdirSync(dirname(workflowPath), { recursive: true });

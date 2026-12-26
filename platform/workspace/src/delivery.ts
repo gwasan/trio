@@ -20,6 +20,36 @@ export type EngineerResult = {
   readonly checks: readonly { name: string; ok: boolean; detail: string }[];
 };
 
+export function buildPullRequestBody(input: {
+  readonly team: string;
+  readonly humanGoal: string;
+  readonly plan: string;
+  readonly engineerSummary?: string;
+  readonly files?: readonly string[];
+  readonly testOutput?: string;
+  readonly issueUrl: string;
+  readonly checks?: readonly { name: string; ok: boolean; detail: string }[];
+}): string {
+  return [
+    `Team ${input.team} delivery`,
+    "",
+    "Human goal:",
+    input.humanGoal,
+    "",
+    "Chief of Staff plan:",
+    input.plan,
+    "",
+    `Issue: ${input.issueUrl}`,
+    input.engineerSummary === undefined || input.engineerSummary === "" ? "" : `Engineer summary: ${input.engineerSummary}`,
+    input.files === undefined || input.files.length === 0 ? "" : `Files:\n${input.files.map((file) => `- ${file}`).join("\n")}`,
+    "Verification:",
+    input.testOutput === undefined || input.testOutput === "" ? "" : input.testOutput.slice(0, 1500),
+    ...(input.checks ?? []).map((check) => `- ${check.name}: ${check.ok ? "pass" : "fail"} ${check.detail}`.trim()),
+  ]
+    .filter((line) => line !== "")
+    .join("\n");
+}
+
 export type QaResult = {
   readonly verdict: "pass" | "fail";
   readonly evidence: readonly { name: string; status: number; assertion: string; ok: boolean }[];
@@ -139,12 +169,15 @@ function openHandoffIssues(repo: TargetRepo): string {
 async function deliverOnGitHub(input: {
   readonly team: string;
   readonly title: string;
+  readonly humanGoal: string;
+  readonly plan: string;
   readonly repo: TargetRepo;
   readonly checkout: string;
   readonly id: string;
   readonly branch: string;
   readonly commit: string;
   readonly provider?: ModelProvider;
+  readonly dataDir?: string;
 }): Promise<EngineerResult> {
   const { repo, checkout, id, branch } = input;
   const checks: { name: string; ok: boolean; detail: string }[] = [];
@@ -169,6 +202,7 @@ async function deliverOnGitHub(input: {
       title: input.title,
       provider: input.provider,
       issues: openHandoffIssues(repo),
+      ...(input.dataDir === undefined ? {} : { dataDir: input.dataDir }),
     });
     if (built.unavailable) {
       generationUnavailable = true;
@@ -194,9 +228,9 @@ async function deliverOnGitHub(input: {
     "--repo",
     repo.repo,
     "--title",
-    input.title.slice(0, 80),
+    input.humanGoal.slice(0, 80),
     "--body",
-    `Team ${input.team} requested: ${input.title}`,
+    `Human goal: ${input.humanGoal}\n\nChief of Staff plan:\n${input.plan}`,
   ]);
   const issueUrl = issue.ok ? (issue.out.split("\n").at(-1) ?? `https://github.com/${repo.repo}/issues`) : "";
   checks.push({ name: "github-issue", ok: issue.ok, detail: issue.ok ? issueUrl : issue.out });
@@ -243,18 +277,16 @@ async function deliverOnGitHub(input: {
         "--base",
         repo.defaultBranch,
         "--title",
-        input.title.slice(0, 80),
+        input.humanGoal.slice(0, 80),
         "--body",
-        [
-          `Team ${input.team} delivery for: ${input.title}`,
-          "",
-          `Issue: ${issueUrl}`,
-          generated === undefined ? "" : `Summary: ${generated.summary}`,
-          generated === undefined ? "" : `Files:\n${generated.files.map((file) => `- ${file}`).join("\n")}`,
-          generated === undefined ? "" : `Tests:\n${generated.testOutput.slice(0, 1500)}`,
-        ]
-          .filter((line) => line !== "")
-          .join("\n"),
+        buildPullRequestBody({
+          team: input.team,
+          humanGoal: input.humanGoal,
+          plan: input.plan,
+          issueUrl,
+          checks,
+          ...(generated === undefined ? {} : { engineerSummary: generated.summary, files: generated.files, testOutput: generated.testOutput }),
+        }),
       ]);
       // A retried request reuses its branch, whose pull request may still be open.
       const open = /already exists:\s*(https:\/\/\S+)/.exec(pull.out)?.[1];
@@ -278,28 +310,35 @@ async function deliverOnGitHub(input: {
 export async function runEngineer(input: {
   readonly team: string;
   readonly title: string;
+  readonly humanGoal?: string;
+  readonly plan?: string;
   readonly repos: readonly TargetRepo[];
   readonly teamDir: string;
   readonly targetRoot?: string;
   readonly provider?: ModelProvider;
+  readonly dataDir?: string;
 }): Promise<EngineerResult> {
   const repo = input.repos[0];
-  const id = localId(input.team, input.title);
+  const humanGoal = input.humanGoal ?? input.title;
+  const plan = input.plan ?? input.title;
+  const id = localId(input.team, humanGoal);
   const branch = `trio/${input.team}/${id}`;
   const commit = createHash("sha256").update(`${branch}:${input.title}`).digest("hex");
 
   if (deliveryMode(input.repos) === "github" && repo !== undefined) {
-    // Delivery switches branches and pushes, so it never works in targetRoot.
     const checkout = checkoutPath(input.teamDir, repo);
     return deliverOnGitHub({
       team: input.team,
       title: input.title,
+      humanGoal,
+      plan,
       repo,
       checkout,
       id,
       branch,
       commit,
       ...(input.provider === undefined ? {} : { provider: input.provider }),
+      ...(input.dataDir === undefined ? {} : { dataDir: input.dataDir }),
     });
   }
 
@@ -317,6 +356,7 @@ export async function runEngineer(input: {
         team: input.team,
         title: input.title,
         provider: input.provider,
+        ...(input.dataDir === undefined ? {} : { dataDir: input.dataDir }),
       });
       if (!built.unavailable) {
         checks.push({ name: "generate", ok: built.ok, detail: built.detail });
