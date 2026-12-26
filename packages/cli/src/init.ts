@@ -2,6 +2,8 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { TEAM_NAME } from "../../../platform/gate/src/teams.ts";
+import { openWorkspaceMemory } from "../../../platform/team-store/src/workspace-memory.ts";
+import { ensureCharterPlaceholders } from "../../../platform/workspace/src/charter.ts";
 import { addTeam } from "./add-team.ts";
 import { createApp, type CreateAppIdentity } from "./new-app.ts";
 import { parseTargetRepoList, type TargetRepo } from "./target-repo.ts";
@@ -143,5 +145,13 @@ export function initWorkspace(args: readonly string[], env: NodeJS.ProcessEnv = 
   }
   const firstTeam = request.teams[0];
   if (firstTeam !== undefined) writeReadmeTeam(root, firstTeam);
+  if (firstTeam !== undefined) {
+    const memory = openWorkspaceMemory({ dataDir: join(root, ".trio-data") });
+    try {
+      ensureCharterPlaceholders(memory, firstTeam);
+    } finally {
+      memory.close();
+    }
+  }
   return 0;
 }

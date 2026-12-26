@@ -579,6 +579,7 @@ function engineerPrompt(input: {
     "If GET / serves HTML that references local CSS or JS files such as /style.css or /client.js, the HTTP server MUST serve those static files with the correct Content-Type header, and include an automated test asserting GET / and those static assets return HTTP 200.",
     "Write valid Dockerfile syntax. Always put a space between COPY source and destination, for example COPY public ./public, never COPY public./public.",
     "Extend the existing repository. Do not delete or overwrite another team's files unless the brief requires an integration edit.",
+    "Preserve files from earlier tasks. Discover existing routes, components, and tests, then change only what the brief needs.",
     `Team: ${input.team}`,
     `Feature brief: ${input.title}`,
     input.issues === "" ? "Open handoff issues: none listed." : `Open handoff issues:\n${input.issues}`,
