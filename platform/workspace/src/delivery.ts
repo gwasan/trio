@@ -177,6 +177,7 @@ async function deliverOnGitHub(input: {
   readonly branch: string;
   readonly commit: string;
   readonly provider?: ModelProvider;
+  readonly dataDir?: string;
 }): Promise<EngineerResult> {
   const { repo, checkout, id, branch } = input;
   const checks: { name: string; ok: boolean; detail: string }[] = [];
@@ -201,6 +202,7 @@ async function deliverOnGitHub(input: {
       title: input.title,
       provider: input.provider,
       issues: openHandoffIssues(repo),
+      ...(input.dataDir === undefined ? {} : { dataDir: input.dataDir }),
     });
     if (built.unavailable) {
       generationUnavailable = true;
@@ -314,6 +316,7 @@ export async function runEngineer(input: {
   readonly teamDir: string;
   readonly targetRoot?: string;
   readonly provider?: ModelProvider;
+  readonly dataDir?: string;
 }): Promise<EngineerResult> {
   const repo = input.repos[0];
   const humanGoal = input.humanGoal ?? input.title;
@@ -335,6 +338,7 @@ export async function runEngineer(input: {
       branch,
       commit,
       ...(input.provider === undefined ? {} : { provider: input.provider }),
+      ...(input.dataDir === undefined ? {} : { dataDir: input.dataDir }),
     });
   }
 
@@ -352,6 +356,7 @@ export async function runEngineer(input: {
         team: input.team,
         title: input.title,
         provider: input.provider,
+        ...(input.dataDir === undefined ? {} : { dataDir: input.dataDir }),
       });
       if (!built.unavailable) {
         checks.push({ name: "generate", ok: built.ok, detail: built.detail });

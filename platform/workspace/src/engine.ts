@@ -20,10 +20,12 @@ import {
   charterCard,
   charterMemoryHints,
   charterQaActive,
+  charterQaDeferred,
+  deferCharterSlot,
   inferCharterFromMessage,
   inferCharterFromRepo,
   parseCharterUpdate,
-  unresolvedCharterSlots,
+  pendingCharterSlots,
   writeCharterSlot,
   CHARTER_SLOTS,
 } from "./charter.ts";
@@ -569,11 +571,26 @@ function planDeliveryRequest(
   return { humanGoal: original, brief: `${planned}. ${option.label}${detail}`.slice(0, 4000), taskTitle: chosen };
 }
 
+function pendingCharterCard(ctx: EngineContext): OptionCard | undefined {
+  for (const message of ctx.store.listMessages("chief-of-staff").slice().reverse()) {
+    if (message.role === "user") continue;
+    for (const block of message.blocks) {
+      if (block.kind !== "option-card") continue;
+      const parsed = optionCardSchema.safeParse(block.payload);
+      if (parsed.success && parsed.data.purpose === "charter") return parsed.data;
+      return undefined;
+    }
+    return undefined;
+  }
+  return undefined;
+}
+
 function askCharterQuestion(ctx: EngineContext, pendingRequest?: string): boolean {
   return withWorkspaceMemory(ctx, (memory) => {
-    if (!charterQaActive(memory)) return false;
     inferCharterFromRepo(memory, ctx.team, indexRepository(ctx.targetRoot));
-    const next = unresolvedCharterSlots(memory)[0];
+    if (!charterQaActive(memory) && pendingCharterSlots(memory).length === 0) return false;
+    if (charterQaDeferred(memory) && pendingRequest !== undefined) return false;
+    const next = pendingCharterSlots(memory)[0];
     if (next === undefined) return false;
     const card = charterCard(cardId("charter"), next, pendingRequest);
     reply(
@@ -586,22 +603,114 @@ function askCharterQuestion(ctx: EngineContext, pendingRequest?: string): boolea
   });
 }
 
+function finishCharterTurn(ctx: EngineContext, pendingRequest?: string): void {
+  if (!askCharterQuestion(ctx, pendingRequest)) {
+    if (pendingRequest !== undefined && pendingRequest !== "") {
+      const brief = currentBrief(ctx, pendingRequest);
+      const next = tailoredPlanCard(cardId("plan"), pendingRequest, brief.criteria, undefined, brief);
+      reply(
+        ctx,
+        "chief-of-staff",
+        "I drafted a short plan with acceptance criteria.",
+        blocks(
+          {
+            kind: "plan",
+            payload: {
+              request: pendingRequest,
+              humanGoal: brief.humanGoal,
+              engineeringBrief: brief.briefText,
+              files: brief.files,
+              contracts: brief.contracts,
+              criteria: brief.criteria,
+            },
+          },
+          { kind: "option-card", payload: next },
+        ),
+      );
+      return;
+    }
+    reply(ctx, "chief-of-staff", "Saved the workspace charter to shared memory.", blocks({ kind: "status", payload: { state: "charter-ready" } }));
+  }
+}
+
 function applyCharterChat(ctx: EngineContext, text: string): boolean {
   const update = parseCharterUpdate(text);
   const inferred = inferCharterFromMessage(text);
-  if (update === undefined && inferred.length === 0) return false;
+  const pending = pendingCharterCard(ctx);
+  const intent = classifyIntent(text, configuredTeams(ctx));
+  const plainPending =
+    pending !== undefined &&
+    inferred.length === 0 &&
+    intent.kind !== "remember" &&
+    intent.kind !== "status" &&
+    intent.kind !== "handoff" &&
+    intent.kind !== "custom-bot" &&
+    intent.kind !== "feature";
+  if (update === undefined && inferred.length === 0 && !plainPending) return false;
+  const slotKey = String(pending?.context?.slot ?? "");
+  const pendingSlot = CHARTER_SLOTS.find((item) => item.nodeKey === slotKey);
   withWorkspaceMemory(ctx, (memory) => {
     for (const item of inferred) {
       writeCharterSlot(memory, { team: ctx.team, slot: item.slot, content: item.content, sourceRef: `chat:${ctx.team}` });
     }
+    if (plainPending && pendingSlot !== undefined) {
+      writeCharterSlot(memory, { team: ctx.team, slot: pendingSlot, content: text, sourceRef: `chat:${ctx.team}` });
+    }
   });
+  const savedTitle = update?.slot.title ?? pendingSlot?.title ?? "charter fact";
+  const held = typeof pending?.context?.pendingRequest === "string" ? pending.context.pendingRequest : undefined;
+  if (plainPending || pending !== undefined) {
+    finishCharterTurn(ctx, held);
+    return true;
+  }
   reply(
     ctx,
     "chief-of-staff",
-    `Saved ${update?.slot.title ?? "charter fact"} to shared workspace memory.`,
+    `Saved ${savedTitle} to shared workspace memory.`,
     blocks({ kind: "status", payload: { state: "charter-updated", slot: update?.slot.nodeKey ?? "" } }),
   );
   return true;
+}
+
+function deferCharterTurn(ctx: EngineContext, card: OptionCard): void {
+  const slotKey = String(card.context?.slot ?? "");
+  const slot = CHARTER_SLOTS.find((item) => item.nodeKey === slotKey);
+  const pending = typeof card.context?.pendingRequest === "string" ? card.context.pendingRequest : undefined;
+  if (slot !== undefined) {
+    withWorkspaceMemory(ctx, (memory) => {
+      deferCharterSlot(memory, ctx.team, slot);
+    });
+  }
+  if (pending !== undefined && pending !== "") {
+    const brief = currentBrief(ctx, pending);
+    const next = tailoredPlanCard(cardId("plan"), pending, brief.criteria, undefined, brief);
+    reply(
+      ctx,
+      "chief-of-staff",
+      "Charter questions can wait. I drafted a short plan with acceptance criteria.",
+      blocks(
+        {
+          kind: "plan",
+          payload: {
+            request: pending,
+            humanGoal: brief.humanGoal,
+            engineeringBrief: brief.briefText,
+            files: brief.files,
+            contracts: brief.contracts,
+            criteria: brief.criteria,
+          },
+        },
+        { kind: "option-card", payload: next },
+      ),
+    );
+    return;
+  }
+  reply(
+    ctx,
+    "chief-of-staff",
+    "Charter placeholders can be filled later in chat.",
+    blocks({ kind: "status", payload: { state: "charter-deferred", slot: slotKey } }),
+  );
 }
 
 export async function handleChat(ctx: EngineContext, bot: string, message: string): Promise<TurnResult> {
@@ -630,11 +739,13 @@ export async function handleChat(ctx: EngineContext, bot: string, message: strin
       return { messages: ctx.store.listMessages(bot), snapshot: snapshot(ctx, bot) };
     }
     const intentPreview = classifyIntent(text, configuredTeams(ctx));
+    const deferred = withWorkspaceMemory(ctx, (memory) => charterQaDeferred(memory));
     if (
       intentPreview.kind !== "remember" &&
       intentPreview.kind !== "status" &&
       intentPreview.kind !== "handoff" &&
       intentPreview.kind !== "custom-bot" &&
+      !(intentPreview.kind === "feature" && deferred) &&
       askCharterQuestion(ctx, intentPreview.kind === "feature" ? intentPreview.request : undefined)
     ) {
       return { messages: ctx.store.listMessages(bot), snapshot: snapshot(ctx, bot) };
@@ -790,6 +901,7 @@ async function runDelivery(ctx: EngineContext, request: string, humanGoal = requ
     plan: request,
     repos: ctx.targetRepos,
     teamDir: dirname(ctx.store.file),
+    dataDir: memoryDataDir(ctx),
     ...(ctx.targetRoot === undefined ? {} : { targetRoot: ctx.targetRoot }),
     ...(ctx.provider === undefined ? {} : { provider: ctx.provider }),
   });
@@ -942,14 +1054,18 @@ export async function handleSelect(
 
   const chosen = optionIds[0] ?? "";
   const selected = planOption(card, chosen);
-  if (input.skip === true || chosen === "skip") {
+  if ((input.skip === true || chosen === "skip") && card.purpose === "charter") {
+    deferCharterTurn(ctx, card);
+  } else if (input.skip === true || chosen === "skip") {
     reply(ctx, bot, "Skipped. Nothing changed.", blocks({ kind: "status", payload: { state: "skipped" } }));
   } else if (card.purpose === "charter") {
     const slotKey = String(card.context?.slot ?? "");
     const slot = CHARTER_SLOTS.find((item) => item.nodeKey === slotKey);
     const pending = typeof card.context?.pendingRequest === "string" ? card.context.pendingRequest : undefined;
     const typed = input.customText?.trim() ?? "";
-    if (chosen === "skip-slot" || slot === undefined || typed === "") {
+    if (chosen === "skip-slot" || slot === undefined) {
+      deferCharterTurn(ctx, card);
+    } else if (typed === "") {
       if (!askCharterQuestion(ctx, pending)) {
         reply(ctx, bot, "Charter placeholders can be filled later in chat.", blocks({ kind: "status", payload: { state: "charter-pending" } }));
       }
@@ -957,33 +1073,7 @@ export async function handleSelect(
       withWorkspaceMemory(ctx, (memory) => {
         writeCharterSlot(memory, { team: ctx.team, slot, content: typed, sourceRef: `chat:${ctx.team}` });
       });
-      if (!askCharterQuestion(ctx, pending)) {
-        if (pending !== undefined && pending !== "") {
-          const brief = currentBrief(ctx, pending);
-          const next = tailoredPlanCard(cardId("plan"), pending, brief.criteria, undefined, brief);
-          reply(
-            ctx,
-            bot,
-            "The workspace charter is ready. I drafted a short plan with acceptance criteria.",
-            blocks(
-              {
-                kind: "plan",
-                payload: {
-                  request: pending,
-                  humanGoal: brief.humanGoal,
-                  engineeringBrief: brief.briefText,
-                  files: brief.files,
-                  contracts: brief.contracts,
-                  criteria: brief.criteria,
-                },
-              },
-              { kind: "option-card", payload: next },
-            ),
-          );
-        } else {
-          reply(ctx, bot, "Saved the workspace charter to shared memory.", blocks({ kind: "status", payload: { state: "charter-ready" } }));
-        }
-      }
+      finishCharterTurn(ctx, pending);
     }
   } else if (card.purpose === "plan" && isPlanBuild(chosen, selected)) {
     const delivery = planDeliveryRequest(card, selected);

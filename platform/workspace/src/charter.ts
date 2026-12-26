@@ -1,8 +1,14 @@
-import type { MemoryNode, MemoryNodeType, WorkspaceMemory } from "../../team-store/src/workspace-memory.ts";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+
+import { openWorkspaceMemory, type MemoryNode, type MemoryNodeType, type WorkspaceMemory } from "../../team-store/src/workspace-memory.ts";
 import type { OptionCard } from "./schema.ts";
 import type { RepoIndex } from "./repo-index.ts";
 
 export const CHARTER_PLACEHOLDER = "unset";
+export const CHARTER_DEFERRED = "deferred";
+export const CHARTER_QA_DEFERRED_KEY = "charter:qa-deferred";
+export const CHARTER_SNAPSHOT = ".trio/charter.json";
 
 export type CharterSlot = {
   readonly nodeKey: string;
@@ -33,7 +39,19 @@ function ranked(items: readonly { id: string; label: string; detail?: string }[]
 
 export function isPlaceholderContent(content: string): boolean {
   const value = content.trim().toLowerCase();
-  return value === "" || value === CHARTER_PLACEHOLDER || value === "placeholder" || value === "todo" || value === "tbd" || value === "unconfigured";
+  return (
+    value === "" ||
+    value === CHARTER_PLACEHOLDER ||
+    value === CHARTER_DEFERRED ||
+    value === "placeholder" ||
+    value === "todo" ||
+    value === "tbd" ||
+    value === "unconfigured"
+  );
+}
+
+export function isDeferredContent(content: string): boolean {
+  return content.trim().toLowerCase() === CHARTER_DEFERRED;
 }
 
 function activeByKey(memory: WorkspaceMemory, nodeKey: string): MemoryNode | undefined {
@@ -61,10 +79,33 @@ export function unresolvedCharterSlots(memory: WorkspaceMemory): CharterSlot[] {
   });
 }
 
-export function charterQaActive(memory: WorkspaceMemory): boolean {
-  return CHARTER_SLOTS.some((slot) => {
+export function pendingCharterSlots(memory: WorkspaceMemory): CharterSlot[] {
+  return CHARTER_SLOTS.filter((slot) => {
     const node = activeByKey(memory, slot.nodeKey);
-    return node !== undefined && isPlaceholderContent(node.content);
+    if (node === undefined) return false;
+    return isPlaceholderContent(node.content) && !isDeferredContent(node.content);
+  });
+}
+
+export function charterQaDeferred(memory: WorkspaceMemory): boolean {
+  const node = activeByKey(memory, CHARTER_QA_DEFERRED_KEY);
+  return node !== undefined && isDeferredContent(node.content);
+}
+
+export function charterQaActive(memory: WorkspaceMemory): boolean {
+  if (charterQaDeferred(memory)) return false;
+  return pendingCharterSlots(memory).length > 0;
+}
+
+export function deferCharterSlot(memory: WorkspaceMemory, team: string, slot: CharterSlot): void {
+  writeCharterSlot(memory, { team, slot, content: CHARTER_DEFERRED, sourceRef: `chat:${team}` });
+  memory.writeFact({
+    nodeKey: CHARTER_QA_DEFERRED_KEY,
+    type: "ProductCharter",
+    title: "Charter Q&A",
+    content: CHARTER_DEFERRED,
+    team,
+    sourceRef: `chat:${team}`,
   });
 }
 
@@ -158,6 +199,53 @@ export function charterMemoryHints(memory: WorkspaceMemory): { type: string; tit
   return memory
     .listNodes({ status: "active", pageSize: 100 })
     .items.filter((node) => node.type === "ProductCharter" || node.type === "GlossaryTerm" || node.type === "DomainRule")
+    .filter((node) => node.nodeKey !== CHARTER_QA_DEFERRED_KEY)
     .filter((node) => !isPlaceholderContent(node.content))
     .map((node) => ({ type: node.type, title: node.title, content: node.content }));
+}
+
+export function formatCharterContext(hints: readonly { type: string; title: string; content: string }[]): string {
+  if (hints.length === 0) return "";
+  return ["Resolved workspace charter:", ...hints.map((node) => `- [${node.type}] ${node.title}: ${node.content}`)].join("\n");
+}
+
+export function loadResolvedCharter(dataDir: string | undefined): { type: string; title: string; content: string }[] {
+  if (dataDir === undefined || dataDir === "") return [];
+  const file = join(dataDir, "workspace-memory.sqlite");
+  if (!existsSync(file)) return [];
+  const memory = openWorkspaceMemory({ dataDir });
+  try {
+    return charterMemoryHints(memory);
+  } finally {
+    memory.close();
+  }
+}
+
+export function writeCharterSnapshot(
+  root: string,
+  hints: readonly { type: string; title: string; content: string }[],
+): string | undefined {
+  if (hints.length === 0) return undefined;
+  const path = join(root, CHARTER_SNAPSHOT);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, `${JSON.stringify({ slots: hints }, null, 2)}\n`);
+  return CHARTER_SNAPSHOT;
+}
+
+export function readCharterSnapshot(root: string): { type: string; title: string; content: string }[] {
+  const path = join(root, CHARTER_SNAPSHOT);
+  if (!existsSync(path)) return [];
+  try {
+    const parsed = JSON.parse(readFileSync(path, "utf8")) as { slots?: unknown };
+    if (!Array.isArray(parsed.slots)) return [];
+    return parsed.slots.flatMap((item) => {
+      if (typeof item !== "object" || item === null) return [];
+      const slot = item as { type?: unknown; title?: unknown; content?: unknown };
+      if (typeof slot.type !== "string" || typeof slot.title !== "string" || typeof slot.content !== "string") return [];
+      if (isPlaceholderContent(slot.content)) return [];
+      return [{ type: slot.type, title: slot.title, content: slot.content }];
+    });
+  } catch {
+    return [];
+  }
 }

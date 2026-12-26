@@ -8,11 +8,12 @@ import { test } from "node:test";
 import type { ModelProvider } from "../../model-provider/src/index.ts";
 import { openTeamStore } from "../../team-store/src/index.ts";
 import { openWorkspaceMemory } from "../../team-store/src/workspace-memory.ts";
-import { ensureCharterPlaceholders } from "../src/charter.ts";
+import { CHARTER_SLOTS, ensureCharterPlaceholders, writeCharterSlot } from "../src/charter.ts";
 import { buildPullRequestBody, runEngineer } from "../src/delivery.ts";
 import { handleChat, handleSelect, snapshot } from "../src/engine.ts";
 import { generateProduct } from "../src/generate.ts";
 import { draftEngineeringBrief } from "../src/planning.ts";
+import { productCharterProblems } from "../src/product-gate.ts";
 import { indexRepository } from "../src/repo-index.ts";
 import { optionCardSchema } from "../src/schema.ts";
 
@@ -431,5 +432,185 @@ echo https://github.com/example/shop/pull/2
   } finally {
     process.env = saved;
     rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test("Ask me later defers the charter slot and lets a feature request produce a grounded plan", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "trio-178-defer-"));
+  const checkout = mkdtempSync(join(tmpdir(), "trio-178-defer-repo-"));
+  const store = openTeamStore({ team: "lookup", dataDir });
+  const memory = openWorkspaceMemory({ dataDir });
+  try {
+    seedLookupCheckout(checkout);
+    ensureCharterPlaceholders(memory, "lookup");
+    const ctx = {
+      team: "lookup",
+      store,
+      dataDir,
+      memory,
+      targetRoot: checkout,
+      teams: ["lookup"],
+      targetRepos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
+    };
+    const human = "Add an official phone-number lookup search box with instant feedback";
+    await handleChat(ctx, "chief-of-staff", human);
+    const asked = lastCard(store);
+    assert.equal(asked.purpose, "charter");
+    assert.equal(asked.options.some((option) => option.id === "skip-slot"), true);
+    await handleSelect(ctx, "chief-of-staff", { cardId: asked.id, optionIds: ["skip-slot"] });
+    const plan = planPayload(store);
+    assert.equal(plan.humanGoal ?? plan.request, human);
+    assert.equal((plan.engineeringBrief ?? "").includes("server.js") || (plan.files ?? []).includes("server.js"), true);
+    const card = lastCard(store);
+    assert.equal(card.purpose, "plan");
+    const product = memory.listNodes({ status: "active", pageSize: 50 }).items.find((node) => node.nodeKey === "charter:product-name");
+    assert.equal(product?.content, "deferred");
+    await handleChat(ctx, "chief-of-staff", "Add a clear empty-state message when lookup finds nobody");
+    const next = lastCard(store);
+    assert.equal(next.purpose, "plan");
+    assert.match(String(next.context?.request ?? ""), /empty-state/);
+
+    const skipDir = mkdtempSync(join(tmpdir(), "trio-178-skip-"));
+    const skipStore = openTeamStore({ team: "lookup", dataDir: skipDir });
+    const skipMemory = openWorkspaceMemory({ dataDir: skipDir });
+    try {
+      ensureCharterPlaceholders(skipMemory, "lookup");
+      const skipCtx = {
+        team: "lookup",
+        store: skipStore,
+        dataDir: skipDir,
+        memory: skipMemory,
+        targetRoot: checkout,
+        teams: ["lookup"],
+        targetRepos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
+      };
+      await handleChat(skipCtx, "chief-of-staff", human);
+      const skipCard = lastCard(skipStore);
+      assert.equal(skipCard.purpose, "charter");
+      await handleSelect(skipCtx, "chief-of-staff", { cardId: skipCard.id, optionIds: [], skip: true });
+      assert.equal(lastCard(skipStore).purpose, "plan");
+    } finally {
+      skipMemory.close();
+      skipStore.close();
+      rmSync(skipDir, { recursive: true, force: true });
+    }
+  } finally {
+    memory.close();
+    store.close();
+    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(checkout, { recursive: true, force: true });
+  }
+});
+
+test("a plain chat reply resolves the pending charter slot", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "trio-178-plain-"));
+  const store = openTeamStore({ team: "lookup", dataDir });
+  const memory = openWorkspaceMemory({ dataDir });
+  try {
+    ensureCharterPlaceholders(memory, "lookup");
+    const ctx = {
+      team: "lookup",
+      store,
+      dataDir,
+      memory,
+      teams: ["lookup"],
+      targetRepos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
+    };
+    await handleChat(ctx, "chief-of-staff", "We want to start building.");
+    const asked = lastCard(store);
+    assert.equal(asked.purpose, "charter");
+    assert.equal(String(asked.context?.slot ?? ""), "charter:product-name");
+    await handleChat(ctx, "chief-of-staff", "Northwind Lookup");
+    const product = memory.listNodes({ status: "active", pageSize: 50 }).items.find((node) => node.nodeKey === "charter:product-name");
+    assert.equal(product?.content, "Northwind Lookup");
+    const next = lastCard(store);
+    assert.equal(next.purpose, "charter");
+    assert.notEqual(String(next.context?.slot ?? ""), "charter:product-name");
+  } finally {
+    memory.close();
+    store.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("scaffolding, the Engineer prompt, and the product gate consume resolved charter slots", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "trio-178-wire-"));
+  const checkout = mkdtempSync(join(tmpdir(), "trio-178-wire-repo-"));
+  const generic = mkdtempSync(join(tmpdir(), "trio-178-generic-"));
+  const memory = openWorkspaceMemory({ dataDir });
+  try {
+    seedLookupCheckout(checkout);
+    seedLookupCheckout(generic);
+    for (const slot of CHARTER_SLOTS) {
+      const content =
+        slot.nodeKey === "charter:product-name"
+          ? "Northwind Lookup"
+          : slot.nodeKey === "glossary:core"
+            ? "lookup, contact, verification"
+            : slot.nodeKey === "rule:team-boundaries"
+              ? "Keep team chats separate and share only written contracts"
+              : `${slot.title} is set`;
+      writeCharterSlot(memory, { team: "lookup", slot, content, sourceRef: "chat:lookup" });
+    }
+    writeCheckoutFile(checkout, "public/index.html", "<!doctype html><html lang=\"en\"><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Lookup</title></head><body><main><h1>Lookup</h1></main></body></html>\n");
+    writeCheckoutFile(checkout, ".trio/charter.json", `${JSON.stringify({ slots: [{ type: "ProductCharter", title: "Product name", content: "Northwind Lookup" }] }, null, 2)}\n`);
+    assert.equal(productCharterProblems(checkout).some((problem) => /Northwind Lookup/.test(problem)), true);
+    assert.deepEqual(productCharterProblems(generic), []);
+
+    const namedFiles = lookupAppFiles().map((file) =>
+      file.path === "public/index.html"
+        ? {
+            path: file.path,
+            content: file.content.replace("<title>Lookup</title>", "<title>Northwind Lookup</title>").replace("<h1>Lookup</h1>", "<h1>Northwind Lookup</h1>"),
+          }
+        : file.path === "server.js"
+          ? {
+              path: file.path,
+              content: file.content.replace("<title>Lookup</title>", "<title>Northwind Lookup</title>").replace("<h1>Lookup</h1>", "<h1>Northwind Lookup</h1>"),
+            }
+          : file,
+    );
+    const built = await generateProduct({
+      checkout,
+      team: "lookup",
+      title: "Add an official phone-number lookup search box with instant feedback",
+      dataDir,
+      provider: {
+        id: "openai-compatible",
+        modelId: "stub-engineer",
+        async complete(request) {
+          assert.match(request.message, /Resolved workspace charter/);
+          assert.match(request.message, /Northwind Lookup/);
+          assert.match(request.message, /lookup, contact, verification/);
+          assert.match(request.message, /Keep team chats separate/);
+          return engineerManifest(namedFiles, "Added the phone-number search box.");
+        },
+      },
+    });
+    assert.equal(built.ok, true, built.detail);
+    assert.equal(existsSync(join(checkout, ".trio/charter.json")), true);
+    assert.match(readFileSync(join(checkout, ".trio/charter.json"), "utf8"), /Northwind Lookup/);
+    assert.deepEqual(productCharterProblems(checkout), []);
+
+    const genericBuilt = await generateProduct({
+      checkout: generic,
+      team: "lookup",
+      title: "Add an official phone-number lookup search box with instant feedback",
+      provider: {
+        id: "openai-compatible",
+        modelId: "stub-engineer",
+        async complete(request) {
+          assert.equal(request.message.includes("Resolved workspace charter"), false);
+          return engineerManifest(lookupAppFiles(), "Added the phone-number search box.");
+        },
+      },
+    });
+    assert.equal(genericBuilt.ok, true, genericBuilt.detail);
+    assert.equal(existsSync(join(generic, ".trio/charter.json")), false);
+  } finally {
+    memory.close();
+    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(checkout, { recursive: true, force: true });
+    rmSync(generic, { recursive: true, force: true });
   }
 });
