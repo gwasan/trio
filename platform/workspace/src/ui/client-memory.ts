@@ -1244,13 +1244,13 @@ function paintPlaceholderSwitcher() {
 }
 
 function setComposerEnabled(on) {
-  if (document.body.getAttribute("data-graphical") === "1") on = false;
+  const graphical = document.body.getAttribute("data-graphical") === "1";
   const form = document.getElementById("chat-form");
   const field = document.getElementById("message");
   const send = document.querySelector("#chat-form .send");
-  if (field) field.disabled = !on;
-  if (send) send.disabled = !on;
-  if (form) form.classList.toggle("is-disabled", !on);
+  if (field) field.disabled = graphical ? false : !on;
+  if (send && !graphical) send.disabled = !on;
+  if (form) form.classList.toggle("is-disabled", graphical ? false : !on);
 }
 
 boot().catch((error) => {
