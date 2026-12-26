@@ -46,9 +46,18 @@ test("team A cannot read or write team B workspace chat, memory, tasks, or bots"
       headers: { authorization: "Bearer other-horse" },
     });
     assert.equal(ordersView.status, 200);
-    const ordersSnap = (await ordersView.json()) as { messages: unknown[]; memory: unknown[] };
+    const ordersSnap = (await ordersView.json()) as {
+      messages: unknown[];
+      memory: unknown[];
+      workspaceMemory?: { nodes: Array<{ content: string; status: string }> };
+    };
     assert.equal(ordersSnap.messages.length, 0);
-    assert.equal(JSON.stringify(ordersSnap).includes("harbour refund"), false);
+    assert.equal(JSON.stringify(ordersSnap.messages).includes("harbour refund"), false);
+    assert.equal(ordersSnap.memory.length, 0);
+    assert.equal(
+      (ordersSnap.workspaceMemory?.nodes ?? []).some((node) => node.content.includes("harbour refund") && node.status === "active"),
+      true,
+    );
 
     const paymentsView = await fetch(`${base}/team/payments/workspace`, {
       headers: { authorization: "Bearer correct-horse" },

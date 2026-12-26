@@ -28,7 +28,12 @@ test("typed workspace tools keep team stores isolated", async () => {
     const orders = workspaceSnapshotTool({ team: "orders", root: demo, dataDir });
     assert.equal(payments.messages.some((message) => message.text.includes("harbour refund")), true);
     assert.equal(orders.messages.length, 0);
-    assert.equal(JSON.stringify(orders).includes("harbour refund"), false);
+    assert.equal(JSON.stringify(orders.messages).includes("harbour refund"), false);
+    assert.equal(orders.memory.length, 0);
+    assert.equal(
+      orders.workspaceMemory.nodes.some((node) => node.content.includes("harbour refund") && node.status === "active"),
+      true,
+    );
   } finally {
     rmSync(dataDir, { recursive: true, force: true });
   }

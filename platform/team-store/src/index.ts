@@ -157,6 +157,28 @@ function requireId(value: string | undefined): string {
   return id;
 }
 
+export {
+  DEFAULT_DATA_DIR as WORKSPACE_MEMORY_DEFAULT_DATA_DIR,
+  memoryNodeKeyFromText,
+  openWorkspaceMemory,
+  workspaceMemoryPath,
+} from "./workspace-memory.ts";
+export type {
+  MemoryEdge,
+  MemoryGraph,
+  MemoryListQuery,
+  MemoryNode,
+  MemoryNodeType,
+  MemoryPage,
+  MemoryRelation,
+  MemoryStatus,
+  MemoryTimeline,
+  MemoryTree,
+  WorkspaceMemory,
+  WriteFactInput,
+  WriteFactResult,
+} from "./workspace-memory.ts";
+
 export function openTeamStore(options: { readonly team: string; readonly dataDir?: string }): TeamStore {
   const team = options.team;
   assertTeamName(team);

@@ -2,11 +2,17 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { dirname } from "node:path";
 
 import { openTeamStore } from "../../team-store/src/index.ts";
+import {
+  openWorkspaceMemory,
+  type MemoryNodeType,
+  type MemoryStatus,
+} from "../../team-store/src/workspace-memory.ts";
 import { workspaceClientSource } from "./client.ts";
 import { loadConfiguredTeams, loadTargetRepos, resolveDataDir, resolveTargetRoot } from "./config.ts";
 import { handleChat, handleSelect, saveGraphUi, snapshot, type EngineContext } from "./engine.ts";
+import { refreshRepoMemory } from "./memory-refresh.ts";
 import { createWorkspaceProvider } from "./provider.ts";
-import { chatRequestSchema, selectRequestSchema } from "./schema.ts";
+import { chatRequestSchema, memoryArchiveSchema, memoryPurgeSchema, memoryWriteSchema, selectRequestSchema } from "./schema.ts";
 
 const listeners = new Map<string, Set<ServerResponse>>();
 
@@ -50,6 +56,7 @@ function contextFor(team: string, root: string, dataDir: string | undefined): En
     targetRepos: repos,
     teams: loadConfiguredTeams(root),
     configRoot: root,
+    dataDir: resolveDataDir(dataDir, root),
     ...(targetRoot === undefined ? {} : { targetRoot }),
     qaUrls,
     ...(provider === undefined ? {} : { provider }),
@@ -64,6 +71,37 @@ function notify(team: string): void {
   for (const res of group) {
     res.write(`data: refresh\n\n`);
   }
+}
+
+function notifyAll(): void {
+  for (const team of listeners.keys()) notify(team);
+}
+
+function memoryQuery(url: URL): {
+  view?: string;
+  type?: MemoryNodeType;
+  status?: MemoryStatus;
+  team?: string;
+  query?: string;
+  page?: number;
+  pageSize?: number;
+} {
+  const type = url.searchParams.get("type") ?? "";
+  const status = url.searchParams.get("status") ?? "";
+  const team = url.searchParams.get("team") ?? "";
+  const query = url.searchParams.get("q") ?? url.searchParams.get("query") ?? "";
+  const page = Number(url.searchParams.get("page") ?? "");
+  const pageSize = Number(url.searchParams.get("pageSize") ?? "");
+  const view = url.searchParams.get("view") ?? "";
+  return {
+    ...(view === "" ? {} : { view }),
+    ...(type === "" ? {} : { type: type as MemoryNodeType }),
+    ...(status === "" ? {} : { status: status as MemoryStatus }),
+    ...(team === "" ? {} : { team }),
+    ...(query === "" ? {} : { query }),
+    ...(Number.isInteger(page) && page > 0 ? { page } : {}),
+    ...(Number.isInteger(pageSize) && pageSize > 0 ? { pageSize } : {}),
+  };
 }
 
 export async function handleWorkspaceRequest(input: {
@@ -147,6 +185,113 @@ export async function handleWorkspaceRequest(input: {
       const snap = saveGraphUi(ctx, body);
       send(input.res, 200, "application/json; charset=utf-8", JSON.stringify(snap));
       return true;
+    }
+    if (rest === "/memory" && (input.req.method === "GET" || input.req.method === "HEAD")) {
+      const url = new URL(input.req.url ?? "/", "http://127.0.0.1");
+      const query = memoryQuery(url);
+      const memory = openWorkspaceMemory({ dataDir: resolveDataDir(input.dataDir, input.root) });
+      try {
+        refreshRepoMemory(memory, {
+          team: input.team,
+          targetRepos: ctx.targetRepos,
+          ...(ctx.targetRoot === undefined ? {} : { targetRoot: ctx.targetRoot }),
+        });
+        const listQuery = {
+          ...(query.type === undefined ? {} : { type: query.type }),
+          ...(query.status === undefined ? {} : { status: query.status }),
+          ...(query.team === undefined ? {} : { team: query.team }),
+          ...(query.query === undefined ? {} : { query: query.query }),
+          ...(query.page === undefined ? {} : { page: query.page }),
+          ...(query.pageSize === undefined ? {} : { pageSize: query.pageSize }),
+        };
+        if (query.view === "tree") {
+          send(input.res, 200, "application/json; charset=utf-8", JSON.stringify(memory.tree(listQuery)));
+          return true;
+        }
+        if (query.view === "timeline") {
+          send(input.res, 200, "application/json; charset=utf-8", JSON.stringify(memory.timeline(listQuery)));
+          return true;
+        }
+        if (query.view === "graph") {
+          send(input.res, 200, "application/json; charset=utf-8", JSON.stringify(memory.graph(listQuery)));
+          return true;
+        }
+        send(input.res, 200, "application/json; charset=utf-8", JSON.stringify(memory.listNodes(listQuery)));
+        return true;
+      } finally {
+        memory.close();
+      }
+    }
+    if (rest === "/memory" && input.req.method === "POST") {
+      const parsed = memoryWriteSchema.parse(JSON.parse(await readBody(input.req)) as unknown);
+      const memory = openWorkspaceMemory({ dataDir: resolveDataDir(input.dataDir, input.root) });
+      try {
+        const existing = parsed.id === undefined ? undefined : memory.getNode(parsed.id);
+        if (parsed.id !== undefined && existing === undefined) throw new Error("Fix: the memory node is missing.");
+        const nodeKey = parsed.nodeKey ?? existing?.nodeKey;
+        const type = parsed.type ?? existing?.type;
+        const title = parsed.title ?? existing?.title;
+        const sourceRef = parsed.sourceRef ?? existing?.sourceRef ?? `edit:${input.team}`;
+        if (nodeKey === undefined || type === undefined || title === undefined) {
+          throw new Error("Fix: memory node key, type, and title are required.");
+        }
+        const result = memory.writeFact({
+          nodeKey,
+          type,
+          title,
+          content: parsed.content,
+          team: input.team,
+          sourceRef,
+          ...(parsed.supersedesId === undefined ? (existing === undefined ? {} : { supersedesId: existing.id }) : { supersedesId: parsed.supersedesId }),
+        });
+        notifyAll();
+        send(input.res, 200, "application/json; charset=utf-8", JSON.stringify(result));
+        return true;
+      } finally {
+        memory.close();
+      }
+    }
+    if (rest === "/memory/archive" && input.req.method === "POST") {
+      const parsed = memoryArchiveSchema.parse(JSON.parse(await readBody(input.req)) as unknown);
+      const memory = openWorkspaceMemory({ dataDir: resolveDataDir(input.dataDir, input.root) });
+      try {
+        const node = memory.archive(parsed.id);
+        notifyAll();
+        send(input.res, 200, "application/json; charset=utf-8", JSON.stringify({ node }));
+        return true;
+      } finally {
+        memory.close();
+      }
+    }
+    if (rest === "/memory/purge" && input.req.method === "POST") {
+      const parsed = memoryPurgeSchema.parse(JSON.parse(await readBody(input.req)) as unknown);
+      const memory = openWorkspaceMemory({ dataDir: resolveDataDir(input.dataDir, input.root) });
+      try {
+        const result = memory.purge({
+          ...(parsed.ids === undefined ? {} : { ids: parsed.ids }),
+          ...(parsed.olderThan === undefined ? {} : { olderThan: parsed.olderThan }),
+        });
+        notifyAll();
+        send(input.res, 200, "application/json; charset=utf-8", JSON.stringify(result));
+        return true;
+      } finally {
+        memory.close();
+      }
+    }
+    if (rest === "/memory/refresh" && input.req.method === "POST") {
+      const memory = openWorkspaceMemory({ dataDir: resolveDataDir(input.dataDir, input.root) });
+      try {
+        const result = refreshRepoMemory(memory, {
+          team: input.team,
+          targetRepos: ctx.targetRepos,
+          ...(ctx.targetRoot === undefined ? {} : { targetRoot: ctx.targetRoot }),
+        });
+        notifyAll();
+        send(input.res, 200, "application/json; charset=utf-8", JSON.stringify(result));
+        return true;
+      } finally {
+        memory.close();
+      }
     }
     send(input.res, 404, "application/json; charset=utf-8", JSON.stringify({ error: "Not found" }));
     return true;

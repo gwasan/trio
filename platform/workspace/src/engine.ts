@@ -3,6 +3,12 @@ import { dirname } from "node:path";
 
 import type { ModelProvider } from "../../model-provider/src/index.ts";
 import type { CustomBot, TeamStore, VisualBlock } from "../../team-store/src/index.ts";
+import {
+  memoryNodeKeyFromText,
+  openWorkspaceMemory,
+  type MemoryNode,
+  type WorkspaceMemory,
+} from "../../team-store/src/workspace-memory.ts";
 import { defaultBotsFor, knownBotIds, slugBotId } from "./bots.ts";
 import { loadProductPolicyFile } from "./policy.ts";
 import { customBotCard, deployCard, handoffCard, handoffTargetCard, planCard, steppedCard } from "./cards.ts";
@@ -10,6 +16,7 @@ import { extractJsonObject } from "./generate.ts";
 import { createHandoffIssue, runEngineer, runQualityAssurance } from "./delivery.ts";
 import { buildCustomerFlowGraph, buildFlowGraph, customerFlowMermaid } from "./graph.ts";
 import { acceptanceCriteria, classifyIntent, proposeCustomBot } from "./intent.ts";
+import { refreshRepoMemory } from "./memory-refresh.ts";
 import { completeOrFallback } from "./provider.ts";
 import {
   customBotSchema,
@@ -30,6 +37,8 @@ export type EngineContext = {
   readonly actor?: string;
   readonly onProgress?: () => void;
   readonly configRoot?: string;
+  readonly dataDir?: string;
+  readonly memory?: WorkspaceMemory;
 };
 
 export type TurnResult = {
@@ -44,6 +53,10 @@ export type WorkspaceSnapshot = {
   readonly messages: ReturnType<TeamStore["listMessages"]>;
   readonly tasks: ReturnType<TeamStore["listTasks"]>;
   readonly memory: ReturnType<TeamStore["listMemory"]>;
+  readonly workspaceMemory: {
+    readonly nodes: readonly MemoryNode[];
+    readonly total: number;
+  };
   readonly handoffs: ReturnType<TeamStore["listHandoffs"]>;
   readonly approvals: ReturnType<TeamStore["listApprovals"]>;
   readonly usage: { readonly units: number; readonly turns: number };
@@ -113,10 +126,61 @@ export function currentGraph(ctx: EngineContext, changedPaths: readonly string[]
   return graph;
 }
 
+export function memoryDataDir(ctx: EngineContext): string {
+  if (ctx.dataDir !== undefined && ctx.dataDir !== "") return ctx.dataDir;
+  return dirname(dirname(dirname(ctx.store.file)));
+}
+
+export function withWorkspaceMemory<T>(ctx: EngineContext, run: (memory: WorkspaceMemory) => T): T {
+  if (ctx.memory !== undefined) return run(ctx.memory);
+  const memory = openWorkspaceMemory({ dataDir: memoryDataDir(ctx) });
+  try {
+    return run(memory);
+  } finally {
+    memory.close();
+  }
+}
+
+export function rememberWorkspaceFact(ctx: EngineContext, text: string, sourceRef: string): void {
+  withWorkspaceMemory(ctx, (memory) => {
+    memory.writeFact({
+      nodeKey: memoryNodeKeyFromText(text),
+      type: "Decision",
+      title: text.slice(0, 120),
+      content: text,
+      team: ctx.team,
+      sourceRef,
+    });
+  });
+}
+
+function memoryPromptLines(ctx: EngineContext, text: string): string {
+  return withWorkspaceMemory(ctx, (memory) => {
+    refreshRepoMemory(memory, {
+      team: ctx.team,
+      targetRepos: ctx.targetRepos,
+      ...(ctx.targetRoot === undefined ? {} : { targetRoot: ctx.targetRoot }),
+    });
+    let facts = memory.activeContext({ team: ctx.team, query: text, limit: 12 });
+    if (facts.length === 0) facts = memory.activeContext({ team: ctx.team, limit: 12 });
+    if (facts.length === 0) return "Active workspace memory: none";
+    return ["Active workspace memory:", ...facts.map((node) => `- [${node.type}] ${node.title}: ${node.content}`)].join("\n");
+  });
+}
+
 export function snapshot(ctx: EngineContext, bot?: string): WorkspaceSnapshot {
   ensureDefaultBots(ctx.store, ctx);
   const usage = ctx.store.listUsage();
   const saved = ctx.store.loadGraphState();
+  const workspaceMemory = withWorkspaceMemory(ctx, (memory) => {
+    refreshRepoMemory(memory, {
+      team: ctx.team,
+      targetRepos: ctx.targetRepos,
+      ...(ctx.targetRoot === undefined ? {} : { targetRoot: ctx.targetRoot }),
+    });
+    const listed = memory.listNodes({ status: "active", page: 1, pageSize: 100 });
+    return { nodes: listed.items, total: listed.total };
+  });
   return {
     team: ctx.team,
     bots: ctx.store.listBots(),
@@ -124,6 +188,7 @@ export function snapshot(ctx: EngineContext, bot?: string): WorkspaceSnapshot {
     messages: ctx.store.listMessages(bot),
     tasks: ctx.store.listTasks(),
     memory: ctx.store.listMemory(),
+    workspaceMemory,
     handoffs: ctx.store.listHandoffs(),
     approvals: ctx.store.listApprovals(),
     usage: { units: usage.reduce((sum, item) => sum + item.units, 0), turns: usage.length },
@@ -178,6 +243,7 @@ function chatPrompt(ctx: EngineContext, bot: string, text: string): string {
     `You are the ${bot} bot for the ${ctx.team} team.`,
     `Configured teams: ${(configuredTeams(ctx).join(", ") || ctx.team)}`,
     `Target repositories: ${repos || "none"}`,
+    memoryPromptLines(ctx, text),
     chief
       ? "Return only JSON with keys reply, diagram, and options. options items use id, label, and detail."
       : "Reply in plain English. When a decision is useful, include ranked options with the recommended choice at rank 1.",
@@ -489,6 +555,7 @@ export async function handleChat(ctx: EngineContext, bot: string, message: strin
   const intent = classifyIntent(text, configuredTeams(ctx));
   if (intent.kind === "remember") {
     ctx.store.remember(intent.text, "chief-of-staff");
+    rememberWorkspaceFact(ctx, intent.text, `chat:${ctx.team}`);
     reply(
       ctx,
       bot,
@@ -695,6 +762,13 @@ function completeTask(ctx: EngineContext, taskId: string): void {
   if (task.qaVerdict !== "pass") throw new Error("Fix: Quality Assurance has not passed this commit.");
   const live = ctx.targetRepos.find((repo) => repo.deployUrl !== undefined)?.deployUrl ?? `/${ctx.team}/`;
   ctx.store.upsertTask({ ...task, status: "deployed" });
+  withWorkspaceMemory(ctx, (memory) => {
+    refreshRepoMemory(memory, {
+      team: ctx.team,
+      targetRepos: ctx.targetRepos,
+      ...(ctx.targetRoot === undefined ? {} : { targetRoot: ctx.targetRoot }),
+    });
+  });
   const graph = buildCustomerFlowGraph({
     team: ctx.team,
     targetRepos: ctx.targetRepos,
@@ -798,6 +872,7 @@ export async function handleSelect(
     });
     ctx.store.upsertBot(setup);
     ctx.store.remember(`Added custom bot ${setup.role}`, setup.id);
+    rememberWorkspaceFact(ctx, `Added custom bot ${setup.role}`, `bot:${setup.id}`);
     reply(
       ctx,
       bot,
