@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import type { ModelProvider } from "../../model-provider/src/index.ts";
@@ -23,6 +23,87 @@ export type EngineerResult = {
   readonly commit: string;
   readonly checks: readonly { name: string; ok: boolean; detail: string }[];
 };
+
+export function githubIssueTitle(humanGoal: string, plan = ""): string {
+  const collapsed = humanGoal.replace(/\s+/g, " ").trim();
+  const sentences = collapsed.split(/(?<=[.!?])\s+/).map((part) => part.trim()).filter((part) => part !== "");
+  let title = sentences[0] ?? collapsed;
+  if (title.length > 80) {
+    const planned = plan.replace(/\s+/g, " ").trim().split(/(?<=[.!?])\s+/)[0]?.trim() ?? "";
+    if (planned !== "" && planned.length <= 80 && !/^human goal:/i.test(planned) && !/^acceptance:/i.test(planned)) {
+      title = planned;
+    }
+  }
+  if (title.length > 80) {
+    const cut = title.slice(0, 80);
+    const space = cut.lastIndexOf(" ");
+    title = (space >= 40 ? cut.slice(0, space) : cut).trim();
+  }
+  return title === "" ? "Approved plan" : title;
+}
+
+function acceptanceLines(plan: string, humanGoal: string): string[] {
+  const lines = plan.split("\n").map((line) => line.trim());
+  const start = lines.findIndex((line) => /^acceptance(?: criteria)?:?$/i.test(line) || /^acceptance:/i.test(line));
+  if (start >= 0) {
+    const collected: string[] = [];
+    const header = lines[start] ?? "";
+    const inline = header.replace(/^acceptance(?: criteria)?:\s*/i, "").trim();
+    if (inline !== "" && !/^acceptance(?: criteria)?:?$/i.test(header)) collected.push(inline);
+    for (const line of lines.slice(start + 1)) {
+      if (line === "") {
+        if (collected.length > 0) break;
+        continue;
+      }
+      if (/^[A-Z][\w ]+:$/.test(line)) break;
+      collected.push(line.replace(/^-+\s*/, ""));
+    }
+    if (collected.length > 0) return collected;
+  }
+  return [`The change fulfills this goal: ${humanGoal.replace(/\s+/g, " ").trim()}`];
+}
+
+export function githubIssueBody(input: {
+  readonly team: string;
+  readonly humanGoal: string;
+  readonly plan: string;
+  readonly repo: string;
+}): string {
+  return [
+    "Goal:",
+    input.humanGoal.trim(),
+    "",
+    "Acceptance Criteria:",
+    ...acceptanceLines(input.plan, input.humanGoal).map((line) => `- ${line}`),
+    "",
+    "Target Repo:",
+    input.repo,
+    "",
+    "Team:",
+    input.team,
+  ].join("\n");
+}
+
+function gitTracks(checkout: string, file: string): boolean {
+  return run("git", ["-C", checkout, "ls-files", "--error-unmatch", file]).ok;
+}
+
+function stageDeliveryFiles(checkout: string): void {
+  ensureNodeModulesIgnored(checkout);
+  const strayLock = existsSync(join(checkout, "package-lock.json")) && !gitTracks(checkout, "package-lock.json");
+  run("git", ["-C", checkout, "add", "-A"]);
+  if (!strayLock) return;
+  run("git", ["-C", checkout, "reset", "-q", "HEAD", "--", "package-lock.json"]);
+  unlinkSync(join(checkout, "package-lock.json"));
+}
+
+function isPullRequestUrl(url: string): boolean {
+  return /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+$/.test(url);
+}
+
+function isGitSha(value: string): boolean {
+  return /^[0-9a-f]{40}$/.test(value);
+}
 
 export function buildPullRequestBody(input: {
   readonly team: string;
@@ -213,7 +294,6 @@ async function deliverOnGitHub(input: {
   readonly checkout: string;
   readonly id: string;
   readonly branch: string;
-  readonly commit: string;
   readonly provider?: ModelProvider;
   readonly dataDir?: string;
 }): Promise<EngineerResult> {
@@ -263,30 +343,33 @@ async function deliverOnGitHub(input: {
   }
   if (prepared.ok && !trioOwnedCheckout(checkout)) checks.push(...productStandardChecks(checkout));
 
+  const issueTitle = githubIssueTitle(input.humanGoal, input.plan);
   const issue = run("gh", [
     "issue",
     "create",
     "--repo",
     repo.repo,
     "--title",
-    input.humanGoal.slice(0, 80),
+    issueTitle,
     "--body",
-    `Human goal: ${input.humanGoal}\n\nChief of Staff plan:\n${input.plan}`,
+    githubIssueBody({ team: input.team, humanGoal: input.humanGoal, plan: input.plan, repo: repo.repo }),
   ]);
-  const issueUrl = issue.ok ? (issue.out.split("\n").at(-1) ?? `https://github.com/${repo.repo}/issues`) : "";
-  checks.push({ name: "github-issue", ok: issue.ok, detail: issue.ok ? issueUrl : issue.out });
+  const createdIssue = issue.ok ? (issue.out.split("\n").at(-1) ?? "") : "";
+  const issueUrl = /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/issues\/\d+$/.test(createdIssue) ? createdIssue : "";
+  checks.push({ name: "github-issue", ok: issue.ok && issueUrl !== "", detail: issueUrl === "" ? issue.out || "Fix: GitHub issue was not created." : issueUrl });
 
-  let recordedCommit = input.commit;
-  let pullUrl = `https://github.com/${repo.repo}/pulls`;
-  if (prepared.ok && (input.provider === undefined || generated !== undefined || generationUnavailable)) {
+  let recordedCommit = "";
+  let pullUrl = "";
+  const generationReady = input.provider === undefined || generated !== undefined || generationUnavailable;
+  const blocked = checks.some((check) => !check.ok);
+  if (prepared.ok && generationReady && !blocked) {
     const deliveryDir = join(checkout, ".trio-delivery");
     mkdirSync(deliveryDir, { recursive: true });
     writeFileSync(
       join(deliveryDir, `${id}.json`),
       `${JSON.stringify({ team: input.team, title: input.title, branch, issueUrl }, null, 2)}\n`,
     );
-    ensureNodeModulesIgnored(checkout);
-    run("git", ["-C", checkout, "add", "-A"]);
+    stageDeliveryFiles(checkout);
     const committed = run("git", [
       "-C",
       checkout,
@@ -296,16 +379,17 @@ async function deliverOnGitHub(input: {
       "user.email=trio@localhost",
       "commit",
       "-m",
-      input.title.slice(0, 72),
+      issueTitle.slice(0, 72),
     ]);
     const head = run("git", ["-C", checkout, "rev-parse", "HEAD"]);
-    if (head.ok) recordedCommit = head.out.split("\n")[0] ?? recordedCommit;
+    const headSha = head.ok ? (head.out.split("\n")[0] ?? "") : "";
+    if (isGitSha(headSha) && (committed.ok || /nothing to commit/i.test(committed.out))) recordedCommit = headSha;
     checks.push({
       name: "github-commit",
-      ok: committed.ok || /nothing to commit/i.test(committed.out),
-      detail: committed.ok ? recordedCommit : committed.out,
+      ok: (committed.ok || /nothing to commit/i.test(committed.out)) && recordedCommit !== "",
+      detail: recordedCommit === "" ? committed.out || head.out || "Fix: git commit did not record a SHA." : recordedCommit,
     });
-    const pushed = run("git", ["-C", checkout, "push", "-u", "origin", branch], 120_000);
+    const pushed = recordedCommit === "" ? { ok: false, out: "Fix: skip push because no git commit was recorded." } : run("git", ["-C", checkout, "push", "-u", "origin", branch], 120_000);
     checks.push({ name: "github-push", ok: pushed.ok, detail: pushed.ok ? branch : pushed.out });
     if (pushed.ok) {
       const pull = run("gh", [
@@ -318,7 +402,7 @@ async function deliverOnGitHub(input: {
         "--base",
         repo.defaultBranch,
         "--title",
-        input.humanGoal.slice(0, 80),
+        issueTitle,
         "--body",
         buildPullRequestBody({
           team: input.team,
@@ -329,21 +413,21 @@ async function deliverOnGitHub(input: {
           ...(generated === undefined ? {} : { engineerSummary: generated.summary, files: generated.files, testOutput: generated.testOutput }),
         }),
       ]);
-      // A retried request reuses its branch, whose pull request may still be open.
-      const open = /already exists:\s*(https:\/\/\S+)/.exec(pull.out)?.[1];
-      if (pull.ok) pullUrl = pull.out.split("\n").at(-1) ?? pullUrl;
-      else if (open !== undefined) pullUrl = open;
-      const ok = pull.ok || open !== undefined;
-      checks.push({ name: "github-pr", ok, detail: ok ? pullUrl : pull.out });
+      const created = pull.ok ? (pull.out.split("\n").at(-1) ?? "") : "";
+      const open = /already exists:\s*(https:\/\/\S+)/.exec(pull.out)?.[1] ?? "";
+      if (isPullRequestUrl(created)) pullUrl = created;
+      else if (isPullRequestUrl(open)) pullUrl = open;
+      const ok = pullUrl !== "";
+      checks.push({ name: "github-pr", ok, detail: ok ? pullUrl : pull.out || "Fix: GitHub pull request was not created." });
     }
   }
 
   return {
     mode: "github",
-    issueUrl: issueUrl === "" ? `https://github.com/${repo.repo}/issues` : issueUrl,
+    issueUrl,
     pullUrl,
     branch,
-    commit: recordedCommit,
+    commit: pullUrl === "" ? "" : recordedCommit,
     checks,
   };
 }
@@ -381,7 +465,6 @@ export async function runEngineer(input: {
           checkout,
           id,
           branch,
-          commit,
           ...(input.provider === undefined ? {} : { provider: input.provider }),
           ...(input.dataDir === undefined ? {} : { dataDir: input.dataDir }),
         }),
@@ -394,7 +477,7 @@ export async function runEngineer(input: {
         issueUrl: "",
         pullUrl: "",
         branch,
-        commit,
+        commit: "",
         checks: [],
       };
     }

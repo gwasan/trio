@@ -143,6 +143,17 @@ export async function upgrade(version: string | undefined, root: string, env: No
   }
   if (moveOldBinaries) moveBinaries(root, binary);
   writePin(root, target);
+  refreshDeployTemplates(root, trio);
   console.log(`upgraded ${current} -> ${target}`);
   return 0;
+}
+
+function refreshDeployTemplates(root: string, trio: string): void {
+  for (const name of ["app-stack.mjs", "render-stack.mjs"]) {
+    const source = join(trio, "template/app/deploy", name);
+    if (!existsSync(source)) continue;
+    const dest = join(root, "deploy", name);
+    mkdirSync(dirname(dest), { recursive: true });
+    writeFileSync(dest, readFileSync(source, "utf8"));
+  }
 }
