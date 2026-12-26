@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 
 import { openWorkspaceMemory } from "../../team-store/src/workspace-memory.ts";
@@ -28,8 +29,98 @@ function temp(prefix: string): string {
   return mkdtempSync(join(tmpdir(), prefix));
 }
 
-function gateEnv(): NodeJS.ProcessEnv {
-  return { ...process.env, NODE_PATH: join(process.cwd(), "node_modules") };
+function gateEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+  return { ...process.env, NODE_PATH: join(process.cwd(), "node_modules"), ...extra };
+}
+
+function installProduct(checkout: string): void {
+  const ran = spawnSync("npm", ["install", "--no-audit", "--no-fund"], {
+    cwd: checkout,
+    encoding: "utf8",
+    timeout: 180_000,
+    env: gateEnv(),
+  });
+  assert.equal(ran.status, 0, `${ran.stdout}\n${ran.stderr}`);
+}
+
+function generateDual(root: string): void {
+  writeFileSync(
+    join(root, "trio.config.yaml"),
+    `products:
+  - name: web
+    repo: example/web
+    role: frontend
+    stack: nextjs
+    path: products/web
+  - name: api
+    repo: example/api
+    role: backend
+    stack: nestjs
+    path: products/api
+`,
+  );
+  generateWorkspaceProducts(root);
+}
+
+function runGate(checkout: string, extra: NodeJS.ProcessEnv = {}, args: string[] = []): ReturnType<typeof spawnSync> {
+  return spawnSync(process.execPath, ["scripts/trio-product-gate.mjs", ...args], {
+    cwd: checkout,
+    encoding: "utf8",
+    timeout: 300_000,
+    env: gateEnv(extra),
+  });
+}
+
+function whichBin(name: string): string {
+  const ran = spawnSync("which", [name], { encoding: "utf8" });
+  assert.equal(ran.status, 0, ran.stderr);
+  return String(ran.stdout).trim();
+}
+
+function pathWithoutDocker(): string {
+  const dir = mkdtempSync(join(tmpdir(), "trio-179-bin-"));
+  symlinkSync(process.execPath, join(dir, "node"));
+  symlinkSync(whichBin("npm"), join(dir, "npm"));
+  return dir;
+}
+
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = createServer();
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      const port = address !== null && typeof address === "object" ? address.port : 0;
+      server.close((error) => (error ? reject(error) : resolve(port)));
+    });
+    server.on("error", reject);
+  });
+}
+
+async function waitForHttp(url: string, timeoutMs: number): Promise<number> {
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    try {
+      const response = await fetch(url);
+      if (response.status === 200) return 200;
+    } catch {
+      continue;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return 0;
+}
+
+function stopChild(child: ReturnType<typeof spawn>): void {
+  if (child.pid === undefined) return;
+  try {
+    process.kill(-child.pid, "SIGTERM");
+  } catch {
+    try {
+      child.kill("SIGTERM");
+    } catch {
+      return;
+    }
+  }
 }
 
 test("single-repo trio.config.yaml stays backward compatible", () => {
@@ -115,6 +206,24 @@ test("trio generate writes Next.js and NestJS monorepos from config", () => {
     assert.equal(readFileSync(join(root, "products/api/nest-cli.json"), "utf8").includes("sourceRoot"), true);
     assert.equal(readFileSync(join(root, "products/web/scripts/trio-product-gate.mjs"), "utf8").includes("360"), true);
     assert.equal(readFileSync(join(root, "products/api/scripts/trio-product-gate.mjs"), "utf8").includes("nest-cli.json"), true);
+    const webPkg = readFileSync(join(root, "products/web/package.json"), "utf8");
+    const apiPkg = readFileSync(join(root, "products/api/package.json"), "utf8");
+    assert.equal(webPkg.includes("process.exit(0)"), false);
+    assert.equal(apiPkg.includes("process.exit(0)"), false);
+    assert.equal(webPkg.includes("tsc --noEmit"), true);
+    assert.equal(webPkg.includes("eslint"), true);
+    assert.equal(webPkg.includes("next build"), true);
+    assert.equal(apiPkg.includes("tsc --noEmit"), true);
+    assert.equal(apiPkg.includes("eslint"), true);
+    assert.equal(apiPkg.includes("nest build"), true);
+    assert.equal(existsSync(join(root, "products/web/server.js")), false);
+    assert.equal(existsSync(join(root, "products/api/server.js")), false);
+    assert.equal(readFileSync(join(root, "products/web/app/page.tsx"), "utf8").includes("Live data from the backend"), false);
+    assert.equal(readFileSync(join(root, "products/web/app/page.tsx"), "utf8").includes("fetch("), true);
+    assert.equal(readFileSync(join(root, "products/web/app/items/route.ts"), "utf8").includes("POST"), true);
+    assert.equal(readFileSync(join(root, "products/api/src/items.controller.ts"), "utf8").includes("@Post()"), true);
+    assert.equal(apiPkg.includes("@nestjs/core"), true);
+    assert.equal(apiPkg.includes("@nestjs/platform-express"), true);
     const loaded = loadProductWorkspace(root);
     assert.equal(loaded.products.length, 2);
   } finally {
@@ -133,6 +242,10 @@ test("stack adapters resolve nextjs, nestjs, and node and emit matching gates", 
   assert.match(nextGate, /width: 360/);
   assert.match(nextGate, /next.config/);
   assert.match(nextGate, /placeholder or internal wording/);
+  assert.match(nextGate, /docker build/);
+  assert.match(nextGate, /--require-docker/);
+  assert.match(nextGate, /tsc --noEmit/);
+  assert.match(nestGate, /docker build/);
   assert.match(nestGate, /nest-cli.json/);
   assert.match(nestGate, /OpenAPI document or DTO schema/);
   assert.match(nestGate, /API integration tests/);
@@ -150,36 +263,225 @@ test("stack adapters resolve nextjs, nestjs, and node and emit matching gates", 
 test("generated Next.js and NestJS product gates pass on scaffolded repos", () => {
   const root = temp("trio-179-gates-");
   try {
-    writeFileSync(
-      join(root, "trio.config.yaml"),
-      `products:
-  - name: web
-    repo: example/web
-    role: frontend
-    stack: nextjs
-    path: products/web
-  - name: api
-    repo: example/api
-    role: backend
-    stack: nestjs
-    path: products/api
-`,
-    );
-    generateWorkspaceProducts(root);
+    generateDual(root);
     for (const name of ["web", "api"]) {
       const checkout = join(root, "products", name);
       attachProductGate(checkout);
-      const ran = spawnSync(process.execPath, ["scripts/trio-product-gate.mjs"], {
-        cwd: checkout,
-        encoding: "utf8",
-        timeout: 60_000,
-        env: gateEnv(),
-      });
+      installProduct(checkout);
+      const ran = runGate(checkout);
       assert.equal(ran.status, 0, `${name}\n${ran.stdout}\n${ran.stderr}`);
       assert.match(`${ran.stdout}\n${ran.stderr}`, /trio-product-gate: ok/);
     }
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a TypeScript error in app/page.tsx makes the Next.js product gate exit non-zero", () => {
+  const root = temp("trio-179-next-ts-");
+  try {
+    generateDual(root);
+    const checkout = join(root, "products/web");
+    installProduct(checkout);
+    const page = join(checkout, "app/page.tsx");
+    writeFileSync(page, `${readFileSync(page, "utf8")}\nconst broken: string = 1;\n`);
+    const ran = runGate(checkout);
+    assert.notEqual(ran.status, 0, `${ran.stdout}\n${ran.stderr}`);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a TypeScript error in src/items.controller.ts makes the NestJS product gate exit non-zero", () => {
+  const root = temp("trio-179-nest-ts-");
+  try {
+    generateDual(root);
+    const checkout = join(root, "products/api");
+    installProduct(checkout);
+    const controller = join(checkout, "src/items.controller.ts");
+    writeFileSync(controller, `${readFileSync(controller, "utf8")}\nconst broken: string = 1;\n`);
+    const ran = runGate(checkout);
+    assert.notEqual(ran.status, 0, `${ran.stdout}\n${ran.stderr}`);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("no-op process.exit(0) typecheck scripts fail the product gate", () => {
+  const root = temp("trio-179-stub-");
+  try {
+    generateDual(root);
+    const checkout = join(root, "products/web");
+    const pkgPath = join(checkout, "package.json");
+    const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { scripts: Record<string, string> };
+    pkg.scripts.typecheck = 'node -e "process.exit(0)"';
+    writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
+    const ran = runGate(checkout);
+    assert.notEqual(ran.status, 0);
+    assert.match(`${ran.stdout}\n${ran.stderr}`, /no-op stub/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("Next.js frontend renders live NestJS items and accepts POST /items", async () => {
+  const root = temp("trio-179-live-");
+  const children: Array<ReturnType<typeof spawn>> = [];
+  try {
+    generateDual(root);
+    const web = join(root, "products/web");
+    const api = join(root, "products/api");
+    installProduct(web);
+    installProduct(api);
+    const builtApi = spawnSync("npm", ["run", "build"], { cwd: api, encoding: "utf8", timeout: 120_000, env: gateEnv() });
+    assert.equal(builtApi.status, 0, `${builtApi.stdout}\n${builtApi.stderr}`);
+    const builtWeb = spawnSync("npm", ["run", "build"], { cwd: web, encoding: "utf8", timeout: 180_000, env: gateEnv() });
+    assert.equal(builtWeb.status, 0, `${builtWeb.stdout}\n${builtWeb.stderr}`);
+    const apiPort = await freePort();
+    const webPort = await freePort();
+    const apiChild = spawn("npm", ["start"], {
+      cwd: api,
+      env: { ...gateEnv(), PORT: String(apiPort) },
+      stdio: "ignore",
+      detached: true,
+    });
+    children.push(apiChild);
+    assert.equal(await waitForHttp(`http://127.0.0.1:${apiPort}/health`, 30_000), 200);
+    const webChild = spawn("npm", ["start"], {
+      cwd: web,
+      env: { ...gateEnv(), PORT: String(webPort), API_BASE_URL: `http://127.0.0.1:${apiPort}` },
+      stdio: "ignore",
+      detached: true,
+    });
+    children.push(webChild);
+    assert.equal(await waitForHttp(`http://127.0.0.1:${webPort}/`, 30_000), 200);
+    const home = await fetch(`http://127.0.0.1:${webPort}/`);
+    const html = await home.text();
+    assert.equal(html.includes("Sample"), true);
+    assert.equal(html.includes("Live data from the backend"), false);
+    const created = await fetch(`http://127.0.0.1:${webPort}/items`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "Live" }),
+      redirect: "manual",
+    });
+    assert.equal(created.status === 303 || created.status === 302 || created.status === 200, true);
+    const listed = await fetch(`http://127.0.0.1:${apiPort}/items`);
+    const body = (await listed.json()) as { items: Array<{ name: string }> };
+    assert.equal(body.items.some((item) => item.name === "Live"), true);
+    const refreshed = await fetch(`http://127.0.0.1:${webPort}/`);
+    assert.equal((await refreshed.text()).includes("Live"), true);
+  } finally {
+    for (const child of children) stopChild(child);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("product gate fails docker build when the image cannot be built", () => {
+  const docker = spawnSync("docker", ["info"], { encoding: "utf8" });
+  if (docker.status !== 0) return;
+  const checkout = temp("trio-179-docker-fail-");
+  try {
+    writeFileSync(join(checkout, "package.json"), `${JSON.stringify({ scripts: { test: "node --test", start: "node server.js" } }, null, 2)}\n`);
+    writeFileSync(
+      join(checkout, "server.js"),
+      `const { createServer } = require("node:http");
+function start() {
+  const port = Number(process.env.PORT || 3000);
+  createServer((req, res) => {
+    if (req.url === "/health") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ status: "ok" }));
+      return;
+    }
+    if (req.url === "/favicon.ico") {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end("<!doctype html><html lang=\\"en\\"><head><meta name=\\"viewport\\" content=\\"width=device-width, initial-scale=1\\"><title>Product</title></head><body><main><h1>Product</h1><button type=\\"button\\">Continue</button></main></body></html>");
+  }).listen(port, "0.0.0.0");
+}
+if (require.main === module) start();
+module.exports = { start };
+`,
+    );
+    mkdirSync(join(checkout, "tests"), { recursive: true });
+    writeFileSync(
+      join(checkout, "tests/health.test.js"),
+      `const assert = require("node:assert/strict");
+const { test } = require("node:test");
+test("health payload is ok", () => {
+  assert.equal(JSON.stringify({ status: "ok" }), '{"status":"ok"}');
+});
+`,
+    );
+    writeFileSync(
+      join(checkout, "Dockerfile"),
+      'FROM trio-missing-image-5303:never\nUSER node\nHEALTHCHECK CMD true\nCMD ["node", "server.js"]\n',
+    );
+    attachProductGate(checkout, "node");
+    const ran = runGate(checkout);
+    assert.notEqual(ran.status, 0);
+    assert.match(`${ran.stdout}\n${ran.stderr}`, /docker build failed/);
+  } finally {
+    rmSync(checkout, { recursive: true, force: true });
+  }
+});
+
+test("product gate fails loudly when Docker is required and missing", () => {
+  const checkout = temp("trio-179-docker-missing-");
+  const bin = pathWithoutDocker();
+  try {
+    writeFileSync(join(checkout, "package.json"), `${JSON.stringify({ scripts: { test: "node --test", start: "node server.js" } }, null, 2)}\n`);
+    writeFileSync(
+      join(checkout, "server.js"),
+      `const { createServer } = require("node:http");
+function start() {
+  const port = Number(process.env.PORT || 3000);
+  createServer((req, res) => {
+    if (req.url === "/health") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ status: "ok" }));
+      return;
+    }
+    if (req.url === "/favicon.ico") {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end("<!doctype html><html lang=\\"en\\"><head><meta name=\\"viewport\\" content=\\"width=device-width, initial-scale=1\\"><title>Product</title></head><body><main><h1>Product</h1><button type=\\"button\\">Continue</button></main></body></html>");
+  }).listen(port, "0.0.0.0");
+}
+if (require.main === module) start();
+module.exports = { start };
+`,
+    );
+    mkdirSync(join(checkout, "tests"), { recursive: true });
+    writeFileSync(
+      join(checkout, "tests/health.test.js"),
+      `const assert = require("node:assert/strict");
+const { test } = require("node:test");
+test("health payload is ok", () => {
+  assert.equal(JSON.stringify({ status: "ok" }), '{"status":"ok"}');
+});
+`,
+    );
+    writeFileSync(
+      join(checkout, "Dockerfile"),
+      'FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nUSER node\nHEALTHCHECK CMD true\nCMD ["node", "server.js"]\n',
+    );
+    attachProductGate(checkout, "node");
+    const required = runGate(checkout, { CI: "true", PATH: bin }, ["--require-docker"]);
+    assert.notEqual(required.status, 0);
+    assert.match(`${required.stdout}\n${required.stderr}`, /Docker is required/);
+    const skipped = runGate(checkout, { CI: "", PATH: `${bin}:${dirname(whichBin("docker"))}` });
+    assert.equal(skipped.status, 0, `${skipped.stdout}\n${skipped.stderr}`);
+  } finally {
+    rmSync(checkout, { recursive: true, force: true });
+    rmSync(bin, { recursive: true, force: true });
   }
 });
 

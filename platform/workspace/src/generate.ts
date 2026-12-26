@@ -317,7 +317,7 @@ function listCheckoutFiles(root: string, limit = 200): string[] {
     if (dir === undefined) continue;
     if (!existsSync(dir)) continue;
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      if (entry.name === "node_modules" || entry.name === ".git" || entry.name === "dist") continue;
+      if (entry.name === "node_modules" || entry.name === ".git" || entry.name === "dist" || entry.name === ".next") continue;
       const path = join(dir, entry.name);
       if (entry.isDirectory()) {
         stack.push(path);
@@ -514,7 +514,7 @@ export function runTests(root: string, command: string): { ok: boolean; out: str
   const result = spawnSync(bin, expanded.args, {
     cwd: root,
     encoding: "utf8",
-    timeout: 60_000,
+    timeout: command.trim() === "npm run gate" ? 300_000 : 60_000,
     env: childEnv(),
   });
   const out = `${result.stdout ?? ""}${result.stderr ?? ""}`.trim();

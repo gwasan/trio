@@ -45,6 +45,10 @@ test("trio generate writes Next.js and NestJS product monorepos", async () => {
     assert.equal(readFileSync(join(dir, "products/api/nest-cli.json"), "utf8").includes("sourceRoot"), true);
     assert.equal(readFileSync(join(dir, "products/web/scripts/trio-product-gate.mjs"), "utf8").includes("360"), true);
     assert.equal(readFileSync(join(dir, "products/api/scripts/trio-product-gate.mjs"), "utf8").includes("OpenAPI document or DTO schema"), true);
+    assert.equal(readFileSync(join(dir, "products/web/package.json"), "utf8").includes("process.exit(0)"), false);
+    assert.equal(readFileSync(join(dir, "products/api/package.json"), "utf8").includes("next build") || readFileSync(join(dir, "products/web/package.json"), "utf8").includes("next build"), true);
+    assert.equal(readFileSync(join(dir, "products/api/package.json"), "utf8").includes("nest build"), true);
+    assert.equal(readFileSync(join(dir, "products/web/scripts/trio-product-gate.mjs"), "utf8").includes("docker build"), true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

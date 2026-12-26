@@ -21,7 +21,7 @@ function walkFiles(root: string, found: string[]): void {
     const dir = stack.pop();
     if (dir === undefined) continue;
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      if (entry.name === "node_modules" || entry.name === ".git" || entry.name === "dist") continue;
+      if (entry.name === "node_modules" || entry.name === ".git" || entry.name === "dist" || entry.name === ".next") continue;
       const path = join(dir, entry.name);
       if (entry.isDirectory()) {
         stack.push(path);
@@ -222,8 +222,8 @@ export async function bootProductHttp(root: string): Promise<{ ok: boolean; out:
     }
   };
   try {
-    const home = await waitForHttp(`http://127.0.0.1:${port}/`, 8000);
-    const health = await waitForHttp(`http://127.0.0.1:${port}/health`, 8000);
+    const home = await waitForHttp(`http://127.0.0.1:${port}/`, 30_000);
+    const health = await waitForHttp(`http://127.0.0.1:${port}/health`, 30_000);
     if (home !== 200 || health !== 200) {
       return { ok: false, out: `Fix: live boot expected HTTP 200 on GET / and GET /health, got ${home} and ${health}.` };
     }
@@ -361,7 +361,7 @@ function commentsIn(text) {
 function walk(dir, files) {
   if (!existsSync(dir)) return;
   for (const name of readdirSync(dir, { withFileTypes: true })) {
-    if (name.name === "node_modules" || name.name === ".git" || name.name === "dist") continue;
+    if (name.name === "node_modules" || name.name === ".git" || name.name === "dist" || name.name === ".next") continue;
     const path = join(dir, name.name);
     if (name.isDirectory()) walk(path, files);
     else files.push(path);
@@ -578,6 +578,63 @@ for (const file of tla) {
   if (!/----\\s*MODULE\\s+/.test(text)) fail("Fix: " + relative(root, file) + " is not a TLA+ module.");
 }
 
+function stubScript(script) {
+  return /process\\.exit\\(\\s*0\\s*\\)/.test(script) || /process\\.exit\\(\\s*0\\s*,/.test(script);
+}
+
+function nodePathDirs() {
+  return String(process.env.NODE_PATH || "").split(":").filter((dir) => dir !== "");
+}
+
+function resolveTsc() {
+  const candidates = [join(root, "node_modules/typescript/bin/tsc")];
+  for (const dir of nodePathDirs()) {
+    candidates.push(join(dir, "typescript/bin/tsc"));
+    candidates.push(join(dir, ".bin/tsc"));
+  }
+  return candidates.find((path) => existsSync(path));
+}
+
+const pkgPath = join(root, "package.json");
+let scripts = {};
+if (existsSync(pkgPath)) {
+  try {
+    const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
+    scripts = pkg.scripts || {};
+  } catch {
+    fail("Fix: package.json is not valid JSON.");
+  }
+}
+for (const name of ["typecheck", "lint", "build"]) {
+  if (typeof scripts[name] === "string" && stubScript(scripts[name])) {
+    fail("Fix: " + name + " must run a real check, not a no-op stub.");
+  }
+}
+if (existsSync(join(root, "tsconfig.json"))) {
+  const tsc = resolveTsc();
+  if (tsc === undefined) fail("Fix: TypeScript is required for typecheck.");
+  const typed = spawnSync(process.execPath, [tsc, "--noEmit", "-p", "tsconfig.json"], { cwd: root, encoding: "utf8", env: process.env });
+  if (typed.status !== 0) fail("Fix: tsc --noEmit failed.\\n" + String(typed.stdout || "") + String(typed.stderr || ""));
+}
+for (const name of ["typecheck", "lint", "build"]) {
+  if (typeof scripts[name] === "string" && scripts[name].trim() !== "") {
+    const ran = spawnSync("npm", ["run", name], { cwd: root, encoding: "utf8", env: process.env, timeout: 180000 });
+    if (ran.status !== 0) fail("Fix: npm run " + name + " failed.\\n" + String(ran.stdout || "") + String(ran.stderr || ""));
+  }
+}
+
+const requireDocker = process.env.CI === "true" || process.env.CI === "1" || process.argv.includes("--require-docker");
+const dockerInfo = spawnSync("docker", ["info"], { encoding: "utf8" });
+const dockerReady = dockerInfo.status === 0;
+if (!dockerReady) {
+  if (requireDocker) fail("Fix: Docker is required for the container build check.");
+} else {
+  const tag = "trio-product-gate:" + Date.now();
+  const built = spawnSync("docker", ["build", "-t", tag, "."], { cwd: root, encoding: "utf8", timeout: 300000 });
+  if (built.status !== 0) fail("Fix: docker build failed.\\n" + String(built.stdout || "") + String(built.stderr || ""));
+  spawnSync("docker", ["rmi", "-f", tag], { encoding: "utf8" });
+}
+
 function freePort() {
   return new Promise((resolve, reject) => {
     const server = createServer();
@@ -592,7 +649,7 @@ function freePort() {
 
 async function waitFor(url) {
   const started = Date.now();
-  while (Date.now() - started < 8000) {
+  while (Date.now() - started < 30000) {
     try {
       const response = await fetch(url);
       if (response.status === 200) return 200;

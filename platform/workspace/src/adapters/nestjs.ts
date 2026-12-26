@@ -45,9 +45,8 @@ if (existsSync(nestPkgPath)) {
   const nestPkg = JSON.parse(readFileSync(nestPkgPath, "utf8"));
   const scripts = nestPkg.scripts || {};
   for (const name of ["typecheck", "lint", "build"]) {
-    if (typeof scripts[name] === "string" && scripts[name].trim() !== "") {
-      const ran = spawnSync("npm", ["run", name], { cwd: root, encoding: "utf8", env: process.env });
-      if (ran.status !== 0) fail("Fix: npm run " + name + " failed.\\n" + String(ran.stdout || "") + String(ran.stderr || ""));
+    if (typeof scripts[name] !== "string" || scripts[name].trim() === "") {
+      fail("Fix: NestJS products must define a real " + name + " script.");
     }
   }
 }
@@ -72,10 +71,10 @@ if (!hasContractTest) fail("Fix: NestJS products must include OpenAPI or API int
             private: true,
             packageManager: "pnpm@10.33.4",
             scripts: {
-              start: "node server.js",
-              build: "node -e \"process.exit(0)\"",
-              lint: "node -e \"process.exit(0)\"",
-              typecheck: "node -e \"process.exit(0)\"",
+              start: "node dist/main.js",
+              build: "nest build",
+              lint: "eslint src --max-warnings=0",
+              typecheck: "tsc --noEmit -p tsconfig.json",
               test: "node --test",
               gate: "npm test && node scripts/trio-product-gate.mjs",
             },
@@ -86,7 +85,15 @@ if (!hasContractTest) fail("Fix: NestJS products must include OpenAPI or API int
               "reflect-metadata": "0.2.2",
               rxjs: "7.8.2",
             },
-            devDependencies: { typescript: "5.9.3", "@types/node": "22.19.0", supertest: "7.1.4" },
+            devDependencies: {
+              typescript: "5.9.3",
+              "@types/node": "22.19.0",
+              "@nestjs/cli": "11.0.24",
+              eslint: "9.39.2",
+              "@eslint/js": "9.39.2",
+              "typescript-eslint": "8.46.4",
+              supertest: "7.1.4",
+            },
           },
           null,
           2,
@@ -98,16 +105,76 @@ if (!hasContractTest) fail("Fix: NestJS products must include OpenAPI or API int
       },
       {
         path: "nest-cli.json",
-        content: `${JSON.stringify({ collection: "@nestjs/schematics", sourceRoot: "src" }, null, 2)}\n`,
+        content: `${JSON.stringify(
+          {
+            collection: "@nestjs/schematics",
+            sourceRoot: "src",
+            compilerOptions: { tsConfigPath: "tsconfig.build.json" },
+          },
+          null,
+          2,
+        )}\n`,
+      },
+      {
+        path: "eslint.config.mjs",
+        content: `import js from "@eslint/js";
+import tseslint from "typescript-eslint";
+
+export default tseslint.config(
+  { ignores: ["node_modules/**", "dist/**"] },
+  js.configs.recommended,
+  ...tseslint.configs.recommended,
+);
+`,
+      },
+      {
+        path: "tsconfig.json",
+        content: `${JSON.stringify(
+          {
+            compilerOptions: {
+              module: "commonjs",
+              moduleResolution: "node",
+              target: "ES2022",
+              emitDecoratorMetadata: true,
+              experimentalDecorators: true,
+              esModuleInterop: true,
+              strict: true,
+              skipLibCheck: true,
+              noEmit: true,
+            },
+            include: ["src/**/*.ts"],
+          },
+          null,
+          2,
+        )}\n`,
+      },
+      {
+        path: "tsconfig.build.json",
+        content: `${JSON.stringify(
+          {
+            extends: "./tsconfig.json",
+            compilerOptions: {
+              noEmit: false,
+              outDir: "dist",
+              rootDir: "src",
+            },
+            include: ["src/**/*.ts"],
+          },
+          null,
+          2,
+        )}\n`,
       },
       {
         path: "src/main.ts",
-        content: `import { NestFactory } from "@nestjs/core";
+        content: `import "reflect-metadata";
+import { NestFactory } from "@nestjs/core";
 import { AppModule } from "./app.module";
+
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
-  await app.listen(Number(process.env.PORT || 3000));
+  await app.listen(Number(process.env.PORT || 3000), "0.0.0.0");
 }
+
 void bootstrap();
 `,
       },
@@ -116,6 +183,7 @@ void bootstrap();
         content: `import { Module } from "@nestjs/common";
 import { HealthController } from "./health.controller";
 import { ItemsController } from "./items.controller";
+
 @Module({ controllers: [HealthController, ItemsController] })
 export class AppModule {}
 `,
@@ -123,8 +191,14 @@ export class AppModule {}
       {
         path: "src/health.controller.ts",
         content: `import { Controller, Get } from "@nestjs/common";
+
 @Controller()
 export class HealthController {
+  @Get()
+  root() {
+    return { status: "ok" };
+  }
+
   @Get("health")
   health() {
     return { status: "ok" };
@@ -138,20 +212,36 @@ export class HealthController {
   id!: string;
   name!: string;
 }
+
 export class ItemListDto {
   items!: ItemDto[];
+}
+
+export class CreateItemDto {
+  name!: string;
 }
 `,
       },
       {
         path: "src/items.controller.ts",
-        content: `import { Controller, Get } from "@nestjs/common";
-import { ItemListDto } from "./items.dto";
+        content: `import { Body, Controller, Get, Post } from "@nestjs/common";
+import { CreateItemDto, ItemDto, ItemListDto } from "./items.dto";
+
 @Controller("items")
 export class ItemsController {
+  private readonly items: ItemDto[] = [{ id: "1", name: "Sample" }];
+
   @Get()
   list(): ItemListDto {
-    return { items: [{ id: "1", name: "Sample" }] };
+    return { items: this.items };
+  }
+
+  @Post()
+  create(@Body() body: CreateItemDto): ItemDto {
+    const name = typeof body?.name === "string" && body.name.trim() !== "" ? body.name.trim() : "Item";
+    const item = { id: String(this.items.length + 1), name };
+    this.items.push(item);
+    return item;
   }
 }
 `,
@@ -164,41 +254,21 @@ export class ItemsController {
             info: { title: input.name, version: "1.0.0" },
             paths: {
               "/health": { get: { responses: { "200": { description: "Health" } } } },
-              "/items": { get: { responses: { "200": { description: "Item list" } } } },
+              "/items": {
+                get: { responses: { "200": { description: "Item list" } } },
+                post: {
+                  requestBody: {
+                    required: true,
+                    content: { "application/json": { schema: { type: "object", properties: { name: { type: "string" } } } } },
+                  },
+                  responses: { "201": { description: "Created item" } },
+                },
+              },
             },
           },
           null,
           2,
         )}\n`,
-      },
-      {
-        path: "server.js",
-        content: `const { createServer } = require("node:http");
-function start() {
-  const port = Number(process.env.PORT || 3000);
-  createServer((req, res) => {
-    if (req.url === "/health") {
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ status: "ok" }));
-      return;
-    }
-    if (req.url === "/items") {
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ items: [{ id: "1", name: "Sample" }] }));
-      return;
-    }
-    if (req.url === "/favicon.ico") {
-      res.writeHead(204);
-      res.end();
-      return;
-    }
-    res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({ status: "ok" }));
-  }).listen(port, "0.0.0.0");
-}
-if (require.main === module) start();
-module.exports = { start };
-`,
       },
       {
         path: "tests/contract.test.js",
@@ -208,14 +278,22 @@ const { readFileSync } = require("node:fs");
 test("openapi lists health and items contracts", () => {
   const doc = JSON.parse(readFileSync("openapi.json", "utf8"));
   assert.equal(typeof doc.paths["/health"], "object");
-  assert.equal(typeof doc.paths["/items"], "object");
+  assert.equal(typeof doc.paths["/items"].get, "object");
+  assert.equal(typeof doc.paths["/items"].post, "object");
+  const controller = readFileSync("src/items.controller.ts", "utf8");
+  assert.equal(controller.includes("@Get()"), true);
+  assert.equal(controller.includes("@Post()"), true);
 });
 `,
       },
       {
+        path: ".dockerignore",
+        content: "node_modules\ndist\n.git\n",
+      },
+      {
         path: "Dockerfile",
         content:
-          'FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nUSER node\nHEALTHCHECK CMD node -e "fetch(\'http://127.0.0.1:\'+(process.env.PORT||3000)+\'/health\').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"\nCMD ["node", "server.js"]\n',
+          'FROM node:22-alpine\nWORKDIR /app\nCOPY package.json ./\nRUN npm install --no-audit --no-fund\nCOPY . .\nRUN npm run build\nENV PORT=3000\nUSER node\nHEALTHCHECK CMD node -e "fetch(\'http://127.0.0.1:\'+(process.env.PORT||3000)+\'/health\').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"\nCMD ["node", "dist/main.js"]\n',
       },
     ];
     return files;

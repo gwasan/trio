@@ -61,9 +61,8 @@ if (existsSync(nextPkgPath)) {
   const nextPkg = JSON.parse(readFileSync(nextPkgPath, "utf8"));
   const scripts = nextPkg.scripts || {};
   for (const name of ["typecheck", "lint", "build"]) {
-    if (typeof scripts[name] === "string" && scripts[name].trim() !== "") {
-      const ran = spawnSync("npm", ["run", name], { cwd: root, encoding: "utf8", env: process.env });
-      if (ran.status !== 0) fail("Fix: npm run " + name + " failed.\\n" + String(ran.stdout || "") + String(ran.stderr || ""));
+    if (typeof scripts[name] !== "string" || scripts[name].trim() === "") {
+      fail("Fix: Next.js products must define a real " + name + " script.");
     }
   }
 }
@@ -99,15 +98,23 @@ if (layout !== undefined) {
             packageManager: "pnpm@10.33.4",
             scripts: {
               dev: "next dev",
-              start: "node server.js",
-              build: "node -e \"process.exit(0)\"",
-              lint: "node -e \"process.exit(0)\"",
-              typecheck: "node -e \"process.exit(0)\"",
+              start: "next start --hostname 127.0.0.1 --port ${PORT:-3000}",
+              build: "next build",
+              lint: "eslint app --max-warnings=0",
+              typecheck: "tsc --noEmit -p tsconfig.json",
               test: "node --test",
               gate: "npm test && node scripts/trio-product-gate.mjs",
             },
             dependencies: { next: "15.5.9", react: "19.2.3", "react-dom": "19.2.3" },
-            devDependencies: { typescript: "5.9.3", "@types/react": "19.2.7", "@types/node": "22.19.0" },
+            devDependencies: {
+              typescript: "5.9.3",
+              "@types/react": "19.2.7",
+              "@types/react-dom": "19.2.3",
+              "@types/node": "22.19.0",
+              eslint: "9.39.2",
+              "@eslint/js": "9.39.2",
+              "typescript-eslint": "8.46.4",
+            },
           },
           null,
           2,
@@ -119,7 +126,32 @@ if (layout !== undefined) {
       },
       {
         path: "next.config.js",
-        content: "const nextConfig = { reactStrictMode: true };\nmodule.exports = nextConfig;\n",
+        content: `const nextConfig = {
+  reactStrictMode: true,
+  async rewrites() {
+    return [{ source: "/favicon.ico", destination: "/health" }];
+  },
+};
+module.exports = nextConfig;
+`,
+      },
+      {
+        path: "next-env.d.ts",
+        content: `/// <reference types="next" />
+/// <reference types="next/image-types/global" />
+`,
+      },
+      {
+        path: "eslint.config.mjs",
+        content: `import js from "@eslint/js";
+import tseslint from "typescript-eslint";
+
+export default tseslint.config(
+  { ignores: ["node_modules/**", ".next/**", "dist/**"] },
+  js.configs.recommended,
+  ...tseslint.configs.recommended,
+);
+`,
       },
       {
         path: "tsconfig.json",
@@ -128,13 +160,21 @@ if (layout !== undefined) {
             compilerOptions: {
               target: "ES2022",
               lib: ["dom", "dom.iterable", "es2022"],
+              allowJs: true,
+              skipLibCheck: true,
               strict: true,
-              jsx: "preserve",
+              noEmit: true,
+              esModuleInterop: true,
               module: "esnext",
               moduleResolution: "bundler",
-              noEmit: true,
+              resolveJsonModule: true,
+              isolatedModules: true,
+              jsx: "preserve",
+              incremental: true,
+              plugins: [{ name: "next" }],
             },
-            include: ["app", "next.config.js"],
+            include: ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts"],
+            exclude: ["node_modules"],
           },
           null,
           2,
@@ -142,9 +182,11 @@ if (layout !== undefined) {
       },
       {
         path: "app/layout.tsx",
-        content: `export const metadata = { title: "Product" };
+        content: `import type { ReactNode } from "react";
+
+export const metadata = { title: "Product" };
 export const viewport = { width: "device-width", initialScale: 1 };
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
       <body>
@@ -159,21 +201,39 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       },
       {
         path: "app/page.tsx",
-        content: `async function loadItems() {
+        content: `type Item = { id: string; name: string };
+
+async function loadItems(): Promise<{ items: Item[]; error: string }> {
   const base = process.env.API_BASE_URL || "http://127.0.0.1:3001";
-  const response = await fetch(base + "/items", { cache: "no-store" });
-  if (!response.ok) return [];
-  const body = await response.json();
-  return Array.isArray(body.items) ? body.items : [];
+  try {
+    const response = await fetch(base + "/items", { cache: "no-store" });
+    if (!response.ok) return { items: [], error: "Could not load items." };
+    const body = (await response.json()) as { items?: Item[] };
+    return { items: Array.isArray(body.items) ? body.items : [], error: "" };
+  } catch {
+    return { items: [], error: "Could not load items." };
+  }
 }
+
+export const dynamic = "force-dynamic";
+
 export default async function Page() {
-  const items = await loadItems();
+  const { items, error } = await loadItems();
   return (
     <main>
       <h1>Items</h1>
-      <p>Live data from the backend.</p>
-      <ul>{items.map((item: { id: string; name: string }) => <li key={item.id}>{item.name}</li>)}</ul>
-      <button type="button">Refresh</button>
+      {error !== "" ? <p>{error}</p> : null}
+      {error === "" && items.length === 0 ? <p>No items yet.</p> : null}
+      <ul>
+        {items.map((item) => (
+          <li key={item.id}>{item.name}</li>
+        ))}
+      </ul>
+      <form action="/items" method="post">
+        <label htmlFor="name">Name</label>
+        <input id="name" name="name" required />
+        <button type="submit">Add item</button>
+      </form>
     </main>
   );
 }
@@ -187,27 +247,35 @@ export default async function Page() {
 `,
       },
       {
-        path: "server.js",
-        content: `const { createServer } = require("node:http");
-function start() {
-  const port = Number(process.env.PORT || 3000);
-  createServer((req, res) => {
-    if (req.url === "/health") {
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ status: "ok" }));
-      return;
-    }
-    if (req.url === "/favicon.ico") {
-      res.writeHead(204);
-      res.end();
-      return;
-    }
-    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-    res.end("<!doctype html><html lang=\\"en\\"><head><meta name=\\"viewport\\" content=\\"width=device-width, initial-scale=1\\"><title>Product</title><style>:root{--bg:#ffffff;--fg:#111111;--accent:#0b57d0}body{margin:0;font:16px/1.5 system-ui;color:var(--fg);background:var(--bg)}main{max-width:40rem;margin:0 auto;padding:2rem}button{background:var(--accent);color:#fff;border:0;padding:.75rem 1rem}</style></head><body><header><nav><a href=\\"/\\">Home</a></nav></header><main><h1>Items</h1><p>Live data from the backend.</p><button type=\\"button\\">Refresh</button></main><footer>Product</footer></body></html>");
-  }).listen(port, "0.0.0.0");
+        path: "app/items/route.ts",
+        content: `function apiBase(): string {
+  return process.env.API_BASE_URL || "http://127.0.0.1:3001";
 }
-if (require.main === module) start();
-module.exports = { start };
+
+export async function GET() {
+  const response = await fetch(apiBase() + "/items", { cache: "no-store" });
+  const body = await response.json();
+  return Response.json(body, { status: response.status });
+}
+
+export async function POST(request: Request) {
+  const contentType = request.headers.get("content-type") || "";
+  let name = "";
+  if (contentType.includes("application/json")) {
+    const body = (await request.json()) as { name?: unknown };
+    name = typeof body.name === "string" ? body.name : "";
+  } else {
+    const form = await request.formData();
+    name = String(form.get("name") || "");
+  }
+  const response = await fetch(apiBase() + "/items", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name }),
+  });
+  if (!response.ok) return new Response("Could not add item.", { status: 502 });
+  return Response.redirect(new URL("/", request.url), 303);
+}
 `,
       },
       {
@@ -215,17 +283,26 @@ module.exports = { start };
         content: `const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { readFileSync } = require("node:fs");
-test("home page keeps one primary action and live data copy", () => {
+test("home page fetches live items and posts a new item", () => {
   const page = readFileSync("app/page.tsx", "utf8");
+  const route = readFileSync("app/items/route.ts", "utf8");
   assert.equal(page.includes("fetch("), true);
-  assert.equal(page.includes("Refresh"), true);
+  assert.equal(page.includes("/items"), true);
+  assert.equal(page.includes("Add item"), true);
+  assert.equal(page.includes("item.name"), true);
+  assert.equal(route.includes("POST"), true);
+  assert.equal(route.includes('method: "POST"'), true);
 });
 `,
       },
       {
+        path: ".dockerignore",
+        content: "node_modules\n.next\ndist\n.git\n",
+      },
+      {
         path: "Dockerfile",
         content:
-          'FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nUSER node\nHEALTHCHECK CMD node -e "fetch(\'http://127.0.0.1:\'+(process.env.PORT||3000)+\'/health\').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"\nCMD ["node", "server.js"]\n',
+          'FROM node:22-alpine\nWORKDIR /app\nCOPY package.json ./\nRUN npm install --no-audit --no-fund\nCOPY . .\nRUN npm run build\nENV PORT=3000\nUSER node\nHEALTHCHECK CMD node -e "fetch(\'http://127.0.0.1:\'+(process.env.PORT||3000)+\'/health\').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"\nCMD ["npm", "start"]\n',
       },
     ];
     return files;
