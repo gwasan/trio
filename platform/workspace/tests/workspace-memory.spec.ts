@@ -76,6 +76,7 @@ for (const viewport of [
 
     await page.getByRole("button", { name: "Graph", exact: true }).click();
     await expect(page.locator("[data-memory-view='graph']")).toBeVisible();
+    await expect(memory.locator(".memory-graph svg")).toBeVisible();
     await expect(memory.locator("[data-memory-node]").first()).toBeVisible();
     await memory.locator("[data-memory-node]").first().click();
     await expect(page.getByRole("button", { name: "Edit", exact: true })).toBeVisible();

@@ -149,7 +149,7 @@ async function unlock(context: BrowserContext, root: string, path: string): Prom
   const page = context.pages().at(-1);
   const team = teamOf(path);
   if (page === undefined || team === undefined) return;
-  const heading = page.getByRole("heading", { name: "Password" });
+  const heading = page.getByRole("heading", { name: "Sign in" });
   if (!(await heading.isVisible().catch(() => false))) return;
   await page.getByLabel("Password").fill(passwordFor(root, team));
   await page.getByRole("button", { name: "Open" }).click();

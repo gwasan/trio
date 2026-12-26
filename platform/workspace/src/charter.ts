@@ -195,7 +195,7 @@ export function charterCard(cardId: string, slot: CharterSlot, pendingRequest?: 
     openEnded: true,
     purpose: "charter",
     options: ranked([
-      { id: "type-answer", label: "I will type the answer", detail: "Recommended. Write the product fact in chat." },
+      { id: "type-answer", label: "I will type the answer", detail: "Write the product fact in chat." },
       { id: "skip-slot", label: "Ask me later", detail: "Leave this placeholder unresolved for now." },
     ]),
     context: {

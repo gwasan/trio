@@ -142,10 +142,14 @@ function seedScaleOnce(dataDir: string): void {
 }
 
 async function dismissCharterIfAsked(page: import("@playwright/test").Page): Promise<void> {
-  const choice = page.getByRole("button", { name: /Ask me later|Approve and build/ });
-  await expect(choice.first()).toBeVisible();
-  const later = page.getByRole("button", { name: /Ask me later/ });
-  if (await later.count()) await later.last().click();
+  const last = page.locator("#chat-log [data-message]").last();
+  await expect(last).toContainText(/Ask me later|Approve and build|I drafted a short plan|Charter questions can wait/);
+  const openLater = last.locator("button.option:not(.selected)").filter({ hasText: "Ask me later" });
+  if (await openLater.count()) {
+    await openLater.last().click();
+    await expect(page.locator("#chat-log [data-message]").last()).toContainText("Charter questions can wait");
+  }
+  await expect(page.locator("#chat-log [data-message]").last().getByRole("button", { name: /Approve and build/ })).toBeVisible();
 }
 
 async function assertComposerInViewport(page: import("@playwright/test").Page): Promise<void> {
@@ -188,7 +192,10 @@ for (const viewport of [
     await assertNoOverflow(page);
 
     await page.locator("#message").fill("Add a receipt note on the fare");
+    const notes = page.locator("#chat-log [data-message].user").filter({ hasText: "Add a receipt note on the fare" });
+    const notesBefore = await notes.count();
     await page.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(notes).toHaveCount(notesBefore + 1);
     await dismissCharterIfAsked(page);
     await expect(page.getByRole("button", { name: /Approve and build/ }).first()).toBeVisible();
     await expect(page.locator("#chat-form")).toBeVisible();
@@ -217,7 +224,8 @@ for (const viewport of [
     await expect(page.locator("#task-pager").getByLabel("Page size")).toBeVisible();
     await expect(page.locator("#task-toolbar").getByLabel("Sort")).toBeVisible();
     await expect(page.locator("#task-toolbar").getByRole("button", { name: "Select failed" })).toBeVisible();
-    await expect(page.locator("#task-toolbar").getByRole("button", { name: "Select older than 30d" })).toBeVisible();
+    await expect(page.locator("#task-toolbar").getByRole("button", { name: "Older than 30 days" })).toBeVisible();
+    await expect(page.locator("#task-pager")).toContainText("Showing 1-20");
     const firstPage = await page.locator("#task-list [data-task]").evaluateAll((nodes) =>
       nodes.map((node) => (node as unknown as { getAttribute: (name: string) => string | null }).getAttribute("data-task")),
     );
@@ -225,6 +233,7 @@ for (const viewport of [
     await page.locator("#task-pager").getByRole("button", { name: "Next" }).click();
     await expect(page).toHaveURL(/tab=tasks/);
     await expect(page).toHaveURL(/page=2/);
+    await expect(page.locator("#task-pager")).toContainText("Showing 21-");
     const secondPage = await page.locator("#task-list [data-task]").evaluateAll((nodes) =>
       nodes.map((node) => (node as unknown as { getAttribute: (name: string) => string | null }).getAttribute("data-task")),
     );
@@ -298,9 +307,9 @@ for (const viewport of [
     await expect(page.locator("[data-memory-view='timeline']")).toBeVisible();
     await page.getByRole("button", { name: "Graph", exact: true }).click();
     await expect(page.locator("[data-memory-view='graph']")).toBeVisible();
-    await page.locator("#panel-bots [data-memory-node] h3").first().click();
-    await expect(page.locator(".memory-inspect").getByRole("button", { name: "Edit", exact: true })).toBeVisible();
-    await expect(page.locator(".memory-inspect").getByRole("button", { name: "Archive", exact: true })).toBeVisible();
+    await page.locator("#panel-bots [data-memory-node]").first().click();
+    await expect(page.locator("#inspector").getByRole("button", { name: "Edit", exact: true })).toBeVisible();
+    await expect(page.locator("#inspector").getByRole("button", { name: "Archive", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Close inspector" }).click();
     await expect(page.locator("#inspector")).toBeHidden();
     await page.getByRole("button", { name: "Tree", exact: true }).click();
@@ -372,8 +381,12 @@ test("ranked option cards stay inline and one-tap on 390x844", async ({ page }) 
   await page.setViewportSize({ width: 390, height: 844 });
   await signIn(page, "payments");
   await page.locator("#message").fill("Add a receipt note on the fare");
+  const notes = page.locator("#chat-log [data-message].user").filter({ hasText: "Add a receipt note on the fare" });
+  const notesBefore = await notes.count();
   await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(notes).toHaveCount(notesBefore + 1);
   await dismissCharterIfAsked(page);
+  await expect(page.getByRole("button", { name: /Approve and build/ }).first()).toBeVisible();
   const turn = page.locator("#chat-log [data-message]").last();
   const card = turn.locator("[data-card]").first();
   await expect(card).toBeVisible();

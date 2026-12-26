@@ -60,6 +60,7 @@ test("flow graph starts at Customer and supports expand, collapse, and connectio
   await expect(page.getByRole("button", { name: "Expand all" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Collapse all" })).toBeVisible();
   const customer = page.locator("[data-node='customer']");
+  await expect(customer).toBeVisible();
   await customer.scrollIntoViewIfNeeded();
   await expect(customer).toBeVisible();
   await expect(page.getByRole("heading", { name: "Customer", exact: true })).toBeVisible();
@@ -104,7 +105,8 @@ test("written handoff appears on the customer-first graph", async ({ page }) => 
   await goView(page, "Changes");
   await page.getByRole("button", { name: "Flow Graph", exact: true }).click();
   const customer = page.locator("[data-node='customer']");
+  await expect(customer).toBeVisible();
   await customer.scrollIntoViewIfNeeded();
   await expect(customer).toBeVisible();
-  await expect(page.getByRole("heading", { name: "payments to orders" }).first()).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Payments → Orders" }).first()).toBeVisible();
 });

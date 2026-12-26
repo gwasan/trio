@@ -431,7 +431,8 @@ export function openWorkspaceMemory(options: { readonly dataDir?: string } = {})
     },
     graph(query) {
       const listed = listFiltered({ status: "active", ...query }, false);
-      const ids = new Set(listed.items.map((node) => node.id));
+      const matched = listFiltered({ status: "active", ...query }, true);
+      const ids = new Set(matched.items.map((node) => node.id));
       const edges = db
         .prepare("SELECT * FROM memory_edges ORDER BY created_at, id")
         .all()

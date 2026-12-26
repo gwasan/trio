@@ -6,7 +6,7 @@ import { renderWorkspace } from "../../workspace/src/page.ts";
 
 test("the password gate is a centered card with a 44px field and Open workspace", () => {
   const html = renderPassword("payments", ["payments", "orders"]);
-  assert.match(html, /<h1>Password<\/h1>/);
+  assert.match(html, /<h1>Sign in<\/h1>/);
   assert.match(html, /Open workspace/);
   assert.match(html, /max-width: 400px|width: min\(400px, 100%\)/);
   assert.match(html, /#f6f4ef/);
@@ -29,7 +29,7 @@ test("the workspace drops the tab bar and empty screen pane", () => {
     screenHtml: "<h1>orders</h1><p>No screen in this step.</p>",
   });
   assert.match(html, /Memory &amp; Bots/);
-  assert.match(html, /Message orders/);
+  assert.match(html, /Message the chief of staff for orders/);
   assert.equal(html.includes("nav class=\"tabs\""), false);
   assert.equal(html.includes("No screen in this step."), false);
   assert.equal(html.includes("id=\"live-screen\""), false);
