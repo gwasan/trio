@@ -33,6 +33,7 @@ const state = {
   memoryType: "",
   memoryStatus: "active",
   memoryTeam: "",
+  memorySort: "newest",
   memoryPage: 1,
   memoryPageSize: 20,
   memory: null,
@@ -176,7 +177,12 @@ function currentPageSize() {
 function currentSort() {
   if (state.tab === "tasks") return state.taskSort;
   if (state.tab === "changes") return state.changeSort;
+  if (state.tab === "bots") return state.memorySort;
   return "";
+}
+
+function memorySortOf(value) {
+  return value === "oldest" ? "oldest" : "newest";
 }
 
 function currentArchived() {
@@ -221,6 +227,9 @@ function readUrl() {
     state.memoryPageSize = pageSize;
     state.memoryQuery = query;
     state.memoryStatus = status === "" ? "active" : status;
+    state.memoryType = params.get("type") || "";
+    state.memoryTeam = params.get("team") || "";
+    state.memorySort = memorySortOf(params.get("sort") || "newest");
     if (view === "tree" || view === "timeline" || view === "graph") state.memoryView = view;
   }
 }
@@ -234,7 +243,11 @@ function writeUrl(push) {
   if (currentStatus() && currentStatus() !== "all") params.set("status", currentStatus());
   if (currentSort() && currentSort() !== "newest") params.set("sort", currentSort());
   if (currentArchived()) params.set("archived", "1");
-  if (state.tab === "bots") params.set("view", state.memoryView);
+  if (state.tab === "bots") {
+    params.set("view", state.memoryView);
+    if (state.memoryType) params.set("type", state.memoryType);
+    if (state.memoryTeam) params.set("team", state.memoryTeam);
+  }
   if (state.tab === "changes" && state.graphOpen) params.set("graph", "1");
   const next = location.pathname + "?" + params.toString();
   if (push) history.pushState({}, "", next);
@@ -249,13 +262,16 @@ function pageSizeSelect(current, onChange) {
   return size;
 }
 
-function sortSelect(current, onChange) {
+function sortSelect(current, onChange, includeFailed) {
   const sort = el("select", { "aria-label": "Sort" });
-  for (const value of [["newest", "Newest"], ["oldest", "Oldest"], ["failed", "Failed first"]]) {
+  const options = includeFailed === false
+    ? [["newest", "Newest"], ["oldest", "Oldest"]]
+    : [["newest", "Newest"], ["oldest", "Oldest"], ["failed", "Failed first"]];
+  for (const value of options) {
     sort.append(el("option", { value: value[0], text: value[1] }));
   }
   sort.value = current;
-  sort.addEventListener("change", () => onChange(sortOf(sort.value)));
+  sort.addEventListener("change", () => onChange(includeFailed === false ? memorySortOf(sort.value) : sortOf(sort.value)));
   return sort;
 }
 

@@ -105,6 +105,7 @@ test("memory tree and graph views paginate instead of dumping every node", () =>
         content: `Paged memory ${index}`,
         team: "payments",
         sourceRef: `seed:${index}`,
+        createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString(),
       });
     }
     const tree = memory.tree({ status: "active", page: 1, pageSize: 10 });
@@ -118,6 +119,10 @@ test("memory tree and graph views paginate instead of dumping every node", () =>
     assert.equal(graph.total, 25);
     assert.equal(graph.page, 2);
     assert.equal(graph.pageSize, 10);
+    const newest = memory.listNodes({ status: "active", sort: "newest", pageSize: 25 });
+    const oldest = memory.listNodes({ status: "active", sort: "oldest", pageSize: 25 });
+    assert.equal(newest.items[0]?.title, "Window 24");
+    assert.equal(oldest.items[0]?.title, "Window 0");
   } finally {
     memory.close();
     rmSync(dataDir, { recursive: true, force: true });

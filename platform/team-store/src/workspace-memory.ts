@@ -51,6 +51,7 @@ export type MemoryListQuery = {
   readonly query?: string;
   readonly page?: number;
   readonly pageSize?: number;
+  readonly sort?: string;
 };
 
 export type MemoryPage = {
@@ -292,9 +293,10 @@ export function openWorkspaceMemory(options: { readonly dataDir?: string } = {})
     const paging = pageOf(query);
     const totalRow = db.prepare(`SELECT COUNT(*) AS n FROM memory_nodes ${where}`).get(...params);
     const total = Number(asRow(totalRow).n ?? 0);
+    const order = query?.sort === "oldest" ? "updated_at ASC, id ASC" : "updated_at DESC, id DESC";
     const sql = unbounded
-      ? `SELECT * FROM memory_nodes ${where} ORDER BY updated_at DESC, id DESC`
-      : `SELECT * FROM memory_nodes ${where} ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?`;
+      ? `SELECT * FROM memory_nodes ${where} ORDER BY ${order}`
+      : `SELECT * FROM memory_nodes ${where} ORDER BY ${order} LIMIT ? OFFSET ?`;
     const rows = unbounded ? db.prepare(sql).all(...params) : db.prepare(sql).all(...params, paging.pageSize, paging.offset);
     return {
       items: rows.map((row) => nodeFromRow(row)),

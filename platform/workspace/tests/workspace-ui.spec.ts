@@ -260,6 +260,18 @@ for (const viewport of [
     await page.locator("#panel-bots").getByRole("button", { name: "Next" }).click();
     await expect(page.locator("[data-memory-view='tree']")).toBeVisible();
     await expect(page).toHaveURL(/tab=bots/);
+    await page.locator("#panel-bots").getByLabel("Filter by type").selectOption("GlossaryTerm");
+    await page.locator("#panel-bots").getByLabel("Filter by team").fill("payments");
+    await page.locator("#panel-bots").getByLabel("Filter by team").press("Tab");
+    await page.locator("#panel-bots").getByLabel("Sort").selectOption("oldest");
+    await expect(page).toHaveURL(/type=GlossaryTerm/);
+    await expect(page).toHaveURL(/team=payments/);
+    await expect(page).toHaveURL(/sort=oldest/);
+    await page.reload();
+    await expect(page.getByRole("button", { name: "Bots & Memory", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(page.locator("#panel-bots").getByLabel("Filter by type")).toHaveValue("GlossaryTerm");
+    await expect(page.locator("#panel-bots").getByLabel("Filter by team")).toHaveValue("payments");
+    await expect(page.locator("#panel-bots").getByLabel("Sort")).toHaveValue("oldest");
     await assertNoOverflow(page);
 
     expect(errors.pageErrors).toEqual([]);

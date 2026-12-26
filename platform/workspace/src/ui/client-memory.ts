@@ -8,6 +8,7 @@ export function workspaceClientMemory(): string {
   if (state.memoryType) params.set("type", state.memoryType);
   if (state.memoryTeam) params.set("team", state.memoryTeam);
   if (state.memoryQuery) params.set("q", state.memoryQuery);
+  params.set("sort", state.memorySort || "newest");
   return params.toString();
 }
 
@@ -171,6 +172,13 @@ function paintMemory() {
     paintBots();
   });
   filters.append(search, type, status, teamFilter);
+  filters.append(sortSelect(state.memorySort, async (value) => {
+    state.memorySort = value;
+    state.memoryPage = 1;
+    writeUrl(true);
+    await loadMemory();
+    paintBots();
+  }, false));
   filters.append(el("button", {
     type: "button",
     class: "ghost",

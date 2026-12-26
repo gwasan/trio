@@ -120,6 +120,7 @@ function memoryQuery(url: URL): {
   query?: string;
   page?: number;
   pageSize?: number;
+  sort?: string;
 } {
   const type = url.searchParams.get("type") ?? "";
   const status = url.searchParams.get("status") ?? "";
@@ -128,6 +129,7 @@ function memoryQuery(url: URL): {
   const page = Number(url.searchParams.get("page") ?? "");
   const pageSize = Number(url.searchParams.get("pageSize") ?? "");
   const view = url.searchParams.get("view") ?? "";
+  const sort = url.searchParams.get("sort") ?? "";
   return {
     ...(view === "" ? {} : { view }),
     ...(type === "" ? {} : { type: type as MemoryNodeType }),
@@ -136,6 +138,7 @@ function memoryQuery(url: URL): {
     ...(query === "" ? {} : { query }),
     ...(Number.isInteger(page) && page > 0 ? { page } : {}),
     ...(Number.isInteger(pageSize) && pageSize > 0 ? { pageSize } : {}),
+    ...(sort === "newest" || sort === "oldest" ? { sort } : {}),
   };
 }
 
@@ -295,6 +298,7 @@ export async function handleWorkspaceRequest(input: {
           ...(query.query === undefined ? {} : { query: query.query }),
           ...(query.page === undefined ? {} : { page: query.page }),
           ...(query.pageSize === undefined ? {} : { pageSize: query.pageSize }),
+          ...(query.sort === undefined ? {} : { sort: query.sort }),
         };
         if (query.view === "tree") {
           send(input.res, 200, "application/json; charset=utf-8", JSON.stringify(memory.tree(listQuery)));

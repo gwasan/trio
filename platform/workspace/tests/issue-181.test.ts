@@ -230,6 +230,14 @@ test("memory tree and graph HTTP views honour page and pageSize", async () => {
       assert.equal(graphBody.page, 2);
       assert.equal(graphBody.pageSize, 10);
       assert.equal(graphBody.total >= 25, true);
+
+      const oldest = await fetch(`${base}/team/payments/memory?status=active&type=Decision&q=HTTP&sort=oldest&pageSize=25`, { headers });
+      assert.equal(oldest.status, 200);
+      const oldestBody = (await oldest.json()) as { items: Array<{ title: string }> };
+      assert.equal(oldestBody.items[0]?.title, "HTTP 0");
+      const newest = await fetch(`${base}/team/payments/memory?status=active&type=Decision&q=HTTP&sort=newest&pageSize=25`, { headers });
+      const newestBody = (await newest.json()) as { items: Array<{ title: string }> };
+      assert.equal(newestBody.items[0]?.title, "HTTP 24");
     },
     (dir) => {
       const memory = openWorkspaceMemory({ dataDir: dir });
@@ -242,6 +250,7 @@ test("memory tree and graph HTTP views honour page and pageSize", async () => {
             content: `HTTP memory ${index}`,
             team: "payments",
             sourceRef: `seed:${index}`,
+            createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString(),
           });
         }
       } finally {
