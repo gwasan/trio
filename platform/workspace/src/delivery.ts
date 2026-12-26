@@ -4,10 +4,14 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import type { ModelProvider } from "../../model-provider/src/index.ts";
+import { apiContractPrompt, recordApiContracts } from "./api-contract.ts";
 import { checkoutPath } from "./config.ts";
+import { productCheckoutPath } from "./generate-products.ts";
 import { checkoutHasAutomatedTests, ensureNodeModulesIgnored, generateProduct } from "./generate.ts";
+import { refreshRepoMemory } from "./memory-refresh.ts";
 import { productDockerfileProblems } from "./product-gate.ts";
 import type { TargetRepo } from "./schema.ts";
+import { openWorkspaceMemory } from "../../team-store/src/workspace-memory.ts";
 
 export type DeliveryMode = "github" | "local";
 
@@ -73,6 +77,36 @@ function localId(team: string, title: string): string {
 
 function hasTestFile(root: string): boolean {
   return checkoutHasAutomatedTests(root);
+}
+
+function contractContext(dataDir: string | undefined, team: string, root: string, repo: TargetRepo | undefined): string {
+  if (dataDir === undefined || dataDir === "") return "";
+  const memory = openWorkspaceMemory({ dataDir });
+  try {
+    refreshRepoMemory(memory, {
+      team,
+      targetRoot: root,
+      targetRepos: repo === undefined ? [] : [repo],
+    });
+    return apiContractPrompt(memory);
+  } finally {
+    memory.close();
+  }
+}
+
+function recordContracts(dataDir: string | undefined, team: string, root: string, repo: TargetRepo | undefined): void {
+  if (dataDir === undefined || dataDir === "") return;
+  const memory = openWorkspaceMemory({ dataDir });
+  try {
+    recordApiContracts(memory, { root, team });
+    refreshRepoMemory(memory, {
+      team,
+      targetRoot: root,
+      targetRepos: repo === undefined ? [] : [repo],
+    });
+  } finally {
+    memory.close();
+  }
 }
 
 function trioOwnedCheckout(root: string): boolean {
@@ -203,7 +237,10 @@ async function deliverOnGitHub(input: {
       provider: input.provider,
       issues: openHandoffIssues(repo),
       ...(input.dataDir === undefined ? {} : { dataDir: input.dataDir }),
+      ...(repo.stack === undefined ? {} : { stack: repo.stack }),
+      contracts: contractContext(input.dataDir, input.team, checkout, repo),
     });
+    recordContracts(input.dataDir, input.team, checkout, repo);
     if (built.unavailable) {
       generationUnavailable = true;
     } else {
@@ -317,6 +354,7 @@ export async function runEngineer(input: {
   readonly targetRoot?: string;
   readonly provider?: ModelProvider;
   readonly dataDir?: string;
+  readonly configRoot?: string;
 }): Promise<EngineerResult> {
   const repo = input.repos[0];
   const humanGoal = input.humanGoal ?? input.title;
@@ -326,48 +364,91 @@ export async function runEngineer(input: {
   const commit = createHash("sha256").update(`${branch}:${input.title}`).digest("hex");
 
   if (deliveryMode(input.repos) === "github" && repo !== undefined) {
-    const checkout = checkoutPath(input.teamDir, repo);
-    return deliverOnGitHub({
-      team: input.team,
-      title: input.title,
-      humanGoal,
-      plan,
-      repo,
-      checkout,
-      id,
-      branch,
-      commit,
-      ...(input.provider === undefined ? {} : { provider: input.provider }),
-      ...(input.dataDir === undefined ? {} : { dataDir: input.dataDir }),
-    });
+    const results: EngineerResult[] = [];
+    for (const target of input.repos) {
+      const checkout = checkoutPath(input.teamDir, target);
+      results.push(
+        await deliverOnGitHub({
+          team: input.team,
+          title: input.title,
+          humanGoal,
+          plan,
+          repo: target,
+          checkout,
+          id,
+          branch,
+          commit,
+          ...(input.provider === undefined ? {} : { provider: input.provider }),
+          ...(input.dataDir === undefined ? {} : { dataDir: input.dataDir }),
+        }),
+      );
+    }
+    const first = results[0];
+    if (first === undefined) {
+      return {
+        mode: "github",
+        issueUrl: "",
+        pullUrl: "",
+        branch,
+        commit,
+        checks: [],
+      };
+    }
+    return {
+      ...first,
+      checks: results.flatMap((result) => result.checks),
+    };
   }
 
   const checks: { name: string; ok: boolean; detail: string }[] = [];
-  if (input.targetRoot !== undefined && existsSync(input.targetRoot)) {
-    const listed = run("git", ["-C", input.targetRoot, "rev-parse", "--is-inside-work-tree"]);
-    checks.push({
-      name: "target-root",
-      ok: listed.ok,
-      detail: listed.ok ? "Target checkout is a git work tree." : listed.out || "Target checkout is missing git.",
-    });
-    if (input.provider !== undefined && listed.ok) {
-      const built = await generateProduct({
-        checkout: input.targetRoot,
-        team: input.team,
-        title: input.title,
-        provider: input.provider,
-        ...(input.dataDir === undefined ? {} : { dataDir: input.dataDir }),
+  const localRoots: { readonly checkout: string; readonly repo: TargetRepo | undefined }[] = [];
+  if (input.configRoot !== undefined) {
+    for (const target of input.repos) {
+      if (target.path === undefined || target.path === "") continue;
+      const checkout = productCheckoutPath(input.configRoot, {
+        name: target.name,
+        repo: target.repo,
+        defaultBranch: target.defaultBranch,
+        role: target.role ?? "fullstack",
+        stack: target.stack ?? "node",
+        path: target.path,
       });
-      if (!built.unavailable) {
-        checks.push({ name: "generate", ok: built.ok, detail: built.detail });
-        checks.push({
-          name: "generated-tests",
-          ok: built.ok,
-          detail: built.ok ? `Generated automated tests passed.\n${built.detail}` : built.detail.slice(0, 2500),
-        });
-      }
+      if (existsSync(checkout)) localRoots.push({ checkout, repo: target });
     }
-    if (!trioOwnedCheckout(input.targetRoot)) checks.push(...productStandardChecks(input.targetRoot));
+  }
+  if (localRoots.length === 0 && input.targetRoot !== undefined && existsSync(input.targetRoot)) {
+    localRoots.push({ checkout: input.targetRoot, repo });
+  }
+  if (localRoots.length > 0) {
+    for (const local of localRoots) {
+      const listed = run("git", ["-C", local.checkout, "rev-parse", "--is-inside-work-tree"]);
+      checks.push({
+        name: "target-root",
+        ok: listed.ok,
+        detail: listed.ok ? "Target checkout is a git work tree." : listed.out || "Target checkout is missing git.",
+      });
+      if (input.provider !== undefined && listed.ok) {
+        const built = await generateProduct({
+          checkout: local.checkout,
+          team: input.team,
+          title: input.title,
+          provider: input.provider,
+          ...(input.dataDir === undefined ? {} : { dataDir: input.dataDir }),
+          ...(local.repo?.stack === undefined ? {} : { stack: local.repo.stack }),
+          contracts: contractContext(input.dataDir, input.team, local.checkout, local.repo),
+        });
+        recordContracts(input.dataDir, input.team, local.checkout, local.repo);
+        if (!built.unavailable) {
+          checks.push({ name: "generate", ok: built.ok, detail: built.detail });
+          checks.push({
+            name: "generated-tests",
+            ok: built.ok,
+            detail: built.ok ? `Generated automated tests passed.\n${built.detail}` : built.detail.slice(0, 2500),
+          });
+        }
+      }
+      if (!trioOwnedCheckout(local.checkout)) checks.push(...productStandardChecks(local.checkout));
+    }
   } else {
     checks.push({ name: "target-root", ok: true, detail: "Local mode uses a recorded commit without a remote checkout." });
   }

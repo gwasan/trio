@@ -2,6 +2,9 @@ export type TargetRepo = {
   readonly name: string;
   readonly repo: string;
   readonly defaultBranch: string;
+  readonly role?: "frontend" | "backend" | "fullstack";
+  readonly stack?: string;
+  readonly path?: string;
 };
 
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -62,6 +65,12 @@ export function parseTargetRepoList(values: readonly string[]): TargetRepo[] {
 
 export function targetRepoYaml(repos: readonly TargetRepo[]): string {
   return repos
-    .map((repo) => `  - name: ${repo.name}\n    repo: ${repo.repo}\n    defaultBranch: ${repo.defaultBranch}`)
+    .map((repo) => {
+      const lines = [`  - name: ${repo.name}`, `    repo: ${repo.repo}`, `    defaultBranch: ${repo.defaultBranch}`];
+      if (repo.role !== undefined) lines.push(`    role: ${repo.role}`);
+      if (repo.stack !== undefined) lines.push(`    stack: ${repo.stack}`);
+      if (repo.path !== undefined) lines.push(`    path: ${repo.path}`);
+      return lines.join("\n");
+    })
     .join("\n");
 }

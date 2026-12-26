@@ -5,6 +5,7 @@ import { z } from "zod";
 import { openTeamStore } from "../../team-store/src/index.ts";
 import { loadConfiguredTeams, loadTargetRepos, resolveDataDir, resolveTargetRoot } from "./config.ts";
 import { handleChat, handleSelect, snapshot, type EngineContext } from "./engine.ts";
+import { loadProductWorkspace, roleModel } from "./product-config.ts";
 import { createWorkspaceProvider } from "./provider.ts";
 import { BOT_ID, TEAM_NAME, chatRequestSchema, selectRequestSchema } from "./schema.ts";
 
@@ -43,7 +44,11 @@ function contextFor(input: z.infer<typeof workspaceToolTeamSchema>): EngineConte
   const repos = loadTargetRepos(input.root, input.team);
   const store = openTeamStore({ team: input.team, dataDir: resolveDataDir(input.dataDir, input.root) });
   const targetRoot = resolveTargetRoot(input.team, repos, input.root, dirname(store.file));
-  const provider = createWorkspaceProvider();
+  const workspace = loadProductWorkspace(input.root);
+  const chatModel = roleModel(workspace, "chat") ?? roleModel(workspace, "chief_of_staff");
+  const engineerModel = roleModel(workspace, "engineer");
+  const provider = chatModel === undefined ? createWorkspaceProvider() : createWorkspaceProvider(chatModel);
+  const engineerProvider = engineerModel === undefined ? provider : createWorkspaceProvider(engineerModel);
   return {
     team: input.team,
     store,
@@ -53,6 +58,7 @@ function contextFor(input: z.infer<typeof workspaceToolTeamSchema>): EngineConte
     dataDir: resolveDataDir(input.dataDir, input.root),
     ...(targetRoot === undefined ? {} : { targetRoot }),
     ...(provider === undefined ? {} : { provider }),
+    ...(engineerProvider === undefined ? {} : { engineerProvider }),
     actor: input.team,
   };
 }

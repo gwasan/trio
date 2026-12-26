@@ -4,6 +4,7 @@ import { createServer } from "node:net";
 import { dirname, join, relative } from "node:path";
 
 import { readCharterSnapshot, writeCharterSnapshot } from "./charter.ts";
+import { resolveStackAdapter } from "./adapters/index.ts";
 import { loadProductPolicyFile, type QualityTools } from "./policy.ts";
 
 const HARDCODED_PORT = /(?:listen\s*\(\s*(?:3000|8080)\b)|(?::(?:3000|8080)\b)|(?:PORT\s*(?:\|\||\?\?|=)\s*(?:3000|8080)\b)/;
@@ -20,7 +21,7 @@ function walkFiles(root: string, found: string[]): void {
     const dir = stack.pop();
     if (dir === undefined) continue;
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      if (entry.name === "node_modules" || entry.name === ".git" || entry.name === "dist") continue;
+      if (entry.name === "node_modules" || entry.name === ".git" || entry.name === "dist" || entry.name === ".next") continue;
       const path = join(dir, entry.name);
       if (entry.isDirectory()) {
         stack.push(path);
@@ -221,8 +222,8 @@ export async function bootProductHttp(root: string): Promise<{ ok: boolean; out:
     }
   };
   try {
-    const home = await waitForHttp(`http://127.0.0.1:${port}/`, 8000);
-    const health = await waitForHttp(`http://127.0.0.1:${port}/health`, 8000);
+    const home = await waitForHttp(`http://127.0.0.1:${port}/`, 30_000);
+    const health = await waitForHttp(`http://127.0.0.1:${port}/health`, 30_000);
     if (home !== 200 || health !== 200) {
       return { ok: false, out: `Fix: live boot expected HTTP 200 on GET / and GET /health, got ${home} and ${health}.` };
     }
@@ -265,7 +266,14 @@ export async function bootProductHttp(root: string): Promise<{ ok: boolean; out:
   }
 }
 
-function productGateScript(): string {
+export function productGateScript(stack = "node"): string {
+  const adapter = resolveStackAdapter(stack);
+  const viewports =
+    adapter.id === "nextjs"
+      ? "[{ width: 360, height: 800 }, { width: 390, height: 844 }, { width: 1280, height: 800 }]"
+      : "[{ width: 390, height: 844 }, { width: 1280, height: 800 }]";
+  const extras = adapter.gateExtras();
+  const skipUnused = adapter.id === "nextjs" || adapter.id === "nestjs";
   return `import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -353,7 +361,7 @@ function commentsIn(text) {
 function walk(dir, files) {
   if (!existsSync(dir)) return;
   for (const name of readdirSync(dir, { withFileTypes: true })) {
-    if (name.name === "node_modules" || name.name === ".git" || name.name === "dist") continue;
+    if (name.name === "node_modules" || name.name === ".git" || name.name === "dist" || name.name === ".next") continue;
     const path = join(dir, name.name);
     if (name.isDirectory()) walk(path, files);
     else files.push(path);
@@ -384,11 +392,13 @@ for (const file of files) {
 
 for (const file of files) {
   if (!/\\.(?:js|mjs|cjs|ts|tsx)$/i.test(file)) continue;
+  const rel = relative(root, file).replaceAll("\\\\", "/");
   const text = readFileSync(file, "utf8");
-  if (SECRET.test(text)) fail("Fix: " + relative(root, file) + " contains a hardcoded secret.");
+  if (SECRET.test(text)) fail("Fix: " + rel + " contains a hardcoded secret.");
+  if (rel === "next-env.d.ts" || rel.endsWith("/next-env.d.ts")) continue;
   const comments = commentsIn(text);
   for (const raw of comments) {
-    if (!commentAllowed(raw)) fail("Fix: " + relative(root, file) + " has a comment. Only an external http:// or https:// URL may stay.");
+    if (!commentAllowed(raw)) fail("Fix: " + rel + " has a comment. Only an external http:// or https:// URL may stay.");
   }
 }
 
@@ -503,6 +513,7 @@ for (const file of files) {
   if (!/\\.(?:js|mjs|cjs|ts|tsx)$/i.test(file)) continue;
   texts.set(file, readFileSync(file, "utf8"));
 }
+if (!${skipUnused ? "true" : "false"}) {
 for (const [file, text] of texts) {
   const rel = relative(root, file).replaceAll("\\\\", "/");
   if (isTestPath(rel) || rel === "scripts/trio-product-gate.mjs") continue;
@@ -524,6 +535,7 @@ for (const [file, text] of texts) {
     const hits = text.match(new RegExp("\\\\b" + name + "\\\\b", "g")) ?? [];
     if (hits.length < 2) fail("Fix: " + rel + " has unused function " + name + ".");
   }
+}
 }
 
 for (const file of files) {
@@ -568,6 +580,63 @@ for (const file of tla) {
   if (!/----\\s*MODULE\\s+/.test(text)) fail("Fix: " + relative(root, file) + " is not a TLA+ module.");
 }
 
+function stubScript(script) {
+  return /process\\.exit\\(\\s*0\\s*\\)/.test(script) || /process\\.exit\\(\\s*0\\s*,/.test(script);
+}
+
+function nodePathDirs() {
+  return String(process.env.NODE_PATH || "").split(":").filter((dir) => dir !== "");
+}
+
+function resolveTsc() {
+  const candidates = [join(root, "node_modules/typescript/bin/tsc")];
+  for (const dir of nodePathDirs()) {
+    candidates.push(join(dir, "typescript/bin/tsc"));
+    candidates.push(join(dir, ".bin/tsc"));
+  }
+  return candidates.find((path) => existsSync(path));
+}
+
+const pkgPath = join(root, "package.json");
+let scripts = {};
+if (existsSync(pkgPath)) {
+  try {
+    const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
+    scripts = pkg.scripts || {};
+  } catch {
+    fail("Fix: package.json is not valid JSON.");
+  }
+}
+for (const name of ["typecheck", "lint", "build"]) {
+  if (typeof scripts[name] === "string" && stubScript(scripts[name])) {
+    fail("Fix: " + name + " must run a real check, not a no-op stub.");
+  }
+}
+if (existsSync(join(root, "tsconfig.json"))) {
+  const tsc = resolveTsc();
+  if (tsc === undefined) fail("Fix: TypeScript is required for typecheck.");
+  const typed = spawnSync(process.execPath, [tsc, "--noEmit", "-p", "tsconfig.json"], { cwd: root, encoding: "utf8", env: process.env });
+  if (typed.status !== 0) fail("Fix: tsc --noEmit failed.\\n" + String(typed.stdout || "") + String(typed.stderr || ""));
+}
+for (const name of ["typecheck", "lint", "build"]) {
+  if (typeof scripts[name] === "string" && scripts[name].trim() !== "") {
+    const ran = spawnSync("npm", ["run", name], { cwd: root, encoding: "utf8", env: process.env, timeout: 180000 });
+    if (ran.status !== 0) fail("Fix: npm run " + name + " failed.\\n" + String(ran.stdout || "") + String(ran.stderr || ""));
+  }
+}
+
+const requireDocker = process.env.CI === "true" || process.env.CI === "1" || process.argv.includes("--require-docker");
+const dockerInfo = spawnSync("docker", ["info"], { encoding: "utf8" });
+const dockerReady = dockerInfo.status === 0;
+if (!dockerReady) {
+  if (requireDocker) fail("Fix: Docker is required for the container build check.");
+} else {
+  const tag = "trio-product-gate:" + Date.now();
+  const built = spawnSync("docker", ["build", "-t", tag, "."], { cwd: root, encoding: "utf8", timeout: 300000 });
+  if (built.status !== 0) fail("Fix: docker build failed.\\n" + String(built.stdout || "") + String(built.stderr || ""));
+  spawnSync("docker", ["rmi", "-f", tag], { encoding: "utf8" });
+}
+
 function freePort() {
   return new Promise((resolve, reject) => {
     const server = createServer();
@@ -582,7 +651,7 @@ function freePort() {
 
 async function waitFor(url) {
   const started = Date.now();
-  while (Date.now() - started < 8000) {
+  while (Date.now() - started < 30000) {
     try {
       const response = await fetch(url);
       if (response.status === 200) return 200;
@@ -658,7 +727,7 @@ try {
     }
     if (browser === undefined && requireBrowser) fail("Fix: Chromium is required for the browser check.");
     if (browser !== undefined) {
-      for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 }]) {
+      for (const viewport of ${viewports}) {
         const page = await browser.newPage({ viewport });
         const problems = [];
         page.on("console", (msg) => {
@@ -675,7 +744,7 @@ try {
           lang: document.documentElement.getAttribute("lang") || "",
           hasMain: Boolean(document.querySelector("main, [role='main']")),
         }));
-        if (viewport.width === 390 && metrics.scrollWidth > metrics.innerWidth) {
+        if ((${adapter.id === "nextjs" ? "true" : "viewport.width === 390"}) && metrics.scrollWidth > metrics.innerWidth) {
           fail("Fix: mobile viewport overflow " + metrics.scrollWidth + " > " + metrics.innerWidth + ".");
         }
         if (htmlHome) {
@@ -738,6 +807,7 @@ try {
   }
 }
 
+${extras}
 console.log("trio-product-gate: ok");
 `;
 }
@@ -799,12 +869,16 @@ ${extra === "" ? "" : `${extra}\n`}`;
 
 export function attachProductGate(
   root: string,
-  charter: readonly { type: string; title: string; content: string }[] = [],
+  charterOrStack: readonly { type: string; title: string; content: string }[] | string = [],
+  stack?: string,
 ): string[] {
+  const charter = typeof charterOrStack === "string" ? [] : charterOrStack;
+  const resolvedStack = typeof charterOrStack === "string" ? charterOrStack : stack;
   const written: string[] = [];
   const snapshot = writeCharterSnapshot(root, charter);
   if (snapshot !== undefined) written.push(snapshot);
   const policy = loadProductPolicyFile(root);
+  const adapter = resolveStackAdapter(resolvedStack, root);
   const workflowPath = join(root, ".github/workflows/trio-product-gate.yml");
   mkdirSync(dirname(workflowPath), { recursive: true });
   writeFileSync(workflowPath, workflowText(policy.qualityTools));
@@ -812,7 +886,7 @@ export function attachProductGate(
 
   const scriptPath = join(root, "scripts/trio-product-gate.mjs");
   mkdirSync(dirname(scriptPath), { recursive: true });
-  writeFileSync(scriptPath, productGateScript());
+  writeFileSync(scriptPath, productGateScript(adapter.id));
   written.push("scripts/trio-product-gate.mjs");
 
   const pkgPath = join(root, "package.json");

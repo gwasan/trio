@@ -4,12 +4,18 @@ export const TEAM_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 export const BOT_ID = /^[a-z][a-z0-9-]{0,63}$/;
 export const CARD_ID = /^[A-Za-z0-9._:-]{1,128}$/;
 
+export const productRoleSchema = z.enum(["frontend", "backend", "fullstack"]);
+export const productStackSchema = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/);
+
 export const targetRepoSchema = z
   .object({
     name: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
     repo: z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/),
     defaultBranch: z.string().regex(/^[A-Za-z0-9._/-]{1,128}$/),
     deployUrl: z.string().regex(/^https:\/\/\S+$/).optional(),
+    role: productRoleSchema.optional(),
+    stack: productStackSchema.optional(),
+    path: z.string().regex(/^[A-Za-z0-9._/-]{1,128}$/).optional(),
   })
   .strict();
 
@@ -72,6 +78,7 @@ export const memoryNodeTypeSchema = z.enum([
   "GlossaryTerm",
   "Repository",
   "ServiceContract",
+  "ApiContract",
   "Decision",
   "Squad",
 ]);
