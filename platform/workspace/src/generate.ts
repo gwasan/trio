@@ -498,7 +498,8 @@ function packageJsonNeedsInstall(root: string): boolean {
 }
 
 function childEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = productCheckEnv({ ...process.env, NODE_ENV: "development" });
+  const env: NodeJS.ProcessEnv = productCheckEnv({ ...process.env });
+  delete env.NODE_ENV;
   let dir = dirname(fileURLToPath(import.meta.url));
   while (dir !== dirname(dir)) {
     const modules = join(dir, "node_modules");
@@ -540,7 +541,7 @@ function installDependencies(root: string): { ok: boolean; out: string } {
     cwd: root,
     encoding: "utf8",
     timeout: 120_000,
-    env: childEnv(),
+    env: { ...childEnv(), NODE_ENV: "development" },
   });
   dropStrayNpmLock(root, hadNpmLock);
   const out = `${result.stdout ?? ""}${result.stderr ?? ""}`.trim();

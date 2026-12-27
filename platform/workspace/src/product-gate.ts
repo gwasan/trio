@@ -655,9 +655,11 @@ if (existsSync(join(root, "tsconfig.json"))) {
   const typed = spawnSync(process.execPath, [tsc, "--noEmit", "-p", "tsconfig.json"], { cwd: root, encoding: "utf8", env: process.env });
   if (typed.status !== 0) fail("Fix: tsc --noEmit failed.\\n" + String(typed.stdout || "") + String(typed.stderr || ""));
 }
+const checkEnv = { ...process.env };
+delete checkEnv.NODE_ENV;
 for (const name of ["typecheck", "lint", "build"]) {
   if (typeof scripts[name] === "string" && scripts[name].trim() !== "") {
-    const ran = spawnSync("npm", ["run", name], { cwd: root, encoding: "utf8", env: process.env, timeout: 180000 });
+    const ran = spawnSync("npm", ["run", name], { cwd: root, encoding: "utf8", env: checkEnv, timeout: 180000 });
     if (ran.status !== 0) fail("Fix: npm run " + name + " failed.\\n" + String(ran.stdout || "") + String(ran.stderr || ""));
   }
 }
