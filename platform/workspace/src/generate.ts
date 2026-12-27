@@ -638,6 +638,7 @@ const PROTECTED_SCAFFOLD_PATHS = new Set([
 
 const FRAMEWORK_PACKAGES = ["next", "@nestjs/core"] as const;
 const PRESERVED_SCRIPTS = ["build", "start", "test"] as const;
+const CONFLICTING_HTTP_FRAMEWORKS = ["express", "fastify", "koa"] as const;
 const NODE_BUILTINS = new Set([
   "assert",
   "buffer",
@@ -756,12 +757,30 @@ export function scaffoldManifestProblems(
         : {};
     const originalScripts =
       originalPackage.scripts !== undefined && typeof originalPackage.scripts === "object" ? originalPackage.scripts : {};
+    const frameworkRepo = FRAMEWORK_PACKAGES.some((framework) => originalDeps.has(framework));
     for (const script of PRESERVED_SCRIPTS) {
-      if (typeof originalScripts[script] !== "string" || originalScripts[script].trim() === "") continue;
-      if (typeof nextScripts[script] !== "string" || nextScripts[script].trim() === "") {
+      const originalScript = originalScripts[script];
+      if (typeof originalScript !== "string" || originalScript.trim() === "") continue;
+      const nextScript = nextScripts[script];
+      if (typeof nextScript !== "string" || nextScript.trim() === "") {
         problems.push(
           `Fix: keep the existing framework and package.json scripts intact. Preserve the ${script} script in package.json.`,
         );
+        continue;
+      }
+      if (frameworkRepo && nextScript.trim() !== originalScript.trim()) {
+        problems.push(
+          `Fix: keep the original scripts.build, scripts.start, and scripts.test values unchanged in package.json. The ${script} script must stay "${originalScript.trim()}".`,
+        );
+      }
+    }
+    if (frameworkRepo) {
+      for (const server of CONFLICTING_HTTP_FRAMEWORKS) {
+        if (nextDeps.has(server) && !originalDeps.has(server)) {
+          problems.push(
+            `Fix: do not add ${server} to package.json. Keep the existing framework and the original scripts.build, scripts.start, and scripts.test values unchanged.`,
+          );
+        }
       }
     }
   }
@@ -802,7 +821,7 @@ function restoreProtectedScaffold(
 ): void {
   for (const file of files) {
     const path = file.path.replaceAll("\\", "/");
-    if (!PROTECTED_SCAFFOLD_PATHS.has(path)) continue;
+    if (!PROTECTED_SCAFFOLD_PATHS.has(path) && path !== "package.json") continue;
     rememberOriginal(root, path, originals);
     const original = originals.get(path);
     const full = join(root, path);
@@ -1130,6 +1149,7 @@ export async function generateProduct(input: {
     productName === ""
       ? ""
       : `Include the resolved product name ${productName} in the repo primary surface or spec file: ${productNameScanHint(productName)}`;
+  rememberOriginal(input.checkout, "package.json", originals);
   rememberOriginal(input.checkout, ".trio/charter.json", originals);
   const snapshot = writeCharterSnapshot(input.checkout, charterHints);
   if (snapshot !== undefined) written.add(snapshot);

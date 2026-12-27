@@ -123,6 +123,73 @@ test("package.json rewrites cannot drop next or @nestjs/core or destroy build st
   }
 });
 
+test("package.json rewrites that keep next but change build or start scripts or add express are rejected and delivery leaves package.json unchanged", async () => {
+  const checkout = mkdtempSync(join(tmpdir(), "trio-224-script-change-"));
+  const dataDir = mkdtempSync(join(tmpdir(), "trio-224-script-change-data-"));
+  const original = nextPackage();
+  const changedScripts = `${JSON.stringify(
+    {
+      name: "lookup-web",
+      scripts: { build: "node server.js", start: "node server.js", test: "node --test" },
+      dependencies: { next: "15.5.9", react: "19.2.3", "react-dom": "19.2.3" },
+    },
+    null,
+    2,
+  )}\n`;
+  const addedExpress = `${JSON.stringify(
+    {
+      name: "lookup-web",
+      scripts: { build: "next build", start: "next start", test: "node --test" },
+      dependencies: { next: "15.5.9", react: "19.2.3", "react-dom": "19.2.3", express: "4.21.2" },
+    },
+    null,
+    2,
+  )}\n`;
+  try {
+    writeCheckoutFile(checkout, "package.json", original);
+    writeCheckoutFile(checkout, "app/page.tsx", "export default function Page() { return <main>Home</main>; }\n");
+    git(checkout, "init", "-b", "main");
+    git(checkout, "add", ".");
+    git(checkout, "commit", "-m", "seed");
+    const scriptProblems = scaffoldManifestProblems(checkout, [{ path: "package.json", content: changedScripts }]);
+    assert.equal(
+      scriptProblems.some((problem) => /keep the original scripts\.build, scripts\.start, and scripts\.test values unchanged/.test(problem)),
+      true,
+    );
+    const expressProblems = scaffoldManifestProblems(checkout, [{ path: "package.json", content: addedExpress }]);
+    assert.equal(expressProblems.some((problem) => /do not add express to package\.json/.test(problem)), true);
+    const unchanged = scaffoldManifestProblems(checkout, [{ path: "package.json", content: original }]);
+    assert.deepEqual(unchanged, []);
+    for (const rewrite of [changedScripts, addedExpress]) {
+      const failed = await runEngineer({
+        team: "web",
+        title: "Add a lookup page",
+        humanGoal: "Add a lookup page",
+        plan: "Add a lookup page",
+        repos: [{ name: "web", repo: "example/web", defaultBranch: "main", stack: "nextjs" }],
+        teamDir: join(dataDir, "teams/web"),
+        targetRoot: checkout,
+        dataDir,
+        provider: {
+          id: "openai-compatible",
+          modelId: "stub-engineer",
+          async complete() {
+            return delimited([
+              { path: "package.json", content: rewrite },
+              { path: "server.js", content: "process.exit(0);\n" },
+            ]);
+          },
+        },
+      });
+      assert.equal(failed.checks.some((check) => check.name === "generate" && check.ok === false), true);
+      assert.equal(readFileSync(join(checkout, "package.json"), "utf8"), original);
+    }
+  } finally {
+    rmSync(checkout, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
 test("generated tests cannot import uninstalled packages such as supertest", () => {
   const checkout = mkdtempSync(join(tmpdir(), "trio-224-supertest-"));
   try {
