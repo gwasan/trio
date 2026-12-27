@@ -932,9 +932,11 @@ function nextjsEngineerGuidance(): string[] {
   return [
     "Keep Next.js intact: preserve package.json, next.config.*, app/layout.tsx, app/page.tsx, and app/health/route.ts. Never replace Next.js with Express, Fastify, or another server.",
     'Put "use client"; at line 1 of any component that uses React hooks (useState, useEffect, and similar) or browser event handlers.',
+    "Always write App Router files in TypeScript (.ts / .tsx, NEVER .js), for example app/api/.../route.ts and app/.../page.tsx, and use NextResponse from next/server.",
     "Place API route handlers under app/api/.../route.ts. Never collide a page route with a route handler, for example app/lookup/page.tsx plus app/lookup/route.ts.",
     "Keep GET / and GET /health returning HTTP 200.",
-    "Write tests with node:test, node:assert/strict, and built-in fetch. Do not import uninstalled packages such as supertest.",
+    "Define explicit TypeScript interfaces with concrete string/number/boolean fields for API responses and React state. NEVER render an unknown value directly inside JSX; type JSX fields as string or convert with String(...).",
+    "Write tests with node:test, node:assert/strict, and built-in fetch. Use Node's built-in global fetch. NEVER import node-fetch or supertest.",
     "Emit ONLY the new or modified application files (keep to 2-4 concise files). NEVER re-emit .github/workflows/*, scripts/*, or unchanged scaffold files.",
     "NEVER use TypeScript any. Use explicit interfaces or unknown with type narrowing.",
     "NEVER import from next/document or create pages/ files in an App Router (app/) repository. Keep all pages under app/ and use app/layout.tsx.",
@@ -1111,6 +1113,19 @@ export function repairHints(output: string): string[] {
   if (/should not be imported outside of pages\/_document/i.test(output) || /next\/document/.test(output)) {
     hints.push(
       "Hint: remove any next/document import and pages/ files and keep all pages under app/ using app/layout.tsx.",
+    );
+  }
+  if (/Type 'unknown' is not assignable to type 'ReactNode'/.test(output)) {
+    hints.push(
+      "Hint: define an explicit TypeScript interface with string fields, or narrow and wrap with String(...), instead of rendering unknown in JSX.",
+    );
+  }
+  if (
+    /'(?:process|fetch|Response|URL)' is not defined/.test(output) ||
+    /\bno-undef\b/.test(output)
+  ) {
+    hints.push(
+      "Hint: rename any .js App Router route or page file to .ts/.tsx (route.ts) and import NextResponse from next/server.",
     );
   }
   return hints;
