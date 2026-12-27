@@ -1035,26 +1035,29 @@ function paintBots() {
         paintBots();
         return;
       }
-      if (state.memoryInspect) {
-        const top = stage.getBoundingClientRect().top;
-        const nextH = Math.max(240, Math.floor((window.innerHeight || 800) - Math.max(top, 0) - 12));
-        stage.style.maxHeight = nextH + "px";
-        if (state.memoryFit !== false && Math.abs(nextH - memoryGraphAvailH) > 16) {
-          memoryGraphAvailH = nextH;
-          paintBots();
-          return;
-        }
-        memoryGraphAvailH = nextH;
-        requestAnimationFrame(() => revealMemorySelection(stage));
-        return;
-      }
-      stage.style.maxHeight = "";
-      if (memoryGraphAvailH !== 0) {
-        memoryGraphAvailH = 0;
-        paintBots();
-      }
+      capMemoryGraph(true);
+      if (state.memoryInspect) requestAnimationFrame(() => revealMemorySelection(stage));
     });
   }
+}
+
+function capMemoryGraph(repaint) {
+  const stage = document.querySelector(".memory-graph");
+  if (!stage || state.memoryView !== "graph") return;
+  if (window.innerWidth < 768) {
+    stage.style.maxHeight = "";
+    return;
+  }
+  const top = stage.getBoundingClientRect().top;
+  const remaining = Math.floor((window.innerHeight || 800) - Math.max(top, 0) - 12);
+  const nextH = Math.max(160, remaining);
+  stage.style.maxHeight = nextH + "px";
+  if (repaint && state.memoryFit !== false && Math.abs(nextH - memoryGraphAvailH) > 16) {
+    memoryGraphAvailH = nextH;
+    paintBots();
+    return;
+  }
+  memoryGraphAvailH = nextH;
 }
 
 function revealMemorySelection(stage) {
@@ -1145,6 +1148,7 @@ async function boot() {
     showTab(state.tab);
     await paint();
   });
+  window.addEventListener("scroll", () => capMemoryGraph(false), true);
   window.addEventListener("resize", () => {
     memoryGraphWidth = 0;
     memoryGraphAvailH = 0;

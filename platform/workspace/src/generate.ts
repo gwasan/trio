@@ -191,13 +191,19 @@ function parseDelimitedManifest(text: string): Record<string, unknown> {
     const closeHeader = candidate.indexOf(">>>", open + "<<<FILE:".length);
     if (closeHeader < 0) {
       const path = candidate.slice(open + "<<<FILE:".length).split("\n")[0]?.trim() ?? "";
-      throw new Error(`Fix: unclosed <<<FILE: ${path}>>> block in delimited manifest.`);
+      throw new Error(
+        `Fix: unclosed <<<FILE: ${path}>>> block in delimited manifest. Close every <<<FILE: path>>> block with <<<END_FILE>>>.`,
+      );
     }
     const path = candidate.slice(open + "<<<FILE:".length, closeHeader).trim();
     let contentStart = closeHeader + 3;
     if (candidate[contentStart] === "\n") contentStart += 1;
     const endMarker = candidate.indexOf("<<<END_FILE>>>", contentStart);
-    if (endMarker < 0) throw new Error(`Fix: unclosed <<<FILE: ${path}>>> block in delimited manifest.`);
+    if (endMarker < 0) {
+      throw new Error(
+        `Fix: unclosed <<<FILE: ${path}>>> block in delimited manifest. Close every <<<FILE: path>>> block with <<<END_FILE>>>.`,
+      );
+    }
     files.push({ path, content: candidate.slice(contentStart, endMarker) });
     const blockEnd = endMarker + "<<<END_FILE>>>".length;
     spans.push({ start: open, end: blockEnd });
@@ -624,12 +630,232 @@ function checkWrittenJavaScript(
   return { ok: true };
 }
 
+const PROTECTED_SCAFFOLD_PATHS = new Set([
+  "scripts/trio-product-gate.mjs",
+  ".github/workflows/trio-gate.yml",
+  ".github/workflows/trio-product-gate.yml",
+]);
+
+const FRAMEWORK_PACKAGES = ["next", "@nestjs/core"] as const;
+const PRESERVED_SCRIPTS = ["build", "start", "test"] as const;
+const CONFLICTING_HTTP_FRAMEWORKS = ["express", "fastify", "koa"] as const;
+const NODE_BUILTINS = new Set([
+  "assert",
+  "buffer",
+  "child_process",
+  "cluster",
+  "crypto",
+  "dgram",
+  "dns",
+  "events",
+  "fs",
+  "http",
+  "http2",
+  "https",
+  "module",
+  "net",
+  "os",
+  "path",
+  "perf_hooks",
+  "process",
+  "querystring",
+  "readline",
+  "stream",
+  "string_decoder",
+  "timers",
+  "tls",
+  "tty",
+  "url",
+  "util",
+  "v8",
+  "vm",
+  "worker_threads",
+  "zlib",
+]);
+
+type PackageManifest = {
+  scripts?: Record<string, unknown>;
+  dependencies?: unknown;
+  devDependencies?: unknown;
+  packageManager?: unknown;
+};
+
+function depNames(value: unknown): string[] {
+  return value !== null && typeof value === "object" ? Object.keys(value as Record<string, unknown>) : [];
+}
+
+function packageDependencySet(pkg: PackageManifest | undefined): Set<string> {
+  if (pkg === undefined) return new Set();
+  return new Set([...depNames(pkg.dependencies), ...depNames(pkg.devDependencies)]);
+}
+
+function importedPackageName(specifier: string): string | undefined {
+  if (specifier === "" || specifier.startsWith(".") || specifier.startsWith("/") || specifier.startsWith("node:")) return undefined;
+  if (NODE_BUILTINS.has(specifier)) return undefined;
+  if (specifier.startsWith("@")) {
+    const parts = specifier.split("/");
+    if (parts.length < 2 || parts[0] === "" || parts[1] === "") return undefined;
+    return `${parts[0]}/${parts[1]}`;
+  }
+  return specifier.split("/")[0];
+}
+
+function importedPackages(content: string): string[] {
+  const found = new Set<string>();
+  for (const match of content.matchAll(/(?:require\(|from\s+|import\s*\()\s*['"]([^'"]+)['"]/g)) {
+    const name = importedPackageName(match[1] ?? "");
+    if (name !== undefined) found.add(name);
+  }
+  for (const match of content.matchAll(/import\s+['"]([^'"]+)['"]/g)) {
+    const name = importedPackageName(match[1] ?? "");
+    if (name !== undefined) found.add(name);
+  }
+  return [...found];
+}
+
+function parsePackageContent(content: string): PackageManifest | undefined {
+  try {
+    const parsed = JSON.parse(content) as unknown;
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
+    return parsed as PackageManifest;
+  } catch {
+    return undefined;
+  }
+}
+
+export function scaffoldManifestProblems(
+  root: string,
+  files: readonly { readonly path: string; readonly content: string }[],
+  originalPackage: PackageManifest | undefined = readPackageJson(root),
+): string[] {
+  const problems: string[] = [];
+  const rewritten = files.find((file) => file.path === "package.json");
+  const nextPackage = rewritten === undefined ? originalPackage : parsePackageContent(rewritten.content) ?? originalPackage;
+  const installed = packageDependencySet(nextPackage);
+  const originalDeps = packageDependencySet(originalPackage);
+  for (const file of files) {
+    const path = file.path.replaceAll("\\", "/");
+    if (PROTECTED_SCAFFOLD_PATHS.has(path)) {
+      problems.push(
+        `Fix: refused to write ${path}. Restore and preserve the original Trio gate file. Do not overwrite scripts/trio-product-gate.mjs or .github/workflows/trio-gate.yml.`,
+      );
+    }
+  }
+  if (rewritten !== undefined && originalPackage !== undefined) {
+    const nextDeps = packageDependencySet(parsePackageContent(rewritten.content));
+    for (const framework of FRAMEWORK_PACKAGES) {
+      if (originalDeps.has(framework) && !nextDeps.has(framework)) {
+        problems.push(
+          `Fix: keep the existing framework and package.json scripts intact. Do not remove ${framework} or replace it with another server.`,
+        );
+      }
+    }
+    const nextScripts =
+      parsePackageContent(rewritten.content)?.scripts !== undefined &&
+      typeof parsePackageContent(rewritten.content)?.scripts === "object"
+        ? (parsePackageContent(rewritten.content)?.scripts as Record<string, unknown>)
+        : {};
+    const originalScripts =
+      originalPackage.scripts !== undefined && typeof originalPackage.scripts === "object" ? originalPackage.scripts : {};
+    const frameworkRepo = FRAMEWORK_PACKAGES.some((framework) => originalDeps.has(framework));
+    for (const script of PRESERVED_SCRIPTS) {
+      const originalScript = originalScripts[script];
+      if (typeof originalScript !== "string" || originalScript.trim() === "") continue;
+      const nextScript = nextScripts[script];
+      if (typeof nextScript !== "string" || nextScript.trim() === "") {
+        problems.push(
+          `Fix: keep the existing framework and package.json scripts intact. Preserve the ${script} script in package.json.`,
+        );
+        continue;
+      }
+      if (frameworkRepo && nextScript.trim() !== originalScript.trim()) {
+        problems.push(
+          `Fix: keep the original scripts.build, scripts.start, and scripts.test values unchanged in package.json. The ${script} script must stay "${originalScript.trim()}".`,
+        );
+      }
+    }
+    if (frameworkRepo) {
+      for (const server of CONFLICTING_HTTP_FRAMEWORKS) {
+        if (nextDeps.has(server) && !originalDeps.has(server)) {
+          problems.push(
+            `Fix: do not add ${server} to package.json. Keep the existing framework and the original scripts.build, scripts.start, and scripts.test values unchanged.`,
+          );
+        }
+      }
+    }
+  }
+  for (const file of files) {
+    if (!isAutomatedTestPath(file.path)) continue;
+    for (const name of importedPackages(file.content)) {
+      if (installed.has(name)) continue;
+      problems.push(
+        `Fix: ${file.path} imports uninstalled package ${name}. Write tests with node:test, node:assert/strict, and built-in fetch. Do not import uninstalled packages such as supertest.`,
+      );
+    }
+  }
+  return problems;
+}
+
+function rememberOriginal(root: string, path: string, originals: Map<string, string | undefined>): void {
+  if (originals.has(path)) return;
+  const full = join(root, path);
+  originals.set(path, existsSync(full) ? readFileSync(full, "utf8") : undefined);
+}
+
+function restoreOriginals(root: string, originals: Map<string, string | undefined>): void {
+  for (const [path, content] of originals) {
+    const full = join(root, path);
+    if (content === undefined) {
+      if (existsSync(full)) unlinkSync(full);
+      continue;
+    }
+    mkdirSync(dirname(full), { recursive: true });
+    writeFileSync(full, content);
+  }
+}
+
+function restoreProtectedScaffold(
+  root: string,
+  files: readonly { readonly path: string }[],
+  originals: Map<string, string | undefined>,
+): void {
+  for (const file of files) {
+    const path = file.path.replaceAll("\\", "/");
+    if (!PROTECTED_SCAFFOLD_PATHS.has(path) && path !== "package.json") continue;
+    rememberOriginal(root, path, originals);
+    const original = originals.get(path);
+    const full = join(root, path);
+    if (original === undefined) {
+      if (existsSync(full)) unlinkSync(full);
+      continue;
+    }
+    mkdirSync(dirname(full), { recursive: true });
+    writeFileSync(full, original);
+  }
+}
+
 function writeManifest(root: string, manifest: FileManifest): void {
   for (const file of manifest.files) {
     const path = join(root, file.path);
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, file.content.endsWith("\n") ? file.content : `${file.content}\n`);
   }
+}
+
+function checkoutHasNext(root: string): boolean {
+  const pkg = readPackageJson(root);
+  if (pkg === undefined) return false;
+  return packageDependencySet(pkg).has("next");
+}
+
+function nextjsEngineerGuidance(): string[] {
+  return [
+    "Keep Next.js intact: preserve package.json, next.config.*, app/layout.tsx, app/page.tsx, and app/health/route.ts. Never replace Next.js with Express, Fastify, or another server.",
+    'Put "use client"; at line 1 of any component that uses React hooks (useState, useEffect, and similar) or browser event handlers.',
+    "Place API route handlers under app/api/.../route.ts. Never collide a page route with a route handler, for example app/lookup/page.tsx plus app/lookup/route.ts.",
+    "Keep GET / and GET /health returning HTTP 200.",
+    "Write tests with node:test, node:assert/strict, and built-in fetch. Do not import uninstalled packages such as supertest.",
+  ];
 }
 
 function engineerPrompt(input: {
@@ -642,9 +868,10 @@ function engineerPrompt(input: {
   readonly charter?: string;
   readonly stack: string;
   readonly contracts: string;
+  readonly checkout: string;
   readonly repair?: string;
 }): string {
-  const adapter = resolveStackAdapter(input.stack);
+  const adapter = resolveStackAdapter(input.stack, input.checkout);
   const shared = [
     "SUMMARY: Ship a lookup HTTP service with tests.\nTEST_COMMAND: npm test\nDOCKERFILE_PATH: Dockerfile\n\n<<<FILE: server.js>>>\nmodule.exports = {};\n<<<END_FILE>>>",
     "You are the Trio Engineer. Return only a plain-text delimited multi-file manifest. Do not wrap file contents in JSON.",
@@ -663,6 +890,8 @@ function engineerPrompt(input: {
     "When scripts.test is node --test, write plain JavaScript tests under tests/*.test.js that import compiled ../dist/... after build, or inspect contract and source files the same way the existing tests/*.test.js sample does.",
     "Never require('../src/*.ts') or import TypeScript source from a plain Node test.",
     "Never copy packages from devDependencies into dependencies.",
+    "Never overwrite scripts/trio-product-gate.mjs or .github/workflows/trio-gate.yml. Keep the existing framework dependencies and package.json build, start, and test scripts intact.",
+    "Generated tests may import only packages already listed in package.json dependencies or devDependencies.",
   ];
   const nodeLines =
     adapter.id === "node"
@@ -681,9 +910,11 @@ function engineerPrompt(input: {
           "If GET / serves HTML that references local CSS or JS files such as /style.css or /client.js, the HTTP server MUST serve those static files with the correct Content-Type header, and include an automated test asserting GET / and those static assets return HTTP 200.",
         ]
       : [...adapter.engineerInstructions()];
+  const nextLines = checkoutHasNext(input.checkout) || adapter.id === "nextjs" ? nextjsEngineerGuidance() : [];
   return [
     ...shared,
     ...nodeLines,
+    ...nextLines,
     input.contracts,
     `Team: ${input.team}`,
     `Feature brief: ${input.title}`,
@@ -755,6 +986,21 @@ export function repairHints(output: string): string[] {
   if (/dist\/src\//.test(output) && /(?:ERR_)?MODULE_NOT_FOUND/.test(output)) {
     hints.push("Hint: nest build emits src/app.module.ts to dist/app.module.js, not dist/src/app.module.js.");
   }
+  if (/unclosed <<<FILE/i.test(output)) {
+    hints.push("Hint: close every <<<FILE: path>>> block with <<<END_FILE>>>.");
+  }
+  if (
+    /["']use client["']/.test(output) ||
+    ((/\b(?:useState|useEffect|useMemo|useCallback|useRef|useReducer)\b/.test(output) || /event handler/i.test(output)) &&
+      /Client Component|React Hook|hooks?/i.test(output))
+  ) {
+    hints.push('Hint: put "use client"; at line 1 of any component that uses React hooks or browser event handlers.');
+  }
+  if (/supertest/.test(output) && /(?:MODULE_NOT_FOUND|Cannot find module)/i.test(output)) {
+    hints.push(
+      "Hint: write tests with node:test, node:assert/strict, and built-in fetch. Do not import uninstalled packages such as supertest.",
+    );
+  }
   if (/class-validator|class-transformer/i.test(output)) {
     hints.push(
       "Hint: do not import class-validator or class-transformer unless they are listed in package.json; validate inputs with plain TypeScript checks and BadRequestException.",
@@ -802,7 +1048,7 @@ function otherRepairPrompt(error: string): string {
 }
 
 function isManifestFailure(error: string): boolean {
-  return /not valid JSON|not a JSON object|file manifest schema|refused to write|dockerfilePath must be a relative path|testCommand must be a local|delimited manifest|unclosed <<<FILE/i.test(
+  return /not valid JSON|not a JSON object|file manifest schema|refused to write|keep the existing framework|uninstalled package|dockerfilePath must be a relative path|testCommand must be a local|delimited manifest|unclosed <<<FILE/i.test(
     error,
   );
 }
@@ -894,6 +1140,8 @@ export async function generateProduct(input: {
   const notes: string[] = [];
   const written = new Set<string>();
   const writtenFiles = (): string[] => [...written].sort();
+  const originals = new Map<string, string | undefined>();
+  const originalPackage = readPackageJson(input.checkout);
   const charterHints = loadResolvedCharter(input.dataDir);
   const charterText = formatCharterContext(charterHints);
   const productName = charterHints.find((slot) => slot.title === "Product name")?.content.trim() ?? "";
@@ -901,8 +1149,14 @@ export async function generateProduct(input: {
     productName === ""
       ? ""
       : `Include the resolved product name ${productName} in the repo primary surface or spec file: ${productNameScanHint(productName)}`;
+  rememberOriginal(input.checkout, "package.json", originals);
+  rememberOriginal(input.checkout, ".trio/charter.json", originals);
   const snapshot = writeCharterSnapshot(input.checkout, charterHints);
   if (snapshot !== undefined) written.add(snapshot);
+  const failGeneration = (result: GenerateResult): GenerateResult => {
+    restoreOriginals(input.checkout, originals);
+    return result;
+  };
   for (let attempt = 0; attempt < MAX_GENERATION_ATTEMPTS; attempt += 1) {
     const n = attempt + 1;
     try {
@@ -921,6 +1175,7 @@ export async function generateProduct(input: {
             ? {}
             : { charter: [charterText, productNameReminder].filter((part) => part !== "").join("\n") }),
           stack: adapter.id,
+          checkout: input.checkout,
           contracts: input.contracts ?? "",
           ...(repair === undefined ? {} : { repair }),
         }),
@@ -936,9 +1191,16 @@ export async function generateProduct(input: {
         repair = manifestRepairPrompt(lastError);
         continue;
       }
+      const scaffoldProblems = scaffoldManifestProblems(input.checkout, manifest.files, originalPackage);
+      if (scaffoldProblems.length > 0) {
+        restoreProtectedScaffold(input.checkout, manifest.files, originals);
+        throw new Error(scaffoldProblems[0] ?? "Fix: refused to write a protected scaffold file.");
+      }
+      for (const file of manifest.files) rememberOriginal(input.checkout, file.path, originals);
       writeManifest(input.checkout, manifest);
       for (const file of manifest.files) written.add(file.path);
       const writtenAdapter = resolveStackAdapter(input.stack, input.checkout);
+      rememberOriginal(input.checkout, ".gitignore", originals);
       ensureNodeModulesIgnored(input.checkout);
       const writtenNow = writtenFiles();
       const writtenContext = writtenNow.map((path) => ({ path, content: "" }));
@@ -982,6 +1244,14 @@ export async function generateProduct(input: {
           continue;
         }
       }
+      for (const path of [
+        "scripts/trio-product-gate.mjs",
+        ".github/workflows/trio-product-gate.yml",
+        "package.json",
+        ".trio/charter.json",
+      ]) {
+        rememberOriginal(input.checkout, path, originals);
+      }
       const attached = attachProductGate(input.checkout, charterHints, writtenAdapter.id);
       for (const file of attached) written.add(file);
       const verified = await verifyGeneratedProduct({
@@ -1007,18 +1277,18 @@ export async function generateProduct(input: {
     } catch (error) {
       lastError = error instanceof Error ? error.message : "Fix: code generation failed.";
       if (credentialsUnavailable(error) && repair === undefined) {
-        return { ok: false, unavailable: true, detail: lastError, summary: "", files: [], testOutput: lastError };
+        return failGeneration({ ok: false, unavailable: true, detail: lastError, summary: "", files: [], testOutput: lastError });
       }
       notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} failed: ${capText(lastError, 500)}`);
       repair = isManifestFailure(lastError) ? manifestRepairPrompt(lastError) : otherRepairPrompt(lastError);
     }
   }
-  return {
+  return failGeneration({
     ok: false,
     unavailable: false,
     detail: `${notes.join("\n")}\n${lastError}`,
     summary: "",
     files: writtenFiles(),
     testOutput: lastError,
-  };
+  });
 }

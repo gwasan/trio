@@ -324,9 +324,12 @@ async function loadChat() {
 
 function paintChatToolbar() {
   const bar = document.getElementById("chat-toolbar");
+  const active = document.activeElement;
+  const draft =
+    active && active.getAttribute && active.getAttribute("aria-label") === "Search chat" ? active.value : undefined;
   bar.replaceChildren();
   const search = el("input", { type: "search", "aria-label": "Search chat", placeholder: "Filter messages" });
-  search.value = state.chatQuery;
+  search.value = draft !== undefined ? draft : state.chatQuery;
   const applySearch = async () => {
     state.chatQuery = search.value.trim();
     state.chatPage = 1;
@@ -336,6 +339,7 @@ function paintChatToolbar() {
   };
   search.addEventListener("change", applySearch);
   search.addEventListener("keydown", async (event) => {
+    if (event.key === "Escape") event.preventDefault();
     if (event.key === "Enter") {
       event.preventDefault();
       await applySearch();
@@ -348,6 +352,7 @@ function paintChatToolbar() {
     onclick: () => { void applySearch(); },
   }));
   bar.append(search);
+  if (draft !== undefined) search.focus();
   bar.append(el("button", {
     type: "button",
     class: "ghost",

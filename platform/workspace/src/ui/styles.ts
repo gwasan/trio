@@ -565,6 +565,7 @@ export function workspaceStyles(): string {
       body[data-inspect="open"] .composer { visibility: visible; }
       .stage { padding: 1rem 1.1rem; }
       body[data-tab="chat"] .stage { padding: 0.7rem 1rem 0.8rem; }
+      .memory-graph { max-height: calc(100dvh - 6rem); }
     }
     @media (max-width: 767px) {
       .gnode { width: 13.25rem; }
@@ -583,6 +584,7 @@ export function workspaceStyles(): string {
       .toolbar input[type="search"], .memory-filters input[aria-label="Search memory"] { grid-column: 1 / -1; }
       .kind-pills { gap: 0.35rem; }
       .memory-graph { padding-top: 1.2rem; }
+      .memory-graph { max-height: calc(100dvh - 12rem); }
       .overflow {
         left: 0.5rem;
         right: 0.5rem;

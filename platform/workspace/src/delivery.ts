@@ -442,15 +442,10 @@ function hasTestFile(root: string): boolean {
   return checkoutHasAutomatedTests(root);
 }
 
-function contractContext(dataDir: string | undefined, team: string, root: string, repo: TargetRepo | undefined): string {
+function contractContext(dataDir: string | undefined): string {
   if (dataDir === undefined || dataDir === "") return "";
   const memory = openWorkspaceMemory({ dataDir });
   try {
-    refreshRepoMemory(memory, {
-      team,
-      targetRoot: root,
-      targetRepos: repo === undefined ? [] : [repo],
-    });
     return apiContractPrompt(memory);
   } finally {
     memory.close();
@@ -609,7 +604,7 @@ async function deliverOnGitHub(input: {
       issues: openHandoffIssues(repo),
       ...(input.dataDir === undefined ? {} : { dataDir: input.dataDir }),
       ...(repo.stack === undefined ? {} : { stack: repo.stack }),
-      contracts: contractContext(input.dataDir, input.team, checkout, repo),
+      contracts: contractContext(input.dataDir),
     });
     if (built.unavailable) {
       generationUnavailable = true;
@@ -819,7 +814,7 @@ export async function runEngineer(input: {
           provider: input.provider,
           ...(input.dataDir === undefined ? {} : { dataDir: input.dataDir }),
           ...(local.repo?.stack === undefined ? {} : { stack: local.repo.stack }),
-          contracts: contractContext(input.dataDir, input.team, local.checkout, local.repo),
+          contracts: contractContext(input.dataDir),
         });
         if (!built.unavailable) {
           checks.push({ name: "generate", ok: built.ok, detail: built.detail });
