@@ -183,3 +183,53 @@ test("refreshRepoMemory archives orphaned Repository nodes that are not configur
     rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+test("refreshRepoMemory archives orphaned package Repository nodes and keeps configured package nodes", () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "trio-226-pkg-"));
+  const checkout = mkdtempSync(join(tmpdir(), "trio-226-pkg-root-"));
+  const memory = openWorkspaceMemory({ dataDir });
+  try {
+    writeCheckoutFile(checkout, "package.json", `${JSON.stringify({ name: "demo-storefront" })}\n`);
+    writeCheckoutFile(checkout, "services/api/package.json", `${JSON.stringify({ name: "api" })}\n`);
+    writeCheckoutFile(checkout, "services/web/package.json", `${JSON.stringify({ name: "web" })}\n`);
+    for (const name of ["stale-service", "api", "web", "storefront"]) {
+      memory.writeFact({
+        nodeKey: `package:${name}`,
+        type: "Repository",
+        title: name,
+        content: `Package ${name}`,
+        team: "web",
+        sourceRef: `package:${name}`,
+      });
+    }
+    memory.writeFact({
+      nodeKey: "charter:product-name",
+      type: "ProductCharter",
+      title: "Product name",
+      content: "Storefront",
+      team: "web",
+      sourceRef: "chat:seed",
+    });
+    refreshRepoMemory(memory, {
+      team: "web",
+      targetRepos: [{ name: "web", repo: "example/demo-storefront-web", defaultBranch: "main" }],
+      configuredRepos: [
+        { name: "api", repo: "example/demo-storefront-api", defaultBranch: "main" },
+        { name: "web", repo: "example/demo-storefront-web", defaultBranch: "main" },
+      ],
+      targetRoots: [checkout],
+    });
+    const active = memory.listNodes({ status: "active", pageSize: 100 }).items;
+    assert.equal(active.some((node) => node.nodeKey === "package:stale-service"), false);
+    assert.equal(active.some((node) => node.nodeKey === "package:api"), true);
+    assert.equal(active.some((node) => node.nodeKey === "package:web"), true);
+    assert.equal(active.some((node) => node.nodeKey === "package:storefront"), true);
+    assert.equal(active.some((node) => node.nodeKey === "charter:product-name"), true);
+    const archived = memory.listNodes({ status: "archived", pageSize: 50 }).items;
+    assert.equal(archived.some((node) => node.nodeKey === "package:stale-service"), true);
+  } finally {
+    memory.close();
+    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(checkout, { recursive: true, force: true });
+  }
+});

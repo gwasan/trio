@@ -134,7 +134,7 @@ export function refreshRepoMemory(memory: WorkspaceMemory, input: RepoRefreshInp
   for (const root of roots) {
     written += refreshOneRoot(memory, input.team, root);
   }
-  reconcileOrphanRepositories(memory, input.configuredRepos ?? input.targetRepos);
+  reconcileOrphanRepositories(memory, input.configuredRepos ?? input.targetRepos, roots);
   linkWorkspaceMemory(memory);
   return { written };
 }
@@ -150,12 +150,41 @@ function repositoryNodeMatches(node: MemoryNode, keys: ReadonlySet<string>): boo
   return keys.has(nodeSlug) || keys.has(slug(node.title)) || keys.has(slug(node.sourceRef)) || keys.has(slug(sourceName));
 }
 
-function reconcileOrphanRepositories(memory: WorkspaceMemory, repos: readonly TargetRepo[]): void {
+function checkoutPackageKeys(roots: readonly string[]): string[] {
+  const keys: string[] = [];
+  for (const root of roots) {
+    const files: string[] = [];
+    walkFiles(root, root, files, 0);
+    for (const file of files) {
+      if (!file.endsWith("package.json")) continue;
+      const pkg = readJson(file);
+      if (typeof pkg?.name === "string" && pkg.name !== "") keys.push(slug(pkg.name));
+    }
+  }
+  return keys;
+}
+
+function packageNodeKnown(node: MemoryNode, keys: ReadonlySet<string>): boolean {
+  const name = node.nodeKey.slice("package:".length);
+  if (keys.has(name) || keys.has(slug(node.title))) return true;
+  for (const key of keys) {
+    if (key.split("-").includes(name)) return true;
+  }
+  return false;
+}
+
+function reconcileOrphanRepositories(memory: WorkspaceMemory, repos: readonly TargetRepo[], roots: readonly string[]): void {
   if (repos.length === 0) return;
   const keys = new Set(repos.flatMap((repo) => repoIdentityKeys(repo)));
+  const packageKeys = new Set([...keys, ...checkoutPackageKeys(roots)]);
   for (const node of allActiveNodes(memory)) {
-    if (node.type !== "Repository" || !node.nodeKey.startsWith("repo:")) continue;
-    if (repositoryNodeMatches(node, keys)) continue;
+    if (node.type !== "Repository") continue;
+    if (node.nodeKey.startsWith("repo:")) {
+      if (!repositoryNodeMatches(node, keys)) memory.archive(node.id);
+      continue;
+    }
+    if (!node.nodeKey.startsWith("package:")) continue;
+    if (packageNodeKnown(node, packageKeys)) continue;
     memory.archive(node.id);
   }
 }
