@@ -131,6 +131,7 @@ export function normalizeDockerfilePath(path: string | undefined, files: readonl
 }
 
 const TEST_FAILURE_CAP = 2500;
+const REPAIR_FAILURE_CAP = 1200;
 const FILE_SNIPPET_CAP = 1500;
 const INSPECT_FILE_CAP = 8000;
 const INSPECT_TOTAL_CAP = 32_000;
@@ -156,6 +157,15 @@ export function capTestFailure(text: string, max: number): string {
   const headLen = Math.max(0, Math.floor(budget * 0.25));
   const tailLen = budget - headLen;
   return `${trimmed.slice(0, headLen)}${marker}${trimmed.slice(trimmed.length - tailLen)}`;
+}
+
+export function capRepairExcerpt(text: string, max: number = REPAIR_FAILURE_CAP): string {
+  const trimmed = text.trim();
+  if (max <= 0) return "";
+  if (trimmed.length <= max) return trimmed;
+  const marker = "…[truncated]…\n";
+  if (max <= marker.length) return trimmed.slice(trimmed.length - max);
+  return `${marker}${trimmed.slice(trimmed.length - (max - marker.length))}`;
 }
 
 function schemaIssues(error: z.ZodError): string {
@@ -1188,6 +1198,8 @@ function nextjsEngineerGuidance(): string[] {
     "Emit ONLY the new or modified application files (keep to 2-4 concise files). NEVER re-emit .github/workflows/*, scripts/*, or unchanged scaffold files.",
     "NEVER use TypeScript any. Use explicit interfaces or unknown with type narrowing.",
     "NEVER import from next/document or create pages/ files in an App Router (app/) repository. Keep all pages under app/ and use app/layout.tsx.",
+    'Every App Router app/api/**/route.ts handler that reads runtime or mutable data must export `export const dynamic = "force-dynamic";` so next build does not statically cache GET responses across POST requests.',
+    "Keep in-memory fallback state in a typed module-level const array or Map. Never store it on untyped globalThis and never use as any.",
     "Keep files concise and close every <<<FILE:...>>> block with <<<END_FILE>>>.",
   ];
 }
@@ -1292,9 +1304,10 @@ function manifestRepairPrompt(error: string): string {
   return withRepairHints(
     [
       "The previous reply failed manifest parsing or schema validation.",
-      `Exact error:\n${error}`,
+      `Exact error:\n${capRepairExcerpt(error)}`,
       "Return the corrected complete delimited manifest with SUMMARY, TEST_COMMAND, DOCKERFILE_PATH, and <<<FILE: path>>> ... <<<END_FILE>>> blocks.",
       "Keep files concise and close every <<<END_FILE>>> marker.",
+      "Keep generated files concise and direct so reasoning models do not exhaust maxTokens.",
       "Keep summary under 300 characters (1-2 sentences) and put all code inside files (at least 1 file).",
     ].join("\n\n"),
     error,
@@ -1387,6 +1400,27 @@ export function repairHints(output: string): string[] {
   if (/Unexpected any/i.test(output) || /@typescript-eslint\/no-explicit-any/.test(output)) {
     hints.push("Hint: replace every any with an explicit TypeScript interface or unknown with type narrowing.");
   }
+  if (
+    /typeof globalThis/.test(output) ||
+    /Unexpected any/i.test(output) ||
+    /@typescript-eslint\/no-explicit-any/.test(output) ||
+    /\bas any\b/.test(output)
+  ) {
+    hints.push(
+      'Hint: use a typed module-level const array or Map instead of globalThis or as any, and export const dynamic = "force-dynamic"; on Next.js API routes.',
+    );
+  }
+  if (
+    (/AssertionError|ERR_ASSERTION|\bassert\./.test(output) &&
+      /\bPOST\b/.test(output) &&
+      /\bGET\b/.test(output) &&
+      /\/api\//.test(output)) ||
+    (/assert\.ok\(after\.some/.test(output) && /\/api\//.test(output))
+  ) {
+    hints.push(
+      'Hint: if a GET after a POST on a Next.js API route misses data written by the POST, export const dynamic = "force-dynamic"; on the route handler so GET is not statically cached at build time.',
+    );
+  }
   if (/should not be imported outside of pages\/_document/i.test(output) || /next\/document/.test(output)) {
     hints.push(
       "Hint: remove any next/document import and pages/ files and keep all pages under app/ using app/layout.tsx.",
@@ -1429,21 +1463,22 @@ function testRepairPrompt(testOutput: string, files: string): string {
   return withRepairHints(
     [
       "The previous files failed the local automated test command.",
-      `Exact test failure stdout/stderr:\n${capTestFailure(testOutput, TEST_FAILURE_CAP)}`,
+      `Exact test failure stdout/stderr:\n${capRepairExcerpt(testOutput)}`,
       files === "" ? "" : `Failing files:\n${files}`,
       "Previously written files remain on disk. You may return ONLY the files that need changes (at least 1 file) rather than regenerating the entire repo from scratch.",
       "Keep summary under 300 characters and use \"node --test\" or \"npm test\".",
+      "Keep generated files concise and direct so reasoning models do not exhaust maxTokens.",
       "Return a corrected delimited manifest with SUMMARY, TEST_COMMAND, DOCKERFILE_PATH, and <<<FILE: path>>> ... <<<END_FILE>>> blocks. Close every <<<END_FILE>>> marker.",
     ]
       .filter((line) => line !== "")
       .join("\n\n"),
-    testOutput,
+    files === "" ? testOutput : `${testOutput}\n${files}`,
   );
 }
 
 function otherRepairPrompt(error: string): string {
   return withRepairHints(
-    `Repair the previous attempt. Exact error:\n${error}\nReturn the corrected complete delimited manifest with SUMMARY, TEST_COMMAND, DOCKERFILE_PATH, and <<<FILE: path>>> ... <<<END_FILE>>> blocks. Close every <<<END_FILE>>> marker.`,
+    `Repair the previous attempt. Exact error:\n${capRepairExcerpt(error)}\nKeep generated files concise and direct so reasoning models do not exhaust maxTokens.\nReturn the corrected complete delimited manifest with SUMMARY, TEST_COMMAND, DOCKERFILE_PATH, and <<<FILE: path>>> ... <<<END_FILE>>> blocks. Close every <<<END_FILE>>> marker.`,
     error,
   );
 }
