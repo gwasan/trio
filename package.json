@@ -1,6 +1,6 @@
 {
   "name": "trio",
-  "version": "0.4.19",
+  "version": "0.4.20",
   "private": false,
   "description": "Adoptable team-agent framework. Install from a GitHub release tarball or github:gwasan/trio.",
   "license": "MIT",
