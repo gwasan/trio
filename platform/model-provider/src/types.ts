@@ -6,10 +6,16 @@ export type ModelRequest = {
   readonly timeoutMs?: number;
 };
 
+export type ModelCompletion = {
+  readonly text: string;
+  readonly stopReason?: string;
+};
+
 export type ModelProvider = {
   readonly id: ModelProviderId;
   readonly modelId: string;
   complete(request: ModelRequest): Promise<string>;
+  completeDetailed?(request: ModelRequest): Promise<ModelCompletion>;
 };
 
 export type BedrockCredentials = {

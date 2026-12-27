@@ -108,7 +108,7 @@ export function visibleReplyText(parsed) {
     .trim();
 }
 
-export async function converse({ region, modelId, message, credentials, fetchImpl, now, maxTokens, timeoutMs }) {
+export async function converseDetailed({ region, modelId, message, credentials, fetchImpl, now, maxTokens, timeoutMs }) {
   const secrets = [credentials?.secretAccessKey, credentials?.sessionToken].filter(
     (item) => typeof item === "string" && item !== "",
   );
@@ -162,7 +162,12 @@ export async function converse({ region, modelId, message, credentials, fetchImp
     const stop = typeof parsed?.stopReason === "string" && parsed.stopReason !== "" ? ` (${parsed.stopReason})` : "";
     throw new Error(`Fix: Bedrock returned no text.${stop}`);
   }
-  return text;
+  const stopReason = typeof parsed?.stopReason === "string" ? parsed.stopReason : "";
+  return { text, stopReason };
+}
+
+export async function converse(args) {
+  return (await converseDetailed(args)).text;
 }
 
 function credentialsFromEnv(env) {

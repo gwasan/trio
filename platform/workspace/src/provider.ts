@@ -1,4 +1,9 @@
-import { createModelProvider, type ModelProvider, type ModelRequest } from "../../model-provider/src/index.ts";
+import {
+  createModelProvider,
+  type ModelCompletion,
+  type ModelProvider,
+  type ModelRequest,
+} from "../../model-provider/src/index.ts";
 
 function bedrockRegion(): string {
   return process.env.AWS_REGION ?? process.env.AWS_DEFAULT_REGION ?? "";
@@ -51,6 +56,18 @@ function withModelFallback(providers: readonly ModelProvider[]): ModelProvider {
       for (const provider of providers) {
         try {
           return await provider.complete(request);
+        } catch (error) {
+          lastError = error;
+        }
+      }
+      throw lastError instanceof Error ? lastError : new Error("Fix: every configured model failed.");
+    },
+    async completeDetailed(request: ModelRequest): Promise<ModelCompletion> {
+      let lastError: unknown;
+      for (const provider of providers) {
+        try {
+          if (provider.completeDetailed !== undefined) return await provider.completeDetailed(request);
+          return { text: await provider.complete(request) };
         } catch (error) {
           lastError = error;
         }
