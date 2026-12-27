@@ -69,6 +69,20 @@ function enrichRepos(repos: readonly TargetRepo[], root: string, team: string): 
   });
 }
 
+export function loadWorkspaceTargetRepos(root: string): TargetRepo[] {
+  const seen = new Set<string>();
+  const repos: TargetRepo[] = [];
+  for (const team of loadConfiguredTeams(root)) {
+    for (const repo of loadTargetRepos(root, team)) {
+      const key = `${repo.name}\0${repo.repo}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      repos.push(repo);
+    }
+  }
+  return repos;
+}
+
 export function loadTargetRepos(root: string, team: string): TargetRepo[] {
   const candidates = [
     join(root, "config/teams", team, "team.yaml"),

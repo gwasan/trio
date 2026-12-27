@@ -144,6 +144,7 @@ export async function upgrade(version: string | undefined, root: string, env: No
   if (moveOldBinaries) moveBinaries(root, binary);
   writePin(root, target);
   refreshRuntimePin(root, target);
+  refreshTarballPins(root, target);
   refreshDeployTemplates(root, trio);
   console.log(`upgraded ${current} -> ${target}`);
   return 0;
@@ -163,6 +164,17 @@ function refreshRuntimePin(root: string, version: string): void {
     .replaceAll(/trio-runtime-[0-9]+\.[0-9]+\.[0-9]+\.tgz/g, `trio-runtime-${version}.tgz`)
     .replaceAll(/releases\/download\/v[0-9]+\.[0-9]+\.[0-9]+\/trio-runtime-/g, `releases/download/v${version}/trio-runtime-`);
   if (next !== text) writeFileSync(readme, next);
+}
+
+function refreshTarballPins(root: string, version: string): void {
+  const files = new Map<string, string>();
+  const binary = new Map<string, Buffer>();
+  textFiles(root, root, files, binary);
+  for (const [relative, text] of files) {
+    if (relative !== "package.json" && !relative.endsWith("/package.json")) continue;
+    const next = text.replaceAll(/(tgz\/trio(?:-(?:runtime|gate))?-)[0-9]+\.[0-9]+\.[0-9]+(\.tgz)/g, `$1${version}$2`);
+    if (next !== text) writeFileSync(join(root, relative), next);
+  }
 }
 
 function refreshDeployTemplates(root: string, trio: string): void {

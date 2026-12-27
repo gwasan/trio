@@ -9,7 +9,7 @@ import {
 } from "../../team-store/src/workspace-memory.ts";
 import { workspaceClientSource } from "./client.ts";
 import { mermaidClientSource } from "./mermaid-bundle.ts";
-import { loadConfiguredTeams, loadTargetRepos, resolveDataDir, resolveTargetRoot } from "./config.ts";
+import { loadConfiguredTeams, loadTargetRepos, loadWorkspaceTargetRepos, resolveDataDir, resolveTargetRoot } from "./config.ts";
 import { productCheckoutPath } from "./generate-products.ts";
 import { loadProductWorkspace, productsForTeam, roleModel } from "./product-config.ts";
 import { seedCharterPlaceholders } from "./charter.ts";
@@ -87,6 +87,7 @@ function contextFor(team: string, root: string, dataDir: string | undefined): En
 function refreshConnectedMemory(memory: ReturnType<typeof openWorkspaceMemory>, root: string, dataDir: string | undefined): void {
   const resolved = resolveDataDir(dataDir, root);
   const workspace = loadProductWorkspace(root);
+  const configuredRepos = loadWorkspaceTargetRepos(root);
   for (const team of loadConfiguredTeams(root)) {
     const repos = loadTargetRepos(root, team);
     const store = openTeamStore({ team, dataDir: resolved });
@@ -95,6 +96,7 @@ function refreshConnectedMemory(memory: ReturnType<typeof openWorkspaceMemory>, 
       refreshRepoMemory(memory, {
         team,
         targetRepos: repos,
+        configuredRepos,
         targetRoots: [
           ...(targetRoot === undefined ? [] : [targetRoot]),
           ...productsForTeam(workspace, team).map((product) => productCheckoutPath(root, product)),
@@ -439,6 +441,7 @@ export async function handleWorkspaceRequest(input: {
         const result = refreshRepoMemory(memory, {
           team: input.team,
           targetRepos: ctx.targetRepos,
+          configuredRepos: loadWorkspaceTargetRepos(input.root),
           targetRoots: [
             ...(ctx.targetRoot === undefined ? [] : [ctx.targetRoot]),
             ...productsForTeam(loadProductWorkspace(input.root), input.team).map((product) => productCheckoutPath(input.root, product)),

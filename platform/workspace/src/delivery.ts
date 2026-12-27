@@ -452,7 +452,13 @@ function contractContext(dataDir: string | undefined): string {
   }
 }
 
-function recordContracts(dataDir: string | undefined, team: string, root: string, repo: TargetRepo | undefined): void {
+function recordContracts(
+  dataDir: string | undefined,
+  team: string,
+  root: string,
+  repo: TargetRepo | undefined,
+  configuredRepos: readonly TargetRepo[] = repo === undefined ? [] : [repo],
+): void {
   if (dataDir === undefined || dataDir === "") return;
   const memory = openWorkspaceMemory({ dataDir });
   try {
@@ -461,6 +467,7 @@ function recordContracts(dataDir: string | undefined, team: string, root: string
       team,
       targetRoot: root,
       targetRepos: repo === undefined ? [] : [repo],
+      configuredRepos,
     });
   } finally {
     memory.close();
@@ -569,6 +576,7 @@ async function deliverOnGitHub(input: {
   readonly plan: string;
   readonly requirements?: string;
   readonly repo: TargetRepo;
+  readonly repos: readonly TargetRepo[];
   readonly checkout: string;
   readonly id: string;
   readonly branch: string;
@@ -666,7 +674,7 @@ async function deliverOnGitHub(input: {
     const headSha = head.ok ? (head.out.split("\n")[0] ?? "") : "";
     if (isGitSha(headSha) && (committed.ok || /nothing to commit/i.test(committed.out))) recordedCommit = headSha;
     if (recordedCommit !== "" && generated !== undefined) {
-      recordContracts(input.dataDir, input.team, checkout, repo);
+      recordContracts(input.dataDir, input.team, checkout, repo, input.repos);
     }
     checks.push({
       name: "github-commit",
@@ -750,6 +758,7 @@ export async function runEngineer(input: {
             ? {}
             : { requirements: input.requirements }),
           repo: target,
+          repos: input.repos,
           checkout,
           id,
           branch,
@@ -823,7 +832,7 @@ export async function runEngineer(input: {
             ok: built.ok,
             detail: built.ok ? `Generated automated tests passed.\n${built.detail}` : built.detail.slice(0, 2500),
           });
-          if (built.ok) recordContracts(input.dataDir, input.team, local.checkout, local.repo);
+          if (built.ok) recordContracts(input.dataDir, input.team, local.checkout, local.repo, input.repos);
         }
       }
       if (!trioOwnedCheckout(local.checkout)) checks.push(...productStandardChecks(local.checkout));
