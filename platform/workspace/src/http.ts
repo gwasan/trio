@@ -13,7 +13,7 @@ import { loadConfiguredTeams, loadTargetRepos, loadWorkspaceTargetRepos, resolve
 import { productCheckoutPath } from "./generate-products.ts";
 import { loadProductWorkspace, productsForTeam, roleModel } from "./product-config.ts";
 import { seedCharterPlaceholders } from "./charter.ts";
-import { handleChat, handleSelect, saveGraphUi, snapshot, type EngineContext } from "./engine.ts";
+import { handleChat, handleSelect, saveGraphUi, SelectConflictError, snapshot, type EngineContext } from "./engine.ts";
 import { refreshRepoMemory } from "./memory-refresh.ts";
 import { createWorkspaceProvider } from "./provider.ts";
 import {
@@ -317,12 +317,19 @@ export async function handleWorkspaceRequest(input: {
     }
     if (rest === "/select" && input.req.method === "POST") {
       const parsed = selectRequestSchema.parse(JSON.parse(await readBody(input.req)) as unknown);
-      const result = await handleSelect(ctx, parsed.bot, {
-        cardId: parsed.cardId,
-        optionIds: parsed.optionIds,
-        ...(parsed.customText === undefined ? {} : { customText: parsed.customText }),
-        ...(parsed.skip === undefined ? {} : { skip: parsed.skip }),
-      });
+      let result: Awaited<ReturnType<typeof handleSelect>>;
+      try {
+        result = await handleSelect(ctx, parsed.bot, {
+          cardId: parsed.cardId,
+          optionIds: parsed.optionIds,
+          ...(parsed.customText === undefined ? {} : { customText: parsed.customText }),
+          ...(parsed.skip === undefined ? {} : { skip: parsed.skip }),
+        });
+      } catch (error) {
+        if (!(error instanceof SelectConflictError)) throw error;
+        send(input.res, 409, "application/json; charset=utf-8", JSON.stringify({ error: error.message }));
+        return true;
+      }
       notify(input.team);
       send(input.res, 200, "application/json; charset=utf-8", JSON.stringify(result.snapshot));
       return true;

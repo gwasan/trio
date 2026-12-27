@@ -1494,6 +1494,49 @@ export async function verifyGeneratedProduct(input: {
   return { ok: true, out: booted.out };
 }
 
+function checkoutFileSnapshot(root: string): Map<string, string> {
+  const snapshot = new Map<string, string>();
+  for (const path of listCheckoutFiles(root, 5000)) {
+    try {
+      snapshot.set(path, readFileSync(join(root, path), "utf8"));
+    } catch {
+      snapshot.set(path, "");
+    }
+  }
+  return snapshot;
+}
+
+function changedSinceSnapshot(root: string, before: ReadonlyMap<string, string>): string[] {
+  const after = checkoutFileSnapshot(root);
+  const changed = new Set<string>();
+  for (const [path, content] of after) {
+    if (before.get(path) !== content) changed.add(path);
+  }
+  for (const path of before.keys()) {
+    if (!after.has(path)) changed.add(path);
+  }
+  return [...changed].sort();
+}
+
+function isGateOwnedPath(path: string): boolean {
+  return path === "scripts/trio-product-gate.mjs" || path.startsWith(".github/") || path === "package.json";
+}
+
+function isProductSourcePath(path: string): boolean {
+  if (isAutomatedTestPath(path) || isGateOwnedPath(path)) return false;
+  return /\.(?:js|mjs|cjs|ts|tsx|html|css|json)$/i.test(path) || path === "Dockerfile" || path.endsWith("/Dockerfile");
+}
+
+export function requestedFilePaths(brief: string): string[] {
+  const found = new Set<string>();
+  const pattern = /(?:^|[\s`'"(\[])((?:app|src|tests?|packages|lib|pages|components)\/[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)/g;
+  for (const match of brief.matchAll(pattern)) {
+    const path = (match[1] ?? "").replace(/[.,;:]+$/, "");
+    if (path !== "" && !path.includes("..")) found.add(path);
+  }
+  return [...found].sort();
+}
+
 export async function generateProduct(input: {
   readonly checkout: string;
   readonly team: string;
@@ -1530,6 +1573,8 @@ export async function generateProduct(input: {
     restoreOriginals(input.checkout, originals);
     return result;
   };
+  const baseline = checkoutFileSnapshot(input.checkout);
+  const requestedPaths = requestedFilePaths([input.title, input.plan ?? "", input.requirements ?? ""].join("\\n"));
   for (let attempt = 0; attempt < MAX_GENERATION_ATTEMPTS; attempt += 1) {
     const n = attempt + 1;
     try {
@@ -1598,6 +1643,21 @@ export async function generateProduct(input: {
       }
       if (!checkoutHasAutomatedTests(input.checkout, writtenNow)) {
         throw new Error("Fix: add automated tests for the product.");
+      }
+      const changedNow = changedSinceSnapshot(input.checkout, baseline);
+      if (changedNow.some((path) => isProductSourcePath(path)) && !changedNow.some((path) => isAutomatedTestPath(path))) {
+        lastError =
+          "Fix: product source changed without adding or updating an automated test under tests/. Add or update a runtime automated test that covers the changed behaviour.";
+        notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} failed: ${capTestFailure(lastError, TEST_FAILURE_CAP)}`);
+        repair = otherRepairPrompt(lastError);
+        continue;
+      }
+      const missingRequested = requestedPaths.filter((path) => !existsSync(join(input.checkout, path)));
+      if (missingRequested.length > 0) {
+        lastError = missingRequested.map((path) => `Fix: requested file ${path} is missing`).join("\n");
+        notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} failed: ${capTestFailure(lastError, TEST_FAILURE_CAP)}`);
+        repair = otherRepairPrompt(lastError);
+        continue;
       }
       const reported = generatedTestProblems(input.checkout);
       const hygiene = writtenAdapter.skipNodeHygiene

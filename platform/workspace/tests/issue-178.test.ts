@@ -274,7 +274,21 @@ test("incremental second task preserves and builds on the first task files", asy
         async complete(request) {
           assert.match(request.message, /public\/search\.js|legacy\/keep\.txt|server\.js/);
           return engineerManifest(
-            [{ path: "public/empty.js", content: "window.lookupEmpty = 'No matches';\n" }],
+            [
+              { path: "public/empty.js", content: "window.lookupEmpty = 'No matches';\n" },
+              {
+                path: "tests/lookup.test.js",
+                content: `const assert = require("node:assert/strict");
+const { test } = require("node:test");
+test("health payload is ok", () => {
+  assert.equal(JSON.stringify({ status: "ok" }), '{"status":"ok"}');
+});
+test("empty state message is set", () => {
+  assert.equal("No matches".length > 0, true);
+});
+`,
+              },
+            ],
             "Added an empty-state message.",
           );
         },
