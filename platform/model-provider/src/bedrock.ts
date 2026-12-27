@@ -2,6 +2,40 @@ import { converseDetailed, credentialsFromDefaultChain } from "../../../template
 
 import type { BedrockSettings, ModelCompletion, ModelProvider, ModelRequest } from "./types.ts";
 
+const GPT_OSS_MAX_TOKENS = 9500;
+const NOVA_MAX_TOKENS = 5000;
+
+export function capBedrockMaxTokens(modelId: string, requested: number | undefined): number | undefined {
+  if (requested === undefined) return undefined;
+  const id = modelId.toLowerCase();
+  if (id.includes("openai.gpt-oss")) return Math.min(requested, GPT_OSS_MAX_TOKENS);
+  if (id.includes("amazon.nova")) return Math.min(requested, NOVA_MAX_TOKENS);
+  return requested;
+}
+
+export function bedrockTokenLimitFromError(message: string): number | undefined {
+  const patterns = [
+    /model limit of (\d+)/i,
+    /<=\s*(\d+)/,
+    /less than or equal to (\d+)/i,
+    /at most (\d+)/i,
+    /maximum of (\d+)/i,
+    /lower than (\d+)/i,
+  ];
+  for (const pattern of patterns) {
+    const match = pattern.exec(message);
+    if (match?.[1] !== undefined) {
+      const limit = Number(match[1]);
+      if (Number.isInteger(limit) && limit > 0) return limit;
+    }
+  }
+  return undefined;
+}
+
+function isTokenLimitRejection(message: string): boolean {
+  return /maximum tokens|max(?:imum)?\s*tokens|token limit|model limit/i.test(message) && bedrockTokenLimitFromError(message) !== undefined;
+}
+
 export function createBedrockProvider(settings: BedrockSettings): ModelProvider {
   if (!/^[a-z]{2}-[a-z]+-[0-9]$/.test(settings.region)) {
     throw new Error("Fix: Bedrock region must look like ap-southeast-2.");
@@ -14,19 +48,31 @@ export function createBedrockProvider(settings: BedrockSettings): ModelProvider 
     if (message === "") throw new Error("Fix: the message must be a short non-empty string.");
     const fetchImpl = settings.fetchImpl ?? fetch;
     const credentials = settings.credentials ?? (await credentialsFromDefaultChain(fetchImpl));
-    const completion = (await converseDetailed({
-      region: settings.region,
-      modelId: settings.modelId,
-      message,
-      credentials,
-      fetchImpl,
-      now: settings.now ?? new Date(),
-      ...(request.maxTokens === undefined ? {} : { maxTokens: request.maxTokens }),
-      ...(request.timeoutMs === undefined ? {} : { timeoutMs: request.timeoutMs }),
-    })) as { text: string; stopReason: string };
-    return completion.stopReason === ""
-      ? { text: completion.text }
-      : { text: completion.text, stopReason: completion.stopReason };
+    const send = async (maxTokens: number | undefined): Promise<ModelCompletion> => {
+      const completion = (await converseDetailed({
+        region: settings.region,
+        modelId: settings.modelId,
+        message,
+        credentials,
+        fetchImpl,
+        now: settings.now ?? new Date(),
+        ...(maxTokens === undefined ? {} : { maxTokens }),
+        ...(request.timeoutMs === undefined ? {} : { timeoutMs: request.timeoutMs }),
+      })) as { text: string; stopReason: string };
+      return completion.stopReason === ""
+        ? { text: completion.text }
+        : { text: completion.text, stopReason: completion.stopReason };
+    };
+    const capped = capBedrockMaxTokens(settings.modelId, request.maxTokens);
+    try {
+      return await send(capped);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : "";
+      const limit = isTokenLimitRejection(detail) ? bedrockTokenLimitFromError(detail) : undefined;
+      const sent = capped ?? 512;
+      if (limit === undefined || limit >= sent) throw error;
+      return await send(Math.min(sent, limit));
+    }
   };
   return {
     id: "bedrock",

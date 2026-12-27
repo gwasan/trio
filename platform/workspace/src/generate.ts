@@ -1195,6 +1195,7 @@ function nextjsEngineerGuidance(): string[] {
     "Define explicit TypeScript interfaces with concrete string/number/boolean fields for API responses and React state. NEVER render an unknown value directly inside JSX; type JSX fields as string or convert with String(...).",
     "Write tests with node:test, node:assert/strict, and built-in fetch. Use Node's built-in global fetch. NEVER import node-fetch or supertest.",
     "For Next.js runtime tests, either test pure TypeScript helper functions exported from lib/*.ts, or boot the app (npm start on an ephemeral port) and hit an HTTP endpoint with built-in fetch. NEVER import a Next.js App Router route.ts or page.tsx directly from plain node --test, because Node cannot resolve or load those files.",
+    "For Next.js server tests, reuse one already-built `npx next start -p <port>` server per test file. Never use `next dev`, and never spawn a fresh server inside every individual test(). Allow up to 30 seconds for startup, and always close the child process in after() or finally.",
     "Emit ONLY the new or modified application files (keep to 2-4 concise files). NEVER re-emit .github/workflows/*, scripts/*, or unchanged scaffold files.",
     "NEVER use TypeScript any. Use explicit interfaces or unknown with type narrowing.",
     "NEVER import from next/document or create pages/ files in an App Router (app/) repository. Keep all pages under app/ and use app/layout.tsx.",
@@ -1346,6 +1347,11 @@ export function repairHints(output: string): string[] {
   if (/did not start/i.test(output) || /ECONNREFUSED/.test(output)) {
     hints.push(
       "Hint: the server did not start in time. Allow at least 15 seconds for server startup, or test the route handlers directly without a tight 2 second timeout.",
+    );
+  }
+  if (/Server start timeout/i.test(output) || /did not start/i.test(output)) {
+    hints.push(
+      "Hint: use `npx next start -p <port>` once per test file (not `next dev`) and never spawn a fresh server inside every individual test(). Allow up to 30 seconds for startup, and always close the child process in after() or finally.",
     );
   }
   if (/include the resolved product name/i.test(output)) {
