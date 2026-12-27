@@ -793,6 +793,56 @@ export function scaffoldManifestProblems(
       );
     }
   }
+  if (originalDeps.has("next") || installed.has("next")) {
+    problems.push(...parallelPageRouteProblems(root, files));
+  }
+  return problems;
+}
+
+const APP_ROUTER_LEAF = /^(page|route)\.(?:ts|tsx|js|jsx)$/;
+
+function appRouterEntry(path: string): { readonly dir: string; readonly kind: "page" | "route"; readonly path: string } | undefined {
+  const normalized = path.replaceAll("\\", "/");
+  const slash = normalized.lastIndexOf("/");
+  if (slash <= 0) return undefined;
+  const leaf = normalized.slice(slash + 1);
+  const kind = APP_ROUTER_LEAF.exec(leaf)?.[1];
+  if (kind !== "page" && kind !== "route") return undefined;
+  const dir = normalized.slice(0, slash);
+  if (dir !== "app" && !dir.startsWith("app/") && dir !== "src/app" && !dir.startsWith("src/app/")) return undefined;
+  return { dir, kind, path: normalized };
+}
+
+function suggestedApiRoute(dir: string): string {
+  const prefix = dir === "src/app" || dir.startsWith("src/app/") ? "src/app" : "app";
+  const rest = dir === prefix ? "" : dir.slice(prefix.length + 1);
+  if (rest === "" || rest === "api" || rest.startsWith("api/")) return `${prefix}/api/route.ts`;
+  return `${prefix}/api/${rest}/route.ts`;
+}
+
+function parallelPageRouteProblems(
+  root: string,
+  files: readonly { readonly path: string }[],
+): string[] {
+  const pages = new Map<string, string>();
+  const routes = new Map<string, string>();
+  const consider = (path: string): void => {
+    const entry = appRouterEntry(path);
+    if (entry === undefined) return;
+    if (entry.kind === "page") pages.set(entry.dir, entry.path);
+    else routes.set(entry.dir, entry.path);
+  };
+  for (const path of listCheckoutFiles(root, Number.POSITIVE_INFINITY)) consider(path);
+  for (const file of files) consider(file.path);
+  const problems: string[] = [];
+  for (const [dir, page] of [...pages.entries()].sort(([left], [right]) => left.localeCompare(right))) {
+    const route = routes.get(dir);
+    if (route === undefined) continue;
+    const uiPage = `${dir}/page.tsx`;
+    problems.push(
+      `Fix: ${page} and ${route} cannot both exist in the same Next.js App Router directory. Keep the UI page at ${uiPage} and move any API route handler to ${suggestedApiRoute(dir)}. Never emit app/<dir>/route.ts beside page.tsx.`,
+    );
+  }
   return problems;
 }
 
@@ -1015,6 +1065,11 @@ export function repairHints(output: string): string[] {
     (/\b(?:actual|received|got):?\s*201\b/i.test(output) && /\bexpected:?\s*200\b/i.test(output))
   ) {
     hints.push("Hint: NestJS @Post() returns HTTP 201 by default unless @HttpCode(200) is set.");
+  }
+  if (/cannot have two parallel pages that resolve to the same path/i.test(output)) {
+    hints.push(
+      "Hint: remove the colliding route.* file and keep the UI page at app/<dir>/page.tsx. Put the API handler at app/api/.../route.ts.",
+    );
   }
   return hints;
 }

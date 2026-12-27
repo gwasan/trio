@@ -13,6 +13,7 @@ export type RepoRefreshInput = {
   readonly targetRoot?: string;
   readonly targetRoots?: readonly string[];
   readonly targetRepos: readonly TargetRepo[];
+  readonly configuredRepos?: readonly TargetRepo[];
 };
 
 function slug(value: string): string {
@@ -133,8 +134,30 @@ export function refreshRepoMemory(memory: WorkspaceMemory, input: RepoRefreshInp
   for (const root of roots) {
     written += refreshOneRoot(memory, input.team, root);
   }
+  reconcileOrphanRepositories(memory, input.configuredRepos ?? input.targetRepos);
   linkWorkspaceMemory(memory);
   return { written };
+}
+
+function repoIdentityKeys(repo: TargetRepo): string[] {
+  const repoName = repo.repo.split("/").at(-1) ?? repo.repo;
+  return [slug(repo.name), slug(repo.repo), slug(repoName)];
+}
+
+function repositoryNodeMatches(node: MemoryNode, keys: ReadonlySet<string>): boolean {
+  const nodeSlug = node.nodeKey.startsWith("repo:") ? node.nodeKey.slice("repo:".length) : slug(node.title);
+  const sourceName = node.sourceRef.split("/").at(-1) ?? node.sourceRef;
+  return keys.has(nodeSlug) || keys.has(slug(node.title)) || keys.has(slug(node.sourceRef)) || keys.has(slug(sourceName));
+}
+
+function reconcileOrphanRepositories(memory: WorkspaceMemory, repos: readonly TargetRepo[]): void {
+  if (repos.length === 0) return;
+  const keys = new Set(repos.flatMap((repo) => repoIdentityKeys(repo)));
+  for (const node of allActiveNodes(memory)) {
+    if (node.type !== "Repository" || !node.nodeKey.startsWith("repo:")) continue;
+    if (repositoryNodeMatches(node, keys)) continue;
+    memory.archive(node.id);
+  }
 }
 
 function allActiveNodes(memory: WorkspaceMemory) {

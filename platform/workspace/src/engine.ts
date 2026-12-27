@@ -11,6 +11,7 @@ import {
   type WorkspaceMemory,
 } from "../../team-store/src/workspace-memory.ts";
 import { defaultBotsFor, knownBotIds, slugBotId } from "./bots.ts";
+import { loadWorkspaceTargetRepos } from "./config.ts";
 import { loadProductPolicyFile } from "./policy.ts";
 import { customBotCard, deployCard, handoffCard, handoffTargetCard, planCard, steppedCard } from "./cards.ts";
 import { extractJsonObject } from "./generate.ts";
@@ -181,6 +182,12 @@ export function rememberWorkspaceFact(ctx: EngineContext, text: string, sourceRe
   });
 }
 
+function configuredRepos(ctx: EngineContext): readonly TargetRepo[] {
+  if (ctx.configRoot === undefined || ctx.configRoot === "") return ctx.targetRepos;
+  const loaded = loadWorkspaceTargetRepos(ctx.configRoot);
+  return loaded.length === 0 ? ctx.targetRepos : loaded;
+}
+
 function productRoots(ctx: EngineContext): string[] {
   const roots: string[] = [];
   if (ctx.targetRoot !== undefined) roots.push(ctx.targetRoot);
@@ -199,6 +206,7 @@ function memoryPromptLines(ctx: EngineContext, text: string): string {
     refreshRepoMemory(memory, {
       team: ctx.team,
       targetRepos: ctx.targetRepos,
+      configuredRepos: configuredRepos(ctx),
       targetRoots: productRoots(ctx),
       ...(ctx.targetRoot === undefined ? {} : { targetRoot: ctx.targetRoot }),
     });
@@ -218,6 +226,7 @@ export function snapshot(ctx: EngineContext, bot?: string): WorkspaceSnapshot {
     refreshRepoMemory(memory, {
       team: ctx.team,
       targetRepos: ctx.targetRepos,
+      configuredRepos: configuredRepos(ctx),
       targetRoots: productRoots(ctx),
       ...(ctx.targetRoot === undefined ? {} : { targetRoot: ctx.targetRoot }),
     });
@@ -634,6 +643,7 @@ function currentBrief(ctx: EngineContext, request: string, selection = request):
     refreshRepoMemory(memory, {
       team: ctx.team,
       targetRepos: repos,
+      configuredRepos: configuredRepos(ctx),
       ...(root === undefined ? {} : { targetRoot: root }),
     });
     return draftEngineeringBrief({
@@ -1246,6 +1256,7 @@ async function completeTask(ctx: EngineContext, taskId: string): Promise<void> {
     refreshRepoMemory(memory, {
       team: ctx.team,
       targetRepos: ctx.targetRepos,
+      configuredRepos: configuredRepos(ctx),
       targetRoots: productRoots(ctx),
       ...(ctx.targetRoot === undefined ? {} : { targetRoot: ctx.targetRoot }),
     });
