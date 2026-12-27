@@ -297,7 +297,7 @@ test("home page fetches live items and posts a new item", () => {
       },
       {
         path: ".gitignore",
-        content: "node_modules/\n.next/\ndist/\nnext-env.d.ts\n",
+        content: "node_modules/\n.next/\ndist/\nnext-env.d.ts\n*.tsbuildinfo\n",
       },
       {
         path: ".dockerignore",

@@ -9,7 +9,7 @@ import { checkoutPath } from "./config.ts";
 import { productCheckoutPath } from "./generate-products.ts";
 import { checkoutHasAutomatedTests, ensureNodeModulesIgnored, generateProduct } from "./generate.ts";
 import { refreshRepoMemory } from "./memory-refresh.ts";
-import { productDockerfileProblems } from "./product-gate.ts";
+import { committedBuildArtefactProblems, productDockerfileProblems, productGateIntegrityProblems } from "./product-gate.ts";
 import type { TargetRepo } from "./schema.ts";
 import { openWorkspaceMemory } from "../../team-store/src/workspace-memory.ts";
 
@@ -301,6 +301,10 @@ function stageDeliveryFiles(checkout: string): void {
   ensureNodeModulesIgnored(checkout);
   const strayLock = existsSync(join(checkout, "package-lock.json")) && !gitTracks(checkout, "package-lock.json");
   run("git", ["-C", checkout, "add", "-A"]);
+  const artefacts = run("git", ["-C", checkout, "ls-files", "--cached"]).out.split("\n").map((line) => line.trim()).filter((rel) => /\.tsbuildinfo$/i.test(rel) || /(?:^|\/)\.next\//.test(rel));
+  if (artefacts.length > 0) {
+    run("git", ["-C", checkout, "rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", ...artefacts]);
+  }
   if (!strayLock) return;
   run("git", ["-C", checkout, "reset", "-q", "HEAD", "--", "package-lock.json"]);
   unlinkSync(join(checkout, "package-lock.json"));
@@ -659,6 +663,18 @@ async function deliverOnGitHub(input: {
       `${JSON.stringify({ team: input.team, title: input.title, branch, issueUrl }, null, 2)}\n`,
     );
     stageDeliveryFiles(checkout);
+    const integrity = [...productGateIntegrityProblems(checkout), ...committedBuildArtefactProblems(checkout)];
+    if (integrity.length > 0) {
+      checks.push({ name: "gate-integrity", ok: false, detail: integrity.join("\n") });
+      return {
+        mode: "github",
+        issueUrl,
+        pullUrl: "",
+        commit: "",
+        branch,
+        checks,
+      };
+    }
     const committed = run("git", [
       "-C",
       checkout,

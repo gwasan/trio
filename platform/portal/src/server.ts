@@ -7,6 +7,7 @@ import { pathToFileURL, fileURLToPath } from "node:url";
 import { answerTurn, clientSource, liveModel, readGraphicalConfig, type GraphicalConfig } from "../../graphical-answers/src/index.ts";
 import { loadConfiguredTeams, resolveDataDir } from "../../workspace/src/config.ts";
 import { seedCharterPlaceholders } from "../../workspace/src/charter.ts";
+import { recoverInterruptedBuilds } from "../../workspace/src/crash-recovery.ts";
 import { handleWorkspaceRequest, renderWorkspace } from "../../workspace/src/index.ts";
 import { missingPortalSettings } from "./access.ts";
 import { portalLinks, type PortalLink } from "./links.ts";
@@ -255,6 +256,7 @@ function startWithTeamPasswords(port: number, passwords: TeamPasswords): Server 
   const appRoot = process.env.TRIO_APP_ROOT ?? "";
   const root = appRoot === "" ? demoRoot() : resolve(appRoot);
   seedCharterPlaceholders(resolveDataDir(undefined, root), teams[0] ?? "workspace");
+  recoverInterruptedBuilds(resolveDataDir(undefined, root));
   const site: PasswordSite = {
     passwords,
     teams,
@@ -375,6 +377,7 @@ export function start(port = 8080, options: PortalOptions | TeamPasswords | null
   const portal = given;
   const root = resolveRoot(portal.root);
   seedCharterPlaceholders(resolveDataDir(portal.dataDir, root), loadConfiguredTeams(root)[0] ?? "workspace");
+  recoverInterruptedBuilds(resolveDataDir(portal.dataDir, root));
   const secretsFile = portal.secretsFile ?? (process.env.TRIO_SECRETS_FILE === "" ? undefined : process.env.TRIO_SECRETS_FILE);
   if (secretsFile !== undefined) ensureDevSecrets(root, secretsFile);
   const secrets = loadSecrets(root, secretsFile);
