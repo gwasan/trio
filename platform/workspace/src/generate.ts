@@ -147,6 +147,34 @@ export function capText(text: string, max: number): string {
   return `${trimmed.slice(0, keep).trimEnd()}\n…[truncated]`;
 }
 
+const FAILURE_LINE_PATTERN =
+  /(?:^\s*not ok\b|\bAssertionError\b|\bERR_ASSERTION\b|\bError:\s|\bTypeError:\b|\bReferenceError:\b|\bSyntaxError:\b|\bFAIL\b|\bfailed\b|^#\s*fail\b|\bType error:\b|\bTEST_TIMEOUT\b)/i;
+
+export function extractFailureLines(text: string): string {
+  const rawLines = text.split(/\r?\n/);
+  const picked = new Set<number>();
+  for (let i = 0; i < rawLines.length; i += 1) {
+    const line = rawLines[i] ?? "";
+    if (!FAILURE_LINE_PATTERN.test(line)) continue;
+    const start = Math.max(0, i - 1);
+    const end = Math.min(rawLines.length - 1, i + 5);
+    for (let j = start; j <= end; j += 1) picked.add(j);
+  }
+  if (picked.size === 0) return "";
+  return [...picked]
+    .sort((a, b) => a - b)
+    .map((index) => rawLines[index] ?? "")
+    .join("\n")
+    .trim();
+}
+
+function hasUncoveredFailure(failureExcerpt: string, covered: string): boolean {
+  if (failureExcerpt === "") return false;
+  return failureExcerpt
+    .split(/\r?\n/)
+    .some((line) => FAILURE_LINE_PATTERN.test(line) && !covered.includes(line.trim()));
+}
+
 export function capTestFailure(text: string, max: number): string {
   const trimmed = text.trim();
   if (max <= 0) return "";
@@ -156,7 +184,18 @@ export function capTestFailure(text: string, max: number): string {
   const budget = max - marker.length;
   const headLen = Math.max(0, Math.floor(budget * 0.25));
   const tailLen = budget - headLen;
-  return `${trimmed.slice(0, headLen)}${marker}${trimmed.slice(trimmed.length - tailLen)}`;
+  const head = trimmed.slice(0, headLen);
+  const tail = trimmed.slice(trimmed.length - tailLen);
+  const failureLines = extractFailureLines(trimmed);
+  if (hasUncoveredFailure(failureLines, `${head}\n${tail}`) && max > marker.length * 2 + 40) {
+    const multiBudget = max - marker.length * 2;
+    const smallHeadLen = Math.max(0, Math.floor(multiBudget * 0.15));
+    const failureBudget = Math.max(1, Math.floor(multiBudget * 0.55));
+    const smallTailLen = Math.max(0, multiBudget - smallHeadLen - failureBudget);
+    const failurePart = failureLines.slice(0, failureBudget).trimEnd();
+    return `${trimmed.slice(0, smallHeadLen)}${marker}${failurePart}${marker}${trimmed.slice(trimmed.length - smallTailLen)}`;
+  }
+  return `${head}${marker}${tail}`;
 }
 
 export function capRepairExcerpt(text: string, max: number = REPAIR_FAILURE_CAP): string {
@@ -165,7 +204,17 @@ export function capRepairExcerpt(text: string, max: number = REPAIR_FAILURE_CAP)
   if (trimmed.length <= max) return trimmed;
   const marker = "…[truncated]…\n";
   if (max <= marker.length) return trimmed.slice(trimmed.length - max);
-  return `${marker}${trimmed.slice(trimmed.length - (max - marker.length))}`;
+  const tail = trimmed.slice(trimmed.length - (max - marker.length));
+  const failureLines = extractFailureLines(trimmed);
+  if (hasUncoveredFailure(failureLines, tail) && max > marker.length * 2 + 40) {
+    const sep = "\n…[truncated]…\n";
+    const multiBudget = max - marker.length - sep.length;
+    const failureBudget = Math.max(1, Math.floor(multiBudget * 0.6));
+    const tailBudget = Math.max(0, multiBudget - failureBudget);
+    const failurePart = failureLines.slice(0, failureBudget).trimEnd();
+    return `${marker}${failurePart}${sep}${trimmed.slice(trimmed.length - tailBudget)}`;
+  }
+  return `${marker}${tail}`;
 }
 
 function schemaIssues(error: z.ZodError): string {
@@ -243,6 +292,41 @@ function parseDelimitedManifest(text: string): Record<string, unknown> {
     ...(summary === undefined ? {} : { summary }),
     ...(testCommand === undefined ? {} : { testCommand }),
     ...(dockerfilePath === undefined ? {} : { dockerfilePath }),
+  };
+}
+
+export function extractCompletedDelimitedFiles(text: string): {
+  readonly files: readonly { readonly path: string; readonly content: string }[];
+  readonly unclosedPath?: string;
+} {
+  const candidate = stripManifestFence(text);
+  const files: { path: string; content: string }[] = [];
+  let unclosedPath: string | undefined;
+  let searchFrom = 0;
+  while (searchFrom < candidate.length) {
+    const open = candidate.indexOf("<<<FILE:", searchFrom);
+    if (open < 0) break;
+    const closeHeader = candidate.indexOf(">>>", open + "<<<FILE:".length);
+    if (closeHeader < 0) {
+      unclosedPath = candidate.slice(open + "<<<FILE:".length).split("\n")[0]?.trim() || undefined;
+      break;
+    }
+    const path = candidate.slice(open + "<<<FILE:".length, closeHeader).trim();
+    let contentStart = closeHeader + 3;
+    if (candidate[contentStart] === "\n") contentStart += 1;
+    const endMarker = candidate.indexOf("<<<END_FILE>>>", contentStart);
+    if (endMarker < 0) {
+      unclosedPath = path || undefined;
+      break;
+    }
+    if (path !== "" && safeRelativePath(path) && secretProblem(path, candidate.slice(contentStart, endMarker)) === undefined) {
+      files.push({ path, content: candidate.slice(contentStart, endMarker) });
+    }
+    searchFrom = endMarker + "<<<END_FILE>>>".length;
+  }
+  return {
+    files,
+    ...(unclosedPath === undefined ? {} : { unclosedPath }),
   };
 }
 
@@ -1331,16 +1415,32 @@ export function failingFileContext(root: string, files: readonly { readonly path
   return capText([listed, ...extras].filter((part) => part !== "").join("\n\n"), FAILING_CONTEXT_CAP);
 }
 
-function manifestRepairPrompt(error: string): string {
+function preservedFilesLine(preservedFiles: readonly string[], unclosedPath?: string): string {
+  if (preservedFiles.length === 0) return "";
+  const list = preservedFiles.join(", ");
+  const missingNote =
+    unclosedPath !== undefined && unclosedPath !== ""
+      ? ` Complete ${unclosedPath} and any remaining unfinished files.`
+      : "";
+  return `Previously written files remain on disk. Already-valid files preserved: ${list}.${missingNote} Emit ONLY the files that need changes (create, complete, or fix; full edits still allowed if needed) rather than regenerating unchanged valid files.`;
+}
+
+function manifestRepairPrompt(error: string, preservedFiles: readonly string[] = [], unclosedPath?: string): string {
+  const preserved = preservedFilesLine(preservedFiles, unclosedPath);
   return withRepairHints(
     [
       "The previous reply failed manifest parsing or schema validation.",
       `Exact error:\n${capRepairExcerpt(error)}`,
-      "Return the corrected complete delimited manifest with SUMMARY, TEST_COMMAND, DOCKERFILE_PATH, and <<<FILE: path>>> ... <<<END_FILE>>> blocks.",
+      preserved,
+      preserved === ""
+        ? "Return the corrected complete delimited manifest with SUMMARY, TEST_COMMAND, DOCKERFILE_PATH, and <<<FILE: path>>> ... <<<END_FILE>>> blocks."
+        : "Return a delimited manifest with SUMMARY, TEST_COMMAND, DOCKERFILE_PATH, and <<<FILE: path>>> ... <<<END_FILE>>> blocks for ONLY the files you need to create, complete, or fix.",
       "Keep files concise and close every <<<END_FILE>>> marker.",
       "Keep generated files concise and direct so reasoning models do not exhaust maxTokens.",
       "Keep summary under 300 characters (1-2 sentences) and put all code inside files (at least 1 file).",
-    ].join("\n\n"),
+    ]
+      .filter((line) => line !== "")
+      .join("\n\n"),
     error,
   );
 }
@@ -1510,13 +1610,16 @@ function withRepairHints(prompt: string, output: string): string {
   return hints.length === 0 ? prompt : `${prompt}\n\n${hints.join("\n")}`;
 }
 
-function testRepairPrompt(testOutput: string, files: string): string {
+function testRepairPrompt(testOutput: string, files: string, preservedFiles: readonly string[] = []): string {
+  const preserved = preservedFilesLine(preservedFiles);
   return withRepairHints(
     [
       "The previous files failed the local automated test command.",
       `Exact test failure stdout/stderr:\n${capRepairExcerpt(testOutput)}`,
       files === "" ? "" : `Failing files:\n${files}`,
-      "Previously written files remain on disk. You may return ONLY the files that need changes (at least 1 file) rather than regenerating the entire repo from scratch.",
+      preserved === ""
+        ? "Previously written files remain on disk. Emit ONLY the files you need to create, complete, or fix (at least 1 file) rather than regenerating unchanged valid files."
+        : preserved,
       "Keep summary under 300 characters and use \"node --test\" or \"npm test\".",
       "Keep generated files concise and direct so reasoning models do not exhaust maxTokens.",
       "Return a corrected delimited manifest with SUMMARY, TEST_COMMAND, DOCKERFILE_PATH, and <<<FILE: path>>> ... <<<END_FILE>>> blocks. Close every <<<END_FILE>>> marker.",
@@ -1527,9 +1630,14 @@ function testRepairPrompt(testOutput: string, files: string): string {
   );
 }
 
-function otherRepairPrompt(error: string): string {
+function otherRepairPrompt(error: string, preservedFiles: readonly string[] = []): string {
+  const preserved = preservedFilesLine(preservedFiles);
+  const instruction =
+    preserved === ""
+      ? "Return the corrected complete delimited manifest with SUMMARY, TEST_COMMAND, DOCKERFILE_PATH, and <<<FILE: path>>> ... <<<END_FILE>>> blocks. Close every <<<END_FILE>>> marker."
+      : `${preserved}\nReturn a delimited manifest with SUMMARY, TEST_COMMAND, DOCKERFILE_PATH, and <<<FILE: path>>> ... <<<END_FILE>>> blocks for ONLY the files you need to create, complete, or fix. Close every <<<END_FILE>>> marker.`;
   return withRepairHints(
-    `Repair the previous attempt. Exact error:\n${capRepairExcerpt(error)}\nKeep generated files concise and direct so reasoning models do not exhaust maxTokens.\nReturn the corrected complete delimited manifest with SUMMARY, TEST_COMMAND, DOCKERFILE_PATH, and <<<FILE: path>>> ... <<<END_FILE>>> blocks. Close every <<<END_FILE>>> marker.`,
+    `Repair the previous attempt. Exact error:\n${capRepairExcerpt(error)}\nKeep generated files concise and direct so reasoning models do not exhaust maxTokens.\n${instruction}`,
     error,
   );
 }
@@ -1755,9 +1863,26 @@ export async function generateProduct(input: {
       } catch (error) {
         const message =
           error instanceof Error ? error.message : "Fix: the model reply did not match the file manifest schema.";
+        let unclosedPath: string | undefined;
+        if (reply.includes("<<<FILE:")) {
+          const partial = extractCompletedDelimitedFiles(reply);
+          unclosedPath = partial.unclosedPath;
+          if (partial.files.length > 0) {
+            const partialProblems = scaffoldManifestProblems(input.checkout, partial.files, originalPackage);
+            if (partialProblems.length === 0) {
+              for (const file of partial.files) rememberOriginal(input.checkout, file.path, originals);
+              for (const file of partial.files) {
+                const target = join(input.checkout, file.path);
+                mkdirSync(dirname(target), { recursive: true });
+                writeFileSync(target, file.content.endsWith("\n") ? file.content : `${file.content}\n`);
+                written.add(file.path);
+              }
+            }
+          }
+        }
         lastError = parseFailureDetail(message, reply, completion.stopReason ?? "");
         notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} failed: ${capTestFailure(lastError, TEST_FAILURE_CAP)}`);
-        repair = manifestRepairPrompt(lastError);
+        repair = manifestRepairPrompt(lastError, writtenFiles(), unclosedPath);
         continue;
       }
       const scaffoldProblems = scaffoldManifestProblems(input.checkout, manifest.files, originalPackage);
@@ -1778,7 +1903,7 @@ export async function generateProduct(input: {
       if (!syntax.ok) {
         lastError = `Fix: JavaScript syntax check failed.\n${capTestFailure(syntax.out, TEST_FAILURE_CAP)}`;
         notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} failed: ${capTestFailure(lastError, TEST_FAILURE_CAP)}`);
-        repair = testRepairPrompt(syntax.out, failingFileContext(input.checkout, [{ path: syntax.file, content: "" }]));
+        repair = testRepairPrompt(syntax.out, failingFileContext(input.checkout, [{ path: syntax.file, content: "" }]), writtenFiles());
         continue;
       }
       const dockerProblems = productDockerfileProblems(input.checkout, manifest.dockerfilePath);
@@ -1793,31 +1918,36 @@ export async function generateProduct(input: {
         lastError =
           "Fix: product source changed without adding or updating an automated test under tests/. Add or update a runtime automated test that covers the changed behaviour.";
         notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} failed: ${capTestFailure(lastError, TEST_FAILURE_CAP)}`);
-        repair = otherRepairPrompt(lastError);
+        repair = otherRepairPrompt(lastError, writtenFiles());
         continue;
       }
       const missingRequested = requestedPaths.filter((path) => !existsSync(join(input.checkout, path)));
       if (missingRequested.length > 0) {
         lastError = missingRequested.map((path) => `Fix: requested file ${path} is missing`).join("\n");
         notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} failed: ${capTestFailure(lastError, TEST_FAILURE_CAP)}`);
-        repair = otherRepairPrompt(lastError);
+        repair = otherRepairPrompt(lastError, writtenFiles());
         continue;
       }
       const reported = generatedTestProblems(input.checkout);
       const hygiene = writtenAdapter.skipNodeHygiene
-        ? reported.filter((problem) => problem.includes("must not load TypeScript source"))
+        ? reported.filter(
+            (problem) =>
+              problem.includes("must not load TypeScript source") ||
+              problem.includes("runs a nested build") ||
+              problem.includes("hardcodes port 3002"),
+          )
         : reported;
       if (hygiene.length > 0) {
         lastError = hygiene.join("\n");
         notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} failed: ${capTestFailure(lastError, TEST_FAILURE_CAP)}`);
-        repair = testRepairPrompt(lastError, failingFileContext(input.checkout, writtenContext));
+        repair = testRepairPrompt(lastError, failingFileContext(input.checkout, writtenContext), writtenFiles());
         continue;
       }
       const tested = runTests(input.checkout, manifest.testCommand);
       if (!tested.ok) {
         lastError = `Fix: automated tests failed.\n${capTestFailure(tested.out, TEST_FAILURE_CAP)}`;
         notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} failed: ${capTestFailure(lastError, TEST_FAILURE_CAP)}`);
-        repair = testRepairPrompt(tested.out, failingFileContext(input.checkout, writtenContext));
+        repair = testRepairPrompt(tested.out, failingFileContext(input.checkout, writtenContext), writtenFiles());
         continue;
       }
       if (manifest.testCommand.trim() !== "npm test" && existsSync(join(input.checkout, "package.json"))) {
@@ -1825,7 +1955,7 @@ export async function generateProduct(input: {
         if (!npmTest.ok) {
           lastError = `Fix: automated tests failed.\n${capTestFailure(npmTest.out, TEST_FAILURE_CAP)}`;
           notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} failed: ${capTestFailure(lastError, TEST_FAILURE_CAP)}`);
-          repair = testRepairPrompt(npmTest.out, failingFileContext(input.checkout, writtenContext));
+          repair = testRepairPrompt(npmTest.out, failingFileContext(input.checkout, writtenContext), writtenFiles());
           continue;
         }
       }
@@ -1847,7 +1977,7 @@ export async function generateProduct(input: {
       if (!verified.ok) {
         lastError = verified.out;
         notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} failed: ${capTestFailure(lastError, TEST_FAILURE_CAP)}`);
-        repair = testRepairPrompt(verified.out, failingFileContext(input.checkout, writtenContext));
+        repair = testRepairPrompt(verified.out, failingFileContext(input.checkout, writtenContext), writtenFiles());
         continue;
       }
       notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} succeeded.`);
@@ -1865,7 +1995,7 @@ export async function generateProduct(input: {
         return failGeneration({ ok: false, unavailable: true, detail: lastError, summary: "", files: [], testOutput: lastError });
       }
       notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} failed: ${capText(lastError, 500)}`);
-      repair = isManifestFailure(lastError) ? manifestRepairPrompt(lastError) : otherRepairPrompt(lastError);
+      repair = isManifestFailure(lastError) ? manifestRepairPrompt(lastError, writtenFiles()) : otherRepairPrompt(lastError, writtenFiles());
     }
   }
   return failGeneration({

@@ -60,6 +60,15 @@ function pickFiles(index: RepoIndex, request: string): string[] {
   return merged.slice(0, 10);
 }
 
+export function testRunnerGuidance(testScript: string | undefined): string | undefined {
+  if (testScript === undefined || testScript.trim() === "") return undefined;
+  const script = testScript.trim();
+  if (/\bnode\s+--test\b/i.test(script)) {
+    return `Test runner: ${script} (Node 22 built-in node:test, node:assert/strict, and global fetch; do NOT propose Jest, Vitest, or React Testing Library).`;
+  }
+  return `Test runner: ${script}.`;
+}
+
 function pickContracts(index: RepoIndex, request: string): string[] {
   const asked = words(request);
   const routes = index.routes.filter((route) => asked.some((word) => route.toLowerCase().includes(word)) || asked.length === 0);
@@ -83,9 +92,12 @@ export function draftEngineeringBrief(input: {
     contracts.length === 0
       ? "Keep current routes and contracts working while adding the requested behaviour."
       : `Preserve and extend these contracts: ${contracts.slice(0, 6).join(", ")}.`,
-    "Automated tests cover the new behaviour and keep earlier tests passing.",
+    input.index.testScript !== undefined && /\bnode\s+--test\b/i.test(input.index.testScript)
+      ? `Automated tests use ${input.index.testScript} with Node 22 global fetch (never Jest or React Testing Library) and keep earlier tests passing.`
+      : "Automated tests cover the new behaviour and keep earlier tests passing.",
     ...acceptanceCriteria(humanGoal).slice(1, 4),
   ];
+  const runnerLine = testRunnerGuidance(input.index.testScript);
   const memoryLines = (input.memory ?? [])
     .filter((node) => node.content.trim() !== "" && node.content.trim().toLowerCase() !== "unset")
     .slice(0, 8)
@@ -97,6 +109,7 @@ export function draftEngineeringBrief(input: {
       ? "Inspect the target repository, then implement the requested behaviour without wiping existing work."
       : `Work in ${files.join(", ")}.`,
     contracts.length === 0 ? "No existing routes or schemas were indexed." : `Affected contracts: ${contracts.join(", ")}.`,
+    ...(runnerLine === undefined ? [] : [runnerLine]),
     "Acceptance:",
     ...criteria.map((item) => `- ${item}`),
     memoryLines.length === 0 ? "Active workspace memory: none" : `Active workspace memory:\n${memoryLines.join("\n")}`,

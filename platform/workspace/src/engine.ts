@@ -32,7 +32,7 @@ import {
   CHARTER_SLOTS,
 } from "./charter.ts";
 import { refreshRepoMemory } from "./memory-refresh.ts";
-import { draftEngineeringBrief, type EngineeringBrief } from "./planning.ts";
+import { draftEngineeringBrief, testRunnerGuidance, type EngineeringBrief } from "./planning.ts";
 import { formatRepoIndex, indexRepository } from "./repo-index.ts";
 import { resolveStackAdapter } from "./adapters/index.ts";
 import { apiContractPrompt } from "./api-contract.ts";
@@ -386,7 +386,13 @@ function chatPrompt(ctx: EngineContext, bot: string, text: string): string {
     `Target repositories: ${repos || "none"}`,
     (() => {
       const root = planningRoot(ctx, planningRepos(ctx, bot, text));
-      return root === undefined ? "Repository index: none" : `Repository index:\n${formatRepoIndex(indexRepository(root))}`;
+      if (root === undefined) return "Repository index: none";
+      const indexed = indexRepository(root);
+      const runner = testRunnerGuidance(indexed.testScript);
+      return [
+        `Repository index:\n${formatRepoIndex(indexed)}`,
+        ...(runner === undefined ? [] : [runner]),
+      ].join("\n");
     })(),
     memoryPromptLines(ctx, text),
     bot === "quality-assurance" ? qaPromptLines(ctx) : "",

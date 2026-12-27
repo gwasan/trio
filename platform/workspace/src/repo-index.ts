@@ -11,6 +11,7 @@ export type RepoIndex = {
   readonly tests: readonly string[];
   readonly schemas: readonly string[];
   readonly tokens: readonly string[];
+  readonly testScript?: string | undefined;
 };
 
 function walk(root: string, dir: string, found: string[]): void {
@@ -40,6 +41,14 @@ function readJson(file: string): Record<string, unknown> | undefined {
   } catch {
     return undefined;
   }
+}
+
+function rootTestScript(root: string): string | undefined {
+  const pkg = readJson(join(root, "package.json"));
+  const scripts = pkg?.scripts;
+  if (typeof scripts !== "object" || scripts === null || Array.isArray(scripts)) return undefined;
+  const test = (scripts as Record<string, unknown>).test;
+  return typeof test === "string" && test.trim() !== "" ? test.trim() : undefined;
 }
 
 function packageNames(root: string, files: readonly string[]): string[] {
@@ -106,6 +115,7 @@ export function indexRepository(root: string | undefined): RepoIndex {
       (file) => file.endsWith(".schema.json") || file.includes("/schemas/") || file.endsWith("schema.ts") || file.endsWith("schema.json"),
     ),
     tokens: extractTokens(root, files),
+    ...(rootTestScript(root) === undefined ? {} : { testScript: rootTestScript(root) }),
   };
 }
 
@@ -115,6 +125,7 @@ export function formatRepoIndex(index: RepoIndex): string {
     `Routes: ${index.routes.join(", ") || "none"}`,
     `Components: ${index.components.join(", ") || "none"}`,
     `Tests: ${index.tests.join(", ") || "none"}`,
+    `Test script: ${index.testScript ?? "none"}`,
     `Schemas: ${index.schemas.join(", ") || "none"}`,
     `Design tokens: ${index.tokens.join(", ") || "none"}`,
     `Files:\n${index.files.join("\n") || "(empty)"}`,
