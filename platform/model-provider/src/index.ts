@@ -3,6 +3,7 @@ export { createOpenAiCompatibleProvider } from "./openai-compatible.ts";
 export { openAiReplyText, visibleReplyText } from "./reply.ts";
 export type {
   BedrockSettings,
+  ModelCompletion,
   ModelProvider,
   ModelProviderId,
   ModelRequest,

@@ -459,6 +459,20 @@ function declaredDependencyCount(pkg: { dependencies?: unknown; devDependencies?
   return declaredDependencyNames(pkg).length;
 }
 
+export function untrackLegacyBuildArtefacts(root: string): string[] {
+  const listed = spawnSync("git", ["-C", root, "ls-files", "--cached"], { encoding: "utf8" });
+  if (listed.status !== 0) return [];
+  ensureNodeModulesIgnored(root);
+  const artefacts = String(listed.stdout ?? "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((rel) => /\.tsbuildinfo$/i.test(rel) || /(?:^|\/)\.next\//.test(rel));
+  if (artefacts.length > 0) {
+    spawnSync("git", ["-C", root, "rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", ...artefacts], { encoding: "utf8" });
+  }
+  return artefacts;
+}
+
 export function ensureNodeModulesIgnored(root: string): void {
   const path = join(root, ".gitignore");
   const existing = existsSync(path) ? readFileSync(path, "utf8") : "";
@@ -1146,6 +1160,7 @@ function nextjsEngineerGuidance(): string[] {
     "Keep GET / and GET /health returning HTTP 200.",
     "Define explicit TypeScript interfaces with concrete string/number/boolean fields for API responses and React state. NEVER render an unknown value directly inside JSX; type JSX fields as string or convert with String(...).",
     "Write tests with node:test, node:assert/strict, and built-in fetch. Use Node's built-in global fetch. NEVER import node-fetch or supertest.",
+    "For Next.js runtime tests, either test pure TypeScript helper functions exported from lib/*.ts, or boot the app (npm start on an ephemeral port) and hit an HTTP endpoint with built-in fetch. NEVER import a Next.js App Router route.ts or page.tsx directly from plain node --test, because Node cannot resolve or load those files.",
     "Emit ONLY the new or modified application files (keep to 2-4 concise files). NEVER re-emit .github/workflows/*, scripts/*, or unchanged scaffold files.",
     "NEVER use TypeScript any. Use explicit interfaces or unknown with type narrowing.",
     "NEVER import from next/document or create pages/ files in an App Router (app/) repository. Keep all pages under app/ and use app/layout.tsx.",
@@ -1177,12 +1192,14 @@ function engineerPrompt(input: {
     "Keep summary under 300 characters (1-2 sentences) and put all code inside files (at least 1 file).",
     "Keep files concise. Do not regenerate unchanged files like README.md unless asked. Always close every block with <<<END_FILE>>>. Implement real working feature logic matching the brief. Never ship placeholder or dummy logic.",
     "Write ZERO code comments (no `//` or `/* */`) unless a comment contains an external `http://` or `https://` URL for an upstream bug.",
+    "NEVER add eslint-disable comments (eslint-disable, eslint-disable-next-line, eslint-disable-line), even when the comment includes a URL. Fix the underlying TypeScript or ESLint issue instead: declare `export async function GET()` with no parameter when the request is unused, remove unused imports, and use explicit interfaces or unknown instead of any.",
+    "Write real runtime node:test tests using node:assert/strict and Node's built-in fetch that exercise behaviour: call exported functions, import compiled ../dist/... files, or start the server on an ephemeral port and send HTTP requests. Never write tests that only read source files and check strings.",
     "The HTTP server must answer GET / and GET /health with HTTP 200.",
     "Write valid Dockerfile syntax. Always put a space between COPY source and destination, for example COPY public ./public, never COPY public./public.",
     "Extend the existing repository. Do not delete or overwrite another team's files unless the brief requires an integration edit.",
     "Preserve files from earlier tasks. Discover existing routes, components, and tests, then change only what the brief needs.",
     "Read the target package.json scripts, dependencies, devDependencies, and packageManager before writing files.",
-    "When scripts.test is node --test, write plain JavaScript tests under tests/*.test.js that import compiled ../dist/... after build, or inspect contract and source files the same way the existing tests/*.test.js sample does.",
+    "When scripts.test is node --test, write plain JavaScript tests under tests/*.test.js that import compiled ../dist/... after build or exercise the running server over HTTP.",
     "Never require('../src/*.ts') or import TypeScript source from a plain Node test.",
     "Never copy packages from devDependencies into dependencies.",
     "Never overwrite scripts/trio-product-gate.mjs or .github/workflows/trio-gate.yml. Keep the existing framework dependencies and package.json build, start, and test scripts intact.",
@@ -1247,13 +1264,26 @@ export function failingFileContext(root: string, files: readonly { readonly path
 }
 
 function manifestRepairPrompt(error: string): string {
-  return [
-    "The previous reply failed manifest parsing or schema validation.",
-    `Exact error:\n${error}`,
-    "Return the corrected complete delimited manifest with SUMMARY, TEST_COMMAND, DOCKERFILE_PATH, and <<<FILE: path>>> ... <<<END_FILE>>> blocks.",
-    "Keep files concise and close every <<<END_FILE>>> marker.",
-    "Keep summary under 300 characters (1-2 sentences) and put all code inside files (at least 1 file).",
-  ].join("\n\n");
+  return withRepairHints(
+    [
+      "The previous reply failed manifest parsing or schema validation.",
+      `Exact error:\n${error}`,
+      "Return the corrected complete delimited manifest with SUMMARY, TEST_COMMAND, DOCKERFILE_PATH, and <<<FILE: path>>> ... <<<END_FILE>>> blocks.",
+      "Keep files concise and close every <<<END_FILE>>> marker.",
+      "Keep summary under 300 characters (1-2 sentences) and put all code inside files (at least 1 file).",
+    ].join("\n\n"),
+    error,
+  );
+}
+
+function parseFailureDetail(message: string, reply: string, stopReason: string): string {
+  const parts = [message];
+  if (stopReason !== "") parts.push(`Model stopReason: ${stopReason}`);
+  if (/unclosed <<<FILE/i.test(message)) {
+    const tail = reply.trimEnd().slice(-600);
+    if (tail !== "") parts.push(`Previous reply tail:\n${tail}`);
+  }
+  return parts.join("\n");
 }
 
 export function repairHints(output: string): string[] {
@@ -1266,6 +1296,11 @@ export function repairHints(output: string): string[] {
   }
   if (/ERR_MODULE_NOT_FOUND/.test(output)) {
     hints.push("Hint: import compiled files from ../dist/... and add a .js extension when the package is ESM.");
+    if (/\/app\/[^\s']*(?:route|page)/.test(output)) {
+      hints.push(
+        "Hint: do not directly import .ts/.tsx Next.js App Router route or page files from node --test. Test exported logic from lib/*.ts, or boot the app with npm start on an ephemeral port and call the route over HTTP with built-in fetch.",
+      );
+    }
   }
   if (/EADDRINUSE/.test(output)) {
     hints.push("Hint: bind an ephemeral port with listen(0) or app.listen(0); do not hardcode port 3000.");
@@ -1283,6 +1318,9 @@ export function repairHints(output: string): string[] {
   }
   if (/unclosed <<<FILE/i.test(output)) {
     hints.push("Hint: close every <<<FILE: path>>> block with <<<END_FILE>>>.");
+    hints.push(
+      "Hint: Previous reply was cut off or missed <<<END_FILE>>>. Keep files concise and close every <<<FILE:...>>> block with <<<END_FILE>>>.",
+    );
   }
   if (
     /["']use client["']/.test(output) ||
@@ -1326,6 +1364,15 @@ export function repairHints(output: string): string[] {
   }
   if (/no-unused-vars/.test(output) || /is defined but never used/.test(output)) {
     hints.push("Hint: Remove every unused import and unused variable reported by ESLint.");
+    if (/'(?:request|req)' is defined but never used/.test(output)) {
+      hints.push(
+        "Hint: when a Next.js route handler does not read the request, declare it with no parameter, for example export async function GET(), and remove any unused NextRequest import. Never add an eslint-disable comment.",
+      );
+    } else if (/'NextRequest' is defined but never used/.test(output)) {
+      hints.push(
+        "Hint: remove the unused NextRequest import, and declare a Next.js route handler that does not read the request with no parameter, for example export async function GET(). Never add an eslint-disable comment.",
+      );
+    }
   }
   if (/Type 'unknown' is not assignable to type 'ReactNode'/.test(output)) {
     hints.push(
@@ -1475,6 +1522,8 @@ export async function generateProduct(input: {
       : `Include the resolved product name ${productName} in the repo primary surface or spec file: ${productNameScanHint(productName)}`;
   rememberOriginal(input.checkout, "package.json", originals);
   rememberOriginal(input.checkout, ".trio/charter.json", originals);
+  rememberOriginal(input.checkout, ".gitignore", originals);
+  untrackLegacyBuildArtefacts(input.checkout);
   const snapshot = writeCharterSnapshot(input.checkout, charterHints);
   if (snapshot !== undefined) written.add(snapshot);
   const failGeneration = (result: GenerateResult): GenerateResult => {
@@ -1485,7 +1534,7 @@ export async function generateProduct(input: {
     const n = attempt + 1;
     try {
       const adapter = resolveStackAdapter(input.stack, input.checkout);
-      const reply = await input.provider.complete({
+      const request = {
         message: engineerPrompt({
           team: input.team,
           title: input.title,
@@ -1505,13 +1554,20 @@ export async function generateProduct(input: {
         }),
         maxTokens: 8192,
         timeoutMs: 90_000,
-      });
+      };
+      const completion =
+        input.provider.completeDetailed === undefined
+          ? { text: await input.provider.complete(request) }
+          : await input.provider.completeDetailed(request);
+      const reply = completion.text;
       let manifest: FileManifest;
       try {
         manifest = parseManifest(reply);
       } catch (error) {
-        lastError = error instanceof Error ? error.message : "Fix: the model reply did not match the file manifest schema.";
-        notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} failed: ${capText(lastError, 500)}`);
+        const message =
+          error instanceof Error ? error.message : "Fix: the model reply did not match the file manifest schema.";
+        lastError = parseFailureDetail(message, reply, completion.stopReason ?? "");
+        notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} failed: ${capTestFailure(lastError, TEST_FAILURE_CAP)}`);
         repair = manifestRepairPrompt(lastError);
         continue;
       }

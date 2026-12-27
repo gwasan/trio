@@ -23,6 +23,16 @@ export function converse(input: {
   fetchImpl: typeof fetch;
   now?: Date;
 }): Promise<string>;
+export function converseDetailed(input: {
+  region: string;
+  modelId: string;
+  message: string;
+  credentials: { accessKeyId?: string; secretAccessKey?: string; sessionToken?: string | undefined };
+  fetchImpl: typeof fetch;
+  now?: Date;
+  maxTokens?: number;
+  timeoutMs?: number;
+}): Promise<{ text: string; stopReason: string }>;
 export function credentialsFromImds(fetchImpl: typeof fetch): Promise<{
   accessKeyId: string;
   secretAccessKey: string;
