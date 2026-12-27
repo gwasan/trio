@@ -459,6 +459,18 @@ function declaredDependencyCount(pkg: { dependencies?: unknown; devDependencies?
   return declaredDependencyNames(pkg).length;
 }
 
+function resetFailedCheckoutToMain(root: string): void {
+  const git = (args: readonly string[]): boolean =>
+    spawnSync("git", ["-C", root, ...args], { encoding: "utf8" }).status === 0;
+  if (!git(["rev-parse", "--is-inside-work-tree"])) return;
+  git(["reset", "-q", "--hard", "HEAD"]);
+  git(["clean", "-q", "-fd"]);
+  if (!git(["rev-parse", "--verify", "--quiet", "refs/heads/main"])) return;
+  git(["checkout", "-q", "-f", "main"]);
+  git(["reset", "-q", "--hard", "main"]);
+  git(["clean", "-q", "-fd"]);
+}
+
 function restoreStagedBuildArtefactDeletions(root: string): void {
   const deleted = spawnSync("git", ["-C", root, "diff", "--cached", "--name-only", "--diff-filter=D"], { encoding: "utf8" });
   if (deleted.status !== 0) return;
@@ -1211,7 +1223,7 @@ function engineerPrompt(input: {
     "Extend the existing repository. Do not delete or overwrite another team's files unless the brief requires an integration edit.",
     "Preserve files from earlier tasks. Discover existing routes, components, and tests, then change only what the brief needs.",
     "Read the target package.json scripts, dependencies, devDependencies, and packageManager before writing files.",
-    "When scripts.test is node --test, write plain JavaScript tests under tests/*.test.js that import compiled ../dist/... after build or exercise the running server over HTTP.",
+    "When the brief or approved plan names a test file path, write the test at that exact path, including its extension. Otherwise follow the repository's existing tests/*.test.* convention: write plain .test.js tests when the repository uses .test.js, and .test.ts tests when it uses .test.ts. Tests import compiled ../dist/... after build or exercise the running server over HTTP.",
     "Never require('../src/*.ts') or import TypeScript source from a plain Node test.",
     "Never copy packages from devDependencies into dependencies.",
     "Never overwrite scripts/trio-product-gate.mjs or .github/workflows/trio-gate.yml. Keep the existing framework dependencies and package.json build, start, and test scripts intact.",
@@ -1221,7 +1233,7 @@ function engineerPrompt(input: {
   const nodeLines =
     adapter.id === "node"
       ? [
-          "Place automated tests in tests/*.test.js or test/*.test.js and wire package.json scripts.test to run them.",
+          "Place automated tests in tests/ or test/, at the exact test file path named in the brief or approved plan when one is named, otherwise using the repository's existing tests/*.test.* extension, and wire package.json scripts.test to run them.",
           "Use \"node --test\" (or \"npm test\" with \"test\": \"node --test\") rather than shell globs like node tests/*.test.js.",
           "Generated tests must load node:test with CommonJS by default: const { test, describe, before, after } = require(\"node:test\"); const assert = require(\"node:assert/strict\"); Never use ESM import unless package.json explicitly sets \"type\": \"module\". Never use Jest beforeAll, afterAll, test.beforeAll, or test.afterAll.",
           "Generated servers and tests must never hardcode port 3000 or 8080. Bind an ephemeral port with server.listen(0) and read server.address().port, or run node --test with --test-concurrency=1.",
@@ -1317,6 +1329,11 @@ export function repairHints(output: string): string[] {
   }
   if (/EADDRINUSE/.test(output)) {
     hints.push("Hint: bind an ephemeral port with listen(0) or app.listen(0); do not hardcode port 3000.");
+  }
+  if (/did not start/i.test(output) || /ECONNREFUSED/.test(output)) {
+    hints.push(
+      "Hint: the server did not start in time. Allow at least 15 seconds for server startup, or test the route handlers directly without a tight 2 second timeout.",
+    );
   }
   if (/include the resolved product name/i.test(output)) {
     const named = /include the resolved product name (.+?) in the product/i.exec(output)?.[1]?.trim() ?? "";
@@ -1596,6 +1613,7 @@ export async function generateProduct(input: {
   const failGeneration = (result: GenerateResult): GenerateResult => {
     restoreOriginals(input.checkout, originals);
     restoreStagedBuildArtefactDeletions(input.checkout);
+    resetFailedCheckoutToMain(input.checkout);
     return result;
   };
   const baseline = checkoutFileSnapshot(input.checkout);
@@ -1622,7 +1640,7 @@ export async function generateProduct(input: {
           contracts: input.contracts ?? "",
           ...(repair === undefined ? {} : { repair }),
         }),
-        maxTokens: 8192,
+        maxTokens: 16384,
         timeoutMs: 90_000,
       };
       const completion =
