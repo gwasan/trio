@@ -459,6 +459,18 @@ function declaredDependencyCount(pkg: { dependencies?: unknown; devDependencies?
   return declaredDependencyNames(pkg).length;
 }
 
+function restoreStagedBuildArtefactDeletions(root: string): void {
+  const deleted = spawnSync("git", ["-C", root, "diff", "--cached", "--name-only", "--diff-filter=D"], { encoding: "utf8" });
+  if (deleted.status !== 0) return;
+  const artefacts = String(deleted.stdout ?? "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((rel) => /\.tsbuildinfo$/i.test(rel) || /(?:^|\/)\.next\//.test(rel));
+  if (artefacts.length === 0) return;
+  spawnSync("git", ["-C", root, "reset", "-q", "HEAD", "--", ...artefacts], { encoding: "utf8" });
+  spawnSync("git", ["-C", root, "checkout", "-q", "HEAD", "--", ...artefacts], { encoding: "utf8" });
+}
+
 export function untrackLegacyBuildArtefacts(root: string): string[] {
   const listed = spawnSync("git", ["-C", root, "ls-files", "--cached"], { encoding: "utf8" });
   if (listed.status !== 0) return [];
@@ -1204,6 +1216,7 @@ function engineerPrompt(input: {
     "Never copy packages from devDependencies into dependencies.",
     "Never overwrite scripts/trio-product-gate.mjs or .github/workflows/trio-gate.yml. Keep the existing framework dependencies and package.json build, start, and test scripts intact.",
     "Generated tests may import only packages already listed in package.json dependencies or devDependencies.",
+    "Use built-in Node fetch (Node 22+) and never import uninstalled packages such as node-fetch.",
   ];
   const nodeLines =
     adapter.id === "node"
@@ -1527,14 +1540,25 @@ function isProductSourcePath(path: string): boolean {
   return /\.(?:js|mjs|cjs|ts|tsx|html|css|json)$/i.test(path) || path === "Dockerfile" || path.endsWith("/Dockerfile");
 }
 
+const NEGATED_PATH_PREFIX =
+  /(?:^|[\s,;:(])(?:not|instead of|rather than|(?:don['’]t|do not)\s+(?:touch|edit|create|use|modify|commit))\s+[`'"(\[ ]*$/i;
+
+function pathMentionIsNegated(brief: string, pathStart: number): boolean {
+  return NEGATED_PATH_PREFIX.test(brief.slice(Math.max(0, pathStart - 48), pathStart));
+}
+
 export function requestedFilePaths(brief: string): string[] {
   const found = new Set<string>();
+  const negated = new Set<string>();
   const pattern = /(?:^|[\s`'"(\[])((?:app|src|tests?|packages|lib|pages|components)\/[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)/g;
   for (const match of brief.matchAll(pattern)) {
     const path = (match[1] ?? "").replace(/[.,;:]+$/, "");
-    if (path !== "" && !path.includes("..")) found.add(path);
+    if (path === "" || path.includes("..")) continue;
+    const pathStart = (match.index ?? 0) + match[0].length - (match[1] ?? "").length;
+    if (pathMentionIsNegated(brief, pathStart)) negated.add(path);
+    else found.add(path);
   }
-  return [...found].sort();
+  return [...found].filter((path) => !negated.has(path)).sort();
 }
 
 export async function generateProduct(input: {
@@ -1571,10 +1595,11 @@ export async function generateProduct(input: {
   if (snapshot !== undefined) written.add(snapshot);
   const failGeneration = (result: GenerateResult): GenerateResult => {
     restoreOriginals(input.checkout, originals);
+    restoreStagedBuildArtefactDeletions(input.checkout);
     return result;
   };
   const baseline = checkoutFileSnapshot(input.checkout);
-  const requestedPaths = requestedFilePaths([input.title, input.plan ?? "", input.requirements ?? ""].join("\\n"));
+  const requestedPaths = requestedFilePaths([input.title, input.plan ?? ""].join("\\n"));
   for (let attempt = 0; attempt < MAX_GENERATION_ATTEMPTS; attempt += 1) {
     const n = attempt + 1;
     try {
