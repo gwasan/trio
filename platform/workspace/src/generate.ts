@@ -795,6 +795,7 @@ export function scaffoldManifestProblems(
   }
   if (originalDeps.has("next") || installed.has("next")) {
     problems.push(...parallelPageRouteProblems(root, files));
+    problems.push(...appRouterDocumentProblems(root, files));
   }
   return problems;
 }
@@ -842,6 +843,35 @@ function parallelPageRouteProblems(
     problems.push(
       `Fix: ${page} and ${route} cannot both exist in the same Next.js App Router directory. Keep the UI page at ${uiPage} and move any API route handler to ${suggestedApiRoute(dir)}. Never emit app/<dir>/route.ts beside page.tsx.`,
     );
+  }
+  return problems;
+}
+
+const NEXT_DOCUMENT_IMPORT = /(?:from\s+|import\s*\(\s*|require\s*\(\s*|import\s+)['"]next\/document['"]/;
+const PAGES_DOCUMENT_OR_APP = /^(?:src\/)?pages\/_(?:document|app)\.[^/]+$/;
+
+function checkoutHasAppRouter(root: string): boolean {
+  return existsSync(join(root, "app")) || existsSync(join(root, "src", "app"));
+}
+
+function appRouterDocumentProblems(
+  root: string,
+  files: readonly { readonly path: string; readonly content: string }[],
+): string[] {
+  if (!checkoutHasAppRouter(root)) return [];
+  const problems: string[] = [];
+  for (const file of files) {
+    const path = file.path.replaceAll("\\", "/");
+    if (PAGES_DOCUMENT_OR_APP.test(path)) {
+      problems.push(
+        `Fix: ${path} is not allowed in a Next.js App Router repository. Do not import next/document or write pages/_document or pages/_app. Keep all pages under app/ and use app/layout.tsx.`,
+      );
+    }
+    if (NEXT_DOCUMENT_IMPORT.test(file.content)) {
+      problems.push(
+        `Fix: ${path} imports next/document. Remove next/document imports and pages/ files. Keep all pages under app/ and use app/layout.tsx.`,
+      );
+    }
   }
   return problems;
 }
@@ -905,6 +935,10 @@ function nextjsEngineerGuidance(): string[] {
     "Place API route handlers under app/api/.../route.ts. Never collide a page route with a route handler, for example app/lookup/page.tsx plus app/lookup/route.ts.",
     "Keep GET / and GET /health returning HTTP 200.",
     "Write tests with node:test, node:assert/strict, and built-in fetch. Do not import uninstalled packages such as supertest.",
+    "Emit ONLY the new or modified application files (keep to 2-4 concise files). NEVER re-emit .github/workflows/*, scripts/*, or unchanged scaffold files.",
+    "NEVER use TypeScript any. Use explicit interfaces or unknown with type narrowing.",
+    "NEVER import from next/document or create pages/ files in an App Router (app/) repository. Keep all pages under app/ and use app/layout.tsx.",
+    "Keep files concise and close every <<<FILE:...>>> block with <<<END_FILE>>>.",
   ];
 }
 
@@ -1069,6 +1103,14 @@ export function repairHints(output: string): string[] {
   if (/cannot have two parallel pages that resolve to the same path/i.test(output)) {
     hints.push(
       "Hint: remove the colliding route.* file and keep the UI page at app/<dir>/page.tsx. Put the API handler at app/api/.../route.ts.",
+    );
+  }
+  if (/Unexpected any/i.test(output) || /@typescript-eslint\/no-explicit-any/.test(output)) {
+    hints.push("Hint: replace every any with an explicit TypeScript interface or unknown with type narrowing.");
+  }
+  if (/should not be imported outside of pages\/_document/i.test(output) || /next\/document/.test(output)) {
+    hints.push(
+      "Hint: remove any next/document import and pages/ files and keep all pages under app/ using app/layout.tsx.",
     );
   }
   return hints;
