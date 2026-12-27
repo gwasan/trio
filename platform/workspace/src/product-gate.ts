@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join, relative } from "node:path";
@@ -51,6 +52,43 @@ function packageUsesModuleType(root: string): boolean {
   }
 }
 
+export function sourceGrepOnlyTest(text: string): boolean {
+  if (!/\breadFileSync\s*\(|\breadFile\s*\(/.test(text)) return false;
+  if (!/\.includes\s*\(|\.match\s*\(|\.test\s*\(|\.search\s*\(|\bnew RegExp\b/.test(text)) return false;
+  const reads = [...text.matchAll(/\bread(?:FileSync|File)\s*\(\s*['"]([^'"$]+)['"]/g)].map((match) => match[1] ?? "");
+  if (reads.length === 0 || !reads.every((path) => /\.(?:[cm]?[jt]sx?)$/i.test(path))) return false;
+  const runtimeCall =
+    /\bfetch\s*\(|\blisten\s*\(|\bsupertest\b|\bNestFactory\b|\bspawn(?:Sync)?\s*\(|\bexecFile(?:Sync)?\s*\(|\bfork\s*\(|\bcreateServer\s*\(/;
+  const runtimeImport =
+    /\bimport\s*\(\s*['"]\.|(?:\bfrom\s+|\brequire\s*\(\s*|\bimport\s+)['"]\.\.?\//;
+  const code = text.replace(/(['"`])(?:\\.|(?!\1)[^\\])*?\1/g, "");
+  return !runtimeCall.test(code) && !runtimeImport.test(text);
+}
+
+export function sourceGrepOnlyTestProblem(rel: string): string {
+  return `Fix: ${rel} only reads source files and checks their text. Test real runtime behaviour instead: start the app or import its modules or route handlers, send a request with fetch, and assert the response status and body.`;
+}
+
+function generatedTestChanged(root: string, rel: string): boolean {
+  const inside = spawnSync("git", ["-C", root, "rev-parse", "--is-inside-work-tree"], { encoding: "utf8" });
+  if (inside.status !== 0 || String(inside.stdout).trim() !== "true") return true;
+  const tracked = spawnSync("git", ["-C", root, "ls-files", "--error-unmatch", "--", rel], { encoding: "utf8" });
+  if (tracked.status !== 0) return true;
+  const bases = ["HEAD"];
+  for (const ref of ["origin/main", "main"]) {
+    const found = spawnSync("git", ["-C", root, "merge-base", ref, "HEAD"], { encoding: "utf8" });
+    if (found.status === 0 && String(found.stdout).trim() !== "") {
+      bases.push(String(found.stdout).trim());
+      break;
+    }
+  }
+  return bases.some((base) => {
+    const before = spawnSync("git", ["-C", root, "show", `${base}:${rel}`], { encoding: "utf8" });
+    if (before.status !== 0) return true;
+    return String(before.stdout) !== readFileSync(join(root, rel), "utf8");
+  });
+}
+
 export function generatedTestProblems(root: string): string[] {
   const files: string[] = [];
   walkFiles(root, files);
@@ -75,6 +113,9 @@ export function generatedTestProblems(root: string): string[] {
     }
     if (/\.(?:js|mjs|cjs)$/i.test(path) && /(?:require\(|from\s+)['"][^'"]*\/src\/[^'"]+\.ts['"]/.test(text)) {
       problems.push(`Fix: ${rel} must not load TypeScript source. Import compiled dist files or inspect contract files.`);
+    }
+    if (sourceGrepOnlyTest(text) && generatedTestChanged(root, rel)) {
+      problems.push(sourceGrepOnlyTestProblem(rel));
     }
   }
   return problems;
@@ -314,6 +355,15 @@ export async function bootProductHttp(root: string): Promise<{ ok: boolean; out:
 }
 
 export function productGateScript(stack = "node"): string {
+  return stampGateScript(productGateScriptBody(stack));
+}
+
+function stampGateScript(body: string): string {
+  const digest = createHash("sha256").update(body).digest("hex");
+  return body.replace('const TRIO_GATE_SHA256 = "";', `const TRIO_GATE_SHA256 = "${digest}";`);
+}
+
+function productGateScriptBody(stack = "node"): string {
   const adapter = resolveStackAdapter(stack);
   const viewports =
     adapter.id === "nextjs"
@@ -322,10 +372,13 @@ export function productGateScript(stack = "node"): string {
   const extras = adapter.gateExtras();
   const skipUnused = adapter.id === "nextjs" || adapter.id === "nestjs";
   return `import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
+
+const TRIO_GATE_SHA256 = "";
 
 const SECRET = /(?:AKIA|ASIA)[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----/;
 
@@ -500,6 +553,83 @@ function resolveBaseRef() {
     if (ran.status === 0) return candidate;
   }
   return "";
+}
+
+function gitFileAt(ref, rel) {
+  const ran = gitOut(["show", ref + ":" + rel]);
+  return ran.status === 0 ? String(ran.stdout) : undefined;
+}
+
+function taskBaseRefs() {
+  const refs = [];
+  const head = gitOut(["rev-parse", "--verify", "HEAD"]);
+  if (head.status === 0) refs.push("HEAD");
+  const base = resolveBaseRef();
+  if (base !== "") {
+    const merge = gitOut(["merge-base", base, "HEAD"]);
+    if (merge.status === 0 && String(merge.stdout).trim() !== "") refs.push(String(merge.stdout).trim());
+  }
+  return refs;
+}
+
+const gateSelfPath = "scripts/trio-product-gate.mjs";
+if (!existsSync(join(root, gateSelfPath))) fail("Fix: restore " + gateSelfPath + ". Do not delete the Trio gate file.");
+const gateSelf = readFileSync(join(root, gateSelfPath), "utf8");
+const gateSelfBody = gateSelf.replace(/const TRIO_GATE_SHA256 = "[0-9a-f]*";/, 'const TRIO_GATE_SHA256 = "";');
+const gateSelfDigest = createHash("sha256").update(gateSelfBody).digest("hex");
+if (gateSelfDigest !== TRIO_GATE_SHA256) {
+  fail("Fix: restore " + gateSelfPath + ". The AI builder must not modify or delete the Trio gate file; Trio refreshes it itself.");
+}
+
+if (isGitRepo()) {
+  const refs = taskBaseRefs();
+  for (const workflow of [".github/workflows/trio-product-gate.yml", ".github/workflows/gate.yml"]) {
+    const present = existsSync(join(root, workflow));
+    const current = present ? readFileSync(join(root, workflow), "utf8") : undefined;
+    for (const ref of refs) {
+      const before = gitFileAt(ref, workflow);
+      if (before === undefined) continue;
+      if (!present) fail("Fix: restore " + workflow + ". Do not delete the Trio gate workflow.");
+      if (current !== before && !String(current).includes("scripts/trio-product-gate.mjs") && !/npm run gate\\b/.test(String(current))) {
+        fail("Fix: restore " + workflow + ". Do not modify the Trio gate workflow so that it stops running the product gate.");
+      }
+    }
+  }
+  const tracked = gitOut(["ls-files"]);
+  for (const line of String(tracked.stdout || "").split("\\n")) {
+    const rel = line.trim().replaceAll("\\\\", "/");
+    if (rel === "") continue;
+    if (/\\.tsbuildinfo$/i.test(rel) || /(^|\\/)\\.next\\//.test(rel)) {
+      fail("Fix: " + rel + " is a committed build artefact. Remove it with git rm --cached and add *.tsbuildinfo and .next/ to .gitignore.");
+    }
+  }
+  const changedTests = new Set();
+  addGitNames(changedTests, ["diff", "--name-only", "HEAD"]);
+  addGitNames(changedTests, ["diff", "--name-only", "--cached"]);
+  addGitNames(changedTests, ["ls-files", "--others", "--exclude-standard"]);
+  const baseRef = resolveBaseRef();
+  if (baseRef !== "") {
+    const merge = gitOut(["merge-base", baseRef, "HEAD"]);
+    if (merge.status === 0) {
+      const mergeBase = String(merge.stdout).trim();
+      const headSha = String(gitOut(["rev-parse", "--verify", "HEAD"]).stdout).trim();
+      if (mergeBase !== "" && mergeBase !== headSha) addGitNames(changedTests, ["diff", "--name-only", mergeBase + "..HEAD"]);
+    }
+  }
+  for (const rel of [...changedTests].sort()) {
+    if (!isTestPath(rel) || !/(^|\\/)tests?\\//.test(rel) || !/\\.(?:js|mjs|cjs|ts)$/i.test(rel)) continue;
+    if (!existsSync(join(root, rel))) continue;
+    const text = readFileSync(join(root, rel), "utf8");
+    if (!/\\breadFileSync\\s*\\(|\\breadFile\\s*\\(/.test(text)) continue;
+    if (!/\\.includes\\s*\\(|\\.match\\s*\\(|\\.test\\s*\\(|\\.search\\s*\\(|\\bnew RegExp\\b/.test(text)) continue;
+    const reads = [...text.matchAll(/\\bread(?:FileSync|File)\\s*\\(\\s*['"]([^'"$]+)['"]/g)].map((match) => match[1] || "");
+    if (reads.length === 0 || !reads.every((path) => /\\.(?:[cm]?[jt]sx?)$/i.test(path))) continue;
+    const runtimeCall = /\\bfetch\\s*\\(|\\blisten\\s*\\(|\\bsupertest\\b|\\bNestFactory\\b|\\bspawn(?:Sync)?\\s*\\(|\\bexecFile(?:Sync)?\\s*\\(|\\bfork\\s*\\(|\\bcreateServer\\s*\\(/;
+    const runtimeImport = /\\bimport\\s*\\(\\s*['"]\\.|(?:\\bfrom\\s+|\\brequire\\s*\\(\\s*|\\bimport\\s+)['"]\\.\\.?\\//;
+    const code = text.replace(/(['"\\x60])(?:\\\\.|(?!\\1)[^\\\\])*?\\1/g, "");
+    if (runtimeCall.test(code) || runtimeImport.test(text)) continue;
+    fail("Fix: " + rel + " only reads source files and checks their text. Test real runtime behaviour instead: start the app or import its modules or route handlers, send a request with fetch, and assert the response status and body.");
+  }
 }
 
 if (isGitRepo()) {
@@ -984,6 +1114,70 @@ export function productSyntaxProblems(root: string): string[] {
     const rel = relative(root, path).replaceAll("\\", "/");
     const result = spawnSync("node", ["--check", rel], { cwd: root, encoding: "utf8", timeout: 10_000, env: childEnv() });
     if (result.status !== 0) problems.push(`Fix: ${rel} failed node --check.`);
+  }
+  return problems;
+}
+
+export function productGateIntegrityProblems(root: string): string[] {
+  const problems: string[] = [];
+  const git = (args: readonly string[]): { ok: boolean; out: string } => {
+    const ran = spawnSync("git", ["-C", root, ...args], { encoding: "utf8" });
+    return { ok: ran.status === 0, out: String(ran.stdout ?? "") };
+  };
+  const inside = git(["rev-parse", "--is-inside-work-tree"]);
+  if (!inside.ok || inside.out.trim() !== "true") return problems;
+  const bases: string[] = [];
+  if (git(["rev-parse", "--verify", "--quiet", "HEAD"]).ok) bases.push("HEAD");
+  for (const ref of ["origin/main", "main"]) {
+    const merge = git(["merge-base", ref, "HEAD"]);
+    if (merge.ok && merge.out.trim() !== "") {
+      bases.push(merge.out.trim());
+      break;
+    }
+  }
+  const stack = resolveStackAdapter(undefined, root).id;
+  const expectedGate = productGateScript(stack);
+  const expectedWorkflow = workflowText(loadProductPolicyFile(root).qualityTools);
+  const checks: readonly { path: string; expected: string; label: string }[] = [
+    { path: "scripts/trio-product-gate.mjs", expected: expectedGate, label: "Trio gate file" },
+    { path: ".github/workflows/trio-product-gate.yml", expected: expectedWorkflow, label: "Trio gate workflow" },
+    { path: ".github/workflows/gate.yml", expected: expectedWorkflow, label: "Trio gate workflow" },
+  ];
+  for (const check of checks) {
+    const full = join(root, check.path);
+    const present = existsSync(full);
+    const current = present ? readFileSync(full, "utf8") : undefined;
+    const before = bases.map((base) => {
+      const shown = git(["show", `${base}:${check.path}`]);
+      return shown.ok ? shown.out : undefined;
+    });
+    const existed = before.some((text) => text !== undefined);
+    if (!present) {
+      if (existed) problems.push(`Fix: restore ${check.path}. Do not delete the ${check.label}.`);
+      continue;
+    }
+    if (current === check.expected) continue;
+    if (before.length > 0 && before.every((text) => text === current)) continue;
+    if (!existed && check.path === ".github/workflows/gate.yml") continue;
+    problems.push(
+      `Fix: restore ${check.path}. The AI builder must not modify or delete the ${check.label}; Trio refreshes it itself.`,
+    );
+  }
+  return problems;
+}
+
+export function committedBuildArtefactProblems(root: string): string[] {
+  const ran = spawnSync("git", ["-C", root, "ls-files"], { encoding: "utf8" });
+  if (ran.status !== 0) return [];
+  const problems: string[] = [];
+  for (const line of String(ran.stdout ?? "").split("\n")) {
+    const rel = line.trim().replaceAll("\\", "/");
+    if (rel === "") continue;
+    if (/\.tsbuildinfo$/i.test(rel) || /(?:^|\/)\.next\//.test(rel)) {
+      problems.push(
+        `Fix: ${rel} is a committed build artefact. Remove it with git rm --cached and add *.tsbuildinfo and .next/ to .gitignore.`,
+      );
+    }
   }
   return problems;
 }

@@ -462,9 +462,14 @@ function declaredDependencyCount(pkg: { dependencies?: unknown; devDependencies?
 export function ensureNodeModulesIgnored(root: string): void {
   const path = join(root, ".gitignore");
   const existing = existsSync(path) ? readFileSync(path, "utf8") : "";
-  if (/(?:^|\n)node_modules\/?(?:\n|$)/.test(existing)) return;
+  const lines = existing.split("\n").map((line) => line.trim());
+  const missing: string[] = [];
+  if (!lines.some((line) => /^\/?node_modules\/?$/.test(line))) missing.push("node_modules");
+  if (!lines.some((line) => /^\/?\.next\/?$/.test(line))) missing.push(".next/");
+  if (!lines.some((line) => /^(?:\*\*|\*)?\/?\*\.tsbuildinfo$/.test(line))) missing.push("*.tsbuildinfo");
+  if (missing.length === 0) return;
   const prefix = existing === "" || existing.endsWith("\n") ? existing : `${existing}\n`;
-  writeFileSync(path, `${prefix}node_modules\n`);
+  writeFileSync(path, `${prefix}${missing.join("\n")}\n`);
 }
 
 function readPackageJson(root: string): {
