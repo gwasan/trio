@@ -241,16 +241,18 @@ function refreshOneRoot(memory: WorkspaceMemory, team: string, targetRoot: strin
     const pkg = readJson(file);
     if (typeof pkg?.name === "string" && pkg.name !== "") packageNames.add(pkg.name);
   }
-  for (const name of [...packageNames].sort()) {
-    const changed = writeNode(memory, {
-      nodeKey: `package:${slug(name)}`,
-      type: "Repository",
-      title: name,
-      content: `Package ${name}`,
-      team,
-      sourceRef: `package:${name}`,
-    });
-    if (changed) written += 1;
+  if (publishContracts) {
+    for (const name of [...packageNames].sort()) {
+      const changed = writeNode(memory, {
+        nodeKey: `package:${slug(name)}`,
+        type: "Repository",
+        title: name,
+        content: `Package ${name}`,
+        team,
+        sourceRef: `package:${name}`,
+      });
+      if (changed) written += 1;
+    }
   }
 
   for (const file of files) {

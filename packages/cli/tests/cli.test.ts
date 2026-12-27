@@ -579,7 +579,7 @@ test("upgrade recomputes a cross-team import, moves a binary, and the gate passe
     writeFileSync(config, readFileSync(config, "utf8").replaceAll(version, "0.0.0"));
     const workflow = join(dir, ".github/workflows/gate.yml");
     writeFileSync(workflow, readFileSync(workflow, "utf8").replaceAll(`@v${version}`, "@v0.0.0"));
-    assert.equal(await upgrade("0.1.0", dir), 0);
+    assert.equal(await upgrade(version, dir), 0);
     const upgraded = readFileSync(join(dir, "apps/ledger/web/src/index.ts"), "utf8");
     assert.match(upgraded, /import "\.\.\/\.\.\/\.\.\/billing\/api\/src\/public\.ts"/);
     assert.equal(upgraded.includes("apis/"), false);
