@@ -1290,6 +1290,12 @@ async function completeTask(ctx: EngineContext, taskId: string): Promise<void> {
   );
 }
 
+export class SelectConflictError extends Error {
+  readonly status = 409;
+}
+
+const activeTeamBuilds = new Set<string>();
+
 export async function handleSelect(
   ctx: EngineContext,
   bot: string,
@@ -1298,6 +1304,36 @@ export async function handleSelect(
   assertBot(ctx, bot);
   const card = findCard(ctx.store, bot, input.cardId);
   if (card === undefined) throw new Error("Fix: that option card is not in this chat.");
+  if (ctx.store.listApprovals().some((approval) => approval.cardId === card.id)) {
+    throw new SelectConflictError("Fix: this option card was already approved.");
+  }
+  const requestedOptions = input.skip === true ? ["skip"] : [...input.optionIds];
+  const requestedChoice = requestedOptions[0] ?? "";
+  const startsBuild =
+    input.skip !== true &&
+    requestedChoice !== "skip" &&
+    card.purpose === "plan" &&
+    isPlanBuild(requestedChoice, planOption(card, requestedChoice));
+  if (
+    startsBuild &&
+    (activeTeamBuilds.has(ctx.team) || ctx.store.listTasks().some((task) => task.status === "building"))
+  ) {
+    throw new SelectConflictError("Fix: this team already has an active build. Wait for it to finish before approving another plan.");
+  }
+  if (startsBuild) activeTeamBuilds.add(ctx.team);
+  try {
+    return await applySelect(ctx, bot, card, input);
+  } finally {
+    if (startsBuild) activeTeamBuilds.delete(ctx.team);
+  }
+}
+
+async function applySelect(
+  ctx: EngineContext,
+  bot: string,
+  card: OptionCard,
+  input: { cardId: string; optionIds: readonly string[]; customText?: string; skip?: boolean },
+): Promise<TurnResult> {
   const optionIds = input.skip === true ? ["skip"] : [...input.optionIds];
   if (optionIds.length === 0 && (input.customText === undefined || input.customText.trim() === "")) {
     throw new Error("Fix: pick an option, enter text, or skip.");
