@@ -56,7 +56,7 @@ export function sourceGrepOnlyTest(text: string): boolean {
   if (!/\breadFileSync\s*\(|\breadFile\s*\(/.test(text)) return false;
   if (!/\.includes\s*\(|\.match\s*\(|\.test\s*\(|\.search\s*\(|\bnew RegExp\b/.test(text)) return false;
   const reads = [...text.matchAll(/\bread(?:FileSync|File)\s*\(\s*['"]([^'"$]+)['"]/g)].map((match) => match[1] ?? "");
-  if (reads.length === 0 || !reads.every((path) => /\.(?:[cm]?[jt]sx?)$/i.test(path))) return false;
+  if (reads.length === 0 || !reads.every((path) => /\.(?:[cm]?[jt]sx?|css)$/i.test(path))) return false;
   const runtimeCall =
     /\bfetch\s*\(|\blisten\s*\(|\bsupertest\b|\bNestFactory\b|\bspawn(?:Sync)?\s*\(|\bexecFile(?:Sync)?\s*\(|\bfork\s*\(|\bcreateServer\s*\(/;
   const runtimeImport =
@@ -477,6 +477,10 @@ function commentAllowed(raw) {
 
 function fail(message) {
   console.error(message);
+  if (typeof trioVisualProblems !== "undefined" && trioVisualProblems.length > 0 && !trioVisualProblems.some((problem) => message.includes(problem))) {
+    console.error([...new Set(trioVisualProblems)].join("\\n"));
+    trioVisualProblems.length = 0;
+  }
   process.exit(1);
 }
 
@@ -751,6 +755,53 @@ if (existsSync(charterPath)) {
   }
 }
 
+var trioVisualProblems = [];
+
+if (existsSync(join(root, "app")) && (existsSync(join(root, "next.config.js")) || existsSync(join(root, "next.config.mjs")) || existsSync(join(root, "next.config.ts")))) {
+  var trioPageRoutes = [];
+  const visualFail = (message) => { trioVisualProblems.push(message); };
+  const collectPages = (dir, parts, dynamic) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name.startsWith("_") || entry.name.startsWith("@")) continue;
+        const group = entry.name.startsWith("(") && entry.name.endsWith(")");
+        collectPages(path, group ? parts : [...parts, entry.name], dynamic || entry.name.startsWith("["));
+        continue;
+      }
+      if (!dynamic && /^page\\.(?:tsx|jsx|ts|js)$/.test(entry.name)) {
+        trioPageRoutes.push({ route: parts.length === 0 ? "/" : "/" + parts.join("/"), file: path });
+      }
+    }
+  };
+  collectPages(join(root, "app"), [], false);
+  trioPageRoutes.sort((a, b) => a.route.localeCompare(b.route));
+  const layoutPath = ["app/layout.tsx", "app/layout.jsx"].map((name) => join(root, name)).find((path) => existsSync(path));
+  const layoutText = layoutPath === undefined ? "" : readFileSync(layoutPath, "utf8");
+  const cssImport = /import\\s+["'][^"']+\\.css["']/;
+  const cssImported = cssImport.test(layoutText) || files.some((file) => /\\.(?:tsx|jsx)$/i.test(file) && cssImport.test(readFileSync(file, "utf8")));
+  if (!cssImported) visualFail("Fix: no stylesheet is loaded. Add app/globals.css with semantic design tokens and import ./globals.css from app/layout.tsx.");
+  const navHrefs = new Set();
+  for (const file of files) {
+    if (!/\\.(?:tsx|jsx)$/i.test(file)) continue;
+    const text = readFileSync(file, "utf8");
+    for (const nav of text.matchAll(/<nav[\\s>][\\s\\S]*?<\\/nav>/g)) {
+      for (const href of nav[0].matchAll(/href\\s*=\\s*\\{?\\s*["'\\x60]([^"'\\x60]*)["'\\x60]/g)) navHrefs.add((href[1] ?? "").replace(/\\/$/, "") || "/");
+    }
+  }
+  if (trioPageRoutes.length > 1) {
+    const missing = trioPageRoutes.map((page) => page.route).filter((route) => !navHrefs.has(route));
+    if (missing.length > 0) visualFail("Fix: the shared <nav> does not link to these pages: " + missing.join(", ") + ". Add every page to the shared navigation in app/layout.tsx.");
+  }
+  const homePage = trioPageRoutes.find((page) => page.route === "/");
+  if (homePage !== undefined && trioPageRoutes.length > 1) {
+    const homeText = readFileSync(homePage.file, "utf8");
+    if (/Add item/.test(homeText) && /<h1[^>]*>\\s*Items\\s*<\\/h1>/.test(homeText)) {
+      visualFail("Fix: the home page is still the untouched Items starter (Items heading with Add item) while product pages exist. Replace app/page.tsx with the product landing page.");
+    }
+  }
+}
+
 const tla = files.filter((file) => file.endsWith(".tla"));
 for (const file of tla) {
   const text = readFileSync(file, "utf8");
@@ -906,6 +957,48 @@ try {
     }
     if (browser === undefined && requireBrowser) fail("Fix: Chromium is required for the browser check.");
     if (browser !== undefined) {
+      if (typeof trioPageRoutes !== "undefined" && trioPageRoutes.length > 0) {
+        const liveProblems = [];
+        const liveFail = (message) => { liveProblems.push(message); };
+        const mobile = await browser.newPage({ viewport: { width: 390, height: 844 } });
+        for (const target of trioPageRoutes) {
+          const response = await mobile.goto("http://127.0.0.1:" + port + target.route, { waitUntil: "networkidle" });
+          if (response === null || response.status() !== 200) liveFail("Fix: GET " + target.route + " did not return HTTP 200.");
+          const look = await mobile.evaluate(() => {
+            const sheets = [...document.styleSheets].filter((sheet) => {
+              try { return sheet.cssRules.length > 0; } catch { return true; }
+            });
+            const navLinks = [...document.querySelectorAll("nav a[href]")].map((a) => {
+              const href = a.getAttribute("href") || "";
+              try { return new URL(href, location.href).pathname.replace(/\\/$/, "") || "/"; } catch { return href; }
+            });
+            const small = [];
+            for (const control of document.querySelectorAll("input, select, textarea, button")) {
+              if (control instanceof HTMLInputElement && ["hidden", "checkbox", "radio"].includes(control.type)) continue;
+              const rect = control.getBoundingClientRect();
+              if (rect.width === 0 && rect.height === 0) continue;
+              if (rect.height < 44) small.push(control.tagName.toLowerCase() + " " + Math.round(rect.height) + "px");
+            }
+            return {
+              styled: sheets.length > 0,
+              font: getComputedStyle(document.body).fontFamily,
+              navLinks,
+              small,
+              overflow: document.documentElement.scrollWidth > window.innerWidth,
+            };
+          });
+          if (!look.styled) liveFail("Fix: " + target.route + " loads no stylesheet.");
+          if (/times new roman/i.test(look.font)) liveFail("Fix: " + target.route + " renders in the browser default font Times New Roman. Load app/globals.css with system-ui, -apple-system, sans-serif.");
+          if (look.small.length > 0) liveFail("Fix: " + target.route + " has controls shorter than 44px at 390px mobile width: " + look.small.join(", ") + ".");
+          if (look.overflow) liveFail("Fix: " + target.route + " overflows horizontally at 390px.");
+          if (trioPageRoutes.length > 1) {
+            const missing = trioPageRoutes.map((page) => page.route).filter((route) => !look.navLinks.includes(route));
+            if (missing.length > 0) liveFail("Fix: the shared <nav> on " + target.route + " does not link to: " + missing.join(", ") + ".");
+          }
+        }
+        await mobile.close();
+        trioVisualProblems.push(...liveProblems);
+      }
       for (const viewport of ${viewports}) {
         const page = await browser.newPage({ viewport });
         const problems = [];
@@ -977,6 +1070,7 @@ try {
         if (problems.length > 0) fail("Fix: browser errors: " + problems.join("; "));
         await page.close();
       }
+
       await browser.close();
     }
   }
@@ -985,6 +1079,8 @@ try {
     try { process.kill(-child.pid, "SIGTERM"); } catch { try { child.kill("SIGTERM"); } catch {} }
   }
 }
+
+if (trioVisualProblems.length > 0) fail([...new Set(trioVisualProblems)].join("\\n"));
 
 ${extras}
 console.log("trio-product-gate: ok");

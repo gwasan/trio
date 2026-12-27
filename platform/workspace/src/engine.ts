@@ -1267,10 +1267,14 @@ async function completeTask(ctx: EngineContext, taskId: string): Promise<void> {
     title: task.title,
     ...(ctx.targetRoot === undefined ? {} : { targetRoot: ctx.targetRoot }),
   });
-  const confirmation =
-    mergeSha === ""
+  const deployed = ctx.targetRepos.some((repo) => repo.deployUrl !== undefined);
+  const confirmation = deployed
+    ? mergeSha === ""
       ? "The change is live."
-      : `The change is live. Merged ${pullUrl} at ${mergeSha.slice(0, 12)}.`;
+      : `The change is live. Merged ${pullUrl} at ${mergeSha.slice(0, 12)}.`
+    : mergeSha === ""
+      ? "Merged to main."
+      : `Merged to main. Merged ${pullUrl} at ${mergeSha.slice(0, 12)}.`;
   reply(
     ctx,
     "chief-of-staff",

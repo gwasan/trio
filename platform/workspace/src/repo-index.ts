@@ -76,7 +76,7 @@ function extractRoutes(root: string, files: readonly string[]): string[] {
 function extractTokens(root: string, files: readonly string[]): string[] {
   const tokens = new Set<string>();
   for (const file of files) {
-    if (!/\.(?:css|html|js|ts)$/i.test(file)) continue;
+    if (!/\.(?:css|scss|html|js|jsx|ts|tsx)$/i.test(file)) continue;
     let body = "";
     try {
       body = readFileSync(join(root, file), "utf8");

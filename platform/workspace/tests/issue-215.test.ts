@@ -209,7 +209,8 @@ test("GitHub merge-deploy squash-merges the pull request and records the merge S
     const task = store.listTasks().find((item) => item.id === "task-merge-1");
     assert.equal(task?.status, "deployed");
     const reply = lastAssistant(store);
-    assert.match(reply?.text ?? "", /The change is live/);
+    assert.match(reply?.text ?? "", /Merged to main/);
+    assert.equal((reply?.text ?? "").includes("The change is live"), false);
     assert.match(reply?.text ?? "", /https:\/\/github\.com\/example\/shop\/pull\/12/);
     assert.match(reply?.text ?? "", new RegExp(MERGE_SHA.slice(0, 12)));
     const completion = reply?.blocks.find((block) => block.kind === "completion")?.payload as
@@ -283,7 +284,7 @@ test("local merge-deploy still marks the task deployed without calling GitHub", 
     await handleSelect(ctx, "chief-of-staff", { cardId, optionIds: ["merge-deploy"] });
     assert.equal(fetches, 0);
     assert.equal(store.listTasks().find((item) => item.id === "task-merge-1")?.status, "deployed");
-    assert.equal(lastAssistant(store)?.text, "The change is live.");
+    assert.equal(lastAssistant(store)?.text, "Merged to main.");
   } finally {
     globalThis.fetch = originalFetch;
     restoreEnv(saved);
