@@ -43,7 +43,7 @@ function seedNextCheckout(prefix: string): string {
   return checkout;
 }
 
-test("issue 250: Next.js builder prompt reuses one already-built next start server per test file", async () => {
+test("issue 250: Next.js builder prompt reuses one already-built Next.js server per test file", async () => {
   const checkout = seedNextCheckout("trio-250-prompt-");
   try {
     const prompts: string[] = [];
@@ -63,7 +63,7 @@ test("issue 250: Next.js builder prompt reuses one already-built next start serv
       provider,
     });
     const prompt = prompts[0] ?? "";
-    assert.match(prompt, /npx next start -p <port>/);
+    assert.match(prompt, /node_modules\/next\/dist\/bin\/next/);
     assert.match(prompt, /one already-built/);
     assert.match(prompt, /Never use `next dev`/);
     assert.match(prompt, /30 seconds/);
@@ -75,11 +75,11 @@ test("issue 250: Next.js builder prompt reuses one already-built next start serv
 
 test("issue 250: Server start timeout adds the single next start repair hint", () => {
   const timeout = repairHints("error: 'Server start timeout'").join("\n");
-  assert.match(timeout, /npx next start -p <port>/);
+  assert.match(timeout, /node_modules\/next\/dist\/bin\/next/);
   assert.match(timeout, /once per test file/);
   assert.match(timeout, /not `next dev`/);
   assert.match(timeout, /30 seconds/);
   const missed = repairHints("error: 'Next.js did not start'").join("\n");
-  assert.match(missed, /npx next start -p <port>/);
+  assert.match(missed, /node_modules\/next\/dist\/bin\/next/);
   assert.match(missed, /30 seconds/);
 });

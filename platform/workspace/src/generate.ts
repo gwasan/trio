@@ -638,7 +638,7 @@ function expandGlobArgs(root: string, args: readonly string[]): { ok: true; args
   return { ok: true, args: expanded };
 }
 
-export function runTests(root: string, command: string): { ok: boolean; out: string } {
+export function runTests(root: string, command: string, timeoutOverride?: number): { ok: boolean; out: string } {
   ensureNodeModulesIgnored(root);
   if (packageJsonNeedsInstall(root)) {
     const installed = installDependencies(root);
@@ -653,14 +653,39 @@ export function runTests(root: string, command: string): { ok: boolean; out: str
   if (bin === undefined) return { ok: false, out: "Fix: testCommand is empty." };
   const expanded = expandGlobArgs(root, parts.slice(1));
   if (!expanded.ok) return expanded;
-  const result = spawnSync(bin, expanded.args, {
-    cwd: root,
-    encoding: "utf8",
-    timeout: command.trim() === "npm run gate" ? 300_000 : 60_000,
-    env: childEnv(),
-  });
+  const timeoutMs = timeoutOverride ?? (command.trim() === "npm run gate" ? 300_000 : TEST_RUN_TIMEOUT_MS);
+  const grouped = process.platform !== "win32";
+  const result = grouped
+    ? spawnSync("setsid", [bin, ...expanded.args], {
+        cwd: root,
+        encoding: "utf8",
+        timeout: timeoutMs,
+        env: childEnv(),
+      })
+    : spawnSync(bin, expanded.args, {
+        cwd: root,
+        encoding: "utf8",
+        timeout: timeoutMs,
+        env: childEnv(),
+      });
+  const timedOut = (result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT";
+  if (grouped && result.pid !== undefined) killProcessGroup(result.pid);
   const out = `${result.stdout ?? ""}${result.stderr ?? ""}`.trim();
+  if (timedOut) {
+    const diagnostic = `TEST_TIMEOUT: the test command was killed after ${Math.round(timeoutMs / 1000)} seconds without exiting. A leaked child server process, such as next-server left behind by npx next start, can keep node --test alive after its assertions pass.`;
+    return { ok: false, out: out === "" ? diagnostic : `${out}\n${diagnostic}` };
+  }
   return { ok: result.status === 0, out: out === "" ? `exit ${result.status ?? "missing"}` : out };
+}
+
+export const TEST_RUN_TIMEOUT_MS = 120_000;
+
+function killProcessGroup(pid: number): void {
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch {
+    return;
+  }
 }
 
 function checkWrittenJavaScript(
@@ -1195,7 +1220,7 @@ function nextjsEngineerGuidance(): string[] {
     "Define explicit TypeScript interfaces with concrete string/number/boolean fields for API responses and React state. NEVER render an unknown value directly inside JSX; type JSX fields as string or convert with String(...).",
     "Write tests with node:test, node:assert/strict, and built-in fetch. Use Node's built-in global fetch. NEVER import node-fetch or supertest.",
     "For Next.js runtime tests, either test pure TypeScript helper functions exported from lib/*.ts, or boot the app (npm start on an ephemeral port) and hit an HTTP endpoint with built-in fetch. NEVER import a Next.js App Router route.ts or page.tsx directly from plain node --test, because Node cannot resolve or load those files.",
-    "For Next.js server tests, reuse one already-built `npx next start -p <port>` server per test file. Never use `next dev`, and never spawn a fresh server inside every individual test(). Allow up to 30 seconds for startup, and always close the child process in after() or finally.",
+    `For Next.js server tests, reuse one already-built server per test file. Start Next.js directly, NEVER with \`npx next start\`: \`spawn(process.execPath, [join(process.cwd(), "node_modules/next/dist/bin/next"), "start", "-p", String(port)], { detached: true, stdio: "ignore" })\`. Never use \`next dev\`, and never spawn a fresh server inside every individual test(). Allow up to 30 seconds for startup, and always tear the server down in after() or finally with \`try { process.kill(-server.pid, "SIGKILL"); } catch {}\` so node --test exits as soon as the assertions pass.`,
     "Emit ONLY the new or modified application files (keep to 2-4 concise files). NEVER re-emit .github/workflows/*, scripts/*, or unchanged scaffold files.",
     "NEVER use TypeScript any. Use explicit interfaces or unknown with type narrowing.",
     "NEVER import from next/document or create pages/ files in an App Router (app/) repository. Keep all pages under app/ and use app/layout.tsx.",
@@ -1341,6 +1366,11 @@ export function repairHints(output: string): string[] {
       );
     }
   }
+  if (/TEST_TIMEOUT/.test(output)) {
+    hints.push(
+      `Hint: TEST_TIMEOUT means node --test did not exit before the timeout, usually because a spawned server stayed alive. Start Next.js directly with \`spawn(process.execPath, [join(process.cwd(), "node_modules/next/dist/bin/next"), "start", "-p", String(port)], { detached: true, stdio: "ignore" })\`, never \`npx next start\`, reuse that one server per test file, and tear down its whole process group in after() or finally with \`try { process.kill(-server.pid, "SIGKILL"); } catch {}\` so node --test exits as soon as the assertions pass.`,
+    );
+  }
   if (/EADDRINUSE/.test(output)) {
     hints.push("Hint: bind an ephemeral port with listen(0) or app.listen(0); do not hardcode port 3000.");
   }
@@ -1351,7 +1381,7 @@ export function repairHints(output: string): string[] {
   }
   if (/Server start timeout/i.test(output) || /did not start/i.test(output)) {
     hints.push(
-      "Hint: use `npx next start -p <port>` once per test file (not `next dev`) and never spawn a fresh server inside every individual test(). Allow up to 30 seconds for startup, and always close the child process in after() or finally.",
+      `Hint: start Next.js directly once per test file (not \`next dev\`) with \`spawn(process.execPath, [join(process.cwd(), "node_modules/next/dist/bin/next"), "start", "-p", String(port)], { detached: true, stdio: "ignore" })\`, never \`npx next start\`, and never spawn a fresh server inside every individual test(). Allow up to 30 seconds for startup, and always tear the server down in after() or finally with \`try { process.kill(-server.pid, "SIGKILL"); } catch {}\`.`,
     );
   }
   if (/include the resolved product name/i.test(output)) {
