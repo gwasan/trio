@@ -183,6 +183,7 @@ export default tseslint.config(
       {
         path: "app/layout.tsx",
         content: `import type { ReactNode } from "react";
+import "./globals.css";
 
 export const metadata = { title: "Product" };
 export const viewport = { width: "device-width", initialScale: 1 };
@@ -190,9 +191,14 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
       <body>
-        <header><nav><a href="/">Home</a></nav></header>
-        {children}
-        <footer>Product</footer>
+        <header className="site-header">
+          <a className="brand" href="/">Product</a>
+          <nav aria-label="Primary">
+            <a href="/">Home</a>
+          </nav>
+        </header>
+        <main>{children}</main>
+        <footer className="site-footer">Product</footer>
       </body>
     </html>
   );
@@ -200,41 +206,189 @@ export default function RootLayout({ children }: { children: ReactNode }) {
 `,
       },
       {
-        path: "app/page.tsx",
-        content: `type Item = { id: string; name: string };
-
-async function loadItems(): Promise<{ items: Item[]; error: string }> {
-  const base = process.env.API_BASE_URL || "http://127.0.0.1:3001";
-  try {
-    const response = await fetch(base + "/items", { cache: "no-store" });
-    if (!response.ok) return { items: [], error: "Could not load items." };
-    const body = (await response.json()) as { items?: Item[] };
-    return { items: Array.isArray(body.items) ? body.items : [], error: "" };
-  } catch {
-    return { items: [], error: "Could not load items." };
-  }
+        path: "app/globals.css",
+        content: `:root {
+  --bg: #f6f8fb;
+  --surface: #ffffff;
+  --ink: #0f1b2d;
+  --muted: #52607a;
+  --brand-primary: #0b4f9c;
+  --brand-accent: #0a6b5e;
+  --border: #d9e0ea;
+  --radius: 14px;
+  --shadow: 0 8px 24px rgba(15, 27, 45, 0.08);
+  --space: 16px;
 }
 
-export const dynamic = "force-dynamic";
+* { box-sizing: border-box; }
 
-export default async function Page() {
-  const { items, error } = await loadItems();
+html, body { margin: 0; padding: 0; }
+
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 16px;
+  line-height: 1.55;
+}
+
+a { color: var(--brand-primary); }
+
+.site-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space);
+  padding: 14px 20px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.brand {
+  font-weight: 700;
+  font-size: 20px;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.site-header nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.site-header nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: var(--radius);
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.site-header nav a:hover { background: var(--bg); }
+
+main {
+  display: block;
+  width: 100%;
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 32px 20px;
+}
+
+.site-footer {
+  padding: 24px 20px;
+  color: var(--muted);
+  text-align: center;
+  border-top: 1px solid var(--border);
+}
+
+.hero {
+  padding: 40px 28px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.hero h1 {
+  margin: 12px 0;
+  font-size: 36px;
+  line-height: 1.15;
+}
+
+.lead { color: var(--muted); font-size: 18px; max-width: 60ch; }
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: var(--space);
+  margin-top: 24px;
+}
+
+.card {
+  padding: 20px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.badge {
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--brand-accent);
+  font-weight: 600;
+  font-size: 14px;
+}
+
+input, select, textarea {
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 12px;
+  font: inherit;
+  font-size: 16px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+button, .button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  padding: 0 20px;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  color: #ffffff;
+  background: var(--brand-primary);
+  border: 0;
+  border-radius: var(--radius);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+label { display: block; margin-bottom: 6px; font-weight: 600; }
+
+@media (max-width: 480px) {
+  .hero { padding: 28px 18px; }
+  .hero h1 { font-size: 28px; }
+}
+`,
+      },
+      {
+        path: "app/page.tsx",
+        content: `export default function Page() {
   return (
-    <main>
-      <h1>Items</h1>
-      {error !== "" ? <p>{error}</p> : null}
-      {error === "" && items.length === 0 ? <p>No items yet.</p> : null}
-      <ul>
-        {items.map((item) => (
-          <li key={item.id}>{item.name}</li>
-        ))}
-      </ul>
-      <form action="/items" method="post">
-        <label htmlFor="name">Name</label>
-        <input id="name" name="name" required />
-        <button type="submit">Add item</button>
-      </form>
-    </main>
+    <>
+      <section className="hero">
+        <span className="badge">Welcome</span>
+        <h1>Your product, ready for customers</h1>
+        <p className="lead">Start with the main action, then explore what the product offers.</p>
+        <p><a className="button" href="#features">Get started</a></p>
+      </section>
+      <section className="grid" id="features">
+        <article className="card">
+          <h2>Clear next step</h2>
+          <p>Every page leads with one primary action.</p>
+        </article>
+        <article className="card">
+          <h2>Shared design</h2>
+          <p>Pages share the header, navigation, colours, and footer.</p>
+        </article>
+        <article className="card">
+          <h2>Works on phones</h2>
+          <p>Controls stay large and readable on small screens.</p>
+        </article>
+      </section>
+    </>
   );
 }
 `,
@@ -283,15 +437,15 @@ export async function POST(request: Request) {
         content: `const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { readFileSync } = require("node:fs");
-test("home page fetches live items and posts a new item", () => {
+test("home page is a styled product landing page", () => {
   const page = readFileSync("app/page.tsx", "utf8");
-  const route = readFileSync("app/items/route.ts", "utf8");
-  assert.equal(page.includes("fetch("), true);
-  assert.equal(page.includes("/items"), true);
-  assert.equal(page.includes("Add item"), true);
-  assert.equal(page.includes("item.name"), true);
-  assert.equal(route.includes("POST"), true);
-  assert.equal(route.includes('method: "POST"'), true);
+  const layout = readFileSync("app/layout.tsx", "utf8");
+  const css = readFileSync("app/globals.css", "utf8");
+  assert.equal(page.includes('className="hero"'), true);
+  assert.equal(page.includes("Add item"), false);
+  assert.equal(layout.includes("globals.css"), true);
+  assert.equal(layout.includes("<nav"), true);
+  assert.equal(css.includes("--brand-primary"), true);
 });
 `,
       },

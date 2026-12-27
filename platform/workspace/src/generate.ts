@@ -1212,7 +1212,12 @@ function checkoutHasNext(root: string): boolean {
 
 function nextjsEngineerGuidance(): string[] {
   return [
-    "Keep Next.js intact: preserve package.json, next.config.*, app/layout.tsx, app/page.tsx, and app/health/route.ts. Never replace Next.js with Express, Fastify, or another server.",
+    "Keep Next.js intact: preserve package.json, next.config.*, and app/health/route.ts. Never replace Next.js with Express, Fastify, or another server.",
+    "Squads may update app/layout.tsx, app/globals.css, and app/page.tsx. When the home page is being built, or app/page.tsx is still the starter landing page or the old Items starter, replace it with the product home page. Add every new page to the shared <nav> in app/layout.tsx, and apply the charter brand colours through the semantic CSS variables in app/globals.css.",
+    "Style pages with the semantic CSS variables in app/globals.css (--bg, --surface, --ink, --muted, --brand-primary, --brand-accent, --border, --radius, --shadow) and the shared header, nav, and footer in app/layout.tsx. Import ./globals.css from app/layout.tsx. Reuse the card, badge, button, grid, and hero classes instead of leaving pages unstyled.",
+    "Render results, verdicts, and statuses as human-readable cards or badges with plain-language labels (for example Official contact: Yes). NEVER dump raw booleans, raw JSON, or bare values such as true, false, or Risk Score: 10 as the result.",
+    "Make every visible input, select, textarea, and button at least 44px tall with a font size of at least 16px so phone users can tap and read them.",
+    "NEVER run npm run build inside individual test files, because the test runner and product gate already build first and parallel builds race on .next. Bind each Next.js test server to an ephemeral free port: pick one with net.createServer().listen(0), read address().port, close it, then pass that port with -p. NEVER hard-code a port such as 3002, so default parallel npm test (node --test) never collides.",
     'Put "use client"; at line 1 of any component that uses React hooks (useState, useEffect, and similar) or browser event handlers.',
     "Always write App Router files in TypeScript (.ts / .tsx, NEVER .js), for example app/api/.../route.ts and app/.../page.tsx, and use NextResponse from next/server.",
     "Place API route handlers under app/api/.../route.ts. Never collide a page route with a route handler, for example app/lookup/page.tsx plus app/lookup/route.ts.",
@@ -1369,6 +1374,16 @@ export function repairHints(output: string): string[] {
   if (/TEST_TIMEOUT/.test(output)) {
     hints.push(
       `Hint: TEST_TIMEOUT means node --test did not exit before the timeout, usually because a spawned server stayed alive. Start Next.js directly with \`spawn(process.execPath, [join(process.cwd(), "node_modules/next/dist/bin/next"), "start", "-p", String(port)], { detached: true, stdio: "ignore" })\`, never \`npx next start\`, reuse that one server per test file, and tear down its whole process group in after() or finally with \`try { process.kill(-server.pid, "SIGKILL"); } catch {}\` so node --test exits as soon as the assertions pass.`,
+    );
+  }
+  if (/npm run build/.test(output) && /Command failed|ENOTEMPTY|\.next/i.test(output)) {
+    hints.push(
+      "Hint: do not run npm run build inside test files; the runner builds first. Remove execSync(\"npm run build\") from tests so parallel node --test does not race on .next.",
+    );
+  }
+  if (/(?:port|:)\s*3002\b/i.test(output)) {
+    hints.push(
+      "Hint: never hard-code port 3002 in Next.js tests. Pick an ephemeral free port with net.createServer().listen(0) and start next with -p String(port).",
     );
   }
   if (/EADDRINUSE/.test(output)) {
@@ -1585,6 +1600,21 @@ export async function verifyGeneratedProduct(input: {
   const missing = missingRequestedHexColours(input.root, input.title);
   if (missing.length > 0) {
     return { ok: false, out: `Fix: include every requested hex colour in the HTML or CSS: ${missing.join(", ")}.` };
+  }
+  const pkgPath = join(input.root, "package.json");
+  let testScript = "";
+  if (existsSync(pkgPath)) {
+    try {
+      const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { scripts?: { test?: unknown } };
+      testScript = typeof pkg.scripts?.test === "string" ? pkg.scripts.test : "";
+    } catch {
+      testScript = "";
+    }
+  }
+  if (testScript.trim() !== "") {
+    const suite = runTests(input.root, "npm test");
+    if (!suite.ok) return { ok: false, out: `Fix: npm test failed.
+${suite.out}` };
   }
   if (packageHasGate(input.root)) {
     const gated = runTests(input.root, "npm run gate");

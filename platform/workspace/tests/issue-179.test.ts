@@ -219,7 +219,9 @@ test("trio generate writes Next.js and NestJS monorepos from config", () => {
     assert.equal(existsSync(join(root, "products/web/server.js")), false);
     assert.equal(existsSync(join(root, "products/api/server.js")), false);
     assert.equal(readFileSync(join(root, "products/web/app/page.tsx"), "utf8").includes("Live data from the backend"), false);
-    assert.equal(readFileSync(join(root, "products/web/app/page.tsx"), "utf8").includes("fetch("), true);
+    assert.equal(readFileSync(join(root, "products/web/app/page.tsx"), "utf8").includes('className="hero"'), true);
+    assert.equal(readFileSync(join(root, "products/web/app/layout.tsx"), "utf8").includes('import "./globals.css"'), true);
+    assert.equal(existsSync(join(root, "products/web/app/globals.css")), true);
     assert.equal(readFileSync(join(root, "products/web/app/items/route.ts"), "utf8").includes("POST"), true);
     assert.equal(readFileSync(join(root, "products/api/src/items.controller.ts"), "utf8").includes("@Post()"), true);
     assert.equal(apiPkg.includes("@nestjs/core"), true);
@@ -369,8 +371,11 @@ test("Next.js frontend renders live NestJS items and accepts POST /items", async
     assert.equal(await waitForHttp(`http://127.0.0.1:${webPort}/`, 30_000), 200);
     const home = await fetch(`http://127.0.0.1:${webPort}/`);
     const html = await home.text();
-    assert.equal(html.includes("Sample"), true);
+    assert.equal(html.includes("Your product, ready for customers"), true);
     assert.equal(html.includes("Live data from the backend"), false);
+    const initial = await fetch(`http://127.0.0.1:${webPort}/items`);
+    const initialBody = (await initial.json()) as { items: Array<{ name: string }> };
+    assert.equal(initialBody.items.some((item) => item.name === "Sample"), true);
     const created = await fetch(`http://127.0.0.1:${webPort}/items`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -381,8 +386,9 @@ test("Next.js frontend renders live NestJS items and accepts POST /items", async
     const listed = await fetch(`http://127.0.0.1:${apiPort}/items`);
     const body = (await listed.json()) as { items: Array<{ name: string }> };
     assert.equal(body.items.some((item) => item.name === "Live"), true);
-    const refreshed = await fetch(`http://127.0.0.1:${webPort}/`);
-    assert.equal((await refreshed.text()).includes("Live"), true);
+    const refreshed = await fetch(`http://127.0.0.1:${webPort}/items`);
+    const refreshedBody = (await refreshed.json()) as { items: Array<{ name: string }> };
+    assert.equal(refreshedBody.items.some((item) => item.name === "Live"), true);
   } finally {
     for (const child of children) stopChild(child);
     rmSync(root, { recursive: true, force: true });

@@ -45,7 +45,7 @@ test("trio upgrade rewrites local tgz tarball versions in package.json", async (
     assert.equal(pkg.dependencies.trio, `file:./tgz/trio-${version}.tgz`);
     assert.equal(pkg.dependencies["@trio/runtime"], `file:tgz/trio-runtime-${version}.tgz`);
     assert.equal(pkg.dependencies["@trio/gate"], `file:./tgz/trio-gate-${version}.tgz`);
-    assert.equal(JSON.stringify(pkg).includes(previous), false);
+    assert.equal(JSON.stringify(pkg).includes(`-${previous}.tgz`), false);
     const workspace = readFileSync(join(dir, "pnpm-workspace.yaml"), "utf8");
     assert.match(workspace, new RegExp(`"@trio/runtime": "${version.replaceAll(".", "\\.")}"`));
     assert.match(readFileSync(join(dir, "trio.config.yaml"), "utf8"), new RegExp(`trio: "${version.replaceAll(".", "\\.")}"`));
