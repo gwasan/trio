@@ -9,6 +9,8 @@ import { resolveStackAdapter } from "./adapters/index.ts";
 import { loadProductPolicyFile, type QualityTools } from "./policy.ts";
 
 const HARDCODED_PORT = /(?:listen\s*\(\s*(?:3000|8080)\b)|(?::(?:3000|8080)\b)|(?:PORT\s*(?:\|\||\?\?|=)\s*(?:3000|8080)\b)/;
+const HARDCODED_PORT_3002 = /(?:listen\s*\(\s*3002\b)|(?::3002\b)|(?:PORT\s*(?:\|\||\?\?|=)\s*['"]?3002\b)|(?:['"]-p['"]\s*,\s*['"]?3002\b)|(?:-p\s+3002\b)/;
+const NESTED_BUILD_IN_TEST = /\b(?:npm\s+run\s+build|pnpm\s+(?:run\s+)?build|next\s+build)\b/i;
 const JEST_HOOK = /\b(?:beforeAll|afterAll|test\.beforeAll|test\.afterAll)\b/;
 const NODE_TEST_IMPORT = /(?:from\s+['"]node:test['"]|require\(\s*['"]node:test['"]\s*\))/;
 const ESM_IMPORT_FROM = /\bimport\s+(?:type\s+)?(?:[\w*$]|\{|\*|["'])[\s\S]*?\bfrom\s+['"][^'"]+['"]/;
@@ -39,6 +41,27 @@ function isTestFile(root: string, path: string): boolean {
   if (/\.(?:test|spec)\./i.test(base)) return true;
   if (/^test\.(?:js|mjs|cjs|ts)$/i.test(base)) return true;
   return /(?:^|\/)tests?\//.test(rel);
+}
+
+function isNextjsRepo(root: string): boolean {
+  if (
+    existsSync(join(root, "next.config.js")) ||
+    existsSync(join(root, "next.config.mjs")) ||
+    existsSync(join(root, "next.config.ts"))
+  ) {
+    return true;
+  }
+  const pkgPath = join(root, "package.json");
+  if (!existsSync(pkgPath)) return false;
+  try {
+    const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as {
+      dependencies?: Record<string, unknown>;
+      devDependencies?: Record<string, unknown>;
+    };
+    return pkg.dependencies?.next !== undefined || pkg.devDependencies?.next !== undefined;
+  } catch {
+    return false;
+  }
 }
 
 function packageUsesModuleType(root: string): boolean {
@@ -94,6 +117,7 @@ export function generatedTestProblems(root: string): string[] {
   walkFiles(root, files);
   const problems: string[] = [];
   const moduleType = packageUsesModuleType(root);
+  const nextjs = isNextjsRepo(root);
   for (const path of files.sort()) {
     if (!isTestFile(root, path)) continue;
     if (!/\.(?:js|mjs|cjs|ts)$/i.test(path)) continue;
@@ -107,6 +131,16 @@ export function generatedTestProblems(root: string): string[] {
     }
     if (HARDCODED_PORT.test(text)) {
       problems.push(`Fix: ${rel} hardcodes port 3000 or 8080. Bind listen(0) and read server.address().port.`);
+    }
+    if (nextjs && NESTED_BUILD_IN_TEST.test(text)) {
+      problems.push(
+        `Fix: ${rel} runs a nested build (npm run build / next build) inside a test file. Remove the build command from ${rel}; Trio builds once before running node --test so parallel test files do not race on .next/.`,
+      );
+    }
+    if (nextjs && HARDCODED_PORT_3002.test(text)) {
+      problems.push(
+        `Fix: ${rel} hardcodes port 3002. Bind an ephemeral free port (listen(0)) in ${rel} so parallel test files do not collide.`,
+      );
     }
     if (!moduleType && /\.js$/i.test(path) && ESM_IMPORT_FROM.test(text)) {
       problems.push(`Fix: ${rel} uses ESM import without "type": "module" in package.json; use CommonJS require(...) instead.`);
