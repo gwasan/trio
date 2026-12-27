@@ -1,3 +1,4 @@
+import { requestedFilePaths } from "./generate.ts";
 import { acceptanceCriteria } from "./intent.ts";
 import { formatRepoIndex, type RepoIndex } from "./repo-index.ts";
 
@@ -34,17 +35,29 @@ function scorePath(path: string, asked: readonly string[]): number {
   return score;
 }
 
+function isBuildArtefact(path: string): boolean {
+  const rel = path.replaceAll("\\", "/");
+  if (/\.tsbuildinfo$/i.test(rel)) return true;
+  return /(^|\/)(?:\.next|dist|build|out|coverage|node_modules)(?:\/|$)/.test(rel);
+}
+
 function pickFiles(index: RepoIndex, request: string): string[] {
   const asked = words(request);
-  const ranked = [...index.files]
+  const existing = index.files.filter((file) => !isBuildArtefact(file));
+  const ranked = [...existing]
     .map((file) => ({ file, score: scorePath(file, asked) }))
     .filter((item) => item.score > 0)
     .sort((left, right) => right.score - left.score || left.file.localeCompare(right.file));
   const picked = ranked.slice(0, 8).map((item) => item.file);
   for (const fallback of ["server.js", "public/index.html", "package.json", ...index.tests, ...index.components]) {
-    if (index.files.includes(fallback) && !picked.includes(fallback)) picked.push(fallback);
+    if (existing.includes(fallback) && !picked.includes(fallback)) picked.push(fallback);
   }
-  return picked.slice(0, 10);
+  const requested = requestedFilePaths(request).filter((path) => !isBuildArtefact(path));
+  const merged = [...requested];
+  for (const file of picked) {
+    if (!merged.includes(file)) merged.push(file);
+  }
+  return merged.slice(0, 10);
 }
 
 function pickContracts(index: RepoIndex, request: string): string[] {
