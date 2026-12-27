@@ -206,9 +206,7 @@ function startCommand(root: string): { bin: string; args: string[] } | undefined
     try {
       const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { scripts?: { start?: unknown } };
       if (typeof pkg.scripts?.start === "string" && pkg.scripts.start.trim() !== "") {
-        const parts = pkg.scripts.start.trim().split(/\s+/);
-        const bin = parts[0];
-        if (bin !== undefined) return { bin, args: parts.slice(1) };
+        return { bin: "npm", args: ["start"] };
       }
     } catch {
       return undefined;
@@ -220,10 +218,10 @@ function startCommand(root: string): { bin: string; args: string[] } | undefined
   return undefined;
 }
 
-async function waitForHttp(url: string, timeoutMs: number): Promise<number> {
+async function waitForHttp(url: string, timeoutMs: number, stopped: () => boolean = () => false): Promise<number> {
   const started = Date.now();
   let last = 0;
-  while (Date.now() - started < timeoutMs) {
+  while (Date.now() - started < timeoutMs && !stopped()) {
     try {
       const response = await fetch(url, { redirect: "manual" });
       last = response.status;
@@ -240,11 +238,17 @@ export async function bootProductHttp(root: string): Promise<{ ok: boolean; out:
   const command = startCommand(root);
   if (command === undefined) return { ok: false, out: "Fix: no start script or server module is available to boot." };
   const port = await freePort();
+  const bootEnv: NodeJS.ProcessEnv = { ...childEnv(), PORT: String(port) };
+  delete bootEnv.NODE_ENV;
   const child = spawn(command.bin, command.args, {
     cwd: root,
-    env: { ...childEnv(), PORT: String(port) },
+    env: bootEnv,
     stdio: ["ignore", "pipe", "pipe"],
-    detached: true,
+    detached: process.platform !== "win32",
+  });
+  const spawnState: { message?: string } = {};
+  child.on("error", (error) => {
+    spawnState.message = error.message;
   });
   const stop = (): void => {
     if (child.pid === undefined) return;
@@ -259,8 +263,14 @@ export async function bootProductHttp(root: string): Promise<{ ok: boolean; out:
     }
   };
   try {
-    const home = await waitForHttp(`http://127.0.0.1:${port}/`, 30_000);
-    const health = await waitForHttp(`http://127.0.0.1:${port}/health`, 30_000);
+    const home = await waitForHttp(`http://127.0.0.1:${port}/`, 30_000, () => spawnState.message !== undefined);
+    if (spawnState.message !== undefined) {
+      return { ok: false, out: `Fix: failed to start product server: ${spawnState.message}` };
+    }
+    const health = await waitForHttp(`http://127.0.0.1:${port}/health`, 30_000, () => spawnState.message !== undefined);
+    if (spawnState.message !== undefined) {
+      return { ok: false, out: `Fix: failed to start product server: ${spawnState.message}` };
+    }
     if (home !== 200 || health !== 200) {
       return { ok: false, out: `Fix: live boot expected HTTP 200 on GET / and GET /health, got ${home} and ${health}.` };
     }
