@@ -1152,6 +1152,33 @@ async function runDelivery(
     }),
   );
 
+  const noChange =
+    engineered.checks.some((check) => check.name === "product-change" && !check.ok) ||
+    (engineered.commit === "" && engineered.checks.some((check) => check.detail.includes("the builder produced no change")));
+  if (noChange) {
+    ctx.store.upsertTask({
+      id: taskId,
+      title: taskTitle.slice(0, 120),
+      status: "qa-failed",
+      issueUrl: engineered.issueUrl,
+      pullUrl: "",
+      qaVerdict: "fail",
+      qaEvidence: JSON.stringify(engineered.checks),
+    });
+    reply(
+      ctx,
+      "quality-assurance",
+      "Independent checks failed: the builder produced no change.",
+      blocks({ kind: "status", payload: { state: "no-change", taskId } }),
+    );
+    reply(
+      ctx,
+      "chief-of-staff",
+      "The builder produced no change. No product code or test changes were delivered, only delivery metadata, so there is nothing to merge and deploy. Ask me to retry and the builder will continue the work.",
+      blocks({ kind: "status", payload: { state: "no-change", taskId } }),
+    );
+    return;
+  }
   const stub = engineered.mode === "local" || engineered.pullUrl.startsWith("local://");
   const qa = await runQualityAssurance({
     commit: engineered.commit,

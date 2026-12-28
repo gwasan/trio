@@ -10,6 +10,7 @@ import { productCheckoutPath } from "./generate-products.ts";
 import { checkoutHasAutomatedTests, ensureNodeModulesIgnored, generateProduct } from "./generate.ts";
 import { refreshRepoMemory } from "./memory-refresh.ts";
 import { committedBuildArtefactProblems, productDockerfileProblems, productGateIntegrityProblems } from "./product-gate.ts";
+import { emptyDeliveryProblems, isDeliveryMetadataPath } from "./sibling-contracts.ts";
 import type { TargetRepo } from "./schema.ts";
 import { openWorkspaceMemory } from "../../team-store/src/workspace-memory.ts";
 
@@ -532,6 +533,23 @@ function run(command: string, args: readonly string[], timeout = 30_000): { ok: 
 const CREDENTIAL = "credential.helper=!gh auth git-credential";
 
 /** Leaves `dir` on `branch`, starting from the latest default branch or the published feature branch. */
+function savedPartialWork(dir: string, branch: string): boolean {
+  if (!existsSync(join(dir, ".git"))) return false;
+  const local = run("git", ["-C", dir, "rev-parse", "--verify", "--quiet", "refs/heads/" + branch]);
+  if (!local.ok) return false;
+  const names = new Set<string>();
+  for (const args of [["diff", "--name-only", "HEAD"], ["diff", "--name-only", "--cached"], ["ls-files", "--others", "--exclude-standard"]]) {
+    for (const line of run("git", ["-C", dir, ...args]).out.split("\\n")) if (line.trim() !== "") names.add(line.trim());
+  }
+  for (const base of ["origin/main", "main"]) {
+    const merge = run("git", ["-C", dir, "merge-base", base, branch]);
+    if (!merge.ok) continue;
+    for (const line of run("git", ["-C", dir, "diff", "--name-only", merge.out.trim() + ".." + branch]).out.split("\\n")) if (line.trim() !== "") names.add(line.trim());
+    break;
+  }
+  return [...names].some((rel) => !isDeliveryMetadataPath(rel.replaceAll("\\", "/")));
+}
+
 function prepareCheckout(repo: TargetRepo, dir: string, branch: string): { ok: boolean; out: string } {
   const url = `https://github.com/${repo.repo}.git`;
   mkdirSync(dirname(dir), { recursive: true });
@@ -543,10 +561,13 @@ function prepareCheckout(repo: TargetRepo, dir: string, branch: string): { ok: b
     ? run("git", ["-C", dir, "fetch", "--prune", "origin", repo.defaultBranch], 120_000)
     : run("git", ["clone", "--no-single-branch", "-c", CREDENTIAL, url, dir], 120_000);
   if (!synced.ok) return synced;
-  const cleaned = run("git", ["-C", dir, "reset", "--hard"]);
-  if (!cleaned.ok) return cleaned;
-  const swept = run("git", ["-C", dir, "clean", "-fd"]);
-  if (!swept.ok) return swept;
+  const resume = savedPartialWork(dir, branch);
+  if (!resume) {
+    const cleaned = run("git", ["-C", dir, "reset", "--hard"]);
+    if (!cleaned.ok) return cleaned;
+    const swept = run("git", ["-C", dir, "clean", "-fd"]);
+    if (!swept.ok) return swept;
+  }
   const latest = run("git", ["-C", dir, "rev-parse", "--verify", "--quiet", `origin/${repo.defaultBranch}`]);
   if (!latest.ok) {
     const pulled = run("git", ["-C", dir, "pull", "--ff-only", "origin", repo.defaultBranch], 120_000);
@@ -555,6 +576,11 @@ function prepareCheckout(repo: TargetRepo, dir: string, branch: string): { ok: b
   run("git", ["-C", dir, "fetch", "--prune", "origin", branch], 120_000);
   const published = run("git", ["-C", dir, "rev-parse", "--verify", "--quiet", `origin/${branch}`]);
   const base = published.ok ? `origin/${branch}` : `origin/${repo.defaultBranch}`;
+  if (resume) {
+    const kept = run("git", ["-C", dir, "checkout", "--force", branch]);
+    if (!kept.ok) return kept;
+    return { ok: true, out: "Resumed saved partial builder work on " + branch + "." };
+  }
   const checked = run("git", ["-C", dir, "checkout", "--force", "-B", branch, base]);
   if (!checked.ok) return checked;
   if (!published.ok) {
@@ -655,6 +681,14 @@ async function deliverOnGitHub(input: {
   let pullUrl = "";
   const generationReady = input.provider === undefined || generated !== undefined || generationUnavailable;
   const blocked = checks.some((check) => !check.ok);
+  if (prepared.ok && generationReady && !blocked && input.provider !== undefined && !generationUnavailable) {
+    const empty = emptyDeliveryProblems(checkout);
+    if (empty.length > 0) {
+      checks.push({ name: "product-change", ok: false, detail: empty.join("\\n") });
+      return { mode: "github", issueUrl, pullUrl: "", commit: "", branch, checks };
+    }
+    checks.push({ name: "product-change", ok: true, detail: "The delivery changes product code or tests." });
+  }
   if (prepared.ok && generationReady && !blocked) {
     const deliveryDir = join(checkout, ".trio-delivery");
     mkdirSync(deliveryDir, { recursive: true });

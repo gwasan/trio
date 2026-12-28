@@ -22,6 +22,7 @@ import {
 import { formatCharterContext, loadResolvedCharter, writeCharterSnapshot } from "./charter.ts";
 import { supportsToolCalling } from "./builder-driver.ts";
 import { resolveBuilderDriver, selectBuilderDriver } from "./opencode-driver.ts";
+import { emptyDeliveryProblems, isDeliveryMetadataPath, prepareSiblingContracts, siblingContractProblems } from "./sibling-contracts.ts";
 
 const manifestSchema = z
   .object({
@@ -556,6 +557,32 @@ function declaredDependencyNames(pkg: { dependencies?: unknown; devDependencies?
 
 function declaredDependencyCount(pkg: { dependencies?: unknown; devDependencies?: unknown }): number {
   return declaredDependencyNames(pkg).length;
+}
+
+function keepPartialProductWork(root: string): boolean {
+  const git = (args: readonly string[]): { ok: boolean; out: string } => {
+    const ran = spawnSync("git", ["-C", root, ...args], { encoding: "utf8" });
+    return { ok: ran.status === 0, out: String(ran.stdout ?? "").trim() };
+  };
+  if (!git(["rev-parse", "--is-inside-work-tree"]).ok) return false;
+  const branch = git(["rev-parse", "--abbrev-ref", "HEAD"]).out;
+  if (branch === "" || branch === "HEAD" || branch === "main" || branch === "master") return false;
+  ensureNodeModulesIgnored(root);
+  git(["add", "-A"]);
+  const staged = git(["diff", "--cached", "--name-only"]).out.split("\n").map((line) => line.trim()).filter((line) => line !== "");
+  if (!staged.some((path) => !isDeliveryMetadataPath(path))) {
+    git(["reset", "-q"]);
+    return false;
+  }
+  const committed = spawnSync(
+    "git",
+    ["-C", root, "-c", "user.name=Trio Engineer", "-c", "user.email=trio@localhost", "commit", "-q", "-m", "Save partial builder work for the next attempt"],
+    { encoding: "utf8" },
+  );
+  if (committed.status !== 0) return false;
+  git(["checkout", "-q", "-f", "main"]);
+  git(["clean", "-q", "-fd"]);
+  return true;
 }
 
 function resetFailedCheckoutToMain(root: string): void {
@@ -1888,9 +1915,10 @@ async function generateProductWithToolLoop(input: {
   const failGeneration = (result: GenerateResult): GenerateResult => {
     restoreOriginals(input.checkout, originals);
     restoreStagedBuildArtefactDeletions(input.checkout);
-    resetFailedCheckoutToMain(input.checkout);
+    if (!keepPartialProductWork(input.checkout)) resetFailedCheckoutToMain(input.checkout);
     return result;
   };
+  const siblingContracts = prepareSiblingContracts(input.checkout, input.dataDir);
   const baseline = checkoutFileSnapshot(input.checkout);
   const requestedPaths = requestedFilePaths([input.title, input.plan ?? ""].join("\n"));
   const adapter = resolveStackAdapter(input.stack, input.checkout);
@@ -1920,7 +1948,7 @@ async function generateProductWithToolLoop(input: {
       ? ""
       : [charterText, productNameReminder].filter((part) => part !== "").join("\n"),
     input.issues === undefined || input.issues === "" ? "Open handoff issues: none listed." : `Open handoff issues:\n${input.issues}`,
-    input.contracts === undefined || input.contracts === "" ? "" : input.contracts,
+    [input.contracts ?? "", siblingContracts].filter((part) => part.trim() !== "").join("\n\n"),
     `Repository context:\n${generationContext(input.checkout)}`,
     ...adapter.engineerInstructions().filter((line) => !line.includes("<<<")),
   ]
@@ -1928,6 +1956,11 @@ async function generateProductWithToolLoop(input: {
     .join("\n\n");
   const evaluateGates = async (): Promise<{ ok: boolean; output: string }> => {
     const changedNow = changedSinceSnapshot(input.checkout, baseline);
+    const emptyProblems = emptyDeliveryProblems(input.checkout);
+    const contractProblems = siblingContractProblems(input.checkout);
+    if (emptyProblems.length > 0 || contractProblems.length > 0) {
+      return { ok: false, output: [...emptyProblems, ...contractProblems].join("\n") };
+    }
     for (const path of changedNow) written.add(path);
     const changedFiles = changedNow
       .filter((path) => existsSync(join(input.checkout, path)))
@@ -2093,9 +2126,10 @@ export async function generateProduct(input: {
   const failGeneration = (result: GenerateResult): GenerateResult => {
     restoreOriginals(input.checkout, originals);
     restoreStagedBuildArtefactDeletions(input.checkout);
-    resetFailedCheckoutToMain(input.checkout);
+    if (!keepPartialProductWork(input.checkout)) resetFailedCheckoutToMain(input.checkout);
     return result;
   };
+  const siblingContracts = prepareSiblingContracts(input.checkout, input.dataDir);
   const baseline = checkoutFileSnapshot(input.checkout);
   const requestedPaths = requestedFilePaths([input.title, input.plan ?? ""].join("\\n"));
   for (let attempt = 0; attempt < MAX_GENERATION_ATTEMPTS; attempt += 1) {
@@ -2117,7 +2151,7 @@ export async function generateProduct(input: {
             : { charter: [charterText, productNameReminder].filter((part) => part !== "").join("\n") }),
           stack: adapter.id,
           checkout: input.checkout,
-          contracts: input.contracts ?? "",
+          contracts: [input.contracts ?? "", siblingContracts].filter((part) => part.trim() !== "").join("\n\n"),
           ...(repair === undefined ? {} : { repair }),
         }),
         maxTokens: 16384,
@@ -2185,6 +2219,14 @@ export async function generateProduct(input: {
         throw new Error("Fix: add automated tests for the product.");
       }
       const changedNow = changedSinceSnapshot(input.checkout, baseline);
+      const emptyProblems = emptyDeliveryProblems(input.checkout);
+      const contractProblems = siblingContractProblems(input.checkout);
+      if (emptyProblems.length > 0 || contractProblems.length > 0) {
+        lastError = [...emptyProblems, ...contractProblems].join("\n");
+        notes.push("Attempt " + String(n) + "/" + String(MAX_GENERATION_ATTEMPTS) + " failed: " + lastError);
+        repair = otherRepairPrompt(lastError, writtenFiles());
+        continue;
+      }
       if (changedNow.some((path) => isProductSourcePath(path)) && !changedNow.some((path) => isAutomatedTestPath(path))) {
         lastError =
           "Fix: product source changed without adding or updating an automated test under tests/. Add or update a runtime automated test that covers the changed behaviour.";

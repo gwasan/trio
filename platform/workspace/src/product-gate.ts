@@ -624,7 +624,7 @@ function productGateScriptBody(stack = "node"): string {
   const skipUnused = adapter.id === "nextjs" || adapter.id === "nestjs";
   return `import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -858,6 +858,60 @@ if (isGitRepo()) {
       fail("Fix: " + rel + " is a committed build artefact. Remove it with git rm --cached and add *.tsbuildinfo and .next/ to .gitignore.");
     }
   }
+if (isGitRepo()) {
+  const deliveryHead = gitOut(["rev-parse", "--verify", "HEAD"]);
+  if (deliveryHead.status === 0) {
+    const deliveryChanged = new Set();
+    addGitNames(deliveryChanged, ["diff", "--name-only", "HEAD"]);
+    addGitNames(deliveryChanged, ["diff", "--name-only", "--cached"]);
+    addGitNames(deliveryChanged, ["ls-files", "--others", "--exclude-standard"]);
+    const deliveryHeadSha = String(deliveryHead.stdout).trim();
+    let deliveryCompared = false;
+    const deliveryBase = resolveBaseRef();
+    if (deliveryBase !== "") {
+      const deliveryMerge = gitOut(["merge-base", deliveryBase, "HEAD"]);
+      if (deliveryMerge.status === 0) {
+        const deliveryMergeBase = String(deliveryMerge.stdout).trim();
+        if (deliveryMergeBase !== "" && deliveryMergeBase !== deliveryHeadSha) {
+          addGitNames(deliveryChanged, ["diff", "--name-only", deliveryMergeBase + "..HEAD"]);
+          deliveryCompared = true;
+        }
+      }
+    }
+    let deliveryJudge = true;
+    if (!deliveryCompared && deliveryChanged.size === 0) {
+      const deliveryBranch = String(gitOut(["rev-parse", "--abbrev-ref", "HEAD"]).stdout).trim();
+      if (deliveryBranch !== "main" && deliveryBranch !== "master") addGitNames(deliveryChanged, ["diff", "--name-only", "HEAD~1..HEAD"]);
+      else deliveryJudge = false;
+    }
+    const trioGitignoreOnly = () => {
+      const ignoreLines = new Set(["node_modules", "node_modules/", "/node_modules", ".next/", "/.next/", "*.tsbuildinfo"]);
+      const current = existsSync(join(root, ".gitignore")) ? readFileSync(join(root, ".gitignore"), "utf8") : "";
+      let before = "";
+      for (const candidate of [deliveryBase, "HEAD~1", "HEAD"]) {
+        if (candidate === "") continue;
+        const shown = gitFileAt(candidate, ".gitignore");
+        if (shown !== undefined) {
+          before = shown;
+          break;
+        }
+      }
+      const beforeLines = new Set(before.split(String.fromCharCode(10)).map((line) => line.trim()));
+      const currentLines = new Set(current.split(String.fromCharCode(10)).map((line) => line.trim()));
+      for (const line of beforeLines) if (line !== "" && !currentLines.has(line)) return false;
+      for (const line of currentLines) {
+        if (line === "" || beforeLines.has(line)) continue;
+        if (!ignoreLines.has(line)) return false;
+      }
+      return true;
+    };
+    const deliveryProduct = [...deliveryChanged].filter((rel) => rel !== ".trio" && !rel.startsWith(".trio/") && rel !== ".trio-delivery" && !rel.startsWith(".trio-delivery/") && !(rel === ".gitignore" && trioGitignoreOnly()));
+    if (deliveryJudge && deliveryProduct.length === 0) {
+      fail("Fix: the builder produced no change. The delivery diff contains only .trio-delivery/ or .trio/ metadata and no product code or test changes. Implement the requested change in product code and tests before delivering.");
+    }
+  }
+}
+
   const changedTests = new Set();
   addGitNames(changedTests, ["diff", "--name-only", "HEAD"]);
   addGitNames(changedTests, ["diff", "--name-only", "--cached"]);
@@ -918,10 +972,332 @@ if (isGitRepo()) {
       const parent = gitOut(["rev-parse", "--verify", "HEAD~1"]);
       if (parent.status === 0) addGitNames(changed, ["diff", "--name-only", "HEAD~1..HEAD"]);
     }
-    const sourceChanged = [...changed].some((rel) => isSourcePath(rel));
-    const testChanged = [...changed].some((rel) => isTestPath(rel));
+    const productDiff = [...changed].filter((rel) => rel !== ".trio" && !rel.startsWith(".trio/") && rel !== ".trio-delivery" && !rel.startsWith(".trio-delivery/"));
+    const sourceChanged = productDiff.some((rel) => isSourcePath(rel));
+    const testChanged = productDiff.some((rel) => isTestPath(rel));
     if (sourceChanged && !testChanged) {
       fail("Fix: product source changed without adding or updating an automated test under tests/.");
+    }
+  }
+}
+
+{
+  const siblingPath = join(root, ".trio/sibling-contracts.json");
+  if (existsSync(siblingPath)) {
+    const trioRecord = (value) => (value !== null && typeof value === "object" && !Array.isArray(value) ? value : undefined);
+    let sibling = undefined;
+    try {
+      sibling = trioRecord(JSON.parse(readFileSync(siblingPath, "utf8")));
+    } catch {
+      sibling = undefined;
+    }
+    const trioSkip = new Set([".git", "node_modules", "dist", "coverage", "test-results", ".next", ".trio", ".trio-delivery", "scripts"]);
+    const trioFiles = [];
+    const trioWalk = (dir, depth) => {
+      if (depth > 8 || !existsSync(dir)) return;
+      for (const name of readdirSync(dir)) {
+        if (trioSkip.has(name)) continue;
+        const path = join(dir, name);
+        let info;
+        try {
+          info = statSync(path);
+        } catch {
+          continue;
+        }
+        if (info.isDirectory()) trioWalk(path, depth + 1);
+        else if (info.isFile()) trioFiles.push(relative(root, path).replaceAll("\\\\", "/"));
+      }
+    };
+    const trioRead = (path) => {
+      try {
+        return readFileSync(path, "utf8");
+      } catch {
+        return "";
+      }
+    };
+    const trioBalanced = (source, open, openChar, closeChar) => {
+      let depth = 0;
+      for (let i = open; i < source.length; i += 1) {
+        if (source[i] === openChar) depth += 1;
+        else if (source[i] === closeChar) {
+          depth -= 1;
+          if (depth === 0) return source.slice(open, i + 1);
+        }
+      }
+      return source.slice(open);
+    };
+    const trioSplit = (args) => {
+      const parts = [];
+      let depth = 0;
+      let current = "";
+      let quote = "";
+      for (let i = 0; i < args.length; i += 1) {
+        const ch = args[i] || "";
+        if (quote !== "") {
+          current += ch;
+          if (ch === quote && args[i - 1] !== "\\\\") quote = "";
+          continue;
+        }
+        if (ch === '"' || ch === "'" || ch === "\\x60") {
+          quote = ch;
+          current += ch;
+          continue;
+        }
+        if (ch === "(" || ch === "{" || ch === "[") depth += 1;
+        if (ch === ")" || ch === "}" || ch === "]") depth -= 1;
+        if (ch === "," && depth === 0) {
+          parts.push(current);
+          current = "";
+          continue;
+        }
+        current += ch;
+      }
+      if (current.trim() !== "") parts.push(current);
+      return parts;
+    };
+    const trioKeys = (literal) => {
+      const keys = [];
+      for (const part of trioSplit(literal.slice(1, -1))) {
+        const match = /^\\s*(?:["']([^"']+)["']|([A-Za-z_$][\\w$]*))\\s*(?::|$)/.exec(part);
+        const key = match === null ? undefined : match[1] || match[2];
+        if (key) keys.push(key);
+      }
+      return [...new Set(keys)];
+    };
+    const trioNormalize = (raw) => {
+      let path = raw.trim().replace(/^[a-z]+:\\/\\/[^/]+/i, "").replace(/\\$\\{[^}]*\\}/g, "").replace(/[?#].*$/, "");
+      if (!path.startsWith("/")) path = "/" + path;
+      path = path.replace(/\\/{2,}/g, "/");
+      if (path.length > 1) path = path.replace(/\\/+$/, "");
+      return path;
+    };
+    const trioUrl = (arg) => {
+      const parts = [...arg.matchAll(/(["'\\x60])((?:\\\\.|(?!\\1)[^\\\\])*)\\1/g)].map((match) => match[2] || "");
+      if (parts.length === 0) return undefined;
+      const joined = parts.join("");
+      const literalPath = /(?:^|[}\\s])(\\/[A-Za-z0-9_\\-./:$]*)/.exec(joined);
+      if (literalPath !== null) return trioNormalize(literalPath[1]);
+      if (joined.startsWith("/")) return trioNormalize(joined);
+      return undefined;
+    };
+    const trioScope = (source, index) => {
+      const starts = [...source.slice(0, index).matchAll(/(?:export\\s+)?(?:async\\s+)?function\\s+[\\w$]+\\s*\\(|(?:const|let)\\s+[\\w$]+\\s*=\\s*(?:async\\s*)?\\(/g)];
+      const last = starts.at(-1);
+      const start = last === undefined ? Math.max(0, index - 1500) : last.index;
+      const rest = source.slice(index);
+      const next = /\\n(?:export\\s+)?(?:async\\s+)?function\\s+[\\w$]+\\s*\\(|\\n(?:export\\s+)?(?:const|let)\\s+[\\w$]+\\s*=\\s*(?:async\\s*)?\\(/.exec(rest);
+      const end = next === null ? source.length : index + next.index;
+      return source.slice(start, end);
+    };
+    const trioDestructured = (list) => list.split(",").map((part) => part.trim().split(":")[0].trim()).filter((key) => /^[A-Za-z_$][\\w$]*$/.test(key));
+    const trioReads = (scope, responseVar) => {
+      const fields = new Set();
+      const arrayFields = new Set();
+      let shape = "unknown";
+      const escaped = responseVar.replace(/\\$/g, "\\\\$");
+      const jsonVars = new Set();
+      for (const match of scope.matchAll(new RegExp("(?:const|let|var)\\\\s+([A-Za-z_$][\\\\w$]*)\\\\s*=\\\\s*\\\\(?\\\\s*(?:await\\\\s+)?" + escaped + "\\\\.json\\\\(\\\\)", "g"))) if (match[1]) jsonVars.add(match[1]);
+      for (const match of scope.matchAll(new RegExp("(?:const|let|var)\\\\s+\\\\{([^}]*)\\\\}\\\\s*=\\\\s*\\\\(?\\\\s*(?:await\\\\s+)?" + escaped + "\\\\.json\\\\(\\\\)", "g"))) {
+        for (const key of trioDestructured(match[1] || "")) fields.add(key);
+        shape = "object";
+      }
+      if (new RegExp("(?:const|let|var)\\\\s+\\\\[[^\\\\]]*\\\\]\\\\s*=\\\\s*\\\\(?\\\\s*(?:await\\\\s+)?" + escaped + "\\\\.json\\\\(\\\\)").test(scope)) shape = "array";
+      for (const match of scope.matchAll(new RegExp("\\\\(\\\\s*await\\\\s+" + escaped + "\\\\.json\\\\(\\\\)\\\\s*\\\\)\\\\s*\\\\.([A-Za-z_$][\\\\w$]*)", "g"))) if (match[1]) fields.add(match[1]);
+      const arrayMethods = new Set(["map", "filter", "forEach", "find", "some", "slice", "flatMap"]);
+      for (const variable of jsonVars) {
+        const v = variable.replace(/\\$/g, "\\\\$");
+        for (const match of scope.matchAll(new RegExp("\\\\b" + v + "\\\\s*\\\\.([A-Za-z_$][\\\\w$]*)", "g"))) {
+          const field = match[1] || "";
+          if (arrayMethods.has(field)) {
+            shape = "array";
+            continue;
+          }
+          if (field === "length" || field === "") continue;
+          fields.add(field);
+        }
+        for (const match of scope.matchAll(new RegExp("\\\\b" + v + "\\\\s*\\\\.([A-Za-z_$][\\\\w$]*)\\\\s*\\\\??\\\\.\\\\s*(?:map|filter|forEach|length)\\\\b", "g"))) if (match[1]) arrayFields.add(match[1]);
+        if (new RegExp("\\\\b" + v + "\\\\s*\\\\[\\\\s*\\\\d").test(scope)) shape = "array";
+        for (const match of scope.matchAll(new RegExp("(?:const|let|var)\\\\s+\\\\{([^}]*)\\\\}\\\\s*=\\\\s*" + v + "\\\\b", "g"))) {
+          for (const key of trioDestructured(match[1] || "")) fields.add(key);
+          if (shape === "unknown") shape = "object";
+        }
+        if (fields.size > 0 && shape === "unknown") shape = "object";
+      }
+      return { fields: [...fields].sort(), arrayFields: [...arrayFields].sort(), shape };
+    };
+    const trioCalls = () => {
+      trioWalk(root, 0);
+      const calls = [];
+      for (const rel of trioFiles.sort()) {
+        if (!/\\.(?:ts|tsx|js|jsx|mjs)$/i.test(rel)) continue;
+        if (/(?:^|\\/)tests?\\//.test(rel) || /\\.(?:test|spec)\\./.test(rel)) continue;
+        const source = trioRead(join(root, rel));
+        if (!/\\bfetch\\s*\\(/.test(source)) continue;
+        for (const match of source.matchAll(/(?:(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)\\s*=\\s*)?await\\s+fetch\\s*\\(/g)) {
+          const open = match.index + match[0].length - 1;
+          const args = trioBalanced(source, open, "(", ")");
+          const comma = trioSplit(args.slice(1, -1));
+          const url = trioUrl(comma[0] || "");
+          if (url === undefined) continue;
+          const options = comma.slice(1).join(",");
+          const methodMatch = /method\\s*:\\s*["'\\x60]([A-Za-z]+)["'\\x60]/.exec(options);
+          const method = (methodMatch === null ? "GET" : methodMatch[1]).toUpperCase();
+          const requestFields = [];
+          const stringify = /JSON\\.stringify\\(\\s*\\{/.exec(options);
+          const scope = trioScope(source, match.index);
+          if (stringify !== null) {
+            requestFields.push(...trioKeys(trioBalanced(options, options.indexOf("{", stringify.index), "{", "}")));
+          } else {
+            const bodyVar = /body\\s*:\\s*JSON\\.stringify\\(\\s*([A-Za-z_$][\\w$]*)\\s*\\)/.exec(options);
+            if (bodyVar !== null) {
+              const literal = new RegExp("(?:const|let|var)\\\\s+" + bodyVar[1].replace(/\\$/g, "\\\\$") + "\\\\s*=\\\\s*\\\\{").exec(scope);
+              if (literal !== null) requestFields.push(...trioKeys(trioBalanced(scope, scope.indexOf("{", literal.index), "{", "}")));
+            }
+          }
+          const reads = match[1] ? trioReads(scope, match[1]) : { fields: [], arrayFields: [], shape: "unknown" };
+          calls.push({ method, path: url, requestFields: [...new Set(requestFields)].sort(), responseFields: reads.fields, arrayFields: reads.arrayFields, responseShape: reads.shape, file: rel });
+        }
+      }
+      return calls;
+    };
+    const trioResolve = (doc, schema, depth) => {
+      const node = trioRecord(schema);
+      if (node === undefined || depth > 8) return node;
+      if (typeof node.$ref === "string" && node.$ref.startsWith("#/")) {
+        let target = doc;
+        for (const part of node.$ref.slice(2).split("/")) target = trioRecord(target) === undefined ? undefined : target[part];
+        return trioResolve(doc, target, depth + 1);
+      }
+      if (Array.isArray(node.allOf)) {
+        const merged = { ...node, properties: { ...(trioRecord(node.properties) || {}) } };
+        for (const part of node.allOf) {
+          const resolved = trioResolve(doc, part, depth + 1);
+          if (resolved === undefined) continue;
+          Object.assign(merged.properties, trioRecord(resolved.properties) || {});
+          if (merged.type === undefined && resolved.type !== undefined) merged.type = resolved.type;
+          if (merged.items === undefined && resolved.items !== undefined) merged.items = resolved.items;
+        }
+        return merged;
+      }
+      return node;
+    };
+    const trioJsonSchema = (container, doc) => {
+      const content = trioRecord(trioRecord(container) === undefined ? undefined : container.content);
+      if (content === undefined) return undefined;
+      for (const [type, media] of Object.entries(content)) {
+        if (!/json/i.test(type)) continue;
+        return trioResolve(doc, trioRecord(media) === undefined ? undefined : media.schema, 0);
+      }
+      return undefined;
+    };
+    const trioResponse = (operation, doc) => {
+      const responses = trioRecord(operation.responses);
+      if (responses === undefined) return undefined;
+      const codes = Object.keys(responses).sort();
+      const code = codes.find((item) => /^2\\d\\d$/.test(item)) || codes.find((item) => item === "default");
+      return code === undefined ? undefined : trioJsonSchema(responses[code], doc);
+    };
+    const trioShape = (schema) => {
+      if (schema === undefined) return "unknown";
+      const type = Array.isArray(schema.type) ? schema.type.find((item) => item !== "null") : schema.type;
+      if (type === "array" || schema.items !== undefined) return "array";
+      if (type === "object" || schema.properties !== undefined) return "object";
+      return "unknown";
+    };
+    const trioProps = (schema, doc) => {
+      if (schema === undefined) return undefined;
+      const target = trioShape(schema) === "array" ? trioResolve(doc, schema.items, 0) : schema;
+      const props = trioRecord(target === undefined ? undefined : target.properties);
+      return props === undefined ? undefined : Object.keys(props);
+    };
+    const trioNested = (schema, doc, field) => {
+      const target = schema !== undefined && trioShape(schema) === "array" ? trioResolve(doc, schema.items, 0) : schema;
+      const props = trioRecord(target === undefined ? undefined : target.properties);
+      if (props === undefined) return undefined;
+      for (const [name, child] of Object.entries(props)) {
+        const inner = trioProps(trioResolve(doc, child, 0), doc);
+        if (inner !== undefined && inner.includes(field)) return name;
+      }
+      return undefined;
+    };
+    const trioFieldSchema = (schema, doc, field) => {
+      const target = schema !== undefined && trioShape(schema) === "array" ? trioResolve(doc, schema.items, 0) : schema;
+      const props = trioRecord(target === undefined ? undefined : target.properties);
+      return props === undefined ? undefined : trioResolve(doc, props[field], 0);
+    };
+    const trioPathMatches = (specPath, callPath) => {
+      const spec = specPath.split("/").filter((part) => part !== "");
+      const call = callPath.split("/").filter((part) => part !== "");
+      if (spec.length !== call.length) return false;
+      return spec.every((part, index) => /^\\{.+\\}$/.test(part) || /^[:$]/.test(call[index] || "") || part === call[index]);
+    };
+    if (sibling !== undefined) {
+      let ownOpenApi = undefined;
+      for (const name of ["openapi.json", "openapi.yaml", "openapi.yml"]) {
+        if (ownOpenApi !== undefined || !existsSync(join(root, name))) continue;
+        try {
+          ownOpenApi = JSON.parse(trioRead(join(root, name)));
+        } catch {
+          ownOpenApi = undefined;
+        }
+      }
+      const ownCalls = trioCalls();
+      const pairs = [];
+      for (const backend of Array.isArray(sibling.backends) ? sibling.backends : []) pairs.push({ backend: backend.name, openapi: backend.openapi, frontend: "this frontend", calls: ownCalls });
+      for (const frontend of Array.isArray(sibling.frontends) ? sibling.frontends : []) pairs.push({ backend: "this backend", openapi: ownOpenApi, frontend: frontend.name, calls: Array.isArray(frontend.calls) ? frontend.calls : [] });
+      const problems = [];
+      for (const pair of pairs) {
+        const doc = trioRecord(pair.openapi);
+        const paths = trioRecord(doc === undefined ? undefined : doc.paths);
+        if (doc === undefined || paths === undefined) continue;
+        for (const call of pair.calls) {
+          const where = pair.frontend + " " + call.file + " calls " + call.method + " " + call.path;
+          const specPath = Object.keys(paths).find((candidate) => trioPathMatches(candidate, call.path));
+          if (specPath === undefined) {
+            problems.push("Fix: " + where + ", but the " + pair.backend + " openapi.json has no path " + call.path + ". Use a path from the backend contract.");
+            continue;
+          }
+          const methods = trioRecord(paths[specPath]) || {};
+          const operation = trioRecord(methods[String(call.method).toLowerCase()]);
+          if (operation === undefined) {
+            const available = Object.keys(methods).filter((item) => /^(get|post|put|patch|delete)$/i.test(item)).map((item) => item.toUpperCase());
+            problems.push("Fix: " + where + ", but the " + pair.backend + " openapi.json defines " + specPath + " only for " + available.join(", ") + ". Use the method from the backend contract.");
+            continue;
+          }
+          const requestProps = trioProps(trioJsonSchema(operation.requestBody, doc), doc);
+          if (requestProps !== undefined) {
+            for (const field of call.requestFields || []) {
+              if (requestProps.includes(field)) continue;
+              problems.push("Fix: " + where + " sends request field " + field + ", but the " + pair.backend + " openapi.json request body for " + call.method + " " + specPath + " accepts " + (requestProps.join(", ") || "no fields") + ". Rename the field to match the backend contract.");
+            }
+          }
+          const responseSchema = trioResponse(operation, doc);
+          const responseShape = trioShape(responseSchema);
+          if (call.responseShape === "array" && responseShape === "object") {
+            problems.push("Fix: " + where + " reads the response as an array, but the " + pair.backend + " openapi.json response for " + call.method + " " + specPath + " is an object. Read the list field inside the response object.");
+          }
+          if (call.responseShape === "object" && responseShape === "array" && (call.responseFields || []).length > 0) {
+            problems.push("Fix: " + where + " reads the response as an object, but the " + pair.backend + " openapi.json response for " + call.method + " " + specPath + " is an array. Read fields from each array item.");
+          }
+          const responseProps = trioProps(responseSchema, doc);
+          if (responseProps === undefined) continue;
+          for (const field of call.responseFields || []) {
+            if (responseProps.includes(field)) continue;
+            const owner = trioNested(responseSchema, doc, field);
+            if (owner !== undefined) {
+              problems.push("Fix: " + where + " reads response field " + field + " at the top level, but the " + pair.backend + " openapi.json nests it under " + owner + ". Read " + owner + "." + field + ".");
+              continue;
+            }
+            problems.push("Fix: " + where + " reads response field " + field + ", but the " + pair.backend + " openapi.json response for " + call.method + " " + specPath + " has " + (responseProps.join(", ") || "no fields") + ". Use the response fields from the backend contract.");
+          }
+          for (const field of call.arrayFields || []) {
+            const declared = trioFieldSchema(responseSchema, doc, field);
+            if (declared === undefined || trioShape(declared) !== "string") continue;
+            problems.push("Fix: " + where + " reads response field " + field + " as a list, but the " + pair.backend + " openapi.json declares " + field + " as a string. Make the field a list in the backend contract or read it as a string.");
+          }
+        }
+      }
+      if (problems.length > 0) fail([...new Set(problems)].join("\\n"));
     }
   }
 }
@@ -1542,6 +1918,7 @@ try {
 }
 
 if (trioVisualProblems.length > 0) fail([...new Set(trioVisualProblems)].join("\\n"));
+
 
 ${extras}
 console.log("trio-product-gate: ok");
