@@ -7,6 +7,10 @@ ENV PORT=8091
 EXPOSE 8091
 RUN mkdir -p /home/node/.cache/packages && chown -R node:node /home/node/.cache
 
+RUN npm install -g opencode-ai@1.19.6 && opencode --version
+
+ENV TRIO_BUILDER_DRIVER=opencode
+
 USER node
 
 CMD ["node", "/srv/agent.mjs"]

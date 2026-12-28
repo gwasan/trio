@@ -1,0 +1,236 @@
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { delimiter, join } from "node:path";
+import { tmpdir } from "node:os";
+
+import { parse } from "yaml";
+
+import type { BuilderDriver, BuilderRunInput, BuilderRunResult } from "./builder-driver.ts";
+import { toolLoopDriver } from "./tool-loop-driver.ts";
+
+export const OPENCODE_ATTEMPT_TIMEOUT_MS = 600_000;
+export const OPENCODE_OUTPUT_CAP = 32_000;
+const MAX_GATE_ATTEMPTS = 3;
+
+export type BuilderDriverName = "tool-loop" | "opencode";
+
+export function opencodeBinary(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const named = (env.TRIO_OPENCODE_BIN ?? "").trim();
+  if (named !== "") return existsSync(named) ? named : undefined;
+  for (const dir of (env.PATH ?? "").split(delimiter)) {
+    if (dir === "") continue;
+    const candidate = join(dir, "opencode");
+    if (existsSync(candidate)) return candidate;
+  }
+  return undefined;
+}
+
+function configDriver(roots: readonly (string | undefined)[]): string {
+  for (const root of roots) {
+    if (root === undefined || root === "") continue;
+    const file = join(root, "trio.config.yaml");
+    if (!existsSync(file)) continue;
+    try {
+      const document = parse(readFileSync(file, "utf8")) as { driver?: unknown } | null;
+      if (document !== null && typeof document.driver === "string" && document.driver.trim() !== "") return document.driver.trim();
+    } catch {
+      continue;
+    }
+  }
+  return "";
+}
+
+export function resolveBuilderDriver(
+  options: {
+    readonly env?: NodeJS.ProcessEnv;
+    readonly roots?: readonly (string | undefined)[];
+    readonly installed?: boolean;
+  } = {},
+): BuilderDriverName {
+  const env = options.env ?? process.env;
+  const named = (env.TRIO_BUILDER_DRIVER ?? "").trim() || configDriver(options.roots ?? []);
+  if (named !== "" && named !== "tool-loop" && named !== "opencode") {
+    throw new Error(`Fix: unknown builder driver ${named}. Use opencode or tool-loop.`);
+  }
+  const installed = options.installed ?? opencodeBinary(env) !== undefined;
+  if (named === "tool-loop") return "tool-loop";
+  if (named === "opencode") return installed ? "opencode" : "tool-loop";
+  return installed ? "opencode" : "tool-loop";
+}
+
+export function opencodeModel(env: NodeJS.ProcessEnv = process.env): string {
+  const override = (env.TRIO_OPENCODE_MODEL ?? "").trim();
+  if (override !== "") return override;
+  const model = (env.TRIO_MODEL ?? "").split(",")[0]?.trim() ?? "";
+  const provider = (env.TRIO_PROVIDER ?? "").trim();
+  if (provider === "openai-compatible" || provider === "litellm" || provider === "portkey") {
+    return model.includes("/") ? model : `trio-openai/${model}`;
+  }
+  return model.includes("/") && model.startsWith("amazon-bedrock/") ? model : `amazon-bedrock/${model}`;
+}
+
+export function opencodeConfig(env: NodeJS.ProcessEnv = process.env): Record<string, unknown> {
+  const provider = (env.TRIO_PROVIDER ?? "").trim();
+  const model = opencodeModel(env);
+  const config: Record<string, unknown> = {
+    model,
+    autoupdate: false,
+    share: "disabled",
+    permission: {
+      edit: "allow",
+      bash: "allow",
+      webfetch: "deny",
+      external_directory: "deny",
+    },
+  };
+  if (provider === "openai-compatible" || provider === "litellm" || provider === "portkey") {
+    const base = (env.TRIO_BASE_URL ?? "").replace(/\/+$/, "");
+    config.provider = {
+      "trio-openai": {
+        npm: "@ai-sdk/openai-compatible",
+        name: "Trio OpenAI-compatible gateway",
+        options: {
+          baseURL: base.endsWith("/v1") || base.endsWith("/chat/completions") ? base.replace(/\/chat\/completions$/, "") : `${base}/v1`,
+          apiKey: "{env:TRIO_API_KEY}",
+        },
+        models: { [model.split("/").slice(1).join("/") || model]: { name: model } },
+      },
+    };
+    return config;
+  }
+  const region = env.AWS_REGION ?? env.AWS_DEFAULT_REGION ?? "";
+  const profile = env.AWS_PROFILE ?? "";
+  const bedrockModel = model.replace(/^amazon-bedrock\//, "");
+  config.provider = {
+    "amazon-bedrock": {
+      models: {
+        [bedrockModel]: { name: bedrockModel, status: "active" },
+      },
+      options: {
+        ...(region === "" ? {} : { region }),
+        ...(profile === "" ? {} : { profile }),
+      },
+    },
+  };
+  return config;
+}
+
+export type OpencodeRunResult = {
+  readonly ok: boolean;
+  readonly output: string;
+  readonly timedOut: boolean;
+};
+
+export function runOpencode(input: {
+  readonly binary: string;
+  readonly worktree: string;
+  readonly prompt: string;
+  readonly continuation: boolean;
+  readonly timeoutMs?: number;
+  readonly env?: NodeJS.ProcessEnv;
+}): Promise<OpencodeRunResult> {
+  const env = input.env ?? process.env;
+  const timeoutMs = input.timeoutMs ?? OPENCODE_ATTEMPT_TIMEOUT_MS;
+  const configDir = mkdtempSync(join(tmpdir(), "trio-opencode-"));
+  const configPath = join(configDir, "opencode.json");
+  writeFileSync(configPath, JSON.stringify(opencodeConfig(env)));
+  const args = ["run", "--auto", "--pure", "--dir", input.worktree, "--model", opencodeModel(env)];
+  if (input.continuation) args.push("--continue");
+  args.push(input.prompt);
+  return new Promise((resolvePromise) => {
+    const child = spawn(input.binary, args, {
+      cwd: input.worktree,
+      env: {
+        ...env,
+        OPENCODE_CONFIG: configPath,
+        OPENCODE_DISABLE_AUTOUPDATE: "1",
+      },
+      detached: process.platform !== "win32",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let output = "";
+    const append = (chunk: Buffer | string): void => {
+      if (output.length >= OPENCODE_OUTPUT_CAP) return;
+      output = (output + String(chunk)).slice(0, OPENCODE_OUTPUT_CAP);
+    };
+    child.stdout?.on("data", append);
+    child.stderr?.on("data", append);
+    let timedOut = false;
+    const stop = (): void => {
+      if (child.pid !== undefined && process.platform !== "win32") {
+        try {
+          process.kill(-child.pid, "SIGKILL");
+          return;
+        } catch {
+          child.kill("SIGKILL");
+        }
+      } else {
+        child.kill("SIGKILL");
+      }
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      stop();
+    }, timeoutMs);
+    const finish = (ok: boolean, extra: string): void => {
+      clearTimeout(timer);
+      stop();
+      rmSync(configDir, { recursive: true, force: true });
+      resolvePromise({ ok, output: `${output}${extra}`.trim(), timedOut });
+    };
+    child.on("error", (error) => finish(false, `\nFix: OpenCode could not start. ${error.message}`));
+    child.on("close", (code) => finish(code === 0 && !timedOut, timedOut ? `\nFix: OpenCode was killed after ${Math.round(timeoutMs / 1000)} seconds.` : ""));
+  });
+}
+
+export function createOpencodeDriver(
+  runner: typeof runOpencode = runOpencode,
+  binary: () => string | undefined = () => opencodeBinary(),
+): BuilderDriver {
+  return {
+    id: "opencode",
+    async run(input: BuilderRunInput): Promise<BuilderRunResult> {
+      const executable = binary();
+      if (executable === undefined) return toolLoopDriver.run(input);
+      const maxGateAttempts = input.maxGateAttempts ?? MAX_GATE_ATTEMPTS;
+      const notes: string[] = [];
+      let lastFailure = "Fix: the builder did not run.";
+      let started = false;
+      for (let attempt = 1; attempt <= maxGateAttempts; attempt += 1) {
+        const prompt =
+          attempt === 1 || !started
+            ? `${input.system}\n\n${input.brief}`
+            : `The deterministic gates failed. Read the raw failure output below, inspect the relevant files, and fix the cause.\n\n${lastFailure}`;
+        const result = await runner({
+          binary: executable,
+          worktree: input.worktree,
+          prompt,
+          continuation: started,
+        });
+        started = true;
+        if (!result.ok) notes.push(`OpenCode attempt ${attempt}/${maxGateAttempts} exited with an error: ${result.output.slice(-1500)}`);
+        const gate = await input.evaluateGates(attempt);
+        if (gate.ok) {
+          notes.push(`Attempt ${attempt}/${maxGateAttempts} succeeded.`);
+          return { ok: true, attempts: attempt, notes, lastFailure: "", toolTurns: attempt };
+        }
+        lastFailure = gate.output;
+        notes.push(`Attempt ${attempt}/${maxGateAttempts} failed: ${gate.output.slice(0, 2500)}`);
+      }
+      return { ok: false, attempts: maxGateAttempts, notes, lastFailure, toolTurns: maxGateAttempts };
+    },
+  };
+}
+
+export const opencodeDriver: BuilderDriver = createOpencodeDriver();
+
+export function selectBuilderDriver(name: string): BuilderDriver {
+  if (name === "tool-loop") return toolLoopDriver;
+  if (name === "opencode") return opencodeDriver;
+  throw new Error(`Fix: unknown builder driver ${name}. Use opencode or tool-loop.`);
+}
+
+export function opencodeVersion(binary: string): string {
+  const result = spawnSync(binary, ["--version"], { encoding: "utf8", timeout: 20_000 });
+  return `${result.stdout ?? ""}`.trim();
+}

@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, globSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, globSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -17,8 +17,8 @@ import {
   productNameScanHint,
 } from "./product-gate.ts";
 import { formatCharterContext, loadResolvedCharter, writeCharterSnapshot } from "./charter.ts";
-import { requestedBuilderDriver, supportsToolCalling } from "./builder-driver.ts";
-import { selectBuilderDriver } from "./tool-loop-driver.ts";
+import { supportsToolCalling } from "./builder-driver.ts";
+import { resolveBuilderDriver, selectBuilderDriver } from "./opencode-driver.ts";
 
 const manifestSchema = z
   .object({
@@ -687,7 +687,45 @@ function installDependencies(root: string): { ok: boolean; out: string } {
   return { ok: result.status === 0, out: out === "" ? `exit ${result.status ?? "missing"}` : out };
 }
 
+export function repairExternalBinSymlinks(root: string): number {
+  const binDir = join(root, "node_modules", ".bin");
+  if (!existsSync(binDir)) return 0;
+  const normalizedRoot = root.replace(/\/$/, "") + "/";
+  let repaired = 0;
+  for (const name of readdirSync(binDir)) {
+    const entry = join(binDir, name);
+    let stat;
+    try {
+      stat = lstatSync(entry);
+    } catch {
+      continue;
+    }
+    if (!stat.isSymbolicLink()) continue;
+    let target = "";
+    try {
+      target = readlinkSync(entry);
+    } catch {
+      continue;
+    }
+    if (!target.startsWith("/") || target.startsWith(normalizedRoot)) continue;
+    const marker = "/node_modules/";
+    const idx = target.lastIndexOf(marker);
+    if (idx < 0) continue;
+    const suffix = target.slice(idx + marker.length);
+    if (!existsSync(join(root, "node_modules", suffix))) continue;
+    try {
+      unlinkSync(entry);
+      symlinkSync(`../${suffix}`, entry);
+      repaired += 1;
+    } catch {
+      continue;
+    }
+  }
+  return repaired;
+}
+
 function runBuildIfPresent(root: string): { ok: boolean; out: string } {
+  repairExternalBinSymlinks(root);
   const build = readPackageJson(root)?.scripts?.build;
   if (typeof build !== "string" || build.trim() === "") return { ok: true, out: "" };
   const bin = packageManagerBin(root);
@@ -1800,9 +1838,9 @@ async function generateProductWithToolLoop(input: {
   readonly dataDir?: string;
   readonly stack?: string;
   readonly contracts?: string;
-}): Promise<GenerateResult> {
+}, driverName: "tool-loop" | "opencode" = "tool-loop"): Promise<GenerateResult> {
   const converse = input.provider.converseTools;
-  if (converse === undefined) {
+  if (converse === undefined && driverName !== "opencode") {
     throw new Error("Fix: the configured model provider does not support native tool calling.");
   }
   const written = new Set<string>();
@@ -1926,14 +1964,17 @@ async function generateProductWithToolLoop(input: {
     if (!verified.ok) return { ok: false, output: verified.out };
     return { ok: true, output: `${tested.out}\n${verified.out}` };
   };
-  const driver = selectBuilderDriver(requestedBuilderDriver());
+  const driver = selectBuilderDriver(driverName);
   try {
     const result = await driver.run({
       worktree: input.checkout,
       system:
         "You are a software builder working inside one repository worktree. Inspect files with list_files, read_file, and search_files, change them with write_file and edit_file, and verify with run_command. Never answer with delimited file blocks. Stay inside the worktree.",
       brief,
-      converse: (request) => converse.call(input.provider, request),
+      converse: async (request) => {
+        if (converse === undefined) throw new Error("Fix: the configured model provider does not support native tool calling.");
+        return converse.call(input.provider, request);
+      },
       evaluateGates,
     });
     if (result.ok) {
@@ -1983,8 +2024,9 @@ export async function generateProduct(input: {
   readonly stack?: string;
   readonly contracts?: string;
 }): Promise<GenerateResult> {
-  if (supportsToolCalling(input.provider) && requestedBuilderDriver() === "tool-loop") {
-    return generateProductWithToolLoop(input);
+  const driverName = resolveBuilderDriver({ roots: [input.checkout, input.dataDir] });
+  if (driverName === "opencode" || (supportsToolCalling(input.provider) && driverName === "tool-loop")) {
+    return generateProductWithToolLoop(input, driverName);
   }
   let repair: string | undefined;
   let lastError = "Fix: code generation did not run.";
