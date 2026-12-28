@@ -810,7 +810,8 @@ function askCharterQuestion(ctx: EngineContext, pendingRequest?: string): boolea
 }
 
 function finishCharterTurn(ctx: EngineContext, pendingRequest?: string): void {
-  if (!askCharterQuestion(ctx, pendingRequest)) {
+  const featurePending = pendingRequest !== undefined && pendingRequest !== "";
+  if (featurePending || !askCharterQuestion(ctx, pendingRequest)) {
     if (pendingRequest !== undefined && pendingRequest !== "") {
       const selection = selectionText(ctx, "chief-of-staff", pendingRequest);
       const brief = currentBrief(ctx, pendingRequest, selection);

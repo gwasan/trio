@@ -383,6 +383,11 @@ export async function executeTool(worktree: string, call: ToolCall): Promise<Too
         return { toolCallId: call.id, content: capOutput(content), ...(result.ok ? {} : { isError: true }) };
       }
       default:
+        if (!/^[a-zA-Z0-9_-]+$/.test(call.name)) {
+          throw new SandboxError(
+            `Fix: invalid tool name ${JSON.stringify(call.name)}. Tool names must match [a-zA-Z0-9_-]+.`,
+          );
+        }
         throw new SandboxError(`Fix: unknown tool ${call.name}.`);
     }
     return { toolCallId: call.id, content };
@@ -398,7 +403,7 @@ export const toolLoopDriver: BuilderDriver = {
     const maxToolTurns = input.maxToolTurns ?? MAX_TOOL_TURNS;
     const maxGateAttempts = input.maxGateAttempts ?? MAX_GATE_ATTEMPTS;
     const messages: ConversationMessage[] = [{ role: "user", text: input.brief }];
-    const notes: string[] = [];
+    const notes: string[] = ["Builder driver: tool-loop"];
     let lastFailure = "Fix: the builder did not run.";
     let toolTurns = 0;
     for (let attempt = 1; attempt <= maxGateAttempts; attempt += 1) {

@@ -22,7 +22,8 @@ test("builder driver selection prefers env, then trio.config.yaml, then installe
     assert.equal(resolveBuilderDriver({ env: {}, roots: [root], installed: true }), "tool-loop");
     writeFileSync(join(root, "trio.config.yaml"), "version: 1\ndriver: opencode\n");
     assert.equal(resolveBuilderDriver({ env: {}, roots: [root], installed: true }), "opencode");
-    assert.equal(resolveBuilderDriver({ env: {}, roots: [root], installed: false }), "tool-loop");
+    assert.equal(resolveBuilderDriver({ env: {}, roots: [root], installed: false }), "opencode");
+    assert.equal(resolveBuilderDriver({ env: { TRIO_BUILDER_DRIVER: "opencode" }, roots: [root], installed: false }), "opencode");
     assert.equal(resolveBuilderDriver({ env: { TRIO_BUILDER_DRIVER: "tool-loop" }, roots: [root], installed: true }), "tool-loop");
     assert.equal(resolveBuilderDriver({ env: { TRIO_BUILDER_DRIVER: "opencode" }, roots: [root], installed: true }), "opencode");
     assert.throws(() => resolveBuilderDriver({ env: { TRIO_BUILDER_DRIVER: "other" }, installed: true }), /unknown builder driver other/);

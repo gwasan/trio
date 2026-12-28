@@ -171,13 +171,19 @@ function isRecord(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+const BEDROCK_TOOL_NAME = /^[a-zA-Z0-9_-]+$/;
+
+export function bedrockToolUseName(name) {
+  return typeof name === "string" && BEDROCK_TOOL_NAME.test(name) ? name : "invalid_tool";
+}
+
 function bedrockMessages(messages) {
   return messages.map((message) => {
     const content = [];
     if (message.role === "assistant") {
       if (typeof message.text === "string" && message.text !== "") content.push({ text: message.text });
       for (const call of message.toolCalls ?? []) {
-        content.push({ toolUse: { toolUseId: call.id, name: call.name, input: call.input ?? {} } });
+        content.push({ toolUse: { toolUseId: call.id, name: bedrockToolUseName(call.name), input: call.input ?? {} } });
       }
     } else {
       for (const result of message.toolResults ?? []) {
@@ -202,7 +208,7 @@ function bedrockToolCalls(parsed) {
   const calls = [];
   for (const part of content) {
     const use = part?.toolUse;
-    if (!isRecord(use) || typeof use.name !== "string" || use.name === "") continue;
+    if (!isRecord(use) || typeof use.name !== "string") continue;
     const id = typeof use.toolUseId === "string" && use.toolUseId !== "" ? use.toolUseId : `call_${calls.length + 1}`;
     let input = use.input;
     if (typeof input === "string") {

@@ -16,6 +16,10 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 COPY --from=0 /app/node_modules /app/node_modules
+
+RUN npm install -g opencode-ai@1.19.6 && opencode --version
+
+ENV TRIO_BUILDER_DRIVER=opencode
 ENV NODE_ENV=production
 ENV PORT=8080
 EXPOSE 8080

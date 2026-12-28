@@ -224,6 +224,7 @@ export function renderStack({
     "      TRIO_APP_ROOT: /opt/trio",
     "      TRIO_DATA_DIR: /var/lib/trio",
     "      TRIO_PROVIDER: bedrock",
+    "      TRIO_BUILDER_DRIVER: opencode",
     `      AWS_REGION: ${region}`,
     `      AWS_DEFAULT_REGION: ${region}`,
     `      TRIO_MODEL: ${primary}`,

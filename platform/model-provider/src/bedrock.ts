@@ -1,4 +1,4 @@
-import { converseDetailed, converseTools, credentialsFromDefaultChain } from "../../../template/app/deploy/bedrock.mjs";
+import { bedrockToolUseName, converseDetailed, converseTools, credentialsFromDefaultChain } from "../../../template/app/deploy/bedrock.mjs";
 
 import type {
   BedrockSettings,
@@ -89,7 +89,13 @@ export function createBedrockProvider(settings: BedrockSettings): ModelProvider 
       const completion = (await converseTools({
         region: settings.region,
         modelId: settings.modelId,
-        messages: request.messages,
+        messages: request.messages.map((message) => {
+          if (message.role !== "assistant" || message.toolCalls === undefined) return message;
+          return {
+            ...message,
+            toolCalls: message.toolCalls.map((call) => ({ ...call, name: bedrockToolUseName(call.name) })),
+          };
+        }),
         ...(request.system === undefined ? {} : { system: request.system }),
         ...(request.tools === undefined ? {} : { tools: request.tools }),
         credentials,

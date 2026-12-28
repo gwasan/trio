@@ -20,7 +20,7 @@ unset AWS_PROFILE AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN \
   AWS_WEB_IDENTITY_TOKEN_FILE AWS_CONTAINER_CREDENTIALS_RELATIVE_URI AWS_ROLE_ARN || true
 
 echo "node"
-node --test ./read-config.test.mjs ./memory.test.mjs ./runtime.test.mjs ./compose.test.mjs ./app-stack.test.mjs ./buildx.test.mjs ./smoke-stream.test.mjs ./umask-smoke.test.mjs ./bedrock-sigv4.test.mjs ./bedrock-reply.test.mjs ./portal-caddy-smoke.test.mjs ./startup.test.mjs ./issue-267.test.mjs ./issue-270.test.mjs
+node --test ./read-config.test.mjs ./memory.test.mjs ./runtime.test.mjs ./compose.test.mjs ./app-stack.test.mjs ./buildx.test.mjs ./smoke-stream.test.mjs ./umask-smoke.test.mjs ./bedrock-sigv4.test.mjs ./bedrock-reply.test.mjs ./portal-caddy-smoke.test.mjs ./startup.test.mjs ./issue-267.test.mjs ./issue-270.test.mjs ./issue-274.test.mjs
 
 echo "static"
 if grep -nE 'key_name' ./*.tf; then

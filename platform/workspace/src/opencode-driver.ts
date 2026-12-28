@@ -55,7 +55,7 @@ export function resolveBuilderDriver(
   }
   const installed = options.installed ?? opencodeBinary(env) !== undefined;
   if (named === "tool-loop") return "tool-loop";
-  if (named === "opencode") return installed ? "opencode" : "tool-loop";
+  if (named === "opencode") return "opencode";
   return installed ? "opencode" : "tool-loop";
 }
 
@@ -259,9 +259,17 @@ export function createOpencodeDriver(
     id: "opencode",
     async run(input: BuilderRunInput): Promise<BuilderRunResult> {
       const executable = binary();
-      if (executable === undefined) return toolLoopDriver.run(input);
+      if (executable === undefined) {
+        return {
+          ok: false,
+          attempts: 0,
+          notes: ["Builder driver: opencode"],
+          lastFailure: "Fix: the opencode builder driver is selected, but the opencode command is not installed.",
+          toolTurns: 0,
+        };
+      }
       const maxGateAttempts = input.maxGateAttempts ?? MAX_GATE_ATTEMPTS;
-      const notes: string[] = [];
+      const notes: string[] = ["Builder driver: opencode"];
       let lastFailure = "Fix: the builder did not run.";
       let started = false;
       for (let attempt = 1; attempt <= maxGateAttempts; attempt += 1) {

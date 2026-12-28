@@ -178,11 +178,20 @@ function refreshTarballPins(root: string, version: string): void {
 }
 
 function refreshDeployTemplates(root: string, trio: string): void {
-  for (const name of ["app-stack.mjs", "render-stack.mjs"]) {
+  for (const name of [
+    "app-stack.mjs",
+    "app-stack.d.mts",
+    "render-stack.mjs",
+    "agent.Dockerfile",
+    "agent.mjs",
+    "bedrock.mjs",
+    "bedrock.d.mts",
+    "portal.Dockerfile",
+  ]) {
     const source = join(trio, "template/app/deploy", name);
     if (!existsSync(source)) continue;
     const dest = join(root, "deploy", name);
     mkdirSync(dirname(dest), { recursive: true });
-    writeFileSync(dest, readFileSync(source, "utf8"));
+    writeFileSync(dest, readFileSync(source));
   }
 }

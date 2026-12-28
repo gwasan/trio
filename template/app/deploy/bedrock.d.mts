@@ -15,6 +15,7 @@ export function signBedrockRequest(input: {
   now: Date;
 }): SignedBedrockRequest;
 export function visibleReplyText(parsed: unknown): string;
+export function bedrockToolUseName(name: unknown): string;
 export function converse(input: {
   region: string;
   modelId: string;
