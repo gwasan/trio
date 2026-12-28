@@ -37,6 +37,25 @@ function ranked(items: readonly { id: string; label: string; detail?: string }[]
   }));
 }
 
+export function normalizeProductName(content: string): string {
+  let value = content.trim();
+  let previous = "";
+  while (value !== previous) {
+    previous = value;
+    value = value
+      .replace(/^[\s"'`\u201c\u201d\u2018\u2019]+/, "")
+      .replace(/[\s"'`\u201c\u201d\u2018\u2019]+$/, "")
+      .replace(/[.!?,;:]+$/, "")
+      .trim();
+  }
+  return value === "" ? content.trim() : value;
+}
+
+function normalizedSlotContent(nodeKey: string, title: string, content: string): string {
+  if (nodeKey !== "charter:product-name" && title !== "Product name") return content;
+  return normalizeProductName(content);
+}
+
 export function isPlaceholderContent(content: string): boolean {
   const value = content.trim().toLowerCase();
   return (
@@ -123,7 +142,7 @@ export function writeCharterSlot(
   memory: WorkspaceMemory,
   input: { readonly team: string; readonly slot: CharterSlot; readonly content: string; readonly sourceRef: string },
 ): MemoryNode {
-  const content = input.content.trim();
+  const content = normalizedSlotContent(input.slot.nodeKey, input.slot.title, input.content.trim());
   const result = memory.writeFact({
     nodeKey: input.slot.nodeKey,
     type: input.slot.type,
@@ -173,7 +192,9 @@ export function parseCharterUpdate(text: string): { slot: CharterSlot; content: 
     const match = item.pattern.exec(trimmed);
     const content = match?.[1]?.trim();
     const slot = slotByKey(item.slot);
-    if (slot !== undefined && content !== undefined && content !== "") return { slot, content };
+    if (slot !== undefined && content !== undefined && content !== "") {
+      return { slot, content: normalizedSlotContent(slot.nodeKey, slot.title, content) };
+    }
   }
   return undefined;
 }
@@ -211,7 +232,7 @@ export function charterMemoryHints(memory: WorkspaceMemory): { type: string; tit
     .items.filter((node) => node.type === "ProductCharter" || node.type === "GlossaryTerm" || node.type === "DomainRule")
     .filter((node) => node.nodeKey !== CHARTER_QA_DEFERRED_KEY)
     .filter((node) => !isPlaceholderContent(node.content))
-    .map((node) => ({ type: node.type, title: node.title, content: node.content }));
+    .map((node) => ({ type: node.type, title: node.title, content: normalizedSlotContent(node.nodeKey, node.title, node.content) }));
 }
 
 export function formatCharterContext(hints: readonly { type: string; title: string; content: string }[]): string {
@@ -238,7 +259,8 @@ export function writeCharterSnapshot(
   if (hints.length === 0) return undefined;
   const path = join(root, CHARTER_SNAPSHOT);
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, `${JSON.stringify({ slots: hints }, null, 2)}\n`);
+  const slots = hints.map((hint) => ({ ...hint, content: normalizedSlotContent("", hint.title, hint.content) }));
+  writeFileSync(path, `${JSON.stringify({ slots }, null, 2)}\n`);
   return CHARTER_SNAPSHOT;
 }
 
@@ -253,7 +275,7 @@ export function readCharterSnapshot(root: string): { type: string; title: string
       const slot = item as { type?: unknown; title?: unknown; content?: unknown };
       if (typeof slot.type !== "string" || typeof slot.title !== "string" || typeof slot.content !== "string") return [];
       if (isPlaceholderContent(slot.content)) return [];
-      return [{ type: slot.type, title: slot.title, content: slot.content }];
+      return [{ type: slot.type, title: slot.title, content: normalizedSlotContent("", slot.title, slot.content) }];
     });
   } catch {
     return [];

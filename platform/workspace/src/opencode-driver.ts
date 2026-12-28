@@ -173,13 +173,109 @@ export function terminateWorktreeProcesses(worktree: string): number[] {
   return killed;
 }
 
+const AWS_METADATA_TIMEOUT_MS = 2000;
+
+type AwsRoleCredentials = {
+  readonly accessKeyId: string;
+  readonly secretAccessKey: string;
+  readonly sessionToken: string;
+};
+
+function filled(value: string | undefined): boolean {
+  return typeof value === "string" && value.trim() !== "";
+}
+
+export function opencodeUsesBedrock(env: NodeJS.ProcessEnv): boolean {
+  const provider = (env.TRIO_PROVIDER ?? "").trim();
+  return provider !== "openai-compatible" && provider !== "litellm" && provider !== "portkey";
+}
+
+export function opencodeNeedsRoleCredentials(env: NodeJS.ProcessEnv): boolean {
+  if (!opencodeUsesBedrock(env)) return false;
+  if (filled(env.AWS_BEARER_TOKEN_BEDROCK)) return false;
+  if (filled(env.AWS_ACCESS_KEY_ID) && filled(env.AWS_SECRET_ACCESS_KEY)) return false;
+  if (filled(env.AWS_PROFILE)) return false;
+  return true;
+}
+
+function roleCredentialsFromBody(body: unknown): AwsRoleCredentials | undefined {
+  if (typeof body !== "object" || body === null) return undefined;
+  const record = body as { Code?: unknown; AccessKeyId?: unknown; SecretAccessKey?: unknown; Token?: unknown };
+  if (record.Code !== undefined && record.Code !== "Success") return undefined;
+  if (typeof record.AccessKeyId !== "string" || record.AccessKeyId === "") return undefined;
+  if (typeof record.SecretAccessKey !== "string" || record.SecretAccessKey === "") return undefined;
+  const sessionToken = typeof record.Token === "string" ? record.Token : "";
+  return { accessKeyId: record.AccessKeyId, secretAccessKey: record.SecretAccessKey, sessionToken };
+}
+
+async function credentialsFromContainerEndpoint(env: NodeJS.ProcessEnv): Promise<AwsRoleCredentials | undefined> {
+  const full = (env.AWS_CONTAINER_CREDENTIALS_FULL_URI ?? "").trim();
+  const relative = (env.AWS_CONTAINER_CREDENTIALS_RELATIVE_URI ?? "").trim();
+  if (full === "" && relative === "") return undefined;
+  const base = (env.TRIO_AWS_CONTAINER_CREDENTIALS_BASE_URL ?? "http://169.254.170.2").replace(/\/+$/, "");
+  const url = full !== "" ? full : `${base}${relative.startsWith("/") ? relative : `/${relative}`}`;
+  const headers: Record<string, string> = {};
+  const authorization = (env.AWS_CONTAINER_AUTHORIZATION_TOKEN ?? "").trim();
+  const authorizationFile = (env.AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE ?? "").trim();
+  if (authorization !== "") headers.authorization = authorization;
+  else if (authorizationFile !== "" && existsSync(authorizationFile)) headers.authorization = readFileSync(authorizationFile, "utf8").trim();
+  try {
+    const response = await fetch(url, { headers, signal: AbortSignal.timeout(AWS_METADATA_TIMEOUT_MS) });
+    if (!response.ok) return undefined;
+    return roleCredentialsFromBody(await response.json());
+  } catch {
+    return undefined;
+  }
+}
+
+async function credentialsFromInstanceMetadata(env: NodeJS.ProcessEnv): Promise<AwsRoleCredentials | undefined> {
+  const base = (env.TRIO_AWS_IMDS_BASE_URL ?? "http://169.254.169.254").replace(/\/+$/, "");
+  try {
+    const tokenResponse = await fetch(`${base}/latest/api/token`, {
+      method: "PUT",
+      headers: { "X-aws-ec2-metadata-token-ttl-seconds": "21600" },
+      signal: AbortSignal.timeout(AWS_METADATA_TIMEOUT_MS),
+    });
+    if (!tokenResponse.ok) return undefined;
+    const token = (await tokenResponse.text()).trim();
+    if (token === "") return undefined;
+    const roleResponse = await fetch(`${base}/latest/meta-data/iam/security-credentials/`, {
+      headers: { "X-aws-ec2-metadata-token": token },
+      signal: AbortSignal.timeout(AWS_METADATA_TIMEOUT_MS),
+    });
+    if (!roleResponse.ok) return undefined;
+    const roleName = (await roleResponse.text()).split("\n")[0]?.trim() ?? "";
+    if (!/^[A-Za-z0-9+=,.@_-]{1,128}$/.test(roleName)) return undefined;
+    const credentialsResponse = await fetch(`${base}/latest/meta-data/iam/security-credentials/${roleName}`, {
+      headers: { "X-aws-ec2-metadata-token": token },
+      signal: AbortSignal.timeout(AWS_METADATA_TIMEOUT_MS),
+    });
+    if (!credentialsResponse.ok) return undefined;
+    return roleCredentialsFromBody(await credentialsResponse.json());
+  } catch {
+    return undefined;
+  }
+}
+
+export async function opencodeChildEnv(env: NodeJS.ProcessEnv): Promise<NodeJS.ProcessEnv> {
+  if (!opencodeNeedsRoleCredentials(env)) return env;
+  const credentials = (await credentialsFromContainerEndpoint(env)) ?? (await credentialsFromInstanceMetadata(env));
+  if (credentials === undefined) return env;
+  return {
+    ...env,
+    AWS_ACCESS_KEY_ID: credentials.accessKeyId,
+    AWS_SECRET_ACCESS_KEY: credentials.secretAccessKey,
+    ...(credentials.sessionToken === "" ? {} : { AWS_SESSION_TOKEN: credentials.sessionToken }),
+  };
+}
+
 export type OpencodeRunResult = {
   readonly ok: boolean;
   readonly output: string;
   readonly timedOut: boolean;
 };
 
-export function runOpencode(input: {
+export async function runOpencode(input: {
   readonly binary: string;
   readonly worktree: string;
   readonly prompt: string;
@@ -187,11 +283,11 @@ export function runOpencode(input: {
   readonly timeoutMs?: number;
   readonly env?: NodeJS.ProcessEnv;
 }): Promise<OpencodeRunResult> {
-  const env = input.env ?? process.env;
+  const env = await opencodeChildEnv(input.env ?? process.env);
   const timeoutMs = input.timeoutMs ?? OPENCODE_ATTEMPT_TIMEOUT_MS;
   const configDir = mkdtempSync(join(tmpdir(), "trio-opencode-"));
   const configPath = join(configDir, "opencode.json");
-  writeFileSync(configPath, JSON.stringify(opencodeConfig(env)));
+  writeFileSync(configPath, JSON.stringify(opencodeConfig(input.env ?? process.env)));
   const args = ["run", "--auto", "--pure", "--dir", input.worktree, "--model", opencodeModel(env)];
   if (input.continuation) args.push("--continue");
   args.push(input.prompt);
