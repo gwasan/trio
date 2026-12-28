@@ -691,39 +691,56 @@ function installDependencies(root: string): { ok: boolean; out: string } {
 }
 
 export function repairExternalBinSymlinks(root: string): number {
-  const binDir = join(root, "node_modules", ".bin");
-  if (!existsSync(binDir)) return 0;
+  const modules = join(root, "node_modules");
+  if (!existsSync(modules)) return 0;
   const normalizedRoot = root.replace(/\/$/, "") + "/";
   let repaired = 0;
-  for (const name of readdirSync(binDir)) {
-    const entry = join(binDir, name);
-    let stat;
+  const visit = (dir: string): void => {
+    let names: string[] = [];
     try {
-      stat = lstatSync(entry);
+      names = readdirSync(dir);
     } catch {
-      continue;
+      return;
     }
-    if (!stat.isSymbolicLink()) continue;
-    let target = "";
-    try {
-      target = readlinkSync(entry);
-    } catch {
-      continue;
+    for (const name of names) {
+      const entry = join(dir, name);
+      let stat;
+      try {
+        stat = lstatSync(entry);
+      } catch {
+        continue;
+      }
+      if (stat.isSymbolicLink()) {
+        let target = "";
+        try {
+          target = readlinkSync(entry);
+        } catch {
+          continue;
+        }
+        const absolute = target.startsWith("/") ? target : join(dir, target);
+        if (!absolute.startsWith("/") || absolute.startsWith(normalizedRoot) || absolute === root.replace(/\/$/, "")) continue;
+        const marker = "/node_modules/";
+        const idx = absolute.indexOf(marker);
+        if (idx < 0) continue;
+        const suffix = absolute.slice(idx + marker.length);
+        const local = join(modules, suffix);
+        if (!existsSync(local)) continue;
+        let link = relative(dir, local);
+        if (link === "") continue;
+        if (!link.startsWith(".")) link = `./${link}`;
+        try {
+          unlinkSync(entry);
+          symlinkSync(link, entry);
+          repaired += 1;
+        } catch {
+          continue;
+        }
+        continue;
+      }
+      if (stat.isDirectory()) visit(entry);
     }
-    if (!target.startsWith("/") || target.startsWith(normalizedRoot)) continue;
-    const marker = "/node_modules/";
-    const idx = target.lastIndexOf(marker);
-    if (idx < 0) continue;
-    const suffix = target.slice(idx + marker.length);
-    if (!existsSync(join(root, "node_modules", suffix))) continue;
-    try {
-      unlinkSync(entry);
-      symlinkSync(`../${suffix}`, entry);
-      repaired += 1;
-    } catch {
-      continue;
-    }
-  }
+  };
+  visit(modules);
   return repaired;
 }
 

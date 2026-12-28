@@ -115,3 +115,27 @@ test("#265 repairs node_modules/.bin symlinks that point outside the checkout", 
     rmSync(other, { recursive: true, force: true });
   }
 });
+
+test("#265 repairs nested node_modules symlinks that point outside the checkout", () => {
+  const root = mkdtempSync(join(tmpdir(), "trio-265-nested-"));
+  const other = mkdtempSync(join(tmpdir(), "trio-265-nested-src-"));
+  try {
+    mkdirSync(join(root, "node_modules/.pnpm/react@19.2.3/node_modules/react"), { recursive: true });
+    writeFileSync(join(root, "node_modules/.pnpm/react@19.2.3/node_modules/react/index.js"), "module.exports = {};\n");
+    mkdirSync(join(root, "node_modules/.pnpm/react-dom@19.2.3_react@19.2.3/node_modules"), { recursive: true });
+    mkdirSync(join(other, "node_modules/.pnpm/react@19.2.3/node_modules/react"), { recursive: true });
+    symlinkSync(
+      join(other, "node_modules/.pnpm/react@19.2.3/node_modules/react"),
+      join(root, "node_modules/.pnpm/react-dom@19.2.3_react@19.2.3/node_modules/react"),
+    );
+    assert.equal(repairExternalBinSymlinks(root), 1);
+    assert.equal(
+      readlinkSync(join(root, "node_modules/.pnpm/react-dom@19.2.3_react@19.2.3/node_modules/react")),
+      "../../react@19.2.3/node_modules/react",
+    );
+    assert.equal(repairExternalBinSymlinks(root), 0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(other, { recursive: true, force: true });
+  }
+});
