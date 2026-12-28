@@ -33,6 +33,27 @@ export function converseDetailed(input: {
   maxTokens?: number;
   timeoutMs?: number;
 }): Promise<{ text: string; stopReason: string }>;
+export function converseTools(input: {
+  region: string;
+  modelId: string;
+  messages: readonly {
+    role: "user" | "assistant";
+    text?: string;
+    toolCalls?: readonly { id: string; name: string; input: Record<string, unknown> }[];
+    toolResults?: readonly { toolCallId: string; content: string; isError?: boolean }[];
+  }[];
+  system?: string;
+  tools?: readonly { name: string; description: string; parameters: Record<string, unknown> }[];
+  credentials: { accessKeyId?: string; secretAccessKey?: string; sessionToken?: string | undefined };
+  fetchImpl: typeof fetch;
+  now?: Date;
+  maxTokens?: number;
+  timeoutMs?: number;
+}): Promise<{
+  text: string;
+  toolCalls: { id: string; name: string; input: Record<string, unknown> }[];
+  stopReason: string;
+}>;
 export function credentialsFromImds(fetchImpl: typeof fetch): Promise<{
   accessKeyId: string;
   secretAccessKey: string;

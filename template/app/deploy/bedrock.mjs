@@ -166,6 +166,153 @@ export async function converseDetailed({ region, modelId, message, credentials, 
   return { text, stopReason };
 }
 
+
+function isRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function bedrockMessages(messages) {
+  return messages.map((message) => {
+    const content = [];
+    if (message.role === "assistant") {
+      if (typeof message.text === "string" && message.text !== "") content.push({ text: message.text });
+      for (const call of message.toolCalls ?? []) {
+        content.push({ toolUse: { toolUseId: call.id, name: call.name, input: call.input ?? {} } });
+      }
+    } else {
+      for (const result of message.toolResults ?? []) {
+        content.push({
+          toolResult: {
+            toolUseId: result.toolCallId,
+            content: [{ text: String(result.content ?? "") }],
+            ...(result.isError === true ? { status: "error" } : {}),
+          },
+        });
+      }
+      if (typeof message.text === "string" && message.text !== "") content.push({ text: message.text });
+    }
+    if (content.length === 0) content.push({ text: " " });
+    return { role: message.role === "assistant" ? "assistant" : "user", content };
+  });
+}
+
+function bedrockToolCalls(parsed) {
+  const content = parsed?.output?.message?.content;
+  if (!Array.isArray(content)) return [];
+  const calls = [];
+  for (const part of content) {
+    const use = part?.toolUse;
+    if (!isRecord(use) || typeof use.name !== "string" || use.name === "") continue;
+    const id = typeof use.toolUseId === "string" && use.toolUseId !== "" ? use.toolUseId : `call_${calls.length + 1}`;
+    let input = use.input;
+    if (typeof input === "string") {
+      try {
+        input = JSON.parse(input);
+      } catch {
+        input = {};
+      }
+    }
+    calls.push({ id, name: use.name, input: isRecord(input) ? input : {} });
+  }
+  return calls;
+}
+
+async function sendConverse({ region, modelId, body, credentials, fetchImpl, now, timeoutMs }) {
+  const secrets = [credentials?.secretAccessKey, credentials?.sessionToken].filter(
+    (item) => typeof item === "string" && item !== "",
+  );
+  let signed;
+  try {
+    signed = signBedrockRequest({
+      region,
+      modelId,
+      body,
+      credentials,
+      now: now ?? new Date(),
+    });
+  } catch (error) {
+    throw new Error(safeMessage(error, secrets));
+  }
+  let response;
+  try {
+    response = await fetchImpl(signed.url, {
+      method: "POST",
+      headers: signed.headers,
+      body: signed.body,
+      signal: AbortSignal.timeout(Number.isInteger(timeoutMs) && timeoutMs > 0 ? timeoutMs : 30_000),
+    });
+  } catch (error) {
+    throw new Error(`Fix: Bedrock did not answer. ${safeMessage(error, secrets)}`);
+  }
+  const raw = await response.text();
+  if (!response.ok) {
+    let detail = "";
+    try {
+      const parsed = JSON.parse(raw);
+      if (typeof parsed.message === "string") detail = parsed.message.slice(0, 300);
+    } catch {
+      detail = "";
+    }
+    const suffix = detail === "" ? "" : ` ${redact(detail, secrets)}`;
+    throw new Error(`Fix: Bedrock returned ${response.status}.${suffix}`);
+  }
+  try {
+    return JSON.parse(raw);
+  } catch {
+    throw new Error("Fix: Bedrock returned a response that was not JSON.");
+  }
+}
+
+export async function converseTools({
+  region,
+  modelId,
+  messages,
+  system,
+  tools,
+  credentials,
+  fetchImpl,
+  now,
+  maxTokens,
+  timeoutMs,
+}) {
+  if (!Array.isArray(messages) || messages.length === 0) {
+    throw new Error("Fix: the conversation must contain at least one message.");
+  }
+  const payload = {
+    messages: bedrockMessages(messages),
+    inferenceConfig: { maxTokens: Number.isInteger(maxTokens) && maxTokens > 0 ? maxTokens : 512, temperature: 0 },
+  };
+  if (typeof system === "string" && system.trim() !== "") payload.system = [{ text: system }];
+  if (Array.isArray(tools) && tools.length > 0) {
+    payload.toolConfig = {
+      tools: tools.map((tool) => ({
+        toolSpec: {
+          name: tool.name,
+          description: tool.description,
+          inputSchema: { json: tool.parameters ?? { type: "object", properties: {} } },
+        },
+      })),
+    };
+  }
+  const parsed = await sendConverse({
+    region,
+    modelId,
+    body: JSON.stringify(payload),
+    credentials,
+    fetchImpl,
+    now,
+    timeoutMs,
+  });
+  const text = visibleReplyText(parsed);
+  const toolCalls = bedrockToolCalls(parsed);
+  const stopReason = typeof parsed?.stopReason === "string" ? parsed.stopReason : "";
+  if (text === "" && toolCalls.length === 0) {
+    const stop = stopReason === "" ? "" : ` (${stopReason})`;
+    throw new Error(`Fix: Bedrock returned no text.${stop}`);
+  }
+  return { text, toolCalls, stopReason };
+}
+
 export async function converse(args) {
   return (await converseDetailed(args)).text;
 }

@@ -38,7 +38,7 @@ export const nextjsAdapter: StackAdapter = {
     return [
       "This checkout is a Next.js TypeScript frontend monorepo using pnpm workspaces.",
       "Write App Router files under app/ with TypeScript. Fetch and mutate live backend endpoints from the active ApiContract memory. Do not hardcode static lists.",
-      "Use pnpm scripts for lint, typecheck, test, and build. Prefer package manager pnpm.",
+      "Use pnpm scripts for lint, typecheck, test, and build. Prefer package manager pnpm. Keep the existing start script binding to 0.0.0.0, and do not rewrite an existing Dockerfile that already has a non-root USER and HEALTHCHECK.",
       "Ship Playwright coverage for 360px, 390px, and 1280px plus axe accessibility checks.",
       ...UI_UX_GUIDELINES,
       "Read every active ApiContract from workspace memory before changing a page that talks to the backend.",
@@ -98,7 +98,7 @@ if (layout !== undefined) {
             packageManager: "pnpm@10.33.4",
             scripts: {
               dev: "next dev",
-              start: "next start --hostname 127.0.0.1 --port ${PORT:-3000}",
+              start: "next start --hostname 0.0.0.0 --port ${PORT:-3000}",
               build: "next build",
               lint: "eslint app --max-warnings=0",
               typecheck: "tsc --noEmit -p tsconfig.json",

@@ -6,6 +6,8 @@ COPY --chmod=644 agent.mjs bedrock.mjs /srv/
 
 ENV PORT=8090
 EXPOSE 8090
+RUN mkdir -p /home/node/.cache/packages && chown -R node:node /home/node/.cache
+
 USER node
 
 CMD ["node", "/srv/agent.mjs"]

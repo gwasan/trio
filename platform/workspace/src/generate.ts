@@ -17,6 +17,8 @@ import {
   productNameScanHint,
 } from "./product-gate.ts";
 import { formatCharterContext, loadResolvedCharter, writeCharterSnapshot } from "./charter.ts";
+import { requestedBuilderDriver, supportsToolCalling } from "./builder-driver.ts";
+import { selectBuilderDriver } from "./tool-loop-driver.ts";
 
 const manifestSchema = z
   .object({
@@ -1787,6 +1789,188 @@ export function requestedFilePaths(brief: string): string[] {
   return [...found].filter((path) => !negated.has(path)).sort();
 }
 
+async function generateProductWithToolLoop(input: {
+  readonly checkout: string;
+  readonly team: string;
+  readonly title: string;
+  readonly plan?: string;
+  readonly requirements?: string;
+  readonly provider: ModelProvider;
+  readonly issues?: string;
+  readonly dataDir?: string;
+  readonly stack?: string;
+  readonly contracts?: string;
+}): Promise<GenerateResult> {
+  const converse = input.provider.converseTools;
+  if (converse === undefined) {
+    throw new Error("Fix: the configured model provider does not support native tool calling.");
+  }
+  const written = new Set<string>();
+  const originals = new Map<string, string | undefined>();
+  const originalPackage = readPackageJson(input.checkout);
+  const charterHints = loadResolvedCharter(input.dataDir);
+  const charterText = formatCharterContext(charterHints);
+  const productName = charterHints.find((slot) => slot.title === "Product name")?.content.trim() ?? "";
+  const productNameReminder =
+    productName === ""
+      ? ""
+      : `Include the resolved product name ${productName} in the repo primary surface or spec file: ${productNameScanHint(productName)}`;
+  rememberOriginal(input.checkout, "package.json", originals);
+  rememberOriginal(input.checkout, ".trio/charter.json", originals);
+  rememberOriginal(input.checkout, ".gitignore", originals);
+  untrackLegacyBuildArtefacts(input.checkout);
+  const snapshot = writeCharterSnapshot(input.checkout, charterHints);
+  if (snapshot !== undefined) written.add(snapshot);
+  const failGeneration = (result: GenerateResult): GenerateResult => {
+    restoreOriginals(input.checkout, originals);
+    restoreStagedBuildArtefactDeletions(input.checkout);
+    resetFailedCheckoutToMain(input.checkout);
+    return result;
+  };
+  const baseline = checkoutFileSnapshot(input.checkout);
+  const requestedPaths = requestedFilePaths([input.title, input.plan ?? ""].join("\n"));
+  const adapter = resolveStackAdapter(input.stack, input.checkout);
+  const brief = [
+    "You are the Trio Engineer. Implement the feature brief by editing files directly in the repository worktree with the provided tools. Do not reply with file contents or delimited file blocks.",
+    "Inspect the repository with list_files, read_file, and search_files before changing anything.",
+    "Create or replace files with write_file, and change existing files with edit_file.",
+    "Verify your work with run_command, for example npm run build, npm test, or a targeted typecheck or test command, and fix any failure it reports.",
+    "When the implementation is complete and verified, stop calling tools and reply with a short summary.",
+    "Write ZERO code comments (no `//` or `/* */`) unless a comment contains an external `http://` or `https://` URL for an upstream bug.",
+    "Write real runtime automated tests that exercise behaviour. Start the app or import its modules, send requests, and assert responses.",
+    "Never overwrite scripts/trio-product-gate.mjs or .github/workflows/trio-gate.yml.",
+    `Team: ${input.team}`,
+    `Feature brief: ${input.title}`,
+    input.plan === undefined || input.plan.trim() === "" ? "" : `Approved plan:\n${input.plan.trim()}`,
+    input.requirements === undefined || input.requirements.trim() === ""
+      ? ""
+      : `Recent feature requirements:\n${input.requirements.trim()}`,
+    charterText === "" && productNameReminder === ""
+      ? ""
+      : [charterText, productNameReminder].filter((part) => part !== "").join("\n"),
+    input.issues === undefined || input.issues === "" ? "Open handoff issues: none listed." : `Open handoff issues:\n${input.issues}`,
+    input.contracts === undefined || input.contracts === "" ? "" : input.contracts,
+    `Repository context:\n${generationContext(input.checkout)}`,
+    ...adapter.engineerInstructions().filter((line) => !line.includes("<<<")),
+  ]
+    .filter((line) => line !== "")
+    .join("\n\n");
+  const evaluateGates = async (): Promise<{ ok: boolean; output: string }> => {
+    const changedNow = changedSinceSnapshot(input.checkout, baseline);
+    for (const path of changedNow) written.add(path);
+    const changedFiles = changedNow
+      .filter((path) => existsSync(join(input.checkout, path)))
+      .map((path) => {
+        try {
+          return { path, content: readFileSync(join(input.checkout, path), "utf8") };
+        } catch {
+          return { path, content: "" };
+        }
+      });
+    const problems: string[] = [];
+    for (const file of changedFiles) {
+      if (!safeRelativePath(file.path)) problems.push(`Fix: ${file.path} is not a safe relative path.`);
+      if (SECRET.test(file.content) || SECRET.test(file.path)) problems.push(`Fix: ${file.path} contains a hardcoded secret.`);
+    }
+    problems.push(...scaffoldManifestProblems(input.checkout, changedFiles, originalPackage));
+    const writtenNow = changedNow;
+    const syntax = checkWrittenJavaScript(input.checkout, writtenNow);
+    if (!syntax.ok) problems.push(`Fix: JavaScript syntax check failed.\n${capTestFailure(syntax.out, TEST_FAILURE_CAP)}`);
+    const dockerfilePath = existsSync(join(input.checkout, "Dockerfile")) ? "Dockerfile" : "Dockerfile";
+    const dockerProblems = productDockerfileProblems(input.checkout, dockerfilePath);
+    if (dockerProblems.length > 0 || !dockerfileValid(input.checkout, dockerfilePath)) {
+      problems.push(dockerProblems[0] ?? `Fix: ${dockerfilePath} is missing or is not a valid Dockerfile.`);
+    }
+    if (!checkoutHasAutomatedTests(input.checkout, writtenNow)) {
+      problems.push("Fix: add automated tests for the product.");
+    }
+    if (changedNow.some((path) => isProductSourcePath(path)) && !changedNow.some((path) => isAutomatedTestPath(path))) {
+      problems.push(
+        "Fix: product source changed without adding or updating an automated test under tests/. Add or update a runtime automated test that covers the changed behaviour.",
+      );
+    }
+    const missingRequested = requestedPaths.filter((path) => !existsSync(join(input.checkout, path)));
+    if (missingRequested.length > 0) {
+      problems.push(missingRequested.map((path) => `Fix: requested file ${path} is missing`).join("\n"));
+    }
+    const reported = generatedTestProblems(input.checkout);
+    const hygiene = adapter.skipNodeHygiene
+      ? reported.filter(
+          (problem) =>
+            problem.includes("must not load TypeScript source") ||
+            problem.includes("runs a nested build") ||
+            problem.includes("hardcodes port 3002"),
+        )
+      : reported;
+    problems.push(...hygiene);
+    if (problems.length > 0) return { ok: false, output: [...new Set(problems)].join("\n") };
+    rememberOriginal(input.checkout, ".gitignore", originals);
+    ensureNodeModulesIgnored(input.checkout);
+    const tested = runTests(input.checkout, "npm test");
+    if (!tested.ok) return { ok: false, output: `Fix: automated tests failed.\n${capTestFailure(tested.out, TEST_FAILURE_CAP)}` };
+    for (const path of [
+      "scripts/trio-product-gate.mjs",
+      ".github/workflows/trio-product-gate.yml",
+      "package.json",
+      ".trio/charter.json",
+    ]) {
+      rememberOriginal(input.checkout, path, originals);
+    }
+    const attached = attachProductGate(input.checkout, charterHints, adapter.id);
+    for (const file of attached) written.add(file);
+    const verified = await verifyGeneratedProduct({
+      root: input.checkout,
+      title: input.title,
+      issues: input.issues ?? "",
+    });
+    if (!verified.ok) return { ok: false, output: verified.out };
+    return { ok: true, output: `${tested.out}\n${verified.out}` };
+  };
+  const driver = selectBuilderDriver(requestedBuilderDriver());
+  try {
+    const result = await driver.run({
+      worktree: input.checkout,
+      system:
+        "You are a software builder working inside one repository worktree. Inspect files with list_files, read_file, and search_files, change them with write_file and edit_file, and verify with run_command. Never answer with delimited file blocks. Stay inside the worktree.",
+      brief,
+      converse: (request) => converse.call(input.provider, request),
+      evaluateGates,
+    });
+    if (result.ok) {
+      const files = [...written].sort();
+      return {
+        ok: true,
+        unavailable: false,
+        detail: result.notes.join("\n"),
+        summary: input.title.slice(0, 300),
+        files,
+        testOutput: result.notes.join("\n"),
+      };
+    }
+    return failGeneration({
+      ok: false,
+      unavailable: false,
+      detail: `${result.notes.join("\n")}\n${result.lastFailure}`,
+      summary: "",
+      files: [...written].sort(),
+      testOutput: result.lastFailure,
+    });
+  } catch (error) {
+    const lastError = error instanceof Error ? error.message : "Fix: code generation failed.";
+    if (credentialsUnavailable(error)) {
+      return failGeneration({ ok: false, unavailable: true, detail: lastError, summary: "", files: [], testOutput: lastError });
+    }
+    return failGeneration({
+      ok: false,
+      unavailable: false,
+      detail: lastError,
+      summary: "",
+      files: [...written].sort(),
+      testOutput: lastError,
+    });
+  }
+}
+
 export async function generateProduct(input: {
   readonly checkout: string;
   readonly team: string;
@@ -1799,6 +1983,9 @@ export async function generateProduct(input: {
   readonly stack?: string;
   readonly contracts?: string;
 }): Promise<GenerateResult> {
+  if (supportsToolCalling(input.provider) && requestedBuilderDriver() === "tool-loop") {
+    return generateProductWithToolLoop(input);
+  }
   let repair: string | undefined;
   let lastError = "Fix: code generation did not run.";
   const notes: string[] = [];

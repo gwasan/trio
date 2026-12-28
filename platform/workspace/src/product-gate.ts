@@ -10,8 +10,9 @@ import { loadProductPolicyFile, type QualityTools } from "./policy.ts";
 
 const HARDCODED_PORT = /(?:listen\s*\(\s*(?:3000|8080)\b)|(?::(?:3000|8080)\b)|(?:PORT\s*(?:\|\||\?\?|=)\s*(?:3000|8080)\b)/;
 const HARDCODED_PORT_3002 = /(?:listen\s*\(\s*3002\b)|(?::3002\b)|(?:PORT\s*(?:\|\||\?\?|=)\s*['"]?3002\b)|(?:['"]-p['"]\s*,\s*['"]?3002\b)|(?:-p\s+3002\b)/;
-const NESTED_BUILD_IN_TEST = /\b(?:npm\s+run\s+build|pnpm\s+(?:run\s+)?build|next\s+build)\b/i;
+const NESTED_BUILD_IN_TEST = /\b(?:npm\s+run\s+build|pnpm\s+(?:run\s+)?build|next\s+build)\b|next[/\\]dist[/\\]bin[/\\]next["'`\s,\]\)]+["'`]build["'`]/i;
 const JEST_HOOK = /\b(?:beforeAll|afterAll|test\.beforeAll|test\.afterAll)\b/;
+const JEST_EXPECT = /\bexpect\s*\([^)]*\)\s*\.(?:toBe|toEqual|toContain|toMatch|toHaveLength|toBeTruthy|toBeFalsy|toBeDefined|toBeNull|toThrow)\b/;
 const NODE_TEST_IMPORT = /(?:from\s+['"]node:test['"]|require\(\s*['"]node:test['"]\s*\))/;
 const ESM_IMPORT_FROM = /\bimport\s+(?:type\s+)?(?:[\w*$]|\{|\*|["'])[\s\S]*?\bfrom\s+['"][^'"]+['"]/;
 const SECRET =
@@ -64,6 +65,17 @@ function isNextjsRepo(root: string): boolean {
   }
 }
 
+export function packageUsesNodeTest(root: string): boolean {
+  const pkgPath = join(root, "package.json");
+  if (!existsSync(pkgPath)) return false;
+  try {
+    const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { scripts?: { test?: unknown } };
+    return typeof pkg.scripts?.test === "string" && /\bnode\s+--test\b/i.test(pkg.scripts.test);
+  } catch {
+    return false;
+  }
+}
+
 function packageUsesModuleType(root: string): boolean {
   const pkgPath = join(root, "package.json");
   if (!existsSync(pkgPath)) return false;
@@ -86,6 +98,206 @@ export function sourceGrepOnlyTest(text: string): boolean {
     /\bimport\s*\(\s*['"]\.|(?:\bfrom\s+|\brequire\s*\(\s*|\bimport\s+)['"]\.\.?\//;
   const code = text.replace(/(['"`])(?:\\.|(?!\1)[^\\])*?\1/g, "");
   return !runtimeCall.test(code) && !runtimeImport.test(text);
+}
+
+export function readsApplicationSource(text: string): boolean {
+  if (/\bread(?:FileSync|File)\s*\(\s*['"`][^'"`]*\.(?:[cm]?[jt]sx?|css)['"`]/.test(text)) {
+    return true;
+  }
+  if (!/\bread(?:FileSync|File)\s*\(/.test(text)) {
+    return false;
+  }
+  const hasSourceExtension = /['"`][^'"`\r\n]*\.(?:tsx|jsx|mts|cts|ts|css)['"`]/.test(text);
+  const hasSourceDir = /['"`](?:(?:\.\.?\/)|\$\{[^}]+\}\/)*(?:app|src|components|pages)(?:\/[^'"`\r\n]*)?['"`]/.test(text);
+  const hasJoinedSource = /\b(?:join|resolve)\s*\([^)\r\n]*['"`](?:[^'"`\r\n]*\/)?(?:app|src|components|pages|[^'"`\r\n]*\.(?:[cm]?[jt]sx?|css))['"`]/.test(text);
+  return hasSourceExtension || hasSourceDir || hasJoinedSource;
+}
+
+function stripNonDomHtml(html: string): string {
+  return html
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+    .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript>/gi, " ")
+    .replace(/<template\b[^>]*>[\s\S]*?<\/template>/gi, " ")
+    .replace(/<!--[\s\S]*?-->/g, " ");
+}
+
+function readHtmlAttr(attrs: string, name: string): string | undefined {
+  const pattern = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'=<>\`]+))`, "i");
+  const match = pattern.exec(attrs);
+  if (match === null) return undefined;
+  return match[1] ?? match[2] ?? match[3] ?? "";
+}
+
+export function normalizeRenderedHtmlText(html: string): string {
+  return stripNonDomHtml(html)
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function renderedHtmlControlProblems(route: string, html: string, hasClientHandler: boolean): string[] {
+  if (hasClientHandler) return [];
+  const cleaned = stripNonDomHtml(html);
+  const formIds = new Set<string>();
+  for (const match of cleaned.matchAll(/<form\b([^<>]*)>/gi)) {
+    const id = (readHtmlAttr(match[1] ?? "", "id") ?? "").trim();
+    if (id !== "") formIds.add(id);
+  }
+  const problems: string[] = [];
+  let formDepth = 0;
+  for (const match of cleaned.matchAll(/<(\/?)([a-zA-Z][a-zA-Z0-9-]*)(\s[^<>]*)?\/?>/g)) {
+    const closing = match[1] === "/";
+    const tag = (match[2] ?? "").toLowerCase();
+    const attrs = match[3] ?? "";
+    if (tag === "form") {
+      formDepth = closing ? Math.max(0, formDepth - 1) : formDepth + 1;
+      continue;
+    }
+    if (closing) continue;
+    const formAttr = (readHtmlAttr(attrs, "form") ?? "").trim();
+    const inForm = formDepth > 0 || (formAttr !== "" && formIds.has(formAttr));
+    if (tag === "input" || tag === "select" || tag === "textarea") {
+      const type = tag === "input" ? (readHtmlAttr(attrs, "type") ?? "text").trim().toLowerCase() : "";
+      if (tag === "input" && type === "hidden") continue;
+      if (!inForm) {
+        problems.push(
+          `Fix: ${route} renders a <${tag}> control outside a <form> on a server-rendered page. Wrap every interactive input, select, or textarea and its submit button inside a <form action="..." method="GET"> with a name attribute.`,
+        );
+        continue;
+      }
+      if (tag === "input" && ["submit", "button", "reset", "image"].includes(type)) continue;
+      const name = (readHtmlAttr(attrs, "name") ?? "").trim();
+      if (name === "") {
+        problems.push(
+          `Fix: ${route} renders a <${tag}> inside a <form> without a name attribute. Add a non-empty name="..." attribute so form submission sends the field value.`,
+        );
+      }
+    } else if (tag === "button") {
+      if (!inForm) {
+        problems.push(
+          `Fix: ${route} renders a <button> outside a <form> on a server-rendered page. Put submit buttons inside a <form>, use a link (<a href="...">) for navigation, or mark interactive client components with "use client".`,
+        );
+      }
+    }
+  }
+  return [...new Set(problems)];
+}
+
+export function extractGetForms(
+  route: string,
+  html: string,
+): readonly { action: string; fields: readonly { name: string; sampleValue: string }[] }[] {
+  const cleaned = stripNonDomHtml(html);
+  const forms: { action: string; fields: { name: string; sampleValue: string }[] }[] = [];
+  for (const match of cleaned.matchAll(/<form\b([^<>]*)>([\s\S]*?)<\/form>/gi)) {
+    const attrs = match[1] ?? "";
+    const body = match[2] ?? "";
+    const method = (readHtmlAttr(attrs, "method") ?? "GET").trim().toUpperCase();
+    if (method !== "GET") continue;
+    const action = (readHtmlAttr(attrs, "action") ?? "").trim() || route;
+    const fields: { name: string; sampleValue: string }[] = [];
+    const seenNames = new Set<string>();
+    for (const ctrl of body.matchAll(/<(input|textarea)\b([^<>]*)>/gi)) {
+      const ctrlTag = (ctrl[1] ?? "").toLowerCase();
+      const ctrlAttrs = ctrl[2] ?? "";
+      const type = ctrlTag === "input" ? (readHtmlAttr(ctrlAttrs, "type") ?? "text").trim().toLowerCase() : "";
+      if (ctrlTag === "input" && ["hidden", "submit", "button", "reset", "image"].includes(type)) continue;
+      const name = (readHtmlAttr(ctrlAttrs, "name") ?? "").trim();
+      if (name === "" || seenNames.has(name)) continue;
+      seenNames.add(name);
+      fields.push({ name, sampleValue: type === "email" ? "sample@example.com" : "sample" });
+    }
+    for (const sel of body.matchAll(/<select\b([^<>]*)>([\s\S]*?)<\/select>/gi)) {
+      const selAttrs = sel[1] ?? "";
+      const selBody = sel[2] ?? "";
+      const name = (readHtmlAttr(selAttrs, "name") ?? "").trim();
+      if (name === "" || seenNames.has(name)) continue;
+      seenNames.add(name);
+      let sampleValue = "sample";
+      for (const opt of selBody.matchAll(/<option\b([^<>]*)>/gi)) {
+        const val = (readHtmlAttr(opt[1] ?? "", "value") ?? "").trim();
+        if (val !== "") {
+          sampleValue = val;
+          break;
+        }
+      }
+      fields.push({ name, sampleValue });
+    }
+    if (fields.length > 0) forms.push({ action, fields });
+  }
+  return forms;
+}
+
+export function extractSamePageQueryLinks(
+  route: string,
+  html: string,
+  origin: string,
+): readonly { key: string; links: readonly { href: string; url: string }[] }[] {
+  const cleaned = stripNonDomHtml(html);
+  const basePath = route.replace(/\/$/, "") || "/";
+  const baseUrl = new URL(basePath, origin);
+  const groups = new Map<string, { href: string; url: string }[]>();
+  const seenUrls = new Set<string>();
+  for (const match of cleaned.matchAll(/<a\b([^<>]*)>/gi)) {
+    const raw = (readHtmlAttr(match[1] ?? "", "href") ?? "").trim();
+    if (raw === "" || raw.startsWith("#") || /^(?:mailto:|tel:|javascript:)/i.test(raw)) continue;
+    let resolved: URL;
+    try {
+      resolved = new URL(raw, baseUrl);
+    } catch {
+      continue;
+    }
+    if (resolved.origin !== baseUrl.origin || resolved.search === "") continue;
+    const resolvedPath = resolved.pathname.replace(/\/$/, "") || "/";
+    if (resolvedPath !== basePath) continue;
+    if (seenUrls.has(resolved.href)) continue;
+    seenUrls.add(resolved.href);
+    const key = [...new Set([...resolved.searchParams.keys()])].sort().join(",");
+    const list = groups.get(key) ?? [];
+    if (list.length < 3) {
+      list.push({ href: resolved.pathname + resolved.search, url: resolved.href });
+      groups.set(key, list);
+    }
+  }
+  return [...groups.entries()].map(([key, links]) => ({ key, links }));
+}
+
+export async function samePageQueryLinkProblems(
+  route: string,
+  baseHtml: string,
+  origin: string,
+  fetcher: (url: string) => Promise<{ status: number; body: string }>,
+): Promise<string[]> {
+  const groups = extractSamePageQueryLinks(route, baseHtml, origin);
+  if (groups.length === 0) return [];
+  const baseText = normalizeRenderedHtmlText(baseHtml);
+  const problems: string[] = [];
+  for (const group of groups) {
+    let anyChanged = false;
+    let hadError = false;
+    for (const item of group.links) {
+      const response = await fetcher(item.url);
+      if (response.status >= 400) {
+        problems.push(`Fix: ${route} links to ${item.href}, which returned HTTP ${response.status}.`);
+        hadError = true;
+        continue;
+      }
+      if (normalizeRenderedHtmlText(response.body) !== baseText) {
+        anyChanged = true;
+      }
+    }
+    if (!hadError && !anyChanged && group.links[0] !== undefined) {
+      problems.push(
+        `Fix: ${route} links to ${group.links[0].href}, but fetching it returns the same rendered page text as ${route}. Read searchParams on ${route} to render a distinct result, or point the link to the route that handles that query parameter.`,
+      );
+    }
+  }
+  return problems;
+}
+
+export function readsApplicationSourceProblem(rel: string): string {
+  return 'Fix: ' + rel + ' reads application source files and checks their text. Remove every readFileSync or readFile call that reads app source, start the built app, fetch the page, and assert the rendered HTML.';
 }
 
 export function sourceGrepOnlyTestProblem(rel: string): string {
@@ -129,6 +341,9 @@ export function generatedTestProblems(root: string): string[] {
     if (JEST_HOOK.test(text)) {
       problems.push(`Fix: ${rel} uses Jest beforeAll/afterAll. Use node:test before and after.`);
     }
+    if (JEST_EXPECT.test(text)) {
+      problems.push(`Fix: ${rel} uses Jest expect(...). Use node:assert/strict (assert.equal, assert.ok, assert.match).`);
+    }
     if (HARDCODED_PORT.test(text)) {
       problems.push(`Fix: ${rel} hardcodes port 3000 or 8080. Bind listen(0) and read server.address().port.`);
     }
@@ -150,6 +365,8 @@ export function generatedTestProblems(root: string): string[] {
     }
     if (sourceGrepOnlyTest(text) && generatedTestChanged(root, rel)) {
       problems.push(sourceGrepOnlyTestProblem(rel));
+    } else if (nextjs && readsApplicationSource(text) && generatedTestChanged(root, rel)) {
+      problems.push(readsApplicationSourceProblem(rel));
     }
   }
   return problems;
@@ -409,7 +626,7 @@ function productGateScriptBody(stack = "node"): string {
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const TRIO_GATE_SHA256 = "";
@@ -793,6 +1010,8 @@ var trioVisualProblems = [];
 
 if (existsSync(join(root, "app")) && (existsSync(join(root, "next.config.js")) || existsSync(join(root, "next.config.mjs")) || existsSync(join(root, "next.config.ts")))) {
   var trioPageRoutes = [];
+  var trioRouteHandlers = new Set();
+  var trioDynamicPrefixes = [];
   const visualFail = (message) => { trioVisualProblems.push(message); };
   const collectPages = (dir, parts, dynamic) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -800,32 +1019,59 @@ if (existsSync(join(root, "app")) && (existsSync(join(root, "next.config.js")) |
       if (entry.isDirectory()) {
         if (entry.name.startsWith("_") || entry.name.startsWith("@")) continue;
         const group = entry.name.startsWith("(") && entry.name.endsWith(")");
-        collectPages(path, group ? parts : [...parts, entry.name], dynamic || entry.name.startsWith("["));
+        const nextDynamic = dynamic || entry.name.startsWith("[");
+        if (!dynamic && entry.name.startsWith("[")) {
+          trioDynamicPrefixes.push(parts.length === 0 ? "/" : "/" + parts.join("/") + "/");
+        }
+        collectPages(path, group ? parts : [...parts, entry.name], nextDynamic);
         continue;
       }
       if (!dynamic && /^page\\.(?:tsx|jsx|ts|js)$/.test(entry.name)) {
         trioPageRoutes.push({ route: parts.length === 0 ? "/" : "/" + parts.join("/"), file: path });
       }
+      if (!dynamic && /^route\\.(?:tsx|jsx|ts|js)$/.test(entry.name)) {
+        trioRouteHandlers.add(parts.length === 0 ? "/" : "/" + parts.join("/"));
+      }
     }
   };
   collectPages(join(root, "app"), [], false);
   trioPageRoutes.sort((a, b) => a.route.localeCompare(b.route));
+  const trioPageRouteSet = new Set(trioPageRoutes.map((page) => page.route));
   const layoutPath = ["app/layout.tsx", "app/layout.jsx"].map((name) => join(root, name)).find((path) => existsSync(path));
   const layoutText = layoutPath === undefined ? "" : readFileSync(layoutPath, "utf8");
   const cssImport = /import\\s+["'][^"']+\\.css["']/;
   const cssImported = cssImport.test(layoutText) || files.some((file) => /\\.(?:tsx|jsx)$/i.test(file) && cssImport.test(readFileSync(file, "utf8")));
   if (!cssImported) visualFail("Fix: no stylesheet is loaded. Add app/globals.css with semantic design tokens and import ./globals.css from app/layout.tsx.");
+  const extractSharedHrefs = (text) => {
+    const found = new Set();
+    for (const block of [...text.matchAll(/<header[\\s>][\\s\\S]*?<\\/header>/g), ...text.matchAll(/<nav[\\s>][\\s\\S]*?<\\/nav>/g)]) {
+      for (const href of block[0].matchAll(/href\\s*=\\s*\\{?\\s*["'\\x60]([^"'\\x60]*)["'\\x60]/g)) {
+        const raw = (href[1] ?? "").trim();
+        if (raw === "" || raw.startsWith("#") || raw.startsWith("http:") || raw.startsWith("https:") || raw.startsWith("mailto:") || raw.startsWith("tel:")) continue;
+        const clean = raw.split(/[?#]/)[0].replace(/\\/$/, "") || "/";
+        found.add(clean);
+      }
+    }
+    return found;
+  };
   const navHrefs = new Set();
   for (const file of files) {
     if (!/\\.(?:tsx|jsx)$/i.test(file)) continue;
-    const text = readFileSync(file, "utf8");
-    for (const nav of text.matchAll(/<nav[\\s>][\\s\\S]*?<\\/nav>/g)) {
-      for (const href of nav[0].matchAll(/href\\s*=\\s*\\{?\\s*["'\\x60]([^"'\\x60]*)["'\\x60]/g)) navHrefs.add((href[1] ?? "").replace(/\\/$/, "") || "/");
-    }
+    for (const href of extractSharedHrefs(readFileSync(file, "utf8"))) navHrefs.add(href);
   }
   if (trioPageRoutes.length > 1) {
     const missing = trioPageRoutes.map((page) => page.route).filter((route) => !navHrefs.has(route));
     if (missing.length > 0) visualFail("Fix: the shared <nav> does not link to these pages: " + missing.join(", ") + ". Add every page to the shared navigation in app/layout.tsx.");
+  }
+  const layoutNavHrefs = extractSharedHrefs(layoutText);
+  const coveredByDynamic = (route) => trioDynamicPrefixes.some((prefix) => route.startsWith(prefix));
+  for (const href of layoutNavHrefs) {
+    if (!href.startsWith("/") || href.startsWith("//") || href.startsWith("/api/")) continue;
+    if (trioRouteHandlers.has(href) && !trioPageRouteSet.has(href)) {
+      visualFail("Fix: shared navigation in app/layout.tsx links to " + href + " which is a JSON route handler (app" + href + "/route.ts) instead of a UI page. Move API handlers to app/api" + href + "/route.ts and create app" + href + "/page.tsx.");
+    } else if (!trioPageRouteSet.has(href) && !coveredByDynamic(href)) {
+      visualFail("Fix: shared navigation in app/layout.tsx links to " + href + " which has no page. Create app" + (href === "/" ? "" : href) + "/page.tsx or update the link in app/layout.tsx.");
+    }
   }
   const homePage = trioPageRoutes.find((page) => page.route === "/");
   if (homePage !== undefined && trioPageRoutes.length > 1) {
@@ -943,6 +1189,176 @@ try {
   if (htmlHome && !/<meta\\s+name=["']viewport["']\\s+content=["']width=device-width,\\s*initial-scale=1["']/i.test(homeBody)) {
     fail("Fix: HTML products must include the mobile viewport meta tag.");
   }
+  const stripNonDom = (html) =>
+    html
+      .replace(/<script\\b[^>]*>[\\s\\S]*?<\\/script>/gi, " ")
+      .replace(/<style\\b[^>]*>[\\s\\S]*?<\\/style>/gi, " ")
+      .replace(/<noscript\\b[^>]*>[\\s\\S]*?<\\/noscript>/gi, " ")
+      .replace(/<template\\b[^>]*>[\\s\\S]*?<\\/template>/gi, " ")
+      .replace(/<!--[\\s\\S]*?-->/g, " ");
+  const normalizeText = (html) => stripNonDom(html).replace(/<[^>]+>/g, " ").replace(/\\s+/g, " ").trim();
+  const readAttr = (attrs, name) => {
+    const wanted = name.toLowerCase();
+    for (const match of attrs.matchAll(/([a-zA-Z0-9_-]+)\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'=<>\\x60]+))/g)) {
+      if ((match[1] ?? "").toLowerCase() === wanted) return match[2] ?? match[3] ?? match[4] ?? "";
+    }
+    return undefined;
+  };
+  const fileHasUseClient = (filePath, seen) => {
+    if (!filePath || !existsSync(filePath) || seen.has(filePath)) return false;
+    seen.add(filePath);
+    const text = readFileSync(filePath, "utf8");
+    if (/^\\s*["']use client["']\\s*;?/m.test(text.slice(0, 400))) return true;
+    const dir = dirname(filePath);
+    for (const match of text.matchAll(/(?:from|import)\\s+["'](\\.[^"']+|@\\/[^"']+)["']/g)) {
+      const spec = match[1];
+      const base = spec.startsWith("@/") ? join(root, spec.slice(2)) : join(dir, spec);
+      for (const candidate of [base, base + ".tsx", base + ".ts", base + ".jsx", base + ".js", join(base, "index.tsx"), join(base, "index.ts"), join(base, "index.jsx"), join(base, "index.js")]) {
+        if (existsSync(candidate) && fileHasUseClient(candidate, seen)) return true;
+      }
+    }
+    return false;
+  };
+  const origin = "http://127.0.0.1:" + port;
+  const trioLayoutFile = ["app/layout.tsx", "app/layout.jsx"].map((name) => join(root, name)).find((path) => existsSync(path));
+  const layoutHasClient = trioLayoutFile !== undefined && fileHasUseClient(trioLayoutFile, new Set());
+  const htmlTargets = typeof trioPageRoutes !== "undefined" && trioPageRoutes.length > 0
+    ? trioPageRoutes
+    : (htmlHome ? [{ route: "/", file: undefined }] : []);
+  const wiringProblems = [];
+  for (const target of htmlTargets) {
+    const pageRes = target.route === "/" ? { status: homeResponse.status, type: homeType, body: homeBody } : await (async () => {
+      const r = await fetch(origin + target.route);
+      return { status: r.status, type: r.headers.get("content-type") ?? "", body: await r.text() };
+    })();
+    if (pageRes.status !== 200) continue;
+    const isHtml = /text\\/html/i.test(pageRes.type) || /<!doctype html|<html[\\s>]/i.test(pageRes.body);
+    if (!isHtml) continue;
+    const hasClient = target.file !== undefined ? (layoutHasClient || fileHasUseClient(target.file, new Set())) : /<script\\b/i.test(pageRes.body);
+    const cleaned = stripNonDom(pageRes.body);
+    if (!hasClient) {
+      const formIds = new Set();
+      for (const fm of cleaned.matchAll(/<form\\b([^<>]*)>/gi)) {
+        const fid = (readAttr(fm[1] ?? "", "id") ?? "").trim();
+        if (fid !== "") formIds.add(fid);
+      }
+      let formDepth = 0;
+      for (const tm of cleaned.matchAll(/<(\\/?)([a-zA-Z][a-zA-Z0-9-]*)(\\s[^<>]*)?\\/?>/g)) {
+        const closing = tm[1] === "/";
+        const tag = (tm[2] ?? "").toLowerCase();
+        const attrs = tm[3] ?? "";
+        if (tag === "form") {
+          formDepth = closing ? Math.max(0, formDepth - 1) : formDepth + 1;
+          continue;
+        }
+        if (closing) continue;
+        const formAttr = (readAttr(attrs, "form") ?? "").trim();
+        const inForm = formDepth > 0 || (formAttr !== "" && formIds.has(formAttr));
+        if (tag === "input" || tag === "select" || tag === "textarea") {
+          const type = tag === "input" ? (readAttr(attrs, "type") ?? "text").trim().toLowerCase() : "";
+          if (tag === "input" && type === "hidden") continue;
+          if (!inForm) {
+            wiringProblems.push("Fix: " + target.route + " renders a <" + tag + "> control outside a <form> on a server-rendered page. Wrap every interactive input, select, or textarea and its submit button inside a <form action='...' method='GET'> with a name attribute.");
+            continue;
+          }
+          if (tag === "input" && ["submit", "button", "reset", "image"].includes(type)) continue;
+          const name = (readAttr(attrs, "name") ?? "").trim();
+          if (name === "") {
+            wiringProblems.push("Fix: " + target.route + " renders a <" + tag + "> inside a <form> without a name attribute. Add a non-empty name='...' attribute so form submission sends the field value.");
+          }
+        } else if (tag === "button" && !inForm) {
+          const btnType = (readAttr(attrs, "type") ?? "submit").trim().toLowerCase();
+          if (target.file !== undefined || (btnType !== "button" && btnType !== "reset")) {
+            wiringProblems.push("Fix: " + target.route + " renders a <button> outside a <form> on a server-rendered page. Put submit buttons inside a <form>, use a link (<a href='...'>) for navigation, or mark interactive client components with 'use client'.");
+          }
+        }
+      }
+    }
+    const basePath = target.route.replace(/\\/$/, "") || "/";
+    const baseUrl = new URL(basePath, origin);
+    const baseText = normalizeText(pageRes.body);
+    const linkGroups = new Map();
+    const seenLinks = new Set();
+    for (const am of cleaned.matchAll(/<a\\b([^<>]*)>/gi)) {
+      const raw = (readAttr(am[1] ?? "", "href") ?? "").trim();
+      if (raw === "" || raw.startsWith("#") || /^(?:mailto:|tel:|javascript:)/i.test(raw)) continue;
+      let resolved;
+      try { resolved = new URL(raw, baseUrl); } catch { continue; }
+      if (resolved.origin !== baseUrl.origin || resolved.search === "") continue;
+      const resolvedPath = resolved.pathname.replace(/\\/$/, "") || "/";
+      if (resolvedPath !== basePath || seenLinks.has(resolved.href)) continue;
+      seenLinks.add(resolved.href);
+      const key = [...new Set([...resolved.searchParams.keys()])].sort().join(",");
+      const list = linkGroups.get(key) ?? [];
+      if (list.length < 3) {
+        list.push({ href: resolved.pathname + resolved.search, url: resolved.href });
+        linkGroups.set(key, list);
+      }
+    }
+    for (const list of linkGroups.values()) {
+      let anyChanged = false;
+      let hadError = false;
+      for (const item of list) {
+        const lr = await fetch(item.url);
+        const lb = await lr.text();
+        if (lr.status >= 400) {
+          wiringProblems.push("Fix: " + target.route + " links to " + item.href + ", which returned HTTP " + lr.status + ".");
+          hadError = true;
+          continue;
+        }
+        if (normalizeText(lb) !== baseText) anyChanged = true;
+      }
+      if (!hadError && !anyChanged && list[0] !== undefined) {
+        wiringProblems.push("Fix: " + target.route + " links to " + list[0].href + ", but fetching it returns the same rendered page text as " + target.route + ". Read searchParams on " + target.route + " to render a distinct result, or point the link to the route that handles that query parameter.");
+      }
+    }
+    for (const fm of cleaned.matchAll(/<form\\b([^<>]*)>([\\s\\S]*?)<\\/form>/gi)) {
+      const fAttrs = fm[1] ?? "";
+      const fBody = fm[2] ?? "";
+      const method = (readAttr(fAttrs, "method") ?? "GET").trim().toUpperCase();
+      if (method !== "GET") continue;
+      const action = (readAttr(fAttrs, "action") ?? "").trim() || target.route;
+      const fields = [];
+      const seenNames = new Set();
+      for (const cm of fBody.matchAll(/<(input|textarea)\\b([^<>]*)>/gi)) {
+        const cTag = (cm[1] ?? "").toLowerCase();
+        const cAttrs = cm[2] ?? "";
+        const cType = cTag === "input" ? (readAttr(cAttrs, "type") ?? "text").trim().toLowerCase() : "";
+        if (cTag === "input" && ["hidden", "submit", "button", "reset", "image"].includes(cType)) continue;
+        const cName = (readAttr(cAttrs, "name") ?? "").trim();
+        if (cName === "" || seenNames.has(cName)) continue;
+        seenNames.add(cName);
+        fields.push({ name: cName, sampleValue: cType === "email" ? "sample@example.com" : "sample" });
+      }
+      for (const sm of fBody.matchAll(/<select\\b([^<>]*)>([\\s\\S]*?)<\\/select>/gi)) {
+        const sName = (readAttr(sm[1] ?? "", "name") ?? "").trim();
+        if (sName === "" || seenNames.has(sName)) continue;
+        seenNames.add(sName);
+        let sampleValue = "sample";
+        for (const om of (sm[2] ?? "").matchAll(/<option\\b([^<>]*)>/gi)) {
+          const val = (readAttr(om[1] ?? "", "value") ?? "").trim();
+          if (val !== "") { sampleValue = val; break; }
+        }
+        fields.push({ name: sName, sampleValue });
+      }
+      if (fields.length === 0) continue;
+      let submitUrl;
+      try { submitUrl = new URL(action, baseUrl); } catch { continue; }
+      if (submitUrl.origin !== baseUrl.origin) continue;
+      for (const field of fields) submitUrl.searchParams.set(field.name, field.sampleValue);
+      const sr = await fetch(submitUrl.href);
+      const sb = await sr.text();
+      if (sr.status >= 400) {
+        wiringProblems.push("Fix: GET form on " + target.route + " submits to " + submitUrl.pathname + submitUrl.search + ", which returned HTTP " + sr.status + ". Point the form action to a working page route.");
+      } else if (typeof trioPageRoutes !== "undefined" && trioPageRoutes.length > 0) {
+        const submitPath = submitUrl.pathname.replace(/\\/$/, "") || "/";
+        if (submitPath === basePath && normalizeText(sb) === baseText) {
+          wiringProblems.push("Fix: GET form on " + target.route + " submits " + fields[0].name + "=" + fields[0].sampleValue + " to " + target.route + ", but the rendered page text is unchanged. Read searchParams on " + target.route + " to render a result or message for submitted queries, or set action to the route that handles that search.");
+        }
+      }
+    }
+  }
+  if (wiringProblems.length > 0) fail([...new Set(wiringProblems)].join("\\n"));
   const healthResponse = await fetch("http://127.0.0.1:" + port + "/health");
   let healthJson;
   try {
@@ -998,11 +1414,15 @@ try {
         for (const target of trioPageRoutes) {
           const response = await mobile.goto("http://127.0.0.1:" + port + target.route, { waitUntil: "networkidle" });
           if (response === null || response.status() !== 200) liveFail("Fix: GET " + target.route + " did not return HTTP 200.");
+          const contentType = response === null ? "" : (response.headers()["content-type"] || "");
+          if (response !== null && response.status() === 200 && contentType !== "" && !contentType.toLowerCase().includes("text/html")) {
+            liveFail("Fix: GET " + target.route + " returned " + contentType + " instead of HTML. Serve a UI page at app" + (target.route === "/" ? "" : target.route) + "/page.tsx.");
+          }
           const look = await mobile.evaluate(() => {
             const sheets = [...document.styleSheets].filter((sheet) => {
               try { return sheet.cssRules.length > 0; } catch { return true; }
             });
-            const navLinks = [...document.querySelectorAll("nav a[href]")].map((a) => {
+            const navLinks = [...document.querySelectorAll("header a[href], nav a[href]")].map((a) => {
               const href = a.getAttribute("href") || "";
               try { return new URL(href, location.href).pathname.replace(/\\/$/, "") || "/"; } catch { return href; }
             });
@@ -1068,7 +1488,7 @@ try {
             }
             return bad;
           });
-          if (unlabeled.length > 0) fail("Fix: accessibility labels or alt text are missing.");
+          if (unlabeled.length > 0) fail("Fix: accessibility labels or alt text are missing on: " + unlabeled.slice(0, 3).join(" | ") + ". Add a matching <label htmlFor='...'> or aria-label on every input/select/textarea and alt on every img.");
           const button = page.locator("button, [type='submit'], a[href]").first();
           if (await button.count()) {
             await button.focus();

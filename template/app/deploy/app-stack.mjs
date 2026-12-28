@@ -252,8 +252,12 @@ export function renderStack({
     "      GITHUB_TOKEN: ${GITHUB_TOKEN:-}",
     `      TRIO_DELIVERY_MODE: \${TRIO_DELIVERY_MODE:-${deliveryDefault}}`,
     "      TRIO_TARGET_ROOT: ${TRIO_TARGET_ROOT:-/opt/trio}",
+    "      PNPM_STORE_DIR: /home/node/.cache/packages/pnpm-store",
+    "      npm_config_store_dir: /home/node/.cache/packages/pnpm-store",
+    "      npm_config_cache: /home/node/.cache/packages/npm",
     "    volumes:",
     "      - /opt/trio:/opt/trio",
+    "      - package-cache:/home/node/.cache/packages",
     "    restart: unless-stopped",
     healthcheck("http://127.0.0.1:8090/health"),
     "  caddy:",
@@ -270,7 +274,7 @@ export function renderStack({
   for (const team of local) {
     blocks.push(`      ${team}-web:`, "        condition: service_healthy", `      ${team}-api:`, "        condition: service_healthy");
   }
-  blocks.push("      portal:", "        condition: service_healthy", "      agent:", "        condition: service_healthy", "    restart: unless-stopped", "", "volumes:", "  caddy-data:", "  caddy-config:", "");
+  blocks.push("      portal:", "        condition: service_healthy", "      agent:", "        condition: service_healthy", "    restart: unless-stopped", "", "volumes:", "  caddy-data:", "  caddy-config:", "  package-cache:", "");
 
   const caddy = [];
   if (acme !== "") caddy.push("{", `\temail ${acme}`, "}", "");

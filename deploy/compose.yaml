@@ -9,7 +9,11 @@ x-runtime: &runtime
     dockerfile: deploy/runtime/Dockerfile
   volumes:
     - ../config/base.yaml:/config/base.yaml:ro
+    - package-cache:/home/node/.cache/packages
   environment: &runtime-env
+    PNPM_STORE_DIR: /home/node/.cache/packages/pnpm-store
+    npm_config_store_dir: /home/node/.cache/packages/pnpm-store
+    npm_config_cache: /home/node/.cache/packages/npm
     TRIO_CONFIG: /config/base.yaml
     TRIO_PROVIDER: ${TRIO_PROVIDER:-fake}
     TRIO_MODEL: ${TRIO_MODEL:-}
@@ -146,3 +150,4 @@ services:
 
 volumes:
   memory:
+  package-cache:

@@ -1,6 +1,13 @@
-import { converseDetailed, credentialsFromDefaultChain } from "../../../template/app/deploy/bedrock.mjs";
+import { converseDetailed, converseTools, credentialsFromDefaultChain } from "../../../template/app/deploy/bedrock.mjs";
 
-import type { BedrockSettings, ModelCompletion, ModelProvider, ModelRequest } from "./types.ts";
+import type {
+  BedrockSettings,
+  ModelCompletion,
+  ModelProvider,
+  ModelRequest,
+  ToolConversationRequest,
+  ToolConversationResponse,
+} from "./types.ts";
 
 const GPT_OSS_MAX_TOKENS = 9500;
 const NOVA_MAX_TOKENS = 5000;
@@ -74,10 +81,45 @@ export function createBedrockProvider(settings: BedrockSettings): ModelProvider 
       return await send(Math.min(sent, limit));
     }
   };
+  const converseWithTools = async (request: ToolConversationRequest): Promise<ToolConversationResponse> => {
+    if (request.messages.length === 0) throw new Error("Fix: the conversation must contain at least one message.");
+    const fetchImpl = settings.fetchImpl ?? fetch;
+    const credentials = settings.credentials ?? (await credentialsFromDefaultChain(fetchImpl));
+    const send = async (maxTokens: number | undefined): Promise<ToolConversationResponse> => {
+      const completion = (await converseTools({
+        region: settings.region,
+        modelId: settings.modelId,
+        messages: request.messages,
+        ...(request.system === undefined ? {} : { system: request.system }),
+        ...(request.tools === undefined ? {} : { tools: request.tools }),
+        credentials,
+        fetchImpl,
+        now: settings.now ?? new Date(),
+        ...(maxTokens === undefined ? {} : { maxTokens }),
+        ...(request.timeoutMs === undefined ? {} : { timeoutMs: request.timeoutMs }),
+      })) as ToolConversationResponse;
+      return {
+        text: completion.text,
+        toolCalls: completion.toolCalls,
+        stopReason: completion.stopReason,
+      };
+    };
+    const capped = capBedrockMaxTokens(settings.modelId, request.maxTokens);
+    try {
+      return await send(capped);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : "";
+      const limit = isTokenLimitRejection(detail) ? bedrockTokenLimitFromError(detail) : undefined;
+      const sent = capped ?? 512;
+      if (limit === undefined || limit >= sent) throw error;
+      return await send(Math.min(sent, limit));
+    }
+  };
   return {
     id: "bedrock",
     modelId: settings.modelId,
     completeDetailed,
+    converseTools: converseWithTools,
     async complete(request: ModelRequest): Promise<string> {
       return (await completeDetailed(request)).text;
     },

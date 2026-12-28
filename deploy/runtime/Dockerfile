@@ -6,6 +6,8 @@ COPY --chmod=644 deploy/runtime/serve.mjs deploy/runtime/providers.mjs /srv/
 ENV PORT=8091
 ENV TRIO_PROVIDER=fake
 EXPOSE 8091
+RUN mkdir -p /home/node/.cache/packages && chown -R node:node /home/node/.cache
+
 USER node
 
 # Process entry for the chief of staff, engineer, and tester.

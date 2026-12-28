@@ -83,8 +83,12 @@ services:
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
       TRIO_DELIVERY_MODE: ${TRIO_DELIVERY_MODE:-github}
       TRIO_TARGET_ROOT: ${TRIO_TARGET_ROOT:-/opt/trio}
+      PNPM_STORE_DIR: /home/node/.cache/packages/pnpm-store
+      npm_config_store_dir: /home/node/.cache/packages/pnpm-store
+      npm_config_cache: /home/node/.cache/packages/npm
     volumes:
       - /opt/trio:/opt/trio
+      - package-cache:/home/node/.cache/packages
     restart: unless-stopped
     logging: *logging
     healthcheck:
@@ -114,8 +118,12 @@ services:
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
       TRIO_DELIVERY_MODE: ${TRIO_DELIVERY_MODE:-github}
       TRIO_TARGET_ROOT: ${TRIO_TARGET_ROOT:-/opt/trio}
+      PNPM_STORE_DIR: /home/node/.cache/packages/pnpm-store
+      npm_config_store_dir: /home/node/.cache/packages/pnpm-store
+      npm_config_cache: /home/node/.cache/packages/npm
     volumes:
       - /opt/trio:/opt/trio
+      - package-cache:/home/node/.cache/packages
     restart: unless-stopped
     logging: *logging
     healthcheck:
@@ -145,8 +153,12 @@ services:
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
       TRIO_DELIVERY_MODE: ${TRIO_DELIVERY_MODE:-github}
       TRIO_TARGET_ROOT: ${TRIO_TARGET_ROOT:-/opt/trio}
+      PNPM_STORE_DIR: /home/node/.cache/packages/pnpm-store
+      npm_config_store_dir: /home/node/.cache/packages/pnpm-store
+      npm_config_cache: /home/node/.cache/packages/npm
     volumes:
       - /opt/trio:/opt/trio
+      - package-cache:/home/node/.cache/packages
     restart: unless-stopped
     logging: *logging
     healthcheck:
@@ -179,5 +191,6 @@ services:
 
 volumes:
   memory:
+  package-cache:
   caddy-data:
   caddy-config:

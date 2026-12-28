@@ -3,6 +3,8 @@ import {
   type ModelCompletion,
   type ModelProvider,
   type ModelRequest,
+  type ToolConversationRequest,
+  type ToolConversationResponse,
 } from "../../model-provider/src/index.ts";
 
 function bedrockRegion(): string {
@@ -74,6 +76,22 @@ function withModelFallback(providers: readonly ModelProvider[]): ModelProvider {
       }
       throw lastError instanceof Error ? lastError : new Error("Fix: every configured model failed.");
     },
+    ...(providers.every((provider) => provider.converseTools !== undefined)
+      ? {
+          async converseTools(request: ToolConversationRequest): Promise<ToolConversationResponse> {
+            let lastError: unknown;
+            for (const provider of providers) {
+              try {
+                if (provider.converseTools === undefined) continue;
+                return await provider.converseTools(request);
+              } catch (error) {
+                lastError = error;
+              }
+            }
+            throw lastError instanceof Error ? lastError : new Error("Fix: every configured model failed.");
+          },
+        }
+      : {}),
   };
 }
 

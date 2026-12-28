@@ -5,6 +5,8 @@ COPY --chmod=644 deploy/aws/agent.mjs /srv/agent.mjs
 
 ENV PORT=8091
 EXPOSE 8091
+RUN mkdir -p /home/node/.cache/packages && chown -R node:node /home/node/.cache
+
 USER node
 
 CMD ["node", "/srv/agent.mjs"]
