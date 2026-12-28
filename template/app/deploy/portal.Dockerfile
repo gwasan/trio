@@ -12,7 +12,7 @@ FROM public.ecr.aws/docker/library/node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb4
 
 # git and gh serve GitHub delivery mode. Both come from Debian, so no build step reaches GitHub.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates git gh \
+ && apt-get install -y --no-install-recommends ca-certificates git gh procps \
  && rm -rf /var/lib/apt/lists/*
 
 COPY --from=0 /app/node_modules /app/node_modules

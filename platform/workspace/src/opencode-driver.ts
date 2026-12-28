@@ -258,11 +258,13 @@ async function credentialsFromInstanceMetadata(env: NodeJS.ProcessEnv): Promise<
 }
 
 export async function opencodeChildEnv(env: NodeJS.ProcessEnv): Promise<NodeJS.ProcessEnv> {
-  if (!opencodeNeedsRoleCredentials(env)) return env;
-  const credentials = (await credentialsFromContainerEndpoint(env)) ?? (await credentialsFromInstanceMetadata(env));
-  if (credentials === undefined) return env;
+  const childEnv: NodeJS.ProcessEnv = { ...env };
+  delete childEnv.PORT;
+  if (!opencodeNeedsRoleCredentials(childEnv)) return childEnv;
+  const credentials = (await credentialsFromContainerEndpoint(childEnv)) ?? (await credentialsFromInstanceMetadata(childEnv));
+  if (credentials === undefined) return childEnv;
   return {
-    ...env,
+    ...childEnv,
     AWS_ACCESS_KEY_ID: credentials.accessKeyId,
     AWS_SECRET_ACCESS_KEY: credentials.secretAccessKey,
     ...(credentials.sessionToken === "" ? {} : { AWS_SESSION_TOKEN: credentials.sessionToken }),

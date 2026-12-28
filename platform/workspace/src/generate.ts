@@ -1456,6 +1456,12 @@ function engineerPrompt(input: {
     .join("\n\n");
 }
 
+export const OPENCODE_BUILDER_RULES: readonly string[] = [
+  "Never bind port 8080. When you run a temporary test server, always bind ephemeral port 0 or another free port, and never start a server on the port the portal already uses.",
+  "Every HTML <form> on any rendered route must be wired to a real handler or query response that changes the page. Never ship a dead form whose submission leaves the page text unchanged.",
+  "Before finishing your turn, run npm run build, npm test, and node scripts/trio-product-gate.mjs when that script is present in the repository, and fix every Fix: error those commands report before you exit, so the first attempt passes cleanly.",
+];
+
 function checkoutAutomatedTestPaths(root: string): string[] {
   return listCheckoutFiles(root, Number.POSITIVE_INFINITY).filter((file) => isAutomatedTestPath(file));
 }
@@ -1903,6 +1909,7 @@ async function generateProductWithToolLoop(input: {
     "Write ZERO code comments (no `//` or `/* */`) unless a comment contains an external `http://` or `https://` URL for an upstream bug.",
     "Write real runtime automated tests that exercise behaviour. Start the app or import its modules, send requests, and assert responses.",
     "Never overwrite scripts/trio-product-gate.mjs or .github/workflows/trio-gate.yml.",
+    ...(driverName === "opencode" ? OPENCODE_BUILDER_RULES : []),
     `Team: ${input.team}`,
     `Feature brief: ${input.title}`,
     input.plan === undefined || input.plan.trim() === "" ? "" : `Approved plan:\n${input.plan.trim()}`,

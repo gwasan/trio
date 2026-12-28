@@ -217,6 +217,7 @@ function commandEnv(): NodeJS.ProcessEnv {
     if (value === undefined || SECRET_ENV.test(key)) continue;
     env[key] = value;
   }
+  delete env.PORT;
   env.CI = env.CI ?? "1";
   return env;
 }
