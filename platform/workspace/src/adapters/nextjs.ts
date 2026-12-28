@@ -436,17 +436,69 @@ export async function POST(request: Request) {
       {
         path: "tests/home.test.js",
         content: `const assert = require("node:assert/strict");
+const { spawn } = require("node:child_process");
+const { createServer } = require("node:net");
+const { join } = require("node:path");
 const { test } = require("node:test");
-const { readFileSync } = require("node:fs");
-test("home page is a styled product landing page", () => {
-  const page = readFileSync("app/page.tsx", "utf8");
-  const layout = readFileSync("app/layout.tsx", "utf8");
-  const css = readFileSync("app/globals.css", "utf8");
-  assert.equal(page.includes('className="hero"'), true);
-  assert.equal(page.includes("Add item"), false);
-  assert.equal(layout.includes("globals.css"), true);
-  assert.equal(layout.includes("<nav"), true);
-  assert.equal(css.includes("--brand-primary"), true);
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = createServer();
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      const port = address !== null && typeof address === "object" ? address.port : 0;
+      server.close((error) => {
+        if (error) reject(error);
+        else resolve(port);
+      });
+    });
+    server.on("error", reject);
+  });
+}
+
+async function waitForOk(url) {
+  const deadline = Date.now() + 30000;
+  let last = "";
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(url);
+      if (response.ok) return response;
+      last = String(response.status);
+    } catch (error) {
+      last = error instanceof Error ? error.message : String(error);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new Error("server did not become ready: " + last);
+}
+
+test("home page and health endpoint respond over HTTP", async () => {
+  const port = await freePort();
+  const child = spawn("npm", ["run", "start"], {
+    cwd: join(__dirname, ".."),
+    env: { ...process.env, PORT: String(port) },
+    detached: true,
+    stdio: "ignore",
+  });
+  try {
+    const home = await waitForOk("http://127.0.0.1:" + port + "/");
+    assert.equal(home.status, 200);
+    const html = await home.text();
+    assert.equal(html.includes("<html"), true);
+    assert.equal(html.includes("Your product, ready for customers"), true);
+    const health = await fetch("http://127.0.0.1:" + port + "/health");
+    assert.equal(health.status, 200);
+    const body = await health.json();
+    assert.equal(body.status, "ok");
+  } finally {
+    if (child.pid !== undefined) {
+      try {
+        process.kill(-child.pid, "SIGTERM");
+      } catch (error) {
+        if (!(error instanceof Error) || !("code" in error) || error.code !== "ESRCH") throw error;
+      }
+    }
+  }
 });
 `,
       },

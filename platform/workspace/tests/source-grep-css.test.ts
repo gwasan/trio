@@ -105,7 +105,9 @@ test("a changed test that reads app/page.tsx and app/globals.css is rejected", a
     });
     assert.equal(result.ok, false, result.detail);
     assert.match(result.detail, /only reads source files|reads application source/);
-    assert.equal(readFileSync(join(dir, "tests/home.test.js"), "utf8").includes("app/globals.css"), true);
+    const restored = readFileSync(join(dir, "tests/home.test.js"), "utf8");
+    assert.equal(restored.includes("readFileSync"), false);
+    assert.equal(restored.includes("detached: true"), true);
   } finally {
     if (previousDriver === undefined) delete process.env.TRIO_BUILDER_DRIVER;
     else process.env.TRIO_BUILDER_DRIVER = previousDriver;

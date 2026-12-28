@@ -154,7 +154,7 @@ test("generated .gitignore ignores build artefacts and tracked tsbuildinfo or .n
 test("new or changed grep-only tests are rejected while runtime tests and unchanged scaffold tests pass", () => {
   const dir = scaffold("nextjs");
   try {
-    assert.equal(sourceGrepOnlyTest(readFileSync(join(dir, "tests/home.test.js"), "utf8")), true);
+    assert.equal(sourceGrepOnlyTest(readFileSync(join(dir, "tests/home.test.js"), "utf8")), false);
     assert.deepEqual(generatedTestProblems(dir), []);
     const clean = runGate(dir);
     assert.doesNotMatch(clean.out, /only reads source files/);
