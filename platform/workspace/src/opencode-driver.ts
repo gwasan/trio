@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -11,6 +11,7 @@ import { toolLoopDriver } from "./tool-loop-driver.ts";
 export const OPENCODE_ATTEMPT_TIMEOUT_MS = 600_000;
 export const OPENCODE_OUTPUT_CAP = 32_000;
 const MAX_GATE_ATTEMPTS = 3;
+export const OPENCODE_EXIT_GRACE_MS = 250;
 
 export type BuilderDriverName = "tool-loop" | "opencode";
 
@@ -115,6 +116,63 @@ export function opencodeConfig(env: NodeJS.ProcessEnv = process.env): Record<str
   return config;
 }
 
+function protectedProcessIds(): Set<number> {
+  const ids = new Set<number>([process.pid, process.ppid]);
+  let current = process.pid;
+  for (let depth = 0; depth < 64; depth += 1) {
+    let parent = 0;
+    try {
+      const stat = readFileSync(`/proc/${current}/stat`, "utf8");
+      const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+      parent = Number(fields[1]);
+    } catch {
+      break;
+    }
+    if (!Number.isInteger(parent) || parent <= 0 || ids.has(parent)) break;
+    ids.add(parent);
+    current = parent;
+  }
+  return ids;
+}
+
+export function terminateWorktreeProcesses(worktree: string): number[] {
+  if (process.platform !== "linux") return [];
+  let root: string;
+  try {
+    root = realpathSync(worktree);
+  } catch {
+    return [];
+  }
+  let entries: string[];
+  try {
+    entries = readdirSync("/proc");
+  } catch {
+    return [];
+  }
+  const protectedIds = protectedProcessIds();
+  const killed: number[] = [];
+  for (const entry of entries) {
+    if (!/^\d+$/.test(entry)) continue;
+    const pid = Number(entry);
+    if (protectedIds.has(pid)) continue;
+    let cwd: string;
+    try {
+      cwd = readlinkSync(`/proc/${pid}/cwd`);
+    } catch {
+      continue;
+    }
+    if (cwd.endsWith(" (deleted)")) cwd = cwd.slice(0, -" (deleted)".length);
+    if (cwd !== root && !cwd.startsWith(`${root}/`)) continue;
+    try {
+      process.kill(pid, "SIGKILL");
+      killed.push(pid);
+    } catch {
+      continue;
+    }
+  }
+  return killed;
+}
+
 export type OpencodeRunResult = {
   readonly ok: boolean;
   readonly output: string;
@@ -172,14 +230,24 @@ export function runOpencode(input: {
       timedOut = true;
       stop();
     }, timeoutMs);
+    let settled = false;
     const finish = (ok: boolean, extra: string): void => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
       stop();
+      terminateWorktreeProcesses(input.worktree);
       rmSync(configDir, { recursive: true, force: true });
+      child.stdout?.destroy();
+      child.stderr?.destroy();
       resolvePromise({ ok, output: `${output}${extra}`.trim(), timedOut });
     };
+    const settleAfterExit = (code: number | null): void => {
+      setTimeout(() => finish(code === 0 && !timedOut, timedOut ? `\nFix: OpenCode was killed after ${Math.round(timeoutMs / 1000)} seconds.` : ""), OPENCODE_EXIT_GRACE_MS);
+    };
     child.on("error", (error) => finish(false, `\nFix: OpenCode could not start. ${error.message}`));
-    child.on("close", (code) => finish(code === 0 && !timedOut, timedOut ? `\nFix: OpenCode was killed after ${Math.round(timeoutMs / 1000)} seconds.` : ""));
+    child.on("exit", (code) => settleAfterExit(code));
+    child.on("close", (code) => settleAfterExit(code));
   });
 }
 

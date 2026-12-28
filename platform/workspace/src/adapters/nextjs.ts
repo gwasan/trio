@@ -72,8 +72,9 @@ for (const file of files) {
   if (!/\\.(?:tsx|jsx|html|md)$/i.test(file)) continue;
   const rel = relative(root, file).replaceAll("\\\\", "/");
   if (rel.startsWith("tests/") || rel.includes("/tests/")) continue;
-  const text = readFileSync(file, "utf8");
-  if (placeholder.test(text)) fail("Fix: " + rel + " contains placeholder or internal wording.");
+  const text = readFileSync(file, "utf8").replace(/\\bplaceholder\\s*=/gi, " ");
+  const wording = placeholder.exec(text);
+  if (wording) fail("Fix: " + rel + " contains placeholder or internal wording (\\"" + wording[0] + "\\").");
   if (rel.startsWith("app/") && slugCopy.test(text) && /[_-]{1}[a-z]/.test(text) && /slug|debug/i.test(text)) {
     fail("Fix: " + rel + " contains raw internal slugs or debug text.");
   }

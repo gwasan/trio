@@ -1873,9 +1873,15 @@ async function generateProductWithToolLoop(input: {
   const adapter = resolveStackAdapter(input.stack, input.checkout);
   const brief = [
     "You are the Trio Engineer. Implement the feature brief by editing files directly in the repository worktree with the provided tools. Do not reply with file contents or delimited file blocks.",
-    "Inspect the repository with list_files, read_file, and search_files before changing anything.",
-    "Create or replace files with write_file, and change existing files with edit_file.",
-    "Verify your work with run_command, for example npm run build, npm test, or a targeted typecheck or test command, and fix any failure it reports.",
+    driverName === "opencode"
+      ? "Inspect the repository with your file and shell tools inside the repository worktree before changing anything."
+      : "Inspect the repository with list_files, read_file, and search_files before changing anything.",
+    driverName === "opencode"
+      ? "Create, replace, and change files with your file tools inside the repository worktree."
+      : "Create or replace files with write_file, and change existing files with edit_file.",
+    driverName === "opencode"
+      ? "Verify your work with your shell tools inside the repository worktree, for example npm run build, npm test, or a targeted typecheck or test command, and fix any failure it reports."
+      : "Verify your work with run_command, for example npm run build, npm test, or a targeted typecheck or test command, and fix any failure it reports.",
     "When the implementation is complete and verified, stop calling tools and reply with a short summary.",
     "Write ZERO code comments (no `//` or `/* */`) unless a comment contains an external `http://` or `https://` URL for an upstream bug.",
     "Write real runtime automated tests that exercise behaviour. Start the app or import its modules, send requests, and assert responses.",
@@ -1977,7 +1983,9 @@ async function generateProductWithToolLoop(input: {
     const result = await driver.run({
       worktree: input.checkout,
       system:
-        "You are a software builder working inside one repository worktree. Inspect files with list_files, read_file, and search_files, change them with write_file and edit_file, and verify with run_command. Never answer with delimited file blocks. Stay inside the worktree.",
+        driverName === "opencode"
+          ? "You are a software builder working inside one repository worktree. Use your file and shell tools inside the repository worktree. Never answer with delimited file blocks. Stay inside the worktree."
+          : "You are a software builder working inside one repository worktree. Inspect files with list_files, read_file, and search_files, change them with write_file and edit_file, and verify with run_command. Never answer with delimited file blocks. Stay inside the worktree.",
       brief,
       converse: async (request) => {
         if (converse === undefined) throw new Error("Fix: the configured model provider does not support native tool calling.");
