@@ -7,6 +7,7 @@ import { z } from "zod";
 
 import type { ModelProvider } from "../../model-provider/src/index.ts";
 import { resolveStackAdapter } from "./adapters/index.ts";
+import { loadProductPolicyFile } from "./policy.ts";
 import {
   attachProductGate,
   bootProductHttp,
@@ -14,6 +15,8 @@ import {
   productCharterProblems,
   productCheckEnv,
   productDockerfileProblems,
+  productGateScript,
+  workflowText,
   productNameScanHint,
 } from "./product-gate.ts";
 import { formatCharterContext, loadResolvedCharter, writeCharterSnapshot } from "./charter.ts";
@@ -1910,7 +1913,12 @@ async function generateProductWithToolLoop(input: {
       if (!safeRelativePath(file.path)) problems.push(`Fix: ${file.path} is not a safe relative path.`);
       if (SECRET.test(file.content) || SECRET.test(file.path)) problems.push(`Fix: ${file.path} contains a hardcoded secret.`);
     }
-    problems.push(...scaffoldManifestProblems(input.checkout, changedFiles, originalPackage));
+    const gateOwned = new Map<string, string>([
+      ["scripts/trio-product-gate.mjs", productGateScript(adapter.id)],
+      [".github/workflows/trio-product-gate.yml", workflowText(loadProductPolicyFile(input.checkout).qualityTools)],
+    ]);
+    const modelChangedFiles = changedFiles.filter((file) => gateOwned.get(file.path) !== file.content);
+    problems.push(...scaffoldManifestProblems(input.checkout, modelChangedFiles, originalPackage));
     const writtenNow = changedNow;
     const syntax = checkWrittenJavaScript(input.checkout, writtenNow);
     if (!syntax.ok) problems.push(`Fix: JavaScript syntax check failed.\n${capTestFailure(syntax.out, TEST_FAILURE_CAP)}`);

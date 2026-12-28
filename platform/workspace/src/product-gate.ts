@@ -1566,7 +1566,7 @@ function qualitySteps(tools: QualityTools): string {
   return steps.join("\n");
 }
 
-function workflowText(tools: QualityTools): string {
+export function workflowText(tools: QualityTools): string {
   const extra = qualitySteps(tools);
   return `name: trio-product-gate
 
