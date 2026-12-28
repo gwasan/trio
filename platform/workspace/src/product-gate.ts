@@ -878,7 +878,14 @@ if (isGitRepo()) {
     if (!/\\breadFileSync\\s*\\(|\\breadFile\\s*\\(/.test(text)) continue;
     if (!/\\.includes\\s*\\(|\\.match\\s*\\(|\\.test\\s*\\(|\\.search\\s*\\(|\\bnew RegExp\\b/.test(text)) continue;
     const reads = [...text.matchAll(/\\bread(?:FileSync|File)\\s*\\(\\s*['"]([^'"$]+)['"]/g)].map((match) => match[1] || "");
-    if (reads.length === 0 || !reads.every((path) => /\\.(?:[cm]?[jt]sx?)$/i.test(path))) continue;
+    const readsSourceLiteral = reads.some((path) => /\\.(?:[cm]?[jt]sx?|css)$/i.test(path));
+    const readsSourceIndirect =
+      reads.length === 0 &&
+      (/\\bread(?:FileSync|File)\\s*\\(\\s*['"\\x60][^'"\\x60]*\\.(?:[cm]?[jt]sx?|css)['"\\x60]/.test(text) ||
+        /['"\\x60][^'"\\x60\\r\\n]*\\.(?:tsx|jsx|mts|cts|ts|css)['"\\x60]/.test(text) ||
+        /['"\\x60](?:(?:\\.\\.?\\/)|\\$\\{[^}]+\\}\\/)*(?:app|src|components|pages|lib)(?:\\/[^'"\\x60\\r\\n]*)?['"\\x60]/.test(text) ||
+        /\\b(?:join|resolve)\\s*\\([^)\\r\\n]*['"\\x60](?:[^'"\\x60\\r\\n]*\\/)?(?:app|src|components|pages|lib|[^'"\\x60\\r\\n]*\\.(?:[cm]?[jt]sx?|css))['"\\x60]/.test(text));
+    if (${adapter.id === "nextjs" ? "!readsSourceLiteral && !readsSourceIndirect" : "reads.length === 0 || !reads.every((path) => /\\.(?:[cm]?[jt]sx?)$/i.test(path))"}) continue;
     const runtimeCall = /\\bfetch\\s*\\(|\\blisten\\s*\\(|\\bsupertest\\b|\\bNestFactory\\b|\\bspawn(?:Sync)?\\s*\\(|\\bexecFile(?:Sync)?\\s*\\(|\\bfork\\s*\\(|\\bcreateServer\\s*\\(/;
     const runtimeImport = /\\bimport\\s*\\(\\s*['"]\\.|(?:\\bfrom\\s+|\\brequire\\s*\\(\\s*|\\bimport\\s+)['"]\\.\\.?\\//;
     const code = text.replace(/(['"\\x60])(?:\\\\.|(?!\\1)[^\\\\])*?\\1/g, "");

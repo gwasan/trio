@@ -1951,7 +1951,9 @@ async function generateProductWithToolLoop(input: {
           (problem) =>
             problem.includes("must not load TypeScript source") ||
             problem.includes("runs a nested build") ||
-            problem.includes("hardcodes port 3002"),
+            problem.includes("hardcodes port 3002") ||
+            problem.includes("reads application source") ||
+            problem.includes("only reads source files"),
         )
       : reported;
     problems.push(...hygiene);
@@ -2179,7 +2181,9 @@ export async function generateProduct(input: {
             (problem) =>
               problem.includes("must not load TypeScript source") ||
               problem.includes("runs a nested build") ||
-              problem.includes("hardcodes port 3002"),
+              problem.includes("hardcodes port 3002") ||
+              problem.includes("reads application source") ||
+              problem.includes("only reads source files"),
           )
         : reported;
       if (hygiene.length > 0) {
