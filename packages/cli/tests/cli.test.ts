@@ -778,7 +778,7 @@ test("a fresh app installs the commit under test and passes trio check", { timeo
     assert.equal(spec.startsWith("file:"), true, spec);
     assert.equal(spec.includes("github:gwasan/trio"), false, spec);
     assert.equal(tarballPackageVersion(spec), version);
-    const install = spawnSync("pnpm", ["install", "--no-frozen-lockfile"], {
+    const install = spawnSync("pnpm", ["install", "--frozen-lockfile"], {
       cwd: app,
       encoding: "utf8",
       env: process.env,

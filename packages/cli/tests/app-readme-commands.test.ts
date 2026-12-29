@@ -40,7 +40,7 @@ test("each command in the generated README runs in a fresh app", { timeout: 900_
     const commands = appReadmeCommands(readme);
     const runtimeCommand = commands.find((command) => command.startsWith("pnpm add -w "));
     const addCommand = commands.find((command) => command.startsWith("pnpm exec trio add team "));
-    assert.equal(commands[0], "pnpm install --no-frozen-lockfile");
+    assert.equal(commands[0], "pnpm install");
     assert.equal(
       commands.at(-1),
       "TRIO_DEV_SECRETS=1 TRIO_SECRETS_FILE=$PWD/test-results/portal.secret pnpm dev",

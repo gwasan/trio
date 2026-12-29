@@ -92,7 +92,7 @@ test("#281 gate requires Playwright journey tests with mobile viewport visibilit
   try {
     generateProductRepo(root, { name: "web", repo: "example/web", defaultBranch: "main", role: "frontend", stack: "nextjs", path: "web" });
     const web = join(root, "web");
-    const installed = spawnSync("pnpm", ["install", "--no-frozen-lockfile"], { cwd: web, encoding: "utf8", timeout: 180_000 });
+    const installed = spawnSync("pnpm", ["install", "--frozen-lockfile"], { cwd: web, encoding: "utf8", timeout: 180_000 });
     assert.equal(installed.status, 0, String(installed.stdout) + String(installed.stderr));
     git(web, "init", "-q", "-b", "main");
     git(web, "add", "-A");

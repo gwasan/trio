@@ -672,7 +672,7 @@ function productGateScriptBody(stack = "node"): string {
   const skipUnused = adapter.id === "nextjs" || adapter.id === "nestjs";
   return `import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -1308,6 +1308,17 @@ for (const name of ["typecheck", "lint", "build"]) {
   }
 }
 
+if (existsSync(join(root, "pnpm-workspace.yaml"))) {
+  if (!existsSync(join(root, "pnpm-lock.yaml"))) {
+    fail("Fix: pnpm-lock.yaml is missing. Run pnpm install --lockfile-only and commit pnpm-lock.yaml.");
+  }
+  const lockCheck = spawnSync("pnpm", ["install", "--frozen-lockfile", "--lockfile-only", "--ignore-scripts"], { cwd: root, encoding: "utf8", timeout: 180000, env: { ...process.env, COREPACK_ENABLE_DOWNLOAD_PROMPT: "0" } });
+  if (lockCheck.error && lockCheck.error.code === "ENOENT") fail("Fix: pnpm is required to verify pnpm-lock.yaml. Enable the pinned pnpm with corepack enable.");
+  if (lockCheck.status !== 0) {
+    fail("Fix: pnpm-lock.yaml is out of date with the package.json files. Run pnpm install --lockfile-only and commit pnpm-lock.yaml.\\n" + String(lockCheck.stdout || "") + String(lockCheck.stderr || ""));
+  }
+}
+
 const requireDocker = process.env.CI === "true" || process.env.CI === "1" || process.argv.includes("--require-docker");
 const dockerInfo = spawnSync("docker", ["info"], { encoding: "utf8" });
 const dockerReady = dockerInfo.status === 0;
@@ -1709,6 +1720,37 @@ try {
       await browser.close();
     }
   }
+  if (existsSync(join(root, "pnpm-workspace.yaml")) && existsSync(join(root, "apps"))) {
+    const journeySpecs = files.filter((file) => {
+      const rel = relative(root, file).replaceAll("\\\\", "/");
+      return /^apps\\/[^/]+\\/.*tests?\\/.*\\.(?:spec|journey)\\.(?:ts|tsx|js|mjs)$/.test(rel) && /@playwright\\/test/.test(readFileSync(file, "utf8"));
+    });
+    if (journeySpecs.length > 0) {
+      const appDirs = [...new Set(journeySpecs.map((file) => relative(root, file).replaceAll("\\\\", "/").split("/").slice(0, 2).join("/")))];
+      for (const appRel of appDirs) {
+        const appDir = join(root, appRel);
+        const cliCandidates = [join(appDir, "node_modules/@playwright/test/cli.js"), join(root, "node_modules/@playwright/test/cli.js")];
+        const cli = cliCandidates.find((candidate) => existsSync(candidate));
+        if (cli === undefined) {
+          fail("Fix: @playwright/test is not installed in " + appRel + ". Add the pinned @playwright/test dev dependency, run pnpm install --frozen-lockfile, then run pnpm --filter ./" + appRel + " exec playwright install chromium.");
+        }
+        const configPath = join(process.env.TMPDIR || "/tmp", "trio-playwright-gate-" + process.pid + ".cjs");
+        mkdirSync(dirname(configPath), { recursive: true });
+        const specs = journeySpecs.filter((file) => relative(root, file).replaceAll("\\\\", "/").startsWith(appRel + "/"));
+        const configRequire = existsSync(join(appDir, "node_modules/@playwright/test")) ? join(appDir, "node_modules/@playwright/test") : join(root, "node_modules/@playwright/test");
+        writeFileSync(configPath, "const { defineConfig } = require(" + JSON.stringify(configRequire) + ");\\nmodule.exports = defineConfig({\\n  testDir: " + JSON.stringify(appDir) + ",\\n  testMatch: " + JSON.stringify(specs.map((file) => relative(appDir, file).replaceAll("\\\\", "/"))) + ",\\n  reporter: [[\\"list\\"]],\\n  outputDir: " + JSON.stringify(join(process.env.TMPDIR || "/tmp", "trio-playwright-results-" + process.pid)) + ",\\n  projects: [{ name: \\"mobile-390\\", use: { viewport: { width: 390, height: 844 } } }],\\n  use: { baseURL: \\"http://127.0.0.1:" + port + "\\" },\\n});\\n");
+        const ran = spawnSync(process.execPath, [cli, "test", "--config", configPath], { cwd: appDir, encoding: "utf8", timeout: 300000, env: { ...process.env, CI: "1" } });
+        const output = String(ran.stdout || "") + String(ran.stderr || "");
+        if (ran.status !== 0) {
+          if (/Executable doesn't exist|browserType\\.launch.*(?:install|executable)/i.test(output)) {
+            fail("Fix: the Playwright Chromium browser is missing. Run pnpm --filter ./" + appRel + " exec playwright install chromium.\\n" + output);
+          }
+          const failed = output.split(/\\r?\\n/).filter((line) => /^\\s+\\[.+\\] \\u203a /.test(line) || /^\\s+\\d+\\) \\[/.test(line)).map((line) => line.trim());
+          fail("Fix: Playwright journey tests failed against the live app at http://127.0.0.1:" + port + ": " + [...new Set(failed)].join("; ") + "\\n" + output);
+        }
+      }
+    }
+  }
 } finally {
   if (child.pid) {
     try { process.kill(-child.pid, "SIGTERM"); } catch { try { child.kill("SIGTERM"); } catch {} }
@@ -1765,10 +1807,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: install
+        run: if [ -f pnpm-lock.yaml ]; then corepack enable && pnpm install --frozen-lockfile && pnpm -r exec playwright install --with-deps chromium; npm install --no-save axe-core; else npm install --no-audit --no-fund && npm install --no-save playwright axe-core && npx playwright install --with-deps chromium; fi
       - name: tests
         run: npm test
-      - name: browser-tools
-        run: npm install --no-save playwright axe-core && npx playwright install --with-deps chromium
       - name: product-gate
         run: npm run gate
       - name: health

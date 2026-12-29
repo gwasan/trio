@@ -252,6 +252,7 @@ if (layout !== undefined) {
                 "@types/node": "22.15.3",
                 "@types/react": "19.1.2",
                 "@types/react-dom": "19.1.2",
+                "@playwright/test": "1.66.0",
                 eslint: "9.25.0",
                 typescript: "5.8.3",
               },
@@ -557,7 +558,7 @@ RUN pnpm dlx turbo@${TURBOREPO_LAYOUT.turboVersion} prune ${name} --docker
 FROM base AS builder
 WORKDIR /app
 COPY --from=pruner /app/out/json/ .
-RUN pnpm install --no-frozen-lockfile
+RUN pnpm install --frozen-lockfile
 COPY --from=pruner /app/out/full/ .
 RUN pnpm turbo run build --filter=${name}
 

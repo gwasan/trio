@@ -569,7 +569,7 @@ RUN pnpm dlx turbo@${TURBOREPO_LAYOUT.turboVersion} prune ${name} --docker
 FROM base AS builder
 WORKDIR /app
 COPY --from=pruner /app/out/json/ .
-RUN pnpm install --no-frozen-lockfile
+RUN pnpm install --frozen-lockfile
 COPY --from=pruner /app/out/full/ .
 RUN pnpm turbo run build --filter=${name}...
 

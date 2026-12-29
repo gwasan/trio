@@ -35,7 +35,7 @@ function gateEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
 
 function installProduct(checkout: string): void {
   const ran = existsSync(join(checkout, "pnpm-workspace.yaml"))
-    ? spawnSync("pnpm", ["install", "--no-frozen-lockfile"], { cwd: checkout, encoding: "utf8", timeout: 180_000, env: gateEnv() })
+    ? spawnSync("pnpm", ["install", "--frozen-lockfile"], { cwd: checkout, encoding: "utf8", timeout: 180_000, env: gateEnv() })
     : spawnSync("npm", ["install", "--no-audit", "--no-fund"], { cwd: checkout, encoding: "utf8", timeout: 180_000, env: gateEnv() });
   assert.equal(ran.status, 0, `${ran.stdout}\n${ran.stderr}`);
 }

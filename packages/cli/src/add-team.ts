@@ -418,7 +418,7 @@ function recordLockfile(root: string, name: string): number {
   // be recorded here. pnpm 10.33.4 does not install missing packages on the
   // next command, so the same install has to link them. pnpm 12.29.0 would
   // link them later; this command does it on both.
-  const result = spawnSync("pnpm", ["install", "--no-frozen-lockfile"], {
+  const result = spawnSync("pnpm", ["install", "--config.frozen-lockfile=false"], {
     cwd: root,
     encoding: "utf8",
     timeout: 180_000,

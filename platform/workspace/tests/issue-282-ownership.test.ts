@@ -149,7 +149,9 @@ test("#282 gate rejects edits outside ownedPaths, enforces shared contract owner
     assert.equal(badShared.some((line) => line.includes("packages/api-contract/src/index.ts") && line.includes("contracts-owner") && line.includes("cross-team request")), true, badShared.join("\n"));
 
     preparePathOwnership(repo, loadRepoPathOwnership(root, "contracts-owner", "example/platform-app"));
+    git(repo, "checkout", "-q", "-b", "trio/contracts-owner/shared-contract");
     assert.deepEqual(pathOwnershipProblems(repo), []);
+    assert.deepEqual(pathOwnershipProblems(repo, undefined, "contracts-owner"), []);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

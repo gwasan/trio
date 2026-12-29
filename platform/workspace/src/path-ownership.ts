@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 
@@ -28,6 +28,8 @@ export interface PathOverlap {
   readonly leftPattern: string;
   readonly rightPattern: string;
 }
+
+export const PATH_OWNERSHIP_FILE = ".trio/path-ownership.json";
 
 function normalizePath(input: string): string {
   return input.replace(/\\/g, "/").replace(/^\.\//, "").replace(/^\/+/, "");
@@ -138,24 +140,62 @@ export function pathOwnershipPrompt(ownership: PathOwnershipConfig): string {
   return lines.join("\n");
 }
 
+interface CommittedPathOwnership {
+  readonly repo: string;
+  readonly teams: readonly TeamPathOwner[];
+  readonly sharedPaths: readonly SharedPathRule[];
+  readonly defaultBranch?: string;
+}
+
+function committedOwnershipText(ownership: PathOwnershipConfig): string {
+  const teams = new Map<string, string[]>();
+  for (const owner of ownership.teamOwners ?? []) {
+    const paths = teams.get(owner.team) ?? [];
+    for (const pattern of owner.paths) if (!paths.includes(pattern)) paths.push(pattern);
+    teams.set(owner.team, paths);
+  }
+  if (ownership.team !== "") {
+    const paths = teams.get(ownership.team) ?? [];
+    for (const pattern of ownership.ownedPaths) if (!paths.includes(pattern)) paths.push(pattern);
+    teams.set(ownership.team, paths);
+  }
+  const document = {
+    version: 1,
+    repo: ownership.repo,
+    teams: [...teams.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([team, paths]) => ({ team, paths: [...paths].sort() })),
+    sharedPaths: [...ownership.sharedPaths].sort((a, b) => a.path.localeCompare(b.path) || a.owner.localeCompare(b.owner)),
+    ...(ownership.defaultBranch === undefined ? {} : { defaultBranch: ownership.defaultBranch }),
+  };
+  return JSON.stringify(document, null, 2) + "\n";
+}
+
+function gitText(root: string, args: string[]): string | undefined {
+  const ran = spawnSync("git", args, { cwd: root, encoding: "utf8" });
+  if (ran.status !== 0) return undefined;
+  return String(ran.stdout ?? "");
+}
+
+function removeExcludeEntry(root: string): void {
+  const exclude = gitText(root, ["rev-parse", "--git-path", "info/exclude"]);
+  if (exclude === undefined || exclude.trim() === "") return;
+  const raw = exclude.trim();
+  const excludePath = raw.startsWith("/") ? raw : join(root, raw);
+  if (!existsSync(excludePath)) return;
+  const lines = readFileSync(excludePath, "utf8").split("\n");
+  if (!lines.includes("/" + PATH_OWNERSHIP_FILE)) return;
+  writeFileSync(excludePath, lines.filter((line) => line !== "/" + PATH_OWNERSHIP_FILE).join("\n"));
+}
+
 export function preparePathOwnership(root: string, ownership: PathOwnershipConfig | null): void {
-  const target = join(root, ".trio", "path-ownership.json");
-  if (!ownership || (ownership.ownedPaths.length === 0 && ownership.sharedPaths.length === 0)) {
-    if (existsSync(target)) rmSync(target, { force: true });
+  removeExcludeEntry(root);
+  const target = join(root, PATH_OWNERSHIP_FILE);
+  if (!ownership || (ownership.ownedPaths.length === 0 && ownership.sharedPaths.length === 0 && !(ownership.teamOwners ?? []).some((owner) => owner.paths.length > 0))) {
     return;
   }
+  const next = committedOwnershipText(ownership);
+  if (existsSync(target) && readFileSync(target, "utf8") === next) return;
   mkdirSync(dirname(target), { recursive: true });
-  writeFileSync(target, JSON.stringify(ownership, null, 2) + "\n");
-  const exclude = spawnSync("git", ["rev-parse", "--git-path", "info/exclude"], { cwd: root, encoding: "utf8" });
-  if (exclude.status === 0 && exclude.stdout.trim() !== "") {
-    const raw = exclude.stdout.trim();
-    const excludePath = raw.startsWith("/") ? raw : join(root, raw);
-    const current = existsSync(excludePath) ? readFileSync(excludePath, "utf8") : "";
-    if (!current.split("\n").includes("/.trio/path-ownership.json")) {
-      mkdirSync(dirname(excludePath), { recursive: true });
-      writeFileSync(excludePath, current + (current === "" || current.endsWith("\n") ? "" : "\n") + "/.trio/path-ownership.json\n");
-    }
-  }
+  writeFileSync(target, next);
 }
 
 export function pathOwnershipReadOnlyContext(root: string, ownership: PathOwnershipConfig): string {
@@ -211,7 +251,13 @@ export function ownershipOverlapProblems(ownership: PathOwnershipConfig): string
 
 function isIgnoredOwnershipFile(filePath: string): boolean {
   const norm = normalizePath(filePath);
+  if (norm === PATH_OWNERSHIP_FILE) return false;
   return norm.startsWith(".trio/") || norm.startsWith(".trio-delivery/") || norm === ".gitignore";
+}
+
+function ownershipBaseRefs(defaultBranch: string): string[] {
+  const named = String(process.env.GITHUB_BASE_REF ?? "").trim();
+  return [...(named === "" ? [] : ["origin/" + named, named]), "origin/" + defaultBranch, defaultBranch];
 }
 
 function readChangedFilesForOwnership(root: string, defaultBranch = "main"): string[] {
@@ -224,9 +270,7 @@ function readChangedFilesForOwnership(root: string, defaultBranch = "main"): str
   for (const file of runGit(["diff", "-z", "--no-renames", "--name-only", "HEAD"])) out.add(file);
   for (const file of runGit(["diff", "-z", "--no-renames", "--cached", "--name-only"])) out.add(file);
   for (const file of runGit(["ls-files", "-z", "--others", "--exclude-standard"])) out.add(file);
-  const named = String(process.env.GITHUB_BASE_REF ?? "").trim();
-  const bases = [...(named === "" ? [] : ["origin/" + named, named]), "origin/" + defaultBranch, defaultBranch];
-  for (const base of bases) {
+  for (const base of ownershipBaseRefs(defaultBranch)) {
     const exists = spawnSync("git", ["merge-base", base, "HEAD"], { cwd: root, encoding: "utf8" });
     if (exists.status !== 0) continue;
     const merge = exists.stdout.trim();
@@ -236,39 +280,128 @@ function readChangedFilesForOwnership(root: string, defaultBranch = "main"): str
   return [...out].map(normalizePath).filter((file) => !isIgnoredOwnershipFile(file));
 }
 
-export function pathOwnershipProblems(root: string, changedFiles?: readonly string[]): string[] {
-  const file = join(root, ".trio", "path-ownership.json");
-  if (!existsSync(file)) return [];
-  let config: PathOwnershipConfig;
-  try {
-    config = JSON.parse(readFileSync(file, "utf8")) as PathOwnershipConfig;
-  } catch {
-    return ["Fix: .trio/path-ownership.json is not valid. Regenerate the team path ownership before delivering."];
+function ownershipCommittedInHistory(root: string, defaultBranch: string): boolean {
+  if (gitText(root, ["cat-file", "-e", "HEAD:" + PATH_OWNERSHIP_FILE]) !== undefined) return true;
+  for (const base of ownershipBaseRefs(defaultBranch)) {
+    if (gitText(root, ["cat-file", "-e", base + ":" + PATH_OWNERSHIP_FILE]) !== undefined) return true;
   }
-  if (!config || !Array.isArray(config.ownedPaths)) return ["Fix: .trio/path-ownership.json has no ownedPaths. Regenerate the team path ownership before delivering."];
+  const tracked = gitText(root, ["ls-files", "--", PATH_OWNERSHIP_FILE]);
+  return tracked !== undefined && tracked.trim() !== "";
+}
+
+function teamFromBranchName(name: string): string | undefined {
+  const match = /^trio\/([^/]+)\/.+/.exec(name.trim());
+  return match === null ? undefined : match[1];
+}
+
+function deliveringTeam(root: string, explicit?: string): string | undefined {
+  if (explicit !== undefined && explicit.trim() !== "") return explicit.trim();
+  const envTeam = String(process.env.TRIO_TEAM ?? "").trim();
+  if (envTeam !== "") return envTeam;
+  const branch = (gitText(root, ["rev-parse", "--abbrev-ref", "HEAD"]) ?? "").trim();
+  const fromBranch = teamFromBranchName(branch);
+  if (fromBranch !== undefined) return fromBranch;
+  const headRef = teamFromBranchName(String(process.env.GITHUB_HEAD_REF ?? ""));
+  if (headRef !== undefined) return headRef;
+  const deliveryDir = join(root, ".trio-delivery");
+  if (existsSync(deliveryDir)) {
+    const teams = new Set<string>();
+    for (const entry of readdirSync(deliveryDir)) {
+      if (!entry.endsWith(".json")) continue;
+      try {
+        const record = JSON.parse(readFileSync(join(deliveryDir, entry), "utf8")) as { team?: unknown };
+        if (typeof record.team === "string" && record.team !== "") teams.add(record.team);
+      } catch {
+        continue;
+      }
+    }
+    if (teams.size === 1) return [...teams][0];
+  }
+  return undefined;
+}
+
+function parseCommittedOwnership(text: string): CommittedPathOwnership | undefined {
+  const parsed = JSON.parse(text) as Record<string, unknown>;
+  if (parsed === null || typeof parsed !== "object") return undefined;
+  const sharedPaths = Array.isArray(parsed.sharedPaths)
+    ? (parsed.sharedPaths as SharedPathRule[]).filter((rule) => rule && typeof rule.path === "string" && typeof rule.owner === "string")
+    : [];
+  const defaultBranch = typeof parsed.defaultBranch === "string" ? parsed.defaultBranch : undefined;
+  const repo = typeof parsed.repo === "string" ? parsed.repo : "";
+  if (Array.isArray(parsed.teams)) {
+    const teams = (parsed.teams as TeamPathOwner[]).filter((entry) => entry && typeof entry.team === "string" && Array.isArray(entry.paths));
+    return { repo, teams, sharedPaths, ...(defaultBranch === undefined ? {} : { defaultBranch }) };
+  }
+  if (Array.isArray(parsed.teamOwners) || Array.isArray(parsed.ownedPaths)) {
+    const teams = new Map<string, string[]>();
+    for (const owner of Array.isArray(parsed.teamOwners) ? (parsed.teamOwners as TeamPathOwner[]) : []) {
+      if (!owner || typeof owner.team !== "string" || !Array.isArray(owner.paths)) continue;
+      teams.set(owner.team, [...owner.paths]);
+    }
+    if (typeof parsed.team === "string" && Array.isArray(parsed.ownedPaths)) {
+      teams.set(parsed.team, [...new Set([...(teams.get(parsed.team) ?? []), ...(parsed.ownedPaths as string[])])]);
+    }
+    return { repo, teams: [...teams.entries()].map(([team, paths]) => ({ team, paths })), sharedPaths, ...(defaultBranch === undefined ? {} : { defaultBranch }) };
+  }
+  return undefined;
+}
+
+export function pathOwnershipProblems(root: string, changedFiles?: readonly string[], team?: string): string[] {
+  const file = join(root, PATH_OWNERSHIP_FILE);
+  const missingMessage = "Fix: " + PATH_OWNERSHIP_FILE + " is missing. This repository uses committed path ownership; restore the committed file (trio generate writes it from the team configuration) before delivering.";
+  if (!existsSync(file)) {
+    return ownershipCommittedInHistory(root, "main") ? [missingMessage] : [];
+  }
+  let config: CommittedPathOwnership | undefined;
+  try {
+    config = parseCommittedOwnership(readFileSync(file, "utf8"));
+  } catch {
+    return ["Fix: " + PATH_OWNERSHIP_FILE + " is not valid JSON. Restore the committed path ownership before delivering."];
+  }
+  if (config === undefined) return ["Fix: " + PATH_OWNERSHIP_FILE + " has no teams list. Restore the committed path ownership before delivering."];
   const files = (changedFiles ? [...changedFiles] : readChangedFilesForOwnership(root, config.defaultBranch ?? "main"))
     .map(normalizePath)
     .filter((f) => !isIgnoredOwnershipFile(f));
-  const peerTeams = (config.teamOwners ?? []).filter((entry) => entry.team !== config.team);
+  if (files.length === 0) return [];
+  const actor = deliveringTeam(root, team);
+  if (actor === undefined) {
+    return ["Fix: " + PATH_OWNERSHIP_FILE + " declares path ownership, but the delivering team is unknown. Deliver on a trio/<team>/<id> branch or set TRIO_TEAM."];
+  }
+  const known = config.teams.some((entry) => entry.team === actor) || config.sharedPaths.some((rule) => rule.owner === actor);
+  if (!known) {
+    return ["Fix: team " + actor + " has no entry in " + PATH_OWNERSHIP_FILE + ". Add the team to the committed path ownership before delivering."];
+  }
+  const ownedPaths = config.teams.find((entry) => entry.team === actor)?.paths ?? [];
+  const peerTeams = config.teams.filter((entry) => entry.team !== actor);
   const problems: string[] = [];
   for (const changed of files) {
-    const shared = (config.sharedPaths ?? []).find((rule) => globMatches(rule.path, changed));
-    if (shared && shared.owner !== config.team) {
+    if (changed === PATH_OWNERSHIP_FILE) {
+      const presentInBase = ownershipBaseRefs(config.defaultBranch ?? "main").some((base) => gitText(root, ["cat-file", "-e", base + ":" + PATH_OWNERSHIP_FILE]) !== undefined);
+      const presentInHead = gitText(root, ["cat-file", "-e", "HEAD:" + PATH_OWNERSHIP_FILE]) !== undefined;
+      if (!presentInBase && !presentInHead) continue;
+      const owner = config.sharedPaths.find((rule) => globMatches(rule.path, changed))?.owner;
+      if (owner !== undefined && owner === actor) continue;
+      if (ownedPaths.some((pattern) => globMatches(pattern, changed))) continue;
+      problems.push("Fix: " + changed + " is the committed path ownership configuration and team " + actor + " does not own it. Submit a cross-team request to change path ownership.");
+      continue;
+    }
+    const shared = config.sharedPaths.find((rule) => globMatches(rule.path, changed));
+    if (shared && shared.owner !== actor) {
       problems.push(
         "Fix: " +
           changed +
           " is a shared path owned by team " +
           shared.owner +
           ", not " +
-          config.team +
+          actor +
           ". Submit a cross-team request to " +
           shared.owner +
           " instead of editing it directly.",
       );
       continue;
     }
-    if (shared && shared.owner === config.team) continue;
-    const owned = config.ownedPaths.some((pattern) => globMatches(pattern, changed));
+    if (shared && shared.owner === actor) continue;
+    const owned = ownedPaths.some((pattern) => globMatches(pattern, changed));
     if (owned) continue;
     const peer = peerTeams.find((entry) => (entry.paths ?? []).some((p) => globMatches(p, changed)));
     if (peer) {
@@ -276,7 +409,7 @@ export function pathOwnershipProblems(root: string, changedFiles?: readonly stri
         "Fix: " +
           changed +
           " is outside team " +
-          config.team +
+          actor +
           "'s owned paths (owned by " +
           peer.team +
           "). Submit a cross-team request to " +
@@ -288,9 +421,9 @@ export function pathOwnershipProblems(root: string, changedFiles?: readonly stri
         "Fix: " +
           changed +
           " is outside team " +
-          config.team +
+          actor +
           "'s owned paths (" +
-          config.ownedPaths.join(", ") +
+          ownedPaths.join(", ") +
           "). Submit a cross-team request to the owning team or platform team instead of editing it directly.",
       );
     }

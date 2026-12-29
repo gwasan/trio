@@ -1965,7 +1965,7 @@ async function generateProductWithToolLoop(input: {
   const evaluateGates = async (): Promise<{ ok: boolean; output: string }> => {
     const changedNow = changedSinceSnapshot(input.checkout, baseline);
     const emptyProblems = emptyDeliveryProblems(input.checkout);
-    const contractProblems = [...siblingContractProblems(input.checkout), ...pathOwnershipProblems(input.checkout)];
+    const contractProblems = [...siblingContractProblems(input.checkout), ...pathOwnershipProblems(input.checkout, undefined, input.team)];
     if (emptyProblems.length > 0 || contractProblems.length > 0) {
       return { ok: false, output: [...emptyProblems, ...contractProblems].join("\n") };
     }
@@ -2235,7 +2235,7 @@ export async function generateProduct(input: {
       }
       const changedNow = changedSinceSnapshot(input.checkout, baseline);
       const emptyProblems = emptyDeliveryProblems(input.checkout);
-      const contractProblems = [...siblingContractProblems(input.checkout), ...pathOwnershipProblems(input.checkout)];
+      const contractProblems = [...siblingContractProblems(input.checkout), ...pathOwnershipProblems(input.checkout, undefined, input.team)];
       if (emptyProblems.length > 0 || contractProblems.length > 0) {
         lastError = [...emptyProblems, ...contractProblems].join("\n");
         notes.push("Attempt " + String(n) + "/" + String(MAX_GENERATION_ATTEMPTS) + " failed: " + lastError);

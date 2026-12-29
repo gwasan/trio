@@ -700,7 +700,7 @@ async function deliverOnGitHub(input: {
       `${JSON.stringify({ team: input.team, title: input.title, branch, issueUrl }, null, 2)}\n`,
     );
     if (input.pathOwnership) {
-      const problems = pathOwnershipProblems(checkout);
+      const problems = pathOwnershipProblems(checkout, undefined, input.team);
       if (problems.length > 0) {
         checks.push({ name: "path-ownership", ok: false, detail: problems.join("\n") });
         return { mode: "github", issueUrl, pullUrl: "", commit: "", branch, checks };
@@ -915,7 +915,7 @@ export async function runEngineer(input: {
       }
       if (!trioOwnedCheckout(local.checkout)) checks.push(...productStandardChecks(local.checkout));
       if (localOwnership !== null && listed.ok) {
-        const problems = [...ownershipOverlapProblems(localOwnership), ...pathOwnershipProblems(local.checkout)];
+        const problems = [...ownershipOverlapProblems(localOwnership), ...pathOwnershipProblems(local.checkout, undefined, input.team)];
         checks.push({ name: "path-ownership", ok: problems.length === 0, detail: problems.length === 0 ? "The delivery changes only paths owned by " + input.team + "." : [...new Set(problems)].join("\n") });
       }
     }
