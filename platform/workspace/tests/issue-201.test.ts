@@ -281,6 +281,7 @@ test("GitHub delivery success opens a real pull request and records a 40-charact
     repository(join(scratch, "seed"), {
       "README.md": "shop\n",
       "pnpm-workspace.yaml": "packages:\n  - .\n",
+      "pnpm-lock.yaml": "lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\nimporters:\n\n  .: {}\n",
       "package.json": `${JSON.stringify({ name: "shop", packageManager: "pnpm@10.33.4", scripts: { test: "node --test" } })}\n`,
     });
     git(scratch, "clone", "--bare", join(scratch, "seed"), remote);

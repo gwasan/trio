@@ -180,8 +180,8 @@ pnpm add \
   https://github.com/gwasan/trio/releases/download/v0.5.5/trio-gate-0.5.5.tgz
 pnpm exec create-trio ../trio-demo
 cd ../trio-demo
-# create-trio points trio at the tarball above, so this install updates that one lockfile entry.
-pnpm install
+# create-trio points trio at the tarball above, so this initial install updates that one lockfile entry.
+pnpm install --config.frozen-lockfile=false
 pnpm add -w https://github.com/gwasan/trio/releases/download/v0.5.5/trio-runtime-0.5.5.tgz
 pnpm exec trio add team payments --web-stack nextjs --api-stack nestjs
 # One area only: pnpm exec trio add team ledger --stack nextjs

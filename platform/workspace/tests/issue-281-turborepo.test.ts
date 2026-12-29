@@ -197,7 +197,7 @@ test("#281 page discovery under apps/<name>/app enforces changed-page journey te
     );
     const harness = [
       'import { existsSync, readdirSync, readFileSync } from "node:fs";',
-      'import { join } from "node:path";',
+      'import { join, relative } from "node:path";',
       "const root = process.argv[2];",
       'const files = [join(root, "apps/web/app/layout.tsx"), join(root, "apps/web/app/page.tsx"), join(root, "apps/web/app/reports/page.tsx")];',
       gateScript.slice(from, to),
