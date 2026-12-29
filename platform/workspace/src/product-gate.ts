@@ -1000,6 +1000,17 @@ if (isGitRepo()) {
   }
 }
 
+if (existsSync(join(root, "pnpm-workspace.yaml"))) {
+  if (!existsSync(join(root, "pnpm-lock.yaml"))) {
+    fail("Fix: pnpm-lock.yaml is missing. Run pnpm install --lockfile-only and commit pnpm-lock.yaml.");
+  }
+  const lockCheck = spawnSync("pnpm", ["install", "--frozen-lockfile", "--lockfile-only", "--ignore-scripts"], { cwd: root, encoding: "utf8", timeout: 180000, env: { ...process.env, COREPACK_ENABLE_DOWNLOAD_PROMPT: "0" } });
+  if (lockCheck.error && lockCheck.error.code === "ENOENT") fail("Fix: pnpm is required to verify pnpm-lock.yaml. Enable the pinned pnpm with corepack enable.");
+  if (lockCheck.status !== 0) {
+    fail("Fix: pnpm-lock.yaml is out of date with the package.json files. Run pnpm install --lockfile-only and commit pnpm-lock.yaml.\\n" + String(lockCheck.stdout || "") + String(lockCheck.stderr || ""));
+  }
+}
+
 if (isGitRepo()) {
   const head = gitOut(["rev-parse", "--verify", "HEAD"]);
   if (head.status === 0) {
@@ -1305,17 +1316,6 @@ for (const name of ["typecheck", "lint", "build"]) {
   if (typeof scripts[name] === "string" && scripts[name].trim() !== "") {
     const ran = spawnSync("npm", ["run", name], { cwd: root, encoding: "utf8", env: checkEnv, timeout: 180000 });
     if (ran.status !== 0) fail("Fix: npm run " + name + " failed.\\n" + String(ran.stdout || "") + String(ran.stderr || ""));
-  }
-}
-
-if (existsSync(join(root, "pnpm-workspace.yaml"))) {
-  if (!existsSync(join(root, "pnpm-lock.yaml"))) {
-    fail("Fix: pnpm-lock.yaml is missing. Run pnpm install --lockfile-only and commit pnpm-lock.yaml.");
-  }
-  const lockCheck = spawnSync("pnpm", ["install", "--frozen-lockfile", "--lockfile-only", "--ignore-scripts"], { cwd: root, encoding: "utf8", timeout: 180000, env: { ...process.env, COREPACK_ENABLE_DOWNLOAD_PROMPT: "0" } });
-  if (lockCheck.error && lockCheck.error.code === "ENOENT") fail("Fix: pnpm is required to verify pnpm-lock.yaml. Enable the pinned pnpm with corepack enable.");
-  if (lockCheck.status !== 0) {
-    fail("Fix: pnpm-lock.yaml is out of date with the package.json files. Run pnpm install --lockfile-only and commit pnpm-lock.yaml.\\n" + String(lockCheck.stdout || "") + String(lockCheck.stderr || ""));
   }
 }
 
