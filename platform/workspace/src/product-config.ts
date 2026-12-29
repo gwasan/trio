@@ -67,6 +67,9 @@ function parseProductEntry(entry: unknown, fallbackRole: ProductRole): ProductRe
     ? row.teams.filter((item): item is string => typeof item === "string" && TEAM.test(item))
     : undefined;
   const path = typeof row.path === "string" && PATH.test(row.path) && !row.path.includes("..") ? row.path : undefined;
+  const contexts = Array.isArray(row.contexts)
+    ? row.contexts.filter((item): item is string => typeof item === "string" && NAME.test(item))
+    : undefined;
   const deployUrl = typeof row.deployUrl === "string" && /^https:\/\/\S+$/.test(row.deployUrl) ? row.deployUrl : undefined;
   return {
     name,
@@ -77,6 +80,7 @@ function parseProductEntry(entry: unknown, fallbackRole: ProductRole): ProductRe
     ...(path === undefined ? {} : { path }),
     ...(deployUrl === undefined ? {} : { deployUrl }),
     ...(teams === undefined || teams.length === 0 ? {} : { teams }),
+    ...(contexts === undefined || contexts.length === 0 ? {} : { contexts }),
   };
 }
 

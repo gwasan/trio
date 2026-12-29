@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { parse } from "yaml";
 
 import { loadProductWorkspace, productsForTeam, targetReposFromProducts } from "./product-config.ts";
+import type { PathOwnershipConfig, SharedPathRule, TeamPathOwner } from "./path-ownership.ts";
 import { targetRepoSchema, type TargetRepo } from "./schema.ts";
 
 function envList(name: string): string[] {
@@ -139,20 +140,23 @@ export function resolveDataDir(explicit: string | undefined, root: string): stri
   return join(root, ".trio-data");
 }
 
-import type { PathOwnershipConfig, SharedPathRule, TeamPathOwner } from "./path-ownership.ts";
 
 export function loadRepoPathOwnership(root: string, team: string, repoSlug: string): PathOwnershipConfig {
   const teamOwners: TeamPathOwner[] = [];
   const sharedMap = new Map<string, SharedPathRule>();
   let ownedPaths: readonly string[] = [];
 
-  for (const name of loadConfiguredTeams(root)) {
+  let defaultBranch = "main";
+  for (const name of [...new Set([...loadConfiguredTeams(root), ...teamDirs(root), team])]) {
     const repos = loadTargetRepos(root, name);
-    const match = repos.find((item) => item.repo === repoSlug || item.name === repoSlug);
+    const match = repos.find((item) => item.repo === repoSlug) ?? repos.find((item) => item.name === repoSlug);
     if (match === undefined) continue;
     const paths = match.ownedPaths ?? [];
     if (paths.length > 0) teamOwners.push({ team: name, paths });
-    if (name === team) ownedPaths = paths;
+    if (name === team) {
+      ownedPaths = paths;
+      defaultBranch = match.defaultBranch;
+    }
     for (const rule of match.sharedPaths ?? []) {
       sharedMap.set(rule.path, rule);
     }
@@ -163,5 +167,33 @@ export function loadRepoPathOwnership(root: string, team: string, repoSlug: stri
     ownedPaths,
     teamOwners,
     sharedPaths: [...sharedMap.values()],
+    defaultBranch,
   };
+}
+
+export function resolveDeliveryPathOwnership(team: string, repo: TargetRepo | undefined, configRoot?: string): PathOwnershipConfig | null {
+  if (repo === undefined) return null;
+  let result: PathOwnershipConfig;
+  if (configRoot !== undefined && configRoot !== "") {
+    result = loadRepoPathOwnership(configRoot, team, repo.repo);
+    if (!existsSync(join(configRoot, "config/teams", team, "team.yaml"))) {
+      result = {
+        ...result,
+        ownedPaths: repo.ownedPaths ?? result.ownedPaths,
+        sharedPaths: [...result.sharedPaths, ...(repo.sharedPaths ?? []).filter((rule) => !result.sharedPaths.some((existing) => existing.path === rule.path))],
+      };
+    }
+  } else {
+    result = {
+      team,
+      repo: repo.repo,
+      ownedPaths: repo.ownedPaths ?? [],
+      teamOwners: (repo.ownedPaths ?? []).length > 0 ? [{ team, paths: repo.ownedPaths ?? [] }] : [],
+      sharedPaths: repo.sharedPaths ?? [],
+      defaultBranch: repo.defaultBranch,
+    };
+  }
+  const othersOwnPaths = result.teamOwners.some((owner) => owner.team !== team);
+  if (result.ownedPaths.length === 0 && result.sharedPaths.length === 0 && !othersOwnPaths) return null;
+  return result;
 }

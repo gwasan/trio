@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
+import { loadConfiguredTeams, loadTargetRepos } from "./config.ts";
 import { resolveStackAdapter } from "./adapters/index.ts";
 import { attachProductGate } from "./product-gate.ts";
 import { loadProductWorkspace, type ProductRepo } from "./product-config.ts";
@@ -32,7 +33,22 @@ export function generateWorkspaceProducts(root: string): { readonly products: re
   const products: string[] = [];
   for (const product of workspace.products) {
     products.push(product.name);
-    for (const file of generateProductRepo(root, product)) {
+    const contexts = new Set(product.contexts ?? []);
+    for (const team of loadConfiguredTeams(root)) {
+      for (const repo of loadTargetRepos(root, team)) {
+        if (repo.repo !== product.repo) continue;
+        for (const context of repo.contexts ?? []) contexts.add(context);
+        for (const owned of [...(repo.ownedPaths ?? [])]) {
+          const parts = owned.split("/");
+          if (parts.length === 5 && parts[0] === "apps" && parts[4] === "**" &&
+              ((product.role === "frontend" && parts[2] === "app") || (product.role === "backend" && parts[2] === "src")) &&
+              /^[a-z][a-z0-9-]*$/.test(parts[3] ?? "")) {
+            contexts.add(parts[3]!);
+          }
+        }
+      }
+    }
+    for (const file of generateProductRepo(root, contexts.size === 0 ? product : { ...product, contexts: [...contexts] })) {
       files.push(`${product.path ?? `products/${product.name}`}/${file}`);
     }
   }

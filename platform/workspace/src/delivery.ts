@@ -5,7 +5,8 @@ import { dirname, join } from "node:path";
 
 import type { ModelProvider } from "../../model-provider/src/index.ts";
 import { apiContractPrompt, recordApiContracts } from "./api-contract.ts";
-import { checkoutPath } from "./config.ts";
+import { checkoutPath, resolveDeliveryPathOwnership } from "./config.ts";
+import { ownershipOverlapProblems, pathOwnershipProblems, type PathOwnershipConfig } from "./path-ownership.ts";
 import { productCheckoutPath } from "./generate-products.ts";
 import { checkoutHasAutomatedTests, ensureNodeModulesIgnored, generateProduct } from "./generate.ts";
 import { refreshRepoMemory } from "./memory-refresh.ts";
@@ -612,6 +613,7 @@ async function deliverOnGitHub(input: {
   readonly branch: string;
   readonly provider?: ModelProvider;
   readonly dataDir?: string;
+  readonly pathOwnership?: PathOwnershipConfig | null;
 }): Promise<EngineerResult> {
   const { repo, checkout, id, branch } = input;
   const checks: { name: string; ok: boolean; detail: string }[] = [];
@@ -643,6 +645,7 @@ async function deliverOnGitHub(input: {
       ...(input.dataDir === undefined ? {} : { dataDir: input.dataDir }),
       ...(repo.stack === undefined ? {} : { stack: repo.stack }),
       contracts: contractContext(input.dataDir),
+      ...(input.pathOwnership === undefined || input.pathOwnership === null ? {} : { pathOwnership: input.pathOwnership }),
     });
     if (built.unavailable) {
       generationUnavailable = true;
@@ -696,6 +699,13 @@ async function deliverOnGitHub(input: {
       join(deliveryDir, `${id}.json`),
       `${JSON.stringify({ team: input.team, title: input.title, branch, issueUrl }, null, 2)}\n`,
     );
+    if (input.pathOwnership) {
+      const problems = pathOwnershipProblems(checkout);
+      if (problems.length > 0) {
+        checks.push({ name: "path-ownership", ok: false, detail: problems.join("\n") });
+        return { mode: "github", issueUrl, pullUrl: "", commit: "", branch, checks };
+      }
+    }
     stageDeliveryFiles(checkout);
     const integrity = [...productGateIntegrityProblems(checkout), ...committedBuildArtefactProblems(checkout)];
     if (integrity.length > 0) {
@@ -794,6 +804,21 @@ export async function runEngineer(input: {
   const branch = `trio/${input.team}/${id}`;
   const commit = createHash("sha256").update(`${branch}:${input.title}`).digest("hex");
 
+  for (const target of input.repos) {
+    const ownership = resolveDeliveryPathOwnership(input.team, target, input.configRoot);
+    const overlaps = ownership === null ? [] : ownershipOverlapProblems(ownership);
+    if (overlaps.length > 0) {
+      return {
+        mode: deliveryMode(input.repos),
+        issueUrl: "",
+        pullUrl: "",
+        commit: "",
+        branch,
+        checks: [{ name: "path-ownership", ok: false, detail: overlaps.join("\n") }],
+      };
+    }
+  }
+
   if (deliveryMode(input.repos) === "github" && repo !== undefined) {
     const results: EngineerResult[] = [];
     for (const target of input.repos) {
@@ -812,6 +837,7 @@ export async function runEngineer(input: {
           checkout,
           id,
           branch,
+          pathOwnership: resolveDeliveryPathOwnership(input.team, target, input.configRoot),
           ...(input.provider === undefined ? {} : { provider: input.provider }),
           ...(input.dataDir === undefined ? {} : { dataDir: input.dataDir }),
         }),
@@ -861,6 +887,7 @@ export async function runEngineer(input: {
         ok: listed.ok,
         detail: listed.ok ? "Target checkout is a git work tree." : listed.out || "Target checkout is missing git.",
       });
+      const localOwnership = resolveDeliveryPathOwnership(input.team, local.repo, input.configRoot);
       if (input.provider !== undefined && listed.ok) {
         const built = await generateProduct({
           checkout: local.checkout,
@@ -874,6 +901,7 @@ export async function runEngineer(input: {
           ...(input.dataDir === undefined ? {} : { dataDir: input.dataDir }),
           ...(local.repo?.stack === undefined ? {} : { stack: local.repo.stack }),
           contracts: contractContext(input.dataDir),
+          ...(localOwnership === null ? {} : { pathOwnership: localOwnership }),
         });
         if (!built.unavailable) {
           checks.push({ name: "generate", ok: built.ok, detail: built.detail });
@@ -886,6 +914,10 @@ export async function runEngineer(input: {
         }
       }
       if (!trioOwnedCheckout(local.checkout)) checks.push(...productStandardChecks(local.checkout));
+      if (localOwnership !== null && listed.ok) {
+        const problems = [...ownershipOverlapProblems(localOwnership), ...pathOwnershipProblems(local.checkout)];
+        checks.push({ name: "path-ownership", ok: problems.length === 0, detail: problems.length === 0 ? "The delivery changes only paths owned by " + input.team + "." : [...new Set(problems)].join("\n") });
+      }
     }
   } else {
     checks.push({ name: "target-root", ok: true, detail: "Local mode uses a recorded commit without a remote checkout." });

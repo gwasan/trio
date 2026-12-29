@@ -5,6 +5,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 
+import type { ModelProvider } from "../../model-provider/src/index.ts";
+import { runEngineer } from "../src/delivery.ts";
+import { generateWorkspaceProducts } from "../src/generate-products.ts";
 import { loadRepoPathOwnership, loadTargetRepos } from "../src/config.ts";
 import { generateProductRepo } from "../src/generate-products.ts";
 import {
@@ -211,6 +214,104 @@ test("#282 detects path overlap before work starts and allows disjoint parallel 
     execFileSync("git", ["clone", "-q", bare, finalCheck]);
     assert.match(readFileSync(join(finalCheck, "apps/web/app/billing/page.tsx"), "utf8"), /Billing v2/);
     assert.match(readFileSync(join(finalCheck, "apps/web/app/support/page.tsx"), "utf8"), /Support v2/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("#282 delivery tells the builder its owned paths, supplies read-only context, and stops overlapping work before the builder starts", async () => {
+  const root = mkdtempSync(join(tmpdir(), "trio-282-delivery-"));
+  const saved = { ...process.env };
+  try {
+    process.env.TRIO_BUILDER_DRIVER = "tool-loop";
+    delete process.env.TRIO_DELIVERY_MODE;
+    setupTeamConfig(root);
+    for (const team of ["team-a", "team-b", "contracts-owner"]) {
+      const file = join(root, "config/teams", team, "team.yaml");
+      writeFileSync(file, readFileSync(file, "utf8").replace("    defaultBranch: main", "    defaultBranch: main\n    path: products/platform-app"));
+    }
+    const repo = join(root, "products/platform-app");
+    write(repo, "package.json", JSON.stringify({ name: "platform-app", scripts: { test: "node --test tests/health.test.js", start: "node server.js" } }) + "\n");
+    write(repo, "server.js", "module.exports = {};\n");
+    write(repo, "apps/web/app/billing/page.tsx", "export const billing = 1;\n");
+    write(repo, "apps/web/app/support/page.tsx", "export const supportMarker = 2;\n");
+    write(repo, "packages/api-contract/src/index.ts", "export const sharedContractMarker = 3;\n");
+    attachProductGate(repo, "node");
+    git(repo, "init", "-q", "-b", "main");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "seed");
+
+    const prompts: string[] = [];
+    const provider: ModelProvider = {
+      id: "bedrock",
+      modelId: "stub-tools",
+      complete: async () => "",
+      converseTools: async (...args: unknown[]) => {
+        prompts.push(JSON.stringify(args));
+        if (prompts.length === 1) {
+          return { text: "", stopReason: "tool_use", toolCalls: [{ id: "a", name: "write_file", input: { path: "apps/web/app/support/page.tsx", content: "export const supportMarker = 4;\n" } }] };
+        }
+        return { text: "done", toolCalls: [], stopReason: "end_turn" };
+      },
+    };
+    const result = await runEngineer({
+      team: "team-a",
+      title: "Update billing",
+      repos: loadTargetRepos(root, "team-a"),
+      teamDir: join(root, "data/teams/team-a"),
+      configRoot: root,
+      provider,
+    });
+    assert.ok(prompts.length > 0, JSON.stringify(result));
+    assert.match(prompts[0]!, /Owned paths \(writable\): apps\/web\/app\/billing/);
+    assert.match(prompts[0]!, /Read-only file packages\/api-contract\/src\/index.ts/);
+    assert.match(prompts[0]!, /sharedContractMarker/);
+    assert.match(prompts[0]!, /Team team-b owns apps\/web\/app\/support/);
+    assert.ok(result.checks.some((check) => !check.ok), JSON.stringify(result));
+    assert.match(result.checks.map((check) => check.detail).join("\n"), /apps\/web\/app\/support\/page.tsx is outside team team-a's owned paths \(owned by team-b\)/);
+
+    const teamB = join(root, "config/teams/team-b/team.yaml");
+    writeFileSync(teamB, readFileSync(teamB, "utf8").replace("apps/web/app/support/**", "apps/web/app/**"));
+    const before = prompts.length;
+    const blocked = await runEngineer({
+      team: "team-a",
+      title: "Update billing again",
+      repos: loadTargetRepos(root, "team-a"),
+      teamDir: join(root, "data/teams/team-a"),
+      configRoot: root,
+      provider,
+    });
+    assert.equal(prompts.length, before);
+    assert.match(blocked.checks.map((check) => check.detail).join("\n"), /Fix: overlapping path ownership/);
+  } finally {
+    process.env = saved;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("#282 workspace starters generate configured context folders and ownership checks include committed and uncommitted changes", () => {
+  const root = mkdtempSync(join(tmpdir(), "trio-282-workspace-"));
+  try {
+    write(root, "trio.config.yaml", JSON.stringify({
+      products: [{ name: "web", repo: "example/platform-app", defaultBranch: "main", role: "frontend", stack: "nextjs", path: "products/web", contexts: ["billing", "support"] }],
+    }));
+    generateWorkspaceProducts(root);
+    const repo = join(root, "products/web");
+    assert.equal(existsSync(join(repo, "apps/web/app/billing/page.tsx")), true);
+    assert.equal(existsSync(join(repo, "apps/web/app/support/page.tsx")), true);
+    git(repo, "init", "-q", "-b", "main");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "seed");
+    setupTeamConfig(root);
+    git(repo, "checkout", "-q", "-b", "trio/team-a/change");
+    preparePathOwnership(repo, loadRepoPathOwnership(root, "team-a", "example/platform-app"));
+    write(repo, "apps/web/app/support/page.tsx", "export const changed = true;\n");
+    git(repo, "add", "apps/web/app/support/page.tsx");
+    git(repo, "commit", "-q", "-m", "outside change");
+    write(repo, "apps/web/app/billing/page.tsx", "export const changed = true;\n");
+    const problems = pathOwnershipProblems(repo);
+    assert.equal(problems.length, 1, problems.join("\n"));
+    assert.match(problems[0]!, /apps\/web\/app\/support\/page.tsx.*team-b/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

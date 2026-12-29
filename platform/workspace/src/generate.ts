@@ -23,7 +23,7 @@ import { formatCharterContext, loadResolvedCharter, writeCharterSnapshot } from 
 import { supportsToolCalling } from "./builder-driver.ts";
 import { resolveBuilderDriver, selectBuilderDriver } from "./opencode-driver.ts";
 import { emptyDeliveryProblems, isDeliveryMetadataPath, prepareSiblingContracts, siblingContractProblems } from "./sibling-contracts.ts";
-import { pathOwnershipProblems } from "./path-ownership.ts";
+import { ownershipOverlapProblems, pathOwnershipProblems, pathOwnershipReadOnlyContext, preparePathOwnership, type PathOwnershipConfig } from "./path-ownership.ts";
 
 const manifestSchema = z
   .object({
@@ -1892,6 +1892,7 @@ async function generateProductWithToolLoop(input: {
   readonly dataDir?: string;
   readonly stack?: string;
   readonly contracts?: string;
+  readonly pathOwnership?: PathOwnershipConfig | null;
 }, driverName: "tool-loop" | "opencode" = "tool-loop"): Promise<GenerateResult> {
   const converse = input.provider.converseTools;
   if (converse === undefined && driverName !== "opencode") {
@@ -1919,7 +1920,13 @@ async function generateProductWithToolLoop(input: {
     if (!keepPartialProductWork(input.checkout)) resetFailedCheckoutToMain(input.checkout);
     return result;
   };
-  const siblingContracts = prepareSiblingContracts(input.checkout, input.dataDir);
+  if (input.pathOwnership !== undefined) preparePathOwnership(input.checkout, input.pathOwnership);
+  const ownershipOverlaps = input.pathOwnership ? ownershipOverlapProblems(input.pathOwnership) : [];
+  if (ownershipOverlaps.length > 0) {
+    return failGeneration({ ok: false, unavailable: false, detail: ownershipOverlaps.join("\n"), summary: "", files: [], testOutput: "" });
+  }
+  const ownershipContext = input.pathOwnership ? pathOwnershipReadOnlyContext(input.checkout, input.pathOwnership) : "";
+  const siblingContracts = [prepareSiblingContracts(input.checkout, input.dataDir), ownershipContext].filter((part) => part !== "").join("\n\n");
   const baseline = checkoutFileSnapshot(input.checkout);
   const requestedPaths = requestedFilePaths([input.title, input.plan ?? ""].join("\n"));
   const adapter = resolveStackAdapter(input.stack, input.checkout);
@@ -2099,6 +2106,7 @@ export async function generateProduct(input: {
   readonly dataDir?: string;
   readonly stack?: string;
   readonly contracts?: string;
+  readonly pathOwnership?: PathOwnershipConfig | null;
 }): Promise<GenerateResult> {
   const driverName = resolveBuilderDriver({ roots: [input.checkout, input.dataDir] });
   if (driverName === "opencode" || (supportsToolCalling(input.provider) && driverName === "tool-loop")) {
@@ -2130,7 +2138,13 @@ export async function generateProduct(input: {
     if (!keepPartialProductWork(input.checkout)) resetFailedCheckoutToMain(input.checkout);
     return result;
   };
-  const siblingContracts = prepareSiblingContracts(input.checkout, input.dataDir);
+  if (input.pathOwnership !== undefined) preparePathOwnership(input.checkout, input.pathOwnership);
+  const ownershipOverlaps = input.pathOwnership ? ownershipOverlapProblems(input.pathOwnership) : [];
+  if (ownershipOverlaps.length > 0) {
+    return failGeneration({ ok: false, unavailable: false, detail: ownershipOverlaps.join("\n"), summary: "", files: [], testOutput: "" });
+  }
+  const ownershipContext = input.pathOwnership ? pathOwnershipReadOnlyContext(input.checkout, input.pathOwnership) : "";
+  const siblingContracts = [prepareSiblingContracts(input.checkout, input.dataDir), ownershipContext].filter((part) => part !== "").join("\n\n");
   const baseline = checkoutFileSnapshot(input.checkout);
   const requestedPaths = requestedFilePaths([input.title, input.plan ?? ""].join("\\n"));
   for (let attempt = 0; attempt < MAX_GENERATION_ATTEMPTS; attempt += 1) {

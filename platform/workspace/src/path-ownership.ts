@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 
@@ -18,6 +18,7 @@ export interface PathOwnershipConfig {
   readonly ownedPaths: readonly string[];
   readonly teamOwners: readonly TeamPathOwner[];
   readonly sharedPaths: readonly SharedPathRule[];
+  readonly defaultBranch?: string;
 }
 
 export interface PathOverlap {
@@ -126,6 +127,7 @@ export function pathOwnershipPrompt(ownership: PathOwnershipConfig): string {
       lines.push("  - Team " + peer.team + " owns " + peer.paths.join(", "));
     }
   }
+  lines.push("- All other repository paths are read-only context. Do not edit them; submit a cross-team request to the owning team or platform team.");
   for (const shared of ownership.sharedPaths) {
     if (shared.owner === ownership.team) {
       lines.push("- Shared path " + shared.path + " is owned by your team (" + shared.owner + ").");
@@ -138,28 +140,98 @@ export function pathOwnershipPrompt(ownership: PathOwnershipConfig): string {
 
 export function preparePathOwnership(root: string, ownership: PathOwnershipConfig | null): void {
   const target = join(root, ".trio", "path-ownership.json");
-  if (!ownership || (ownership.ownedPaths.length === 0 && ownership.sharedPaths.length === 0)) return;
+  if (!ownership || (ownership.ownedPaths.length === 0 && ownership.sharedPaths.length === 0)) {
+    if (existsSync(target)) rmSync(target, { force: true });
+    return;
+  }
   mkdirSync(dirname(target), { recursive: true });
   writeFileSync(target, JSON.stringify(ownership, null, 2) + "\n");
+  const exclude = spawnSync("git", ["rev-parse", "--git-path", "info/exclude"], { cwd: root, encoding: "utf8" });
+  if (exclude.status === 0 && exclude.stdout.trim() !== "") {
+    const raw = exclude.stdout.trim();
+    const excludePath = raw.startsWith("/") ? raw : join(root, raw);
+    const current = existsSync(excludePath) ? readFileSync(excludePath, "utf8") : "";
+    if (!current.split("\n").includes("/.trio/path-ownership.json")) {
+      mkdirSync(dirname(excludePath), { recursive: true });
+      writeFileSync(excludePath, current + (current === "" || current.endsWith("\n") ? "" : "\n") + "/.trio/path-ownership.json\n");
+    }
+  }
+}
+
+export function pathOwnershipReadOnlyContext(root: string, ownership: PathOwnershipConfig): string {
+  const prompt = pathOwnershipPrompt(ownership);
+  if (prompt === "") return "";
+  const listed = spawnSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8" });
+  const files = listed.status === 0 ? listed.stdout.split("\0").filter(Boolean) : [];
+  const readonly = files.filter((file) => !file.startsWith(".trio/") && (
+    ownership.sharedPaths.some((rule) => globMatches(rule.path, file) && rule.owner !== ownership.team) ||
+    (!ownership.ownedPaths.some((pattern) => globMatches(pattern, file)) && ownership.teamOwners.some((owner) => owner.team !== ownership.team && owner.paths.some((pattern) => globMatches(pattern, file))))
+  ));
+  readonly.sort((a, b) => {
+    const rank = (file: string): number => ownership.sharedPaths.some((rule) => globMatches(rule.path, file)) ? 0 : 1;
+    return rank(a) - rank(b) || a.localeCompare(b);
+  });
+  const lines = [prompt];
+  let budget = 12000;
+  for (const file of readonly.slice(0, 30)) {
+    const full = join(root, file);
+    if (!existsSync(full) || !statSync(full).isFile() || !/\.(ts|tsx|js|jsx|mjs|cjs|json|yaml|yml)$/.test(file)) continue;
+    const content = readFileSync(full, "utf8").slice(0, Math.min(3000, budget));
+    if (content === "") continue;
+    lines.push("Read-only file " + file + ":\n" + content);
+    budget -= content.length;
+    if (budget <= 0) break;
+  }
+  return lines.join("\n");
+}
+
+export function ownershipOverlapProblems(ownership: PathOwnershipConfig): string[] {
+  const sharedOnly = (team: string, pattern: string): boolean =>
+    ownership.sharedPaths.some((rule) => rule.path === pattern && rule.owner === team);
+  const entries = ownership.teamOwners.map((owner) => ({
+    team: owner.team,
+    repo: ownership.repo,
+    paths: owner.paths.filter((pattern) => !ownership.sharedPaths.some((rule) => rule.path === pattern && rule.owner !== owner.team)),
+  })).filter((entry) => entry.team === ownership.team || entry.paths.length > 0);
+  const mine = entries.filter((entry) => entry.team === ownership.team);
+  const relevant = mine.length > 0 ? [{ team: ownership.team, repo: ownership.repo, paths: mine[0]!.paths }] : [{ team: ownership.team, repo: ownership.repo, paths: ownership.ownedPaths }];
+  const problems: string[] = [];
+  for (const other of entries) {
+    if (other.team === ownership.team) continue;
+    for (const overlap of detectPathOverlap([...relevant, other])) {
+      if (sharedOnly(overlap.leftTeam, overlap.rightPattern) || sharedOnly(overlap.rightTeam, overlap.leftPattern)) continue;
+      problems.push(...overlapProblems([
+        { team: overlap.leftTeam, repo: overlap.repo, paths: [overlap.leftPattern] },
+        { team: overlap.rightTeam, repo: overlap.repo, paths: [overlap.rightPattern] },
+      ]));
+    }
+  }
+  return [...new Set(problems)];
 }
 
 function isIgnoredOwnershipFile(filePath: string): boolean {
   const norm = normalizePath(filePath);
-  return norm.startsWith(".trio/") || norm === ".gitignore";
+  return norm.startsWith(".trio/") || norm.startsWith(".trio-delivery/") || norm === ".gitignore";
 }
 
-function readChangedFilesForOwnership(root: string): string[] {
+function readChangedFilesForOwnership(root: string, defaultBranch = "main"): string[] {
   const out = new Set<string>();
   const runGit = (args: string[]): string[] => {
     const r = spawnSync("git", args, { cwd: root, encoding: "utf8" });
     if (r.status !== 0) return [];
-    return (r.stdout || "").split("\n").map((line) => line.trim()).filter(Boolean);
+    return (r.stdout || "").split("\0").filter(Boolean);
   };
-  for (const file of runGit(["diff", "--name-only", "HEAD"])) out.add(file);
-  for (const file of runGit(["diff", "--cached", "--name-only"])) out.add(file);
-  for (const file of runGit(["ls-files", "--others", "--exclude-standard"])) out.add(file);
-  if (out.size === 0) {
-    for (const file of runGit(["diff", "--name-only", "origin/main...HEAD"])) out.add(file);
+  for (const file of runGit(["diff", "-z", "--no-renames", "--name-only", "HEAD"])) out.add(file);
+  for (const file of runGit(["diff", "-z", "--no-renames", "--cached", "--name-only"])) out.add(file);
+  for (const file of runGit(["ls-files", "-z", "--others", "--exclude-standard"])) out.add(file);
+  const named = String(process.env.GITHUB_BASE_REF ?? "").trim();
+  const bases = [...(named === "" ? [] : ["origin/" + named, named]), "origin/" + defaultBranch, defaultBranch];
+  for (const base of bases) {
+    const exists = spawnSync("git", ["merge-base", base, "HEAD"], { cwd: root, encoding: "utf8" });
+    if (exists.status !== 0) continue;
+    const merge = exists.stdout.trim();
+    for (const file of runGit(["diff", "-z", "--no-renames", "--name-only", merge, "HEAD"])) out.add(file);
+    break;
   }
   return [...out].map(normalizePath).filter((file) => !isIgnoredOwnershipFile(file));
 }
@@ -171,10 +243,10 @@ export function pathOwnershipProblems(root: string, changedFiles?: readonly stri
   try {
     config = JSON.parse(readFileSync(file, "utf8")) as PathOwnershipConfig;
   } catch {
-    return [];
+    return ["Fix: .trio/path-ownership.json is not valid. Regenerate the team path ownership before delivering."];
   }
-  if (!config || !Array.isArray(config.ownedPaths) || config.ownedPaths.length === 0) return [];
-  const files = (changedFiles ? [...changedFiles] : readChangedFilesForOwnership(root))
+  if (!config || !Array.isArray(config.ownedPaths)) return ["Fix: .trio/path-ownership.json has no ownedPaths. Regenerate the team path ownership before delivering."];
+  const files = (changedFiles ? [...changedFiles] : readChangedFilesForOwnership(root, config.defaultBranch ?? "main"))
     .map(normalizePath)
     .filter((f) => !isIgnoredOwnershipFile(f));
   const peerTeams = (config.teamOwners ?? []).filter((entry) => entry.team !== config.team);
@@ -195,6 +267,7 @@ export function pathOwnershipProblems(root: string, changedFiles?: readonly stri
       );
       continue;
     }
+    if (shared && shared.owner === config.team) continue;
     const owned = config.ownedPaths.some((pattern) => globMatches(pattern, changed));
     if (owned) continue;
     const peer = peerTeams.find((entry) => (entry.paths ?? []).some((p) => globMatches(p, changed)));
