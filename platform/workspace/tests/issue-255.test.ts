@@ -27,23 +27,23 @@ function scaffoldFile(path: string): string {
 }
 
 test("Next.js scaffold ships a design system, shared shell, and neutral landing page", () => {
-  const css = scaffoldFile("app/globals.css");
+  const css = scaffoldFile("apps/web/app/globals.css");
   for (const token of ["--bg", "--surface", "--ink", "--muted", "--brand-primary", "--brand-accent", "--border", "--radius", "--shadow"]) {
     assert.equal(css.includes(token + ":"), true, token);
   }
   assert.match(css, /font-family:\s*system-ui, -apple-system, sans-serif/);
   assert.match(css, /min-height:\s*4[48]px/);
   assert.match(css, /font-size:\s*16px/);
-  const layout = scaffoldFile("app/layout.tsx");
+  const layout = scaffoldFile("apps/web/app/layout.tsx");
   assert.equal(layout.includes('import "./globals.css"'), true);
   assert.equal(layout.includes("<nav"), true);
   assert.equal(layout.includes("<main>"), true);
   assert.equal(layout.includes("<footer"), true);
-  const page = scaffoldFile("app/page.tsx");
+  const page = scaffoldFile("apps/web/app/page.tsx");
   assert.equal(page.includes("Add item"), false);
   assert.equal(page.includes("<h1>Items</h1>"), false);
   assert.equal(page.includes('className="hero"'), true);
-  const homeTest = scaffoldFile("tests/home.test.js");
+  const homeTest = scaffoldFile("apps/web/tests/home.test.js");
   assert.equal(homeTest.includes('includes("Add item"), true'), false);
 });
 

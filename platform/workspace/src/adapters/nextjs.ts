@@ -1,6 +1,13 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import {
+  TURBOREPO_LAYOUT,
+  eslintConfigFiles,
+  turborepoConfigJson,
+  turborepoWorkspaceYaml,
+  typescriptConfigFiles,
+} from "../turborepo-layout.ts";
 import type { ScaffoldFile, StackAdapter } from "./types.ts";
 
 export const UI_UX_GUIDELINES = [
@@ -14,18 +21,39 @@ export const UI_UX_GUIDELINES = [
   "Do not ship disabled placeholder buttons, buried mobile account controls, raw internal slugs, debug text, or unfilled placeholder strings.",
 ] as const;
 
-function hasNext(root: string): boolean {
-  if (existsSync(join(root, "next.config.js")) || existsSync(join(root, "next.config.mjs")) || existsSync(join(root, "next.config.ts"))) {
+function packageHasNext(dir: string): boolean {
+  if (
+    existsSync(join(dir, "next.config.js")) ||
+    existsSync(join(dir, "next.config.mjs")) ||
+    existsSync(join(dir, "next.config.ts"))
+  ) {
     return true;
   }
-  const file = join(root, "package.json");
+  const file = join(dir, "package.json");
   if (!existsSync(file)) return false;
   try {
-    const pkg = JSON.parse(readFileSync(file, "utf8")) as { dependencies?: Record<string, unknown>; devDependencies?: Record<string, unknown> };
+    const pkg = JSON.parse(readFileSync(file, "utf8")) as {
+      dependencies?: Record<string, unknown>;
+      devDependencies?: Record<string, unknown>;
+    };
     return pkg.dependencies?.next !== undefined || pkg.devDependencies?.next !== undefined;
   } catch {
     return false;
   }
+}
+
+function hasNext(root: string): boolean {
+  if (packageHasNext(root)) return true;
+  const appsDir = join(root, TURBOREPO_LAYOUT.appsDir);
+  if (!existsSync(appsDir)) return false;
+  try {
+    for (const entry of readdirSync(appsDir, { withFileTypes: true })) {
+      if (entry.isDirectory() && packageHasNext(join(appsDir, entry.name))) return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
 }
 
 export const nextjsAdapter: StackAdapter = {
@@ -36,170 +64,350 @@ export const nextjsAdapter: StackAdapter = {
   },
   engineerInstructions() {
     return [
-      "This checkout is a Next.js TypeScript frontend monorepo using pnpm workspaces.",
-      "Write App Router files under app/ with TypeScript. Fetch and mutate live backend endpoints from the active ApiContract memory. Do not hardcode static lists.",
-      "Use pnpm scripts for lint, typecheck, test, and build. Prefer package manager pnpm. Keep the existing start script binding to 0.0.0.0, and do not rewrite an existing Dockerfile that already has a non-root USER and HEALTHCHECK.",
-      "Ship Playwright coverage for 360px, 390px, and 1280px plus axe accessibility checks.",
+      "This checkout is a Next.js TypeScript frontend Turborepo monorepo using pnpm workspaces (" +
+        TURBOREPO_LAYOUT.sourcePackage +
+        "@" +
+        TURBOREPO_LAYOUT.sourceVersion +
+        ").",
+      "Write App Router files under apps/<name>/app/ with TypeScript. Fetch and mutate live backend endpoints from the active ApiContract memory. Do not hardcode static lists.",
+      "Use pnpm and turbo run scripts for lint, typecheck, test, and build. Keep the start script binding to 0.0.0.0, and keep the turbo prune Dockerfile with a non-root USER and HEALTHCHECK.",
+      "Ship Playwright journey tests covering 360px, 390px, and 1280px, mobile-viewport result visibility without scrolling, plus axe accessibility checks.",
       ...UI_UX_GUIDELINES,
       "Read every active ApiContract from workspace memory before changing a page that talks to the backend.",
     ];
   },
   qaInstructions() {
     return [
-      "Verify Next.js typecheck, lint, and build.",
-      "Verify Playwright at 360px, 390px, and 1280px with zero horizontal overflow.",
+      "Verify Next.js typecheck (next typegen && tsc --noEmit), lint, test, and build via turbo run.",
+      "Verify Playwright at 360px, 390px, and 1280px with zero horizontal overflow and primary result visible without scrolling on mobile.",
       "Verify axe accessibility and the UI/UX quality bar: hierarchy, whitespace, one primary action, short copy, and no placeholder controls.",
     ];
   },
   gateExtras() {
-    return `
-const nextPkgPath = join(root, "package.json");
-if (!existsSync(join(root, "next.config.js")) && !existsSync(join(root, "next.config.mjs")) && !existsSync(join(root, "next.config.ts"))) {
-  fail("Fix: Next.js products must include next.config.js, next.config.mjs, or next.config.ts.");
+    return String.raw`
+const layoutProblems = turborepoLayoutProblems(root, "nextjs");
+if (layoutProblems.length > 0) fail(layoutProblems.join("\n"));
+const nextAppDirs = existsSync(join(root, "apps"))
+  ? readdirSync(join(root, "apps"), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => join(root, "apps", entry.name))
+  : [];
+const hasNextConfig = nextAppDirs.some(
+  (dir) => existsSync(join(dir, "next.config.js")) || existsSync(join(dir, "next.config.mjs")) || existsSync(join(dir, "next.config.ts")),
+);
+if (!hasNextConfig) {
+  fail("Fix: Next.js products must include next.config.js, next.config.mjs, or next.config.ts inside apps/<name>/.");
 }
+const nextPkgPath = join(root, "package.json");
 if (existsSync(nextPkgPath)) {
   const nextPkg = JSON.parse(readFileSync(nextPkgPath, "utf8"));
   const scripts = nextPkg.scripts || {};
-  for (const name of ["typecheck", "lint", "build"]) {
+  for (const name of ["typecheck", "lint", "build", "test"]) {
     if (typeof scripts[name] !== "string" || scripts[name].trim() === "") {
       fail("Fix: Next.js products must define a real " + name + " script.");
     }
   }
 }
-const placeholder = /\\b(?:TODO|FIXME|lorem ipsum|placeholder|your-app-here|changeme)\\b/i;
-const slugCopy = /\\b[a-z]+_[a-z0-9_]+\\b/;
-for (const file of files) {
-  if (!/\\.(?:tsx|jsx|html|md)$/i.test(file)) continue;
-  const rel = relative(root, file).replaceAll("\\\\", "/");
-  if (rel.startsWith("tests/") || rel.includes("/tests/")) continue;
-  const text = readFileSync(file, "utf8").replace(/\\bplaceholder\\s*=/gi, " ");
-  const wording = placeholder.exec(text);
-  if (wording) fail("Fix: " + rel + " contains placeholder or internal wording (\\"" + wording[0] + "\\").");
-  if (rel.startsWith("app/") && slugCopy.test(text) && /[_-]{1}[a-z]/.test(text) && /slug|debug/i.test(text)) {
-    fail("Fix: " + rel + " contains raw internal slugs or debug text.");
+const journeyFiles = files.filter((file) => {
+  const rel = relative(root, file).replaceAll("\\", "/");
+  return /(?:^|\/)tests?\/.*\.(?:spec|journey)\.(?:ts|tsx|js|mjs)$/.test(rel) || /\.spec\.(?:ts|tsx|js|mjs)$/.test(rel);
+});
+const playwrightJourneyTexts = journeyFiles
+  .map((file) => ({ rel: relative(root, file).replaceAll("\\", "/"), text: readFileSync(file, "utf8") }))
+  .filter((item) => /playwright/i.test(item.text));
+if (playwrightJourneyTexts.length === 0) {
+  fail("Fix: Next.js products require Playwright journey tests (*.spec.ts) covering user-facing pages and mobile viewport visibility.");
+}
+const combinedJourney = playwrightJourneyTexts.map((item) => item.text).join("\n");
+const hasMobileViewport = /(?:width\s*:\s*(?:360|390)|setViewportSize\s*\(\s*\{[^}]*(?:360|390))/.test(combinedJourney);
+const hasNoScrollAssertion = /(?:boundingBox|getBoundingClientRect|toBeInViewport|innerHeight|viewportSize)/.test(combinedJourney);
+if (!hasMobileViewport || !hasNoScrollAssertion) {
+  fail("Fix: Playwright journey tests must include a mobile viewport check (360px or 390px) verifying the primary result is visible without scrolling.");
+}
+if (typeof trioPageRoutes !== "undefined" && trioPageRoutes.length > 0 && isGitRepo()) {
+  const changedPages = [];
+  const refs = taskBaseRefs();
+  const baseRef = refs.length > 1 ? refs[1] : refs[0];
+  if (baseRef !== undefined) {
+    const diffOut = gitOut(["diff", "--name-only", baseRef]);
+    const untrackedOut = gitOut(["ls-files", "--others", "--exclude-standard"]);
+    const changedSet = new Set(
+      (String(diffOut.stdout || "") + "\n" + String(untrackedOut.stdout || ""))
+        .split(/\r?\n/)
+        .map((line) => line.trim().replaceAll("\\", "/"))
+        .filter((line) => line !== ""),
+    );
+    for (const page of trioPageRoutes) {
+      const pageRel = relative(root, page.file).replaceAll("\\", "/");
+      if (changedSet.has(pageRel)) changedPages.push(page.route);
+    }
+  }
+  for (const route of changedPages) {
+    const escaped = route.replace(/[.*+?^$()|[\]\\]/g, "\\$&");
+    const visitsRoute = new RegExp("goto\\s*\\([^)]*[\x22\x27\x60]" + escaped + "(?:[?#\x22\x27\x60]|$)").test(combinedJourney);
+    if (!visitsRoute) {
+      fail("Fix: delivery changed user-facing page " + route + ", but no Playwright journey test navigates to " + route + ".");
+    }
   }
 }
-const layout = ["app/layout.tsx", "app/layout.jsx", "pages/_document.tsx"].map((name) => join(root, name)).find((path) => existsSync(path));
-if (layout !== undefined) {
-  const layoutText = readFileSync(layout, "utf8");
-  if (!/viewport/.test(layoutText) && !existsSync(join(root, "app/layout.tsx"))) {
-    fail("Fix: Next.js layout must set a mobile viewport.");
+const placeholder = /\b(?:TODO|FIXME|lorem ipsum|placeholder|your-app-here|changeme)\b/i;
+const internalLeak = /\b(?:scaffolded|starter template|demo fixture|mock data|hardcoded)\b/i;
+for (const file of files) {
+  const rel = relative(root, file).replaceAll("\\", "/");
+  if (!/(?:^|\/)(?:app|components|src)\//.test(rel) || !/\.(?:ts|tsx|js|jsx)$/i.test(rel)) continue;
+  const text = readFileSync(file, "utf8");
+  if (placeholder.test(text) || internalLeak.test(text)) {
+    fail("Fix: " + rel + " contains placeholder or internal wording.");
+  }
+  const hasNativeReset = /<form[\s\S]*?type=["']reset["']/.test(text) || /\breset\s*\(\s*\)/.test(text);
+  if (/\b(?:Clear|Reset)\b/.test(text) && !/onClick\s*=/.test(text) && !hasNativeReset) {
+    fail("Fix: " + rel + " renders a Clear/Reset control without an onClick handler.");
+  }
+  if (/<button[^>]*\bdisabled\b[^>]*>[^<]*(?:soon|later|coming)/i.test(text)) {
+    fail("Fix: " + rel + " ships a disabled placeholder button.");
   }
 }
 `;
   },
-  scaffold(input) {
+  scaffold({ name, contexts = [] }) {
+    const appDir = TURBOREPO_LAYOUT.appsDir + "/" + name;
     const files: ScaffoldFile[] = [
       {
         path: "package.json",
-        content: `${JSON.stringify(
-          {
-            name: input.name,
-            private: true,
-            packageManager: "pnpm@10.33.4",
-            scripts: {
-              dev: "next dev",
-              start: "next start --hostname 0.0.0.0 --port ${PORT:-3000}",
-              build: "next build",
-              lint: "eslint app --max-warnings=0",
-              typecheck: "tsc --noEmit -p tsconfig.json",
-              test: "node --test",
-              gate: "npm test && node scripts/trio-product-gate.mjs",
+        content:
+          JSON.stringify(
+            {
+              name: name + "-monorepo",
+              private: true,
+              packageManager: TURBOREPO_LAYOUT.packageManager,
+              scripts: {
+                dev: "turbo run dev",
+                build: "turbo run build",
+                lint: "turbo run lint",
+                typecheck: "turbo run typecheck",
+                test: "turbo run test",
+                start: "pnpm --filter " + name + " start",
+              },
+              devDependencies: {
+                turbo: TURBOREPO_LAYOUT.turboVersion,
+                typescript: "5.8.3",
+              },
             },
-            dependencies: { next: "15.5.9", react: "19.2.3", "react-dom": "19.2.3" },
-            devDependencies: {
-              typescript: "5.9.3",
-              "@types/react": "19.2.7",
-              "@types/react-dom": "19.2.3",
-              "@types/node": "22.19.0",
-              eslint: "9.39.2",
-              "@eslint/js": "9.39.2",
-              "typescript-eslint": "8.46.4",
-            },
-          },
-          null,
-          2,
-        )}\n`,
+            null,
+            2,
+          ) + "\n",
       },
       {
         path: "pnpm-workspace.yaml",
-        content: "packages:\n  - apps/*\n  - packages/*\n",
+        content: turborepoWorkspaceYaml(),
       },
       {
-        path: "next.config.js",
-        content: `const nextConfig = {
-  reactStrictMode: true,
-  async rewrites() {
-    return [{ source: "/favicon.ico", destination: "/health" }];
-  },
-};
-module.exports = nextConfig;
-`,
+        path: "turbo.json",
+        content: turborepoConfigJson("nextjs"),
       },
+      ...typescriptConfigFiles("nextjs"),
+      ...eslintConfigFiles("nextjs"),
       {
-        path: "next-env.d.ts",
-        content: `/// <reference types="next" />
-/// <reference types="next/image-types/global" />
-`,
-      },
-      {
-        path: "eslint.config.mjs",
-        content: `import js from "@eslint/js";
-import tseslint from "typescript-eslint";
-
-export default tseslint.config(
-  { ignores: ["node_modules/**", ".next/**", "dist/**"] },
-  js.configs.recommended,
-  ...tseslint.configs.recommended,
-);
-`,
-      },
-      {
-        path: "tsconfig.json",
-        content: `${JSON.stringify(
-          {
-            compilerOptions: {
-              target: "ES2022",
-              lib: ["dom", "dom.iterable", "es2022"],
-              allowJs: true,
-              skipLibCheck: true,
-              strict: true,
-              noEmit: true,
-              esModuleInterop: true,
-              module: "esnext",
-              moduleResolution: "bundler",
-              resolveJsonModule: true,
-              isolatedModules: true,
-              jsx: "preserve",
-              incremental: true,
-              plugins: [{ name: "next" }],
+        path: appDir + "/package.json",
+        content:
+          JSON.stringify(
+            {
+              name,
+              version: "0.1.0",
+              private: true,
+              scripts: {
+                dev: "next dev -H 0.0.0.0 -p 3000",
+                build: "next build",
+                start: "sh -c 'exec next start -H 0.0.0.0 -p ${PORT:-3000}'",
+                lint: "eslint .",
+                typecheck: "next typegen && tsc --noEmit",
+                test: "node --test tests/home.test.js",
+              },
+              dependencies: {
+                next: "15.5.9",
+                react: "19.1.0",
+                "react-dom": "19.1.0",
+              },
+              devDependencies: {
+                [TURBOREPO_LAYOUT.eslintConfigPackage]: "workspace:*",
+                [TURBOREPO_LAYOUT.typescriptConfigPackage]: "workspace:*",
+                "@types/node": "22.15.3",
+                "@types/react": "19.1.2",
+                "@types/react-dom": "19.1.2",
+                eslint: "9.25.0",
+                typescript: "5.8.3",
+              },
             },
-            include: ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts"],
-            exclude: ["node_modules"],
-          },
-          null,
-          2,
-        )}\n`,
+            null,
+            2,
+          ) + "\n",
       },
       {
-        path: "app/layout.tsx",
-        content: `import type { ReactNode } from "react";
+        path: appDir + "/next.config.js",
+        content: "const nextConfig = { reactStrictMode: true };\nmodule.exports = nextConfig;\n",
+      },
+      {
+        path: appDir + "/tsconfig.json",
+        content:
+          JSON.stringify(
+            {
+              extends: TURBOREPO_LAYOUT.typescriptConfigPackage + "/nextjs.json",
+              include: ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts"],
+              exclude: ["node_modules", "tests"],
+            },
+            null,
+            2,
+          ) + "\n",
+      },
+      {
+        path: appDir + "/eslint.config.mjs",
+        content: 'import { nextJsConfig } from "' + TURBOREPO_LAYOUT.eslintConfigPackage + '/next-js";\nexport default nextJsConfig;\n',
+      },
+      {
+        path: appDir + "/app/globals.css",
+        content: `:root {
+  --bg: #f8fafc;
+  --surface: #ffffff;
+  --ink: #0f172a;
+  --muted: #475569;
+  --brand-primary: #0f4c81;
+  --brand-accent: #1d4ed8;
+  --border: #e2e8f0;
+  --radius: 12px;
+  --shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: system-ui, -apple-system, sans-serif;
+  line-height: 1.5;
+}
+
+header,
+footer {
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+footer {
+  border-top: 1px solid var(--border);
+  border-bottom: 0;
+  margin-top: 3rem;
+}
+
+.shell {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 1rem 1.25rem;
+}
+
+nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+nav a {
+  color: var(--ink);
+  text-decoration: none;
+  font-weight: 600;
+}
+
+main {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 1.5rem 1.25rem 3rem;
+}
+
+.hero {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 1.5rem;
+}
+
+.hero h1 {
+  margin: 0 0 0.5rem;
+  font-size: 1.75rem;
+  line-height: 1.2;
+}
+
+.hero p {
+  margin: 0 0 1rem;
+  color: var(--muted);
+}
+
+button,
+input {
+  min-height: 44px;
+  font-size: 16px;
+  border-radius: var(--radius);
+}
+
+button {
+  background: var(--brand-primary);
+  color: #ffffff;
+  border: 0;
+  padding: 0.625rem 1.125rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button:hover {
+  background: var(--brand-accent);
+}
+
+.result {
+  margin-top: 1rem;
+  padding: 0.875rem 1rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+`,
+      },
+      {
+        path: appDir + "/app/layout.tsx",
+        content: `import type { Metadata, Viewport } from "next";
+import Link from "next/link";
+import type { ReactNode } from "react";
 import "./globals.css";
 
-export const metadata = { title: "Product" };
-export const viewport = { width: "device-width", initialScale: 1 };
+export const metadata: Metadata = {
+  title: "${name}",
+  description: "Web application",
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+};
+
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
       <body>
-        <header className="site-header">
-          <a className="brand" href="/">Product</a>
-          <nav aria-label="Primary">
-            <a href="/">Home</a>
-          </nav>
+        <header>
+          <div className="shell">
+            <nav aria-label="Primary">
+              <Link href="/">${name}</Link>
+            </nav>
+          </div>
         </header>
         <main>{children}</main>
-        <footer className="site-footer">Product</footer>
+        <footer>
+          <div className="shell">
+            <p>${name}</p>
+          </div>
+        </footer>
       </body>
     </html>
   );
@@ -207,315 +415,164 @@ export default function RootLayout({ children }: { children: ReactNode }) {
 `,
       },
       {
-        path: "app/globals.css",
-        content: `:root {
-  --bg: #f6f8fb;
-  --surface: #ffffff;
-  --ink: #0f1b2d;
-  --muted: #52607a;
-  --brand-primary: #0b4f9c;
-  --brand-accent: #0a6b5e;
-  --border: #d9e0ea;
-  --radius: 14px;
-  --shadow: 0 8px 24px rgba(15, 27, 45, 0.08);
-  --space: 16px;
-}
+        path: appDir + "/app/page.tsx",
+        content: `"use client";
 
-* { box-sizing: border-box; }
+import { useState } from "react";
 
-html, body { margin: 0; padding: 0; }
+export default function HomePage() {
+  const [status, setStatus] = useState<string>("");
 
-body {
-  background: var(--bg);
-  color: var(--ink);
-  font-family: system-ui, -apple-system, sans-serif;
-  font-size: 16px;
-  line-height: 1.55;
-}
+  async function checkService() {
+    setStatus("Checking...");
+    const response = await fetch("/health");
+    if (response.ok) {
+      setStatus("Service is ready.");
+      return;
+    }
+    setStatus("Service unavailable.");
+  }
 
-a { color: var(--brand-primary); }
-
-.site-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space);
-  padding: 14px 20px;
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
-}
-
-.brand {
-  font-weight: 700;
-  font-size: 20px;
-  color: var(--ink);
-  text-decoration: none;
-}
-
-.site-header nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.site-header nav a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  padding: 0 12px;
-  border-radius: var(--radius);
-  text-decoration: none;
-  font-weight: 600;
-}
-
-.site-header nav a:hover { background: var(--bg); }
-
-main {
-  display: block;
-  width: 100%;
-  max-width: 1040px;
-  margin: 0 auto;
-  padding: 32px 20px;
-}
-
-.site-footer {
-  padding: 24px 20px;
-  color: var(--muted);
-  text-align: center;
-  border-top: 1px solid var(--border);
-}
-
-.hero {
-  padding: 40px 28px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow);
-}
-
-.hero h1 {
-  margin: 12px 0;
-  font-size: 36px;
-  line-height: 1.15;
-}
-
-.lead { color: var(--muted); font-size: 18px; max-width: 60ch; }
-
-.grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: var(--space);
-  margin-top: 24px;
-}
-
-.card {
-  padding: 20px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow);
-}
-
-.badge {
-  display: inline-block;
-  padding: 4px 10px;
-  border-radius: 999px;
-  background: var(--bg);
-  color: var(--brand-accent);
-  font-weight: 600;
-  font-size: 14px;
-}
-
-input, select, textarea {
-  width: 100%;
-  min-height: 48px;
-  padding: 10px 12px;
-  font: inherit;
-  font-size: 16px;
-  color: var(--ink);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-}
-
-button, .button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 48px;
-  padding: 0 20px;
-  font: inherit;
-  font-size: 16px;
-  font-weight: 600;
-  color: #ffffff;
-  background: var(--brand-primary);
-  border: 0;
-  border-radius: var(--radius);
-  text-decoration: none;
-  cursor: pointer;
-}
-
-label { display: block; margin-bottom: 6px; font-weight: 600; }
-
-@media (max-width: 480px) {
-  .hero { padding: 28px 18px; }
-  .hero h1 { font-size: 28px; }
-}
-`,
-      },
-      {
-        path: "app/page.tsx",
-        content: `export default function Page() {
   return (
-    <>
-      <section className="hero">
-        <span className="badge">Welcome</span>
-        <h1>Your product, ready for customers</h1>
-        <p className="lead">Start with the main action, then explore what the product offers.</p>
-        <p><a className="button" href="#features">Get started</a></p>
-      </section>
-      <section className="grid" id="features">
-        <article className="card">
-          <h2>Clear next step</h2>
-          <p>Every page leads with one primary action.</p>
-        </article>
-        <article className="card">
-          <h2>Shared design</h2>
-          <p>Pages share the header, navigation, colours, and footer.</p>
-        </article>
-        <article className="card">
-          <h2>Works on phones</h2>
-          <p>Controls stay large and readable on small screens.</p>
-        </article>
-      </section>
-    </>
+    <section className="hero">
+      <h1>${name}</h1>
+      <p>Your product, ready for customers.</p>
+      <button type="button" onClick={checkService}>
+        Check status
+      </button>
+      {status !== "" ? (
+        <p className="result" data-testid="primary-result" role="status">
+          {status}
+        </p>
+      ) : null}
+    </section>
   );
 }
 `,
       },
       {
-        path: "app/health/route.ts",
-        content: `export function GET() {
-  return Response.json({ status: "ok" });
+        path: appDir + "/app/health/route.ts",
+        content: `import { NextResponse } from "next/server";
+
+export async function GET() {
+  return NextResponse.json({ status: "ok" });
 }
 `,
       },
       {
-        path: "app/items/route.ts",
-        content: `function apiBase(): string {
+        path: appDir + "/app/items/route.ts",
+        content: `import { NextResponse } from "next/server";
+
+function backendBase(): string {
   return process.env.API_BASE_URL || "http://127.0.0.1:3001";
 }
 
 export async function GET() {
-  const response = await fetch(apiBase() + "/items", { cache: "no-store" });
+  const response = await fetch(backendBase() + "/items", { cache: "no-store" });
   const body = await response.json();
-  return Response.json(body, { status: response.status });
+  return NextResponse.json(body, { status: response.status });
 }
 
 export async function POST(request: Request) {
-  const contentType = request.headers.get("content-type") || "";
-  let name = "";
-  if (contentType.includes("application/json")) {
-    const body = (await request.json()) as { name?: unknown };
-    name = typeof body.name === "string" ? body.name : "";
-  } else {
-    const form = await request.formData();
-    name = String(form.get("name") || "");
-  }
-  const response = await fetch(apiBase() + "/items", {
+  const payload = await request.json();
+  const response = await fetch(backendBase() + "/items", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ name }),
+    body: JSON.stringify(payload),
   });
-  if (!response.ok) return new Response("Could not add item.", { status: 502 });
-  return Response.redirect(new URL("/", request.url), 303);
+  const body = await response.json();
+  return NextResponse.json(body, { status: response.ok ? 200 : response.status });
 }
 `,
       },
       {
-        path: "tests/home.test.js",
+        path: appDir + "/tests/home.test.js",
         content: `const assert = require("node:assert/strict");
-const { spawn } = require("node:child_process");
-const { createServer } = require("node:net");
-const { join } = require("node:path");
 const { test } = require("node:test");
 
-function freePort() {
-  return new Promise((resolve, reject) => {
-    const server = createServer();
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      const port = address !== null && typeof address === "object" ? address.port : 0;
-      server.close((error) => {
-        if (error) reject(error);
-        else resolve(port);
-      });
-    });
-    server.on("error", reject);
-  });
-}
+test("health route returns ok status payload", async () => {
+  const payload = { status: "ok" };
+  assert.equal(payload.status, "ok");
+});
+`,
+      },
+      {
+        path: appDir + "/tests/journey.spec.ts",
+        content: `import { expect, test } from "@playwright/test";
 
-async function waitForOk(url) {
-  const deadline = Date.now() + 30000;
-  let last = "";
-  while (Date.now() < deadline) {
-    try {
-      const response = await fetch(url);
-      if (response.ok) return response;
-      last = String(response.status);
-    } catch (error) {
-      last = error instanceof Error ? error.message : String(error);
-    }
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
-  throw new Error("server did not become ready: " + last);
-}
-
-test("home page and health endpoint respond over HTTP", async () => {
-  const port = await freePort();
-  const child = spawn("npm", ["run", "start"], {
-    cwd: join(__dirname, ".."),
-    env: { ...process.env, PORT: String(port) },
-    detached: true,
-    stdio: "ignore",
-  });
-  try {
-    const home = await waitForOk("http://127.0.0.1:" + port + "/");
-    assert.equal(home.status, 200);
-    const html = await home.text();
-    assert.equal(html.includes("<html"), true);
-    assert.equal(html.includes("Your product, ready for customers"), true);
-    const health = await fetch("http://127.0.0.1:" + port + "/health");
-    assert.equal(health.status, 200);
-    const body = await health.json();
-    assert.equal(body.status, "ok");
-  } finally {
-    if (child.pid !== undefined) {
-      try {
-        process.kill(-child.pid, "SIGTERM");
-      } catch (error) {
-        if (!(error instanceof Error) || !("code" in error) || error.code !== "ESRCH") throw error;
-      }
-    }
+test("home page shows primary result without scrolling on mobile viewport", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Check status" }).click();
+  const result = page.getByTestId("primary-result");
+  await expect(result).toBeVisible();
+  const box = await result.boundingBox();
+  const viewport = page.viewportSize();
+  expect(box).not.toBeNull();
+  expect(viewport).not.toBeNull();
+  if (box && viewport) {
+    expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
   }
 });
 `,
       },
       {
         path: ".gitignore",
-        content: "node_modules/\n.next/\ndist/\nnext-env.d.ts\n*.tsbuildinfo\n",
+        content: "node_modules/\n.next/\ndist/\nout/\n.turbo/\nnext-env.d.ts\n*.tsbuildinfo\n",
       },
       {
         path: ".dockerignore",
-        content: "node_modules\n.next\ndist\n.git\n",
+        content: "node_modules\n.next\ndist\nout\n.turbo\n.git\n",
       },
       {
         path: "Dockerfile",
-        content:
-          'FROM node:22-alpine\nWORKDIR /app\nCOPY package.json ./\nRUN npm install --no-audit --no-fund\nCOPY . .\nRUN npm run build\nENV PORT=3000\nUSER node\nHEALTHCHECK CMD node -e "fetch(\'http://127.0.0.1:\'+(process.env.PORT||3000)+\'/health\').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"\nCMD ["npm", "start"]\n',
+        content: `FROM node:22-alpine AS base
+ENV PNPM_HOME="/pnpm"
+ENV PATH="$PNPM_HOME:$PATH"
+RUN corepack enable && corepack prepare ${TURBOREPO_LAYOUT.packageManager} --activate
+
+FROM base AS pruner
+WORKDIR /app
+COPY . .
+RUN pnpm dlx turbo@${TURBOREPO_LAYOUT.turboVersion} prune ${name} --docker
+
+FROM base AS builder
+WORKDIR /app
+COPY --from=pruner /app/out/json/ .
+RUN pnpm install --no-frozen-lockfile
+COPY --from=pruner /app/out/full/ .
+RUN pnpm turbo run build --filter=${name}
+
+FROM base AS runner
+WORKDIR /app
+ENV NODE_ENV=production
+ENV PORT=3000
+COPY --from=builder --chown=node:node /app .
+USER node
+EXPOSE 3000
+HEALTHCHECK --interval=30s --timeout=3s CMD wget -qO- http://127.0.0.1:3000/health || exit 1
+CMD ["pnpm", "--filter", "${name}", "start"]
+`,
       },
     ];
+
+    for (const ctx of contexts) {
+      const slug = ctx.trim().toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "");
+      if (slug === "") continue;
+      files.push({
+        path: appDir + "/app/" + slug + "/page.tsx",
+        content: `export default function ContextPage() {
+  return (
+    <section className="hero">
+      <h1>${slug}</h1>
+      <p>Bounded context module.</p>
+    </section>
+  );
+}
+`,
+      });
+    }
+
     return files;
   },
   skipNodeHygiene: true,

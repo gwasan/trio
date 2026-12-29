@@ -7,6 +7,7 @@ import { dirname, join, relative } from "node:path";
 import { readCharterSnapshot, writeCharterSnapshot } from "./charter.ts";
 import ts from "typescript";
 import { resolveStackAdapter } from "./adapters/index.ts";
+import { turborepoCharterEntries } from "./turborepo-layout.ts";
 import { loadProductPolicyFile, type QualityTools } from "./policy.ts";
 
 const HARDCODED_PORT = /(?:listen\s*\(\s*(?:3000|8080)\b)|(?::(?:3000|8080)\b)|(?:PORT\s*(?:\|\||\?\?|=)\s*(?:3000|8080)\b)/;
@@ -26,7 +27,7 @@ function walkFiles(root: string, found: string[]): void {
     const dir = stack.pop();
     if (dir === undefined) continue;
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      if (entry.name === "node_modules" || entry.name === ".git" || entry.name === "dist" || entry.name === ".next") continue;
+      if (entry.name === "node_modules" || entry.name === ".git" || entry.name === "dist" || entry.name === ".next" || entry.name === ".turbo" || entry.name === "out") continue;
       const path = join(dir, entry.name);
       if (entry.isDirectory()) {
         stack.push(path);
@@ -45,15 +46,15 @@ function isTestFile(root: string, path: string): boolean {
   return /(?:^|\/)tests?\//.test(rel);
 }
 
-function isNextjsRepo(root: string): boolean {
+function isNextjsDir(dir: string): boolean {
   if (
-    existsSync(join(root, "next.config.js")) ||
-    existsSync(join(root, "next.config.mjs")) ||
-    existsSync(join(root, "next.config.ts"))
+    existsSync(join(dir, "next.config.js")) ||
+    existsSync(join(dir, "next.config.mjs")) ||
+    existsSync(join(dir, "next.config.ts"))
   ) {
     return true;
   }
-  const pkgPath = join(root, "package.json");
+  const pkgPath = join(dir, "package.json");
   if (!existsSync(pkgPath)) return false;
   try {
     const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as {
@@ -64,6 +65,20 @@ function isNextjsRepo(root: string): boolean {
   } catch {
     return false;
   }
+}
+
+function isNextjsRepo(root: string): boolean {
+  if (isNextjsDir(root)) return true;
+  const appsDir = join(root, "apps");
+  if (!existsSync(appsDir)) return false;
+  try {
+    for (const entry of readdirSync(appsDir, { withFileTypes: true })) {
+      if (entry.isDirectory() && isNextjsDir(join(appsDir, entry.name))) return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
 }
 
 export function packageUsesNodeTest(root: string): boolean {
@@ -336,7 +351,7 @@ export function generatedTestProblems(root: string): string[] {
     if (!/\.(?:js|mjs|cjs|ts)$/i.test(path)) continue;
     const rel = relative(root, path).replaceAll("\\", "/");
     const text = readFileSync(path, "utf8");
-    if (!NODE_TEST_IMPORT.test(text)) {
+    if (!NODE_TEST_IMPORT.test(text) && !/@playwright\/test/.test(text)) {
       problems.push(`Fix: ${rel} must import test helpers from node:test.`);
     }
     if (JEST_HOOK.test(text)) {
@@ -607,7 +622,11 @@ export async function bootProductHttp(root: string): Promise<{ ok: boolean; out:
 }
 
 export function productGateScript(stack = "node"): string {
-  return stampGateScript(productGateScriptBody(stack).replace("/*TRIO_CONTRACT_ANALYSIS*/", () => contractAnalysisSource()));
+  return stampGateScript(
+    productGateScriptBody(stack)
+      .replace("/*TRIO_CONTRACT_ANALYSIS*/", () => contractAnalysisSource())
+      .replace("/*TRIO_TURBOREPO_LAYOUT*/", () => (stack === "nextjs" || stack === "nestjs" ? turborepoLayoutSource() : "")),
+  );
 }
 
 function contractAnalysisSource(): string {
@@ -617,6 +636,15 @@ function contractAnalysisSource(): string {
   const js = compiled ? source : ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, removeComments: true } }).outputText;
   const body = js.replace(/^export\s+/gm, "").replace(/^import\s[^;]*;\s*$/gm, "");
   return "const { extractFrontendCalls, compareCalls, backendContract, backendCodeRoutes, readOpenApiDocument } = (() => {\n" + body + "\nreturn { extractFrontendCalls, compareCalls, backendContract, backendCodeRoutes, readOpenApiDocument };\n})();";
+}
+
+function turborepoLayoutSource(): string {
+  const sourceUrl = new URL("./turborepo-layout.ts", import.meta.url);
+  const compiled = !existsSync(sourceUrl);
+  const source = readFileSync(compiled ? new URL("./turborepo-layout.js", import.meta.url) : sourceUrl, "utf8");
+  const js = compiled ? source : ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, removeComments: true } }).outputText;
+  const body = js.replace(/^export\s+/gm, "").replace(/^import\s[^;]*;\s*$/gm, "");
+  return "const { TURBOREPO_LAYOUT, turborepoLayoutProblems } = (() => {\n" + body + "\nreturn { TURBOREPO_LAYOUT, turborepoLayoutProblems };\n})();";
 }
 
 function stampGateScript(body: string): string {
@@ -640,6 +668,7 @@ import { dirname, join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 
 /*TRIO_CONTRACT_ANALYSIS*/
+/*TRIO_TURBOREPO_LAYOUT*/
 
 const TRIO_GATE_SHA256 = "";
 
@@ -724,7 +753,7 @@ function commentsIn(text) {
 function walk(dir, files) {
   if (!existsSync(dir)) return;
   for (const name of readdirSync(dir, { withFileTypes: true })) {
-    if (name.name === "node_modules" || name.name === ".git" || name.name === "dist" || name.name === ".next") continue;
+    if (name.name === "node_modules" || name.name === ".git" || name.name === "dist" || name.name === ".next" || name.name === ".turbo" || name.name === "out") continue;
     const path = join(dir, name.name);
     if (name.isDirectory()) walk(path, files);
     else files.push(path);
@@ -1138,9 +1167,22 @@ if (existsSync(join(root, "app")) && (existsSync(join(root, "next.config.js")) |
     }
   };
   collectPages(join(root, "app"), [], false);
+  if (existsSync(join(root, "apps"))) {
+    for (const appEntry of readdirSync(join(root, "apps"), { withFileTypes: true })) {
+      if (appEntry.isDirectory()) collectPages(join(root, "apps", appEntry.name, "app"), [], false);
+    }
+  }
   trioPageRoutes.sort((a, b) => a.route.localeCompare(b.route));
   const trioPageRouteSet = new Set(trioPageRoutes.map((page) => page.route));
-  const layoutPath = ["app/layout.tsx", "app/layout.jsx"].map((name) => join(root, name)).find((path) => existsSync(path));
+  const layoutCandidates = ["app/layout.tsx", "app/layout.jsx"].map((name) => join(root, name));
+  if (existsSync(join(root, "apps"))) {
+    for (const appEntry of readdirSync(join(root, "apps"), { withFileTypes: true })) {
+      if (appEntry.isDirectory()) {
+        layoutCandidates.push(join(root, "apps", appEntry.name, "app/layout.tsx"), join(root, "apps", appEntry.name, "app/layout.jsx"));
+      }
+    }
+  }
+  const layoutPath = layoutCandidates.find((path) => existsSync(path));
   const layoutText = layoutPath === undefined ? "" : readFileSync(layoutPath, "utf8");
   const cssImport = /import\\s+["'][^"']+\\.css["']/;
   const cssImported = cssImport.test(layoutText) || files.some((file) => /\\.(?:tsx|jsx)$/i.test(file) && cssImport.test(readFileSync(file, "utf8")));
@@ -1224,6 +1266,10 @@ for (const name of ["typecheck", "lint", "build"]) {
   }
 }
 if (existsSync(join(root, "tsconfig.json"))) {
+  const nextBin = join(root, "node_modules/next/dist/bin/next");
+  if (existsSync(nextBin) && (existsSync(join(root, "next.config.js")) || existsSync(join(root, "next.config.mjs")) || existsSync(join(root, "next.config.ts")))) {
+    spawnSync(process.execPath, [nextBin, "typegen"], { cwd: root, encoding: "utf8", env: process.env, timeout: 120000 });
+  }
   const tsc = resolveTsc();
   if (tsc === undefined) fail("Fix: TypeScript is required for typecheck.");
   const typed = spawnSync(process.execPath, [tsc, "--noEmit", "-p", "tsconfig.json"], { cwd: root, encoding: "utf8", env: process.env });
@@ -1323,7 +1369,15 @@ try {
     return false;
   };
   const origin = "http://127.0.0.1:" + port;
-  const trioLayoutFile = ["app/layout.tsx", "app/layout.jsx"].map((name) => join(root, name)).find((path) => existsSync(path));
+  const trioLayoutCandidates = ["app/layout.tsx", "app/layout.jsx"].map((name) => join(root, name));
+  if (existsSync(join(root, "apps"))) {
+    for (const appEntry of readdirSync(join(root, "apps"), { withFileTypes: true })) {
+      if (appEntry.isDirectory()) {
+        trioLayoutCandidates.push(join(root, "apps", appEntry.name, "app/layout.tsx"), join(root, "apps", appEntry.name, "app/layout.jsx"));
+      }
+    }
+  }
+  const trioLayoutFile = trioLayoutCandidates.find((path) => existsSync(path));
   const layoutHasClient = trioLayoutFile !== undefined && fileHasUseClient(trioLayoutFile, new Set());
   const htmlTargets = typeof trioPageRoutes !== "undefined" && trioPageRoutes.length > 0
     ? trioPageRoutes
@@ -1708,10 +1762,14 @@ export function attachProductGate(
   const charter = typeof charterOrStack === "string" ? [] : charterOrStack;
   const resolvedStack = typeof charterOrStack === "string" ? charterOrStack : stack;
   const written: string[] = [];
-  const snapshot = writeCharterSnapshot(root, charter);
-  if (snapshot !== undefined) written.push(snapshot);
   const policy = loadProductPolicyFile(root);
   const adapter = resolveStackAdapter(resolvedStack, root);
+  const mergedCharter =
+    adapter.id === "nextjs" || adapter.id === "nestjs"
+      ? [...charter, ...turborepoCharterEntries().filter((entry) => !charter.some((item) => item.title === entry.title))]
+      : charter;
+  const snapshot = writeCharterSnapshot(root, mergedCharter);
+  if (snapshot !== undefined) written.push(snapshot);
   const workflowPath = join(root, ".github/workflows/trio-product-gate.yml");
   mkdirSync(dirname(workflowPath), { recursive: true });
   writeFileSync(workflowPath, workflowText(policy.qualityTools));

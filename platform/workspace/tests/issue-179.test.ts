@@ -34,12 +34,9 @@ function gateEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
 }
 
 function installProduct(checkout: string): void {
-  const ran = spawnSync("npm", ["install", "--no-audit", "--no-fund"], {
-    cwd: checkout,
-    encoding: "utf8",
-    timeout: 180_000,
-    env: gateEnv(),
-  });
+  const ran = existsSync(join(checkout, "pnpm-workspace.yaml"))
+    ? spawnSync("pnpm", ["install", "--no-frozen-lockfile"], { cwd: checkout, encoding: "utf8", timeout: 180_000, env: gateEnv() })
+    : spawnSync("npm", ["install", "--no-audit", "--no-fund"], { cwd: checkout, encoding: "utf8", timeout: 180_000, env: gateEnv() });
   assert.equal(ran.status, 0, `${ran.stdout}\n${ran.stderr}`);
 }
 
@@ -202,30 +199,30 @@ test("trio generate writes Next.js and NestJS monorepos from config", () => {
     );
     const generated = generateWorkspaceProducts(root);
     assert.deepEqual(generated.products, ["web", "api"]);
-    assert.equal(readFileSync(join(root, "products/web/next.config.js"), "utf8").includes("reactStrictMode"), true);
-    assert.equal(readFileSync(join(root, "products/api/nest-cli.json"), "utf8").includes("sourceRoot"), true);
+    assert.equal(readFileSync(join(root, "products/web/apps/web/next.config.js"), "utf8").includes("reactStrictMode"), true);
+    assert.equal(readFileSync(join(root, "products/api/apps/api/nest-cli.json"), "utf8").includes("sourceRoot"), true);
     assert.equal(readFileSync(join(root, "products/web/scripts/trio-product-gate.mjs"), "utf8").includes("360"), true);
     assert.equal(readFileSync(join(root, "products/api/scripts/trio-product-gate.mjs"), "utf8").includes("nest-cli.json"), true);
     const webPkg = readFileSync(join(root, "products/web/package.json"), "utf8");
     const apiPkg = readFileSync(join(root, "products/api/package.json"), "utf8");
     assert.equal(webPkg.includes("process.exit(0)"), false);
     assert.equal(apiPkg.includes("process.exit(0)"), false);
-    assert.equal(webPkg.includes("tsc --noEmit"), true);
-    assert.equal(webPkg.includes("eslint"), true);
-    assert.equal(webPkg.includes("next build"), true);
-    assert.equal(apiPkg.includes("tsc --noEmit"), true);
-    assert.equal(apiPkg.includes("eslint"), true);
-    assert.equal(apiPkg.includes("nest build"), true);
+    assert.equal(webPkg.includes("turbo run typecheck"), true);
+    assert.equal(webPkg.includes("turbo run lint"), true);
+    assert.equal(webPkg.includes("turbo run build"), true);
+    assert.equal(apiPkg.includes("turbo run typecheck"), true);
+    assert.equal(apiPkg.includes("turbo run lint"), true);
+    assert.equal(apiPkg.includes("turbo run build"), true);
     assert.equal(existsSync(join(root, "products/web/server.js")), false);
     assert.equal(existsSync(join(root, "products/api/server.js")), false);
-    assert.equal(readFileSync(join(root, "products/web/app/page.tsx"), "utf8").includes("Live data from the backend"), false);
-    assert.equal(readFileSync(join(root, "products/web/app/page.tsx"), "utf8").includes('className="hero"'), true);
-    assert.equal(readFileSync(join(root, "products/web/app/layout.tsx"), "utf8").includes('import "./globals.css"'), true);
-    assert.equal(existsSync(join(root, "products/web/app/globals.css")), true);
-    assert.equal(readFileSync(join(root, "products/web/app/items/route.ts"), "utf8").includes("POST"), true);
-    assert.equal(readFileSync(join(root, "products/api/src/items.controller.ts"), "utf8").includes("@Post()"), true);
-    assert.equal(apiPkg.includes("@nestjs/core"), true);
-    assert.equal(apiPkg.includes("@nestjs/platform-express"), true);
+    assert.equal(readFileSync(join(root, "products/web/apps/web/app/page.tsx"), "utf8").includes("Live data from the backend"), false);
+    assert.equal(readFileSync(join(root, "products/web/apps/web/app/page.tsx"), "utf8").includes('className="hero"'), true);
+    assert.equal(readFileSync(join(root, "products/web/apps/web/app/layout.tsx"), "utf8").includes('import "./globals.css"'), true);
+    assert.equal(existsSync(join(root, "products/web/apps/web/app/globals.css")), true);
+    assert.equal(readFileSync(join(root, "products/web/apps/web/app/items/route.ts"), "utf8").includes("POST"), true);
+    assert.equal(readFileSync(join(root, "products/api/apps/api/src/items.controller.ts"), "utf8").includes("@Post()"), true);
+    assert.equal(readFileSync(join(root, "products/api/apps/api/package.json"), "utf8").includes("@nestjs/core"), true);
+    assert.equal(readFileSync(join(root, "products/api/apps/api/package.json"), "utf8").includes("@nestjs/platform-express"), true);
     for (const name of ["web", "api"]) {
       const ignore = readFileSync(join(root, "products", name, ".gitignore"), "utf8");
       assert.equal(ignore.includes("node_modules/"), true);
@@ -297,7 +294,7 @@ test("a TypeScript error in app/page.tsx makes the Next.js product gate exit non
     generateDual(root);
     const checkout = join(root, "products/web");
     installProduct(checkout);
-    const page = join(checkout, "app/page.tsx");
+    const page = join(checkout, "apps/web/app/page.tsx");
     writeFileSync(page, `${readFileSync(page, "utf8")}\nconst broken: string = 1;\n`);
     const ran = runGate(checkout);
     assert.notEqual(ran.status, 0, `${ran.stdout}\n${ran.stderr}`);
@@ -312,7 +309,7 @@ test("a TypeScript error in src/items.controller.ts makes the NestJS product gat
     generateDual(root);
     const checkout = join(root, "products/api");
     installProduct(checkout);
-    const controller = join(checkout, "src/items.controller.ts");
+    const controller = join(checkout, "apps/api/src/items.controller.ts");
     writeFileSync(controller, `${readFileSync(controller, "utf8")}\nconst broken: string = 1;\n`);
     const ran = runGate(checkout);
     assert.notEqual(ran.status, 0, `${ran.stdout}\n${ran.stderr}`);

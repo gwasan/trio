@@ -154,7 +154,7 @@ test("generated .gitignore ignores build artefacts and tracked tsbuildinfo or .n
 test("new or changed grep-only tests are rejected while runtime tests and unchanged scaffold tests pass", () => {
   const dir = scaffold("nextjs");
   try {
-    assert.equal(sourceGrepOnlyTest(readFileSync(join(dir, "tests/home.test.js"), "utf8")), false);
+    assert.equal(sourceGrepOnlyTest(readFileSync(join(dir, "apps/lookup/tests/home.test.js"), "utf8")), false);
     assert.deepEqual(generatedTestProblems(dir), []);
     const clean = runGate(dir);
     assert.doesNotMatch(clean.out, /only reads source files/);
@@ -162,24 +162,24 @@ test("new or changed grep-only tests are rejected while runtime tests and unchan
     git(dir, ["checkout", "-q", "-b", "trio/lookup/task"]);
     mkdirSync(join(dir, "app/lookup"), { recursive: true });
     writeFileSync(join(dir, "app/lookup/page.tsx"), "export default function Page() { fetch('/api'); return null; }\n");
-    writeFileSync(join(dir, "tests/lookup.test.js"), grepOnlyTest);
+    writeFileSync(join(dir, "apps/lookup/tests/lookup.test.js"), grepOnlyTest);
     assert.equal(
-      generatedTestProblems(dir).some((line) => line.startsWith("Fix: tests/lookup.test.js only reads source files")),
+      generatedTestProblems(dir).some((line) => line.startsWith("Fix: apps/lookup/tests/lookup.test.js only reads source files")),
       true,
     );
     const gate = runGate(dir);
     assert.equal(gate.ok, false);
-    assert.match(gate.out, /Fix: tests\/lookup\.test\.js only reads source files/);
+    assert.match(gate.out, /Fix: apps\/lookup\/tests\/lookup\.test\.js only reads source files/);
 
     git(dir, ["add", "-A"]);
     git(dir, ["commit", "-q", "-m", "grep test"]);
     assert.equal(
-      generatedTestProblems(dir).some((line) => line.startsWith("Fix: tests/lookup.test.js only reads source files")),
+      generatedTestProblems(dir).some((line) => line.startsWith("Fix: apps/lookup/tests/lookup.test.js only reads source files")),
       true,
     );
 
     writeFileSync(
-      join(dir, "tests/lookup.test.js"),
+      join(dir, "apps/lookup/tests/lookup.test.js"),
       `const assert = require("node:assert/strict");
 const { test } = require("node:test");
 test("lookup route responds", async () => {
@@ -191,7 +191,7 @@ test("lookup route responds", async () => {
     assert.equal(generatedTestProblems(dir).some((line) => line.includes("only reads source files")), false);
 
     writeFileSync(
-      join(dir, "tests/lookup.test.js"),
+      join(dir, "apps/lookup/tests/lookup.test.js"),
       `const assert = require("node:assert/strict");
 const { test } = require("node:test");
 test("lookup http", async () => {
@@ -207,7 +207,7 @@ test("lookup http", async () => {
 
   const api = scaffold("nestjs");
   try {
-    assert.equal(sourceGrepOnlyTest(readFileSync(join(api, "tests/contract.test.js"), "utf8")), false);
+    assert.equal(sourceGrepOnlyTest(readFileSync(join(api, "apps/lookup/tests/contract.test.js"), "utf8")), false);
     assert.deepEqual(generatedTestProblems(api), []);
   } finally {
     rmSync(api, { recursive: true, force: true });

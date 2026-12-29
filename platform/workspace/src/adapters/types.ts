@@ -12,7 +12,11 @@ export type StackAdapter = {
   engineerInstructions(): readonly string[];
   qaInstructions(): readonly string[];
   gateExtras(): string;
-  scaffold(input: { readonly name: string; readonly role: "frontend" | "backend" | "fullstack" }): readonly ScaffoldFile[];
+  scaffold(input: {
+    readonly name: string;
+    readonly role: "frontend" | "backend" | "fullstack";
+    readonly contexts?: readonly string[];
+  }): readonly ScaffoldFile[];
   skipNodeHygiene: boolean;
   bootHtml: boolean;
 };
