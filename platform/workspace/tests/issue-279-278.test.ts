@@ -356,8 +356,8 @@ function backendPair(kind: "match" | "flat" | "rename"): { root: string; web: st
 }
 
 for (const [kind, pattern] of [
-  ["flat", /reads response field verdict at the top level, but the this backend openapi\.json nests it under result/],
-  ["rename", /sends request field claim, but the this backend openapi\.json request body for POST \/orders\/notes accepts content/],
+  ["flat", /reads response field verdict at the top level, but this backend openapi\.json nests it under result/],
+  ["rename", /sends request field claim, but this backend openapi\.json request body for POST \/orders\/notes accepts content/],
 ] as const) {
   test("#278 the backend product gate catches a sibling frontend mismatch: " + kind, () => {
     const pair = backendPair(kind);
