@@ -41,13 +41,13 @@ test("trio generate writes Next.js and NestJS product monorepos", async () => {
 `,
     );
     assert.equal(await main(["generate", "--dir", dir]), 0);
-    assert.equal(readFileSync(join(dir, "products/web/next.config.js"), "utf8").includes("reactStrictMode"), true);
-    assert.equal(readFileSync(join(dir, "products/api/nest-cli.json"), "utf8").includes("sourceRoot"), true);
+    assert.equal(readFileSync(join(dir, "products/web/apps/web/next.config.js"), "utf8").includes("reactStrictMode"), true);
+    assert.equal(readFileSync(join(dir, "products/api/apps/api/nest-cli.json"), "utf8").includes("sourceRoot"), true);
     assert.equal(readFileSync(join(dir, "products/web/scripts/trio-product-gate.mjs"), "utf8").includes("360"), true);
     assert.equal(readFileSync(join(dir, "products/api/scripts/trio-product-gate.mjs"), "utf8").includes("OpenAPI document or DTO schema"), true);
     assert.equal(readFileSync(join(dir, "products/web/package.json"), "utf8").includes("process.exit(0)"), false);
-    assert.equal(readFileSync(join(dir, "products/api/package.json"), "utf8").includes("next build") || readFileSync(join(dir, "products/web/package.json"), "utf8").includes("next build"), true);
-    assert.equal(readFileSync(join(dir, "products/api/package.json"), "utf8").includes("nest build"), true);
+    assert.equal(readFileSync(join(dir, "products/web/apps/web/package.json"), "utf8").includes("next build"), true);
+    assert.equal(readFileSync(join(dir, "products/api/apps/api/package.json"), "utf8").includes("nest build"), true);
     assert.equal(readFileSync(join(dir, "products/web/scripts/trio-product-gate.mjs"), "utf8").includes("docker build"), true);
     for (const name of ["web", "api"]) {
       const ignore = readFileSync(join(dir, "products", name, ".gitignore"), "utf8");

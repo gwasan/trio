@@ -62,8 +62,8 @@ test("a changed test that reads app/page.tsx and app/globals.css is rejected", a
   const previousDriver = process.env.TRIO_BUILDER_DRIVER;
   process.env.TRIO_BUILDER_DRIVER = "tool-loop";
   try {
-    mkdirSync(join(dir, "tests"), { recursive: true });
-    writeFileSync(join(dir, "tests/home.test.js"), mixedSourceGrep);
+    mkdirSync(join(dir, "apps/lookup/tests"), { recursive: true });
+    writeFileSync(join(dir, "apps/lookup/tests/home.test.js"), mixedSourceGrep);
     assert.equal(rejected(generatedTestProblems(dir)), true, generatedTestProblems(dir).join("\n"));
 
     attachProductGate(dir, "nextjs");
@@ -90,7 +90,7 @@ test("a changed test that reads app/page.tsx and app/globals.css is rejected", a
           return {
             text: "",
             stopReason: "tool_use",
-            toolCalls: [{ id: "t", name: "write_file", input: { path: "tests/home.test.js", content: mixedSourceGrep } }],
+            toolCalls: [{ id: "t", name: "write_file", input: { path: "apps/lookup/tests/home.test.js", content: mixedSourceGrep } }],
           };
         }
         return { text: "done", toolCalls: [], stopReason: "end_turn" };
@@ -105,9 +105,9 @@ test("a changed test that reads app/page.tsx and app/globals.css is rejected", a
     });
     assert.equal(result.ok, false, result.detail);
     assert.match(result.detail, /only reads source files|reads application source/);
-    const restored = readFileSync(join(dir, "tests/home.test.js"), "utf8");
+    const restored = readFileSync(join(dir, "apps/lookup/tests/home.test.js"), "utf8");
     assert.equal(restored.includes("readFileSync"), false);
-    assert.equal(restored.includes("detached: true"), true);
+    assert.equal(restored.includes("health route returns ok status payload"), true);
   } finally {
     if (previousDriver === undefined) delete process.env.TRIO_BUILDER_DRIVER;
     else process.env.TRIO_BUILDER_DRIVER = previousDriver;

@@ -1153,7 +1153,23 @@ if (existsSync(charterPath)) {
 
 var trioVisualProblems = [];
 
-if (existsSync(join(root, "app")) && (existsSync(join(root, "next.config.js")) || existsSync(join(root, "next.config.mjs")) || existsSync(join(root, "next.config.ts")))) {
+const hasNextConfigIn = (dir) =>
+  existsSync(join(dir, "next.config.js")) || existsSync(join(dir, "next.config.mjs")) || existsSync(join(dir, "next.config.ts"));
+const trioNextAppDirs = [];
+if (existsSync(join(root, "app")) && hasNextConfigIn(root)) {
+  trioNextAppDirs.push(root);
+}
+if (existsSync(join(root, "apps"))) {
+  for (const appEntry of readdirSync(join(root, "apps"), { withFileTypes: true })) {
+    if (!appEntry.isDirectory()) continue;
+    const appDir = join(root, "apps", appEntry.name);
+    if (existsSync(join(appDir, "app")) && hasNextConfigIn(appDir)) {
+      trioNextAppDirs.push(appDir);
+    }
+  }
+}
+
+if (trioNextAppDirs.length > 0) {
   var trioPageRoutes = [];
   var trioRouteHandlers = new Set();
   var trioDynamicPrefixes = [];
@@ -1179,22 +1195,15 @@ if (existsSync(join(root, "app")) && (existsSync(join(root, "next.config.js")) |
       }
     }
   };
-  collectPages(join(root, "app"), [], false);
-  if (existsSync(join(root, "apps"))) {
-    for (const appEntry of readdirSync(join(root, "apps"), { withFileTypes: true })) {
-      if (appEntry.isDirectory()) collectPages(join(root, "apps", appEntry.name, "app"), [], false);
-    }
+  for (const appDir of trioNextAppDirs) {
+    collectPages(join(appDir, "app"), [], false);
   }
   trioPageRoutes.sort((a, b) => a.route.localeCompare(b.route));
   const trioPageRouteSet = new Set(trioPageRoutes.map((page) => page.route));
-  const layoutCandidates = ["app/layout.tsx", "app/layout.jsx"].map((name) => join(root, name));
-  if (existsSync(join(root, "apps"))) {
-    for (const appEntry of readdirSync(join(root, "apps"), { withFileTypes: true })) {
-      if (appEntry.isDirectory()) {
-        layoutCandidates.push(join(root, "apps", appEntry.name, "app/layout.tsx"), join(root, "apps", appEntry.name, "app/layout.jsx"));
-      }
-    }
-  }
+  const layoutCandidates = trioNextAppDirs.flatMap((appDir) => [
+    join(appDir, "app/layout.tsx"),
+    join(appDir, "app/layout.jsx"),
+  ]);
   const layoutPath = layoutCandidates.find((path) => existsSync(path));
   const layoutText = layoutPath === undefined ? "" : readFileSync(layoutPath, "utf8");
   const cssImport = /import\\s+["'][^"']+\\.css["']/;
@@ -1278,6 +1287,8 @@ for (const name of ["typecheck", "lint", "build"]) {
     fail("Fix: " + name + " must run a real check, not a no-op stub.");
   }
 }
+
+${extras}
 if (existsSync(join(root, "tsconfig.json"))) {
   const nextBin = join(root, "node_modules/next/dist/bin/next");
   if (existsSync(nextBin) && (existsSync(join(root, "next.config.js")) || existsSync(join(root, "next.config.mjs")) || existsSync(join(root, "next.config.ts")))) {
@@ -1706,8 +1717,6 @@ try {
 
 if (trioVisualProblems.length > 0) fail([...new Set(trioVisualProblems)].join("\\n"));
 
-
-${extras}
 console.log("trio-product-gate: ok");
 `;
 }

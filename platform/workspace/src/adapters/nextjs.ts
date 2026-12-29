@@ -152,12 +152,18 @@ if (typeof trioPageRoutes !== "undefined" && trioPageRoutes.length > 0 && isGitR
 }
 const placeholder = /\b(?:TODO|FIXME|lorem ipsum|placeholder|your-app-here|changeme)\b/i;
 const internalLeak = /\b(?:scaffolded|starter template|demo fixture|mock data|hardcoded)\b/i;
+const slugCopy = /\b[a-z]+_[a-z0-9_]+\b/;
 for (const file of files) {
   const rel = relative(root, file).replaceAll("\\", "/");
-  if (!/(?:^|\/)(?:app|components|src)\//.test(rel) || !/\.(?:ts|tsx|js|jsx)$/i.test(rel)) continue;
-  const text = readFileSync(file, "utf8");
-  if (placeholder.test(text) || internalLeak.test(text)) {
-    fail("Fix: " + rel + " contains placeholder or internal wording.");
+  if (rel.startsWith("tests/") || rel.includes("/tests/")) continue;
+  if (!/(?:^|\/)(?:app|components|src)\//.test(rel) || !/\.(?:ts|tsx|js|jsx|html|md)$/i.test(rel)) continue;
+  const text = readFileSync(file, "utf8").replace(/\bplaceholder\s*=/gi, " ");
+  const wording = placeholder.exec(text) ?? internalLeak.exec(text);
+  if (wording) {
+    fail("Fix: " + rel + " contains placeholder or internal wording (\"" + wording[0] + "\").");
+  }
+  if (/(?:^|\/)app\//.test(rel) && slugCopy.test(text) && /[_-]{1}[a-z]/.test(text) && /slug|debug/i.test(text)) {
+    fail("Fix: " + rel + " contains raw internal slugs or debug text.");
   }
   const hasNativeReset = /<form[\s\S]*?type=["']reset["']/.test(text) || /\breset\s*\(\s*\)/.test(text);
   if (/\b(?:Clear|Reset)\b/.test(text) && !/onClick\s*=/.test(text) && !hasNativeReset) {
@@ -165,6 +171,18 @@ for (const file of files) {
   }
   if (/<button[^>]*\bdisabled\b[^>]*>[^<]*(?:soon|later|coming)/i.test(text)) {
     fail("Fix: " + rel + " ships a disabled placeholder button.");
+  }
+}
+const layout = [
+  ...nextAppDirs.flatMap((dir) => [join(dir, "app/layout.tsx"), join(dir, "app/layout.jsx")]),
+  ...["app/layout.tsx", "app/layout.jsx", "pages/_document.tsx"].map((name) => join(root, name)),
+].find((path) => existsSync(path));
+if (layout !== undefined) {
+  const layoutText = readFileSync(layout, "utf8");
+  const hasAppLayoutTsx =
+    existsSync(join(root, "app/layout.tsx")) || nextAppDirs.some((dir) => existsSync(join(dir, "app/layout.tsx")));
+  if (!/viewport/.test(layoutText) && !hasAppLayoutTsx) {
+    fail("Fix: Next.js layout must set a mobile viewport.");
   }
 }
 `;

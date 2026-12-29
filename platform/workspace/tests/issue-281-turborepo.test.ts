@@ -154,3 +154,64 @@ test("#281 starters generate bounded-context modules when contexts are provided"
   assert.equal(apiFiles.some((file) => file.path === "apps/api/src/billing/billing.controller.ts"), true);
   assert.equal(apiFiles.some((file) => file.path === "apps/api/src/support/support.controller.ts"), true);
 });
+
+test("#281 page discovery under apps/<name>/app enforces changed-page journey tests and shared navigation links", () => {
+  const root = mkdtempSync(join(tmpdir(), "trio-281-pages-"));
+  try {
+    generateProductRepo(root, { name: "web", repo: "example/web", defaultBranch: "main", role: "frontend", stack: "nextjs", path: "web" });
+    const web = join(root, "web");
+    assert.equal(existsSync(join(web, "app")), false);
+    assert.equal(existsSync(join(web, "next.config.js")), false);
+    git(web, "init", "-q", "-b", "main");
+    git(web, "add", "-A");
+    git(web, "commit", "-q", "-m", "seed");
+
+    git(web, "checkout", "-q", "-b", "trio/add-reports");
+    write(
+      web,
+      "apps/web/app/reports/page.tsx",
+      'export default function ReportsPage() { return <main><h1>Reports</h1></main>; }\n',
+    );
+    write(
+      web,
+      "apps/web/tests/home.test.js",
+      readFileSync(join(web, "apps/web/tests/home.test.js"), "utf8") +
+        '\ntest("reports page exists", () => { assert.equal(true, true); });\n',
+    );
+    const missingJourney = spawnSync(process.execPath, ["scripts/trio-product-gate.mjs"], { cwd: web, encoding: "utf8", timeout: 60_000 });
+    assert.notEqual(missingJourney.status, 0);
+    assert.match(
+      String(missingJourney.stdout) + String(missingJourney.stderr),
+      /delivery changed user-facing page \/reports, but no Playwright journey test navigates to \/reports/,
+    );
+
+    const gateScript = readFileSync(join(web, "scripts/trio-product-gate.mjs"), "utf8");
+    const from = gateScript.indexOf("var trioVisualProblems = [];");
+    const to = gateScript.indexOf("const tla = files.filter", from);
+    assert.ok(from > 0 && to > from);
+    const layoutPath = join(web, "apps/web/app/layout.tsx");
+    const originalLayout = readFileSync(layoutPath, "utf8");
+    writeFileSync(
+      layoutPath,
+      originalLayout.replace("<body>", '<body><nav><a href="/">Home</a><a href="/missing">Missing</a></nav>'),
+    );
+    const harness = [
+      'import { existsSync, readdirSync, readFileSync } from "node:fs";',
+      'import { join } from "node:path";',
+      "const root = process.argv[2];",
+      'const files = [join(root, "apps/web/app/layout.tsx"), join(root, "apps/web/app/page.tsx"), join(root, "apps/web/app/reports/page.tsx")];',
+      gateScript.slice(from, to),
+      "console.log(JSON.stringify({ routes: trioPageRoutes.map((p) => p.route), problems: trioVisualProblems }));",
+    ].join("\n");
+    const harnessPath = join(root, "check-discovery.mjs");
+    writeFileSync(harnessPath, harness);
+    const probe = spawnSync(process.execPath, [harnessPath, web], { encoding: "utf8", timeout: 30_000 });
+    assert.equal(probe.status, 0, String(probe.stderr));
+    const parsed = JSON.parse(String(probe.stdout)) as { routes: string[]; problems: string[] };
+    assert.deepEqual(parsed.routes, ["/", "/reports"]);
+    assert.equal(parsed.problems.some((line) => line.includes("does not link to these pages: /reports")), true, parsed.problems.join("\n"));
+    assert.equal(parsed.problems.some((line) => line.includes("links to /missing which has no page")), true, parsed.problems.join("\n"));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

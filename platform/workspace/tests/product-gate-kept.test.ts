@@ -15,10 +15,10 @@ import {
 
 test("the Next.js scaffold start script binds 0.0.0.0 and Jest expect is rejected", () => {
   const scaffold = nextjsAdapter.scaffold({ name: "sample", role: "frontend" });
-  const pkgFile = scaffold.find((file) => file.path === "package.json");
+  const pkgFile = scaffold.find((file) => file.path === "apps/sample/package.json");
   assert.ok(pkgFile);
   const pkg = JSON.parse(pkgFile.content) as { scripts: { start: string } };
-  assert.match(pkg.scripts.start, /--hostname 0\.0\.0\.0/);
+  assert.match(pkg.scripts.start, /(?:--hostname|-H)\s+0\.0\.0\.0/);
   const root = mkdtempSync(join(tmpdir(), "trio-jest-"));
   try {
     mkdirSync(join(root, "tests"));

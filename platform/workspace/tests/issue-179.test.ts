@@ -78,6 +78,7 @@ function pathWithoutDocker(): string {
   const dir = mkdtempSync(join(tmpdir(), "trio-179-bin-"));
   symlinkSync(process.execPath, join(dir, "node"));
   symlinkSync(whichBin("npm"), join(dir, "npm"));
+  symlinkSync(whichBin("sh"), join(dir, "sh"));
   return dir;
 }
 
@@ -492,7 +493,7 @@ test("health payload is ok", () => {
     const required = runGate(checkout, { CI: "true", PATH: bin }, ["--require-docker"]);
     assert.notEqual(required.status, 0);
     assert.match(`${required.stdout}\n${required.stderr}`, /Docker is required/);
-    const skipped = runGate(checkout, { CI: "", PATH: `${bin}:${dirname(whichBin("docker"))}` });
+    const skipped = runGate(checkout, { CI: "", PATH: `${bin}:${process.env.PATH ?? dirname(whichBin("docker"))}` });
     assert.equal(skipped.status, 0, `${skipped.stdout}\n${skipped.stderr}`);
   } finally {
     rmSync(checkout, { recursive: true, force: true });
