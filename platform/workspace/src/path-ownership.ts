@@ -147,16 +147,33 @@ interface CommittedPathOwnership {
   readonly defaultBranch?: string;
 }
 
+function contextTestPaths(paths: readonly string[]): string[] {
+  const extra: string[] = [];
+  for (const pattern of paths) {
+    const parts = normalizePath(pattern).split('/');
+    if (parts.length !== 5 || parts[0] !== 'apps' || parts[4] !== '**') continue;
+    const app = parts[1]!;
+    const context = parts[3]!;
+    if (!/^[a-z][a-z0-9-]*$/.test(context)) continue;
+    if (parts[2] === 'app') {
+      extra.push('apps/' + app + '/tests/' + context + '/**', 'apps/' + app + '/e2e/' + context + '/**');
+    } else if (parts[2] === 'src') {
+      extra.push('apps/' + app + '/tests/' + context + '/**', 'apps/' + app + '/test/' + context + '/**');
+    }
+  }
+  return extra;
+}
+
 function committedOwnershipText(ownership: PathOwnershipConfig): string {
   const teams = new Map<string, string[]>();
   for (const owner of ownership.teamOwners ?? []) {
     const paths = teams.get(owner.team) ?? [];
-    for (const pattern of owner.paths) if (!paths.includes(pattern)) paths.push(pattern);
+    for (const pattern of [...owner.paths, ...contextTestPaths(owner.paths)]) if (!paths.includes(pattern)) paths.push(pattern);
     teams.set(owner.team, paths);
   }
   if (ownership.team !== "") {
     const paths = teams.get(ownership.team) ?? [];
-    for (const pattern of ownership.ownedPaths) if (!paths.includes(pattern)) paths.push(pattern);
+    for (const pattern of [...ownership.ownedPaths, ...contextTestPaths(ownership.ownedPaths)]) if (!paths.includes(pattern)) paths.push(pattern);
     teams.set(ownership.team, paths);
   }
   const document = {

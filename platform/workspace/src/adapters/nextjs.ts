@@ -398,6 +398,7 @@ button:hover {
         content: `import type { Metadata, Viewport } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { ContextNav } from "./context-nav";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -418,6 +419,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           <div className="shell">
             <nav aria-label="Primary">
               <Link href="/">${name}</Link>
+              <ContextNav />
             </nav>
           </div>
         </header>
@@ -573,11 +575,55 @@ HEALTHCHECK --interval=30s --timeout=3s CMD wget -qO- http://127.0.0.1:3000/heal
 CMD ["pnpm", "--filter", "${name}", "start"]
 `,
       },
+      {
+        path: appDir + "/app/context-nav.tsx",
+        content: `import { existsSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import Link from "next/link";
+
+type NavEntry = { href: string; label: string };
+
+async function loadContextNav(): Promise<NavEntry[]> {
+  const appDir = join(process.cwd(), "app");
+  const entries: NavEntry[] = [];
+  if (!existsSync(appDir)) return entries;
+  for (const entry of readdirSync(appDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    if (!existsSync(join(appDir, entry.name, "nav.ts"))) continue;
+    const loaded = (await import("./" + entry.name + "/nav")) as { nav?: NavEntry | NavEntry[] };
+    for (const item of Array.isArray(loaded.nav) ? loaded.nav : [loaded.nav]) {
+      if (item && typeof item.href === "string" && typeof item.label === "string") {
+        entries.push(item);
+      }
+    }
+  }
+  return entries.sort((left, right) => left.href.localeCompare(right.href));
+}
+
+export async function ContextNav() {
+  const entries = await loadContextNav();
+  return (
+    <>
+      {entries.map((entry) => (
+        <Link key={entry.href} href={entry.href}>
+          {entry.label}
+        </Link>
+      ))}
+    </>
+  );
+}
+`,
+      },
     ];
 
     for (const ctx of contexts) {
       const slug = ctx.trim().toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "");
       if (slug === "") continue;
+      files.push({
+        path: appDir + "/app/" + slug + "/nav.ts",
+        content: `export const nav = { href: "/${slug}", label: "${slug}" };
+`,
+      });
       files.push({
         path: appDir + "/app/" + slug + "/page.tsx",
         content: `export default function ContextPage() {

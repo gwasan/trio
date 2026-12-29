@@ -1237,6 +1237,15 @@ if (trioNextAppDirs.length > 0) {
     if (!/\\.(?:tsx|jsx)$/i.test(file)) continue;
     for (const href of extractSharedHrefs(readFileSync(file, "utf8"))) navHrefs.add(href);
   }
+  for (const file of files) {
+    const rel = relative(root, file).replaceAll("\\\\", "/");
+    if (!/(?:^|\\/)app\\/[^/]+\\/nav\\.(?:ts|tsx|js|mjs)$/.test(rel)) continue;
+    for (const href of readFileSync(file, "utf8").matchAll(/href\\s*:\\s*["'\\x60]([^"'\\x60]*)["'\\x60]/g)) {
+      const raw = (href[1] ?? "").trim();
+      if (raw === "" || raw.startsWith("#") || /^[a-z]+:/i.test(raw)) continue;
+      navHrefs.add(raw.split(/[?#]/)[0].replace(/\\/$/, "") || "/");
+    }
+  }
   if (trioPageRoutes.length > 1) {
     const missing = trioPageRoutes.map((page) => page.route).filter((route) => !navHrefs.has(route));
     if (missing.length > 0) visualFail("Fix: the shared <nav> does not link to these pages: " + missing.join(", ") + ". Add every page to the shared navigation in app/layout.tsx.");
