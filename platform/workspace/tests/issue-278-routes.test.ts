@@ -249,3 +249,31 @@ test("#278 the gate compares declared frontend response types with backend field
     assert.equal(status, 0, out);
   });
 });
+
+test("#278 ignores third-party absolute URLs while still checking relative, loopback, and base-URL calls", () => {
+  const externalOnly = {
+    "app/weather/client.tsx": lines(
+      '"use client";',
+      "export default function WeatherClient() {",
+      "  const load = async () => {",
+      '    const response = await fetch("https://api.weather.example.com/v1/forecast?lat=1&lon=2");',
+      "    return response.json();",
+      "  };",
+      "  return load;",
+      "}",
+    ),
+  };
+  for (const side of ["web", "api"] as const) {
+    run(externalOnly, side, ({ status, out, problems }) => {
+      assert.deepEqual(problems, []);
+      assert.equal(status, 0, out);
+    });
+  }
+  const envBase = {
+    "app/env/client.ts": "export const loadEnv = () => fetch(" + String.fromCharCode(96) + "$" + "{process.env.API_BASE_URL}/api/v1/missing-env" + String.fromCharCode(96) + ");\n",
+  };
+  run(envBase, "web", ({ status, out }) => {
+    assert.notEqual(status, 0, out);
+    assert.match(out, /neither the api backend code nor its openapi\.json has a route for \/api\/v1\/missing-env/);
+  });
+});

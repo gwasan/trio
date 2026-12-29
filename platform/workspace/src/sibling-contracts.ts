@@ -60,7 +60,7 @@ function readText(path: string): string {
 }
 
 export function readOpenApi(root: string): unknown {
-  for (const name of ["openapi.json", "openapi.yaml", "openapi.yml"]) {
+  for (const name of ["packages/api-contract/openapi.json", "packages/api-contract/openapi.yaml", "packages/api-contract/openapi.yml", "openapi.json", "openapi.yaml", "openapi.yml"]) {
     const path = join(root, name);
     if (!existsSync(path)) continue;
     const text = readText(path);
@@ -77,7 +77,7 @@ export function productSide(root: string): ProductSide {
   if (readOpenApi(root) !== undefined) return "backend";
   const files = filesOf(root);
   if (files.some((file) => /(?:^|\/)[^/]*controller\.ts$/.test(file))) return "backend";
-  if (files.some((file) => /^(?:app|src\/app|pages|src\/pages)\//.test(file) || /^next\.config\./.test(file))) return "frontend";
+  if (files.some((file) => /^(?:apps\/[^/]+\/)?(?:app|src\/app|pages|src\/pages)\//.test(file) || /^(?:apps\/[^/]+\/)?next\.config\./.test(file))) return "frontend";
   if (extractFrontendCalls(root).length > 0) return "frontend";
   return "unknown";
 }

@@ -362,7 +362,7 @@ function ca_appRoutePath(inner: string): string {
 }
 
 export function readOpenApiDocument(root: string): Record<string, unknown> | undefined {
-  for (const name of ["openapi.json", "openapi.yaml", "openapi.yml"]) {
+  for (const name of ["packages/api-contract/openapi.json", "packages/api-contract/openapi.yaml", "packages/api-contract/openapi.yml", "openapi.json", "openapi.yaml", "openapi.yml"]) {
     const path = join(root, name);
     if (!existsSync(path)) continue;
     const text = ca_readText(path);
@@ -487,7 +487,18 @@ function ca_pathMatches(specPath: string, callPath: string): boolean {
 
 type RawCall = Call & { index: number; responseVar: string; scope: string; absolute?: boolean };
 
+function ca_isThirdPartyAbsoluteUrl(arg: string): boolean {
+  const trimmed = arg.trim();
+  const match = /^["'`](https?:\/\/([^/"'`\s:?#]+)(?::\d+)?)/i.exec(trimmed);
+  if (match === null) return false;
+  const host = (match[2] ?? "").toLowerCase();
+  if (host === "localhost" || host === "127.0.0.1" || host === "0.0.0.0" || host === "[::1]" || !host.includes(".")) return false;
+  if (/\b(?:API_BASE|BACKEND_URL|API_URL|apiBase|backendUrl|apiOrigin)\b/i.test(trimmed)) return false;
+  return true;
+}
+
 function ca_urlFromArgument(arg: string): string | undefined {
+  if (ca_isThirdPartyAbsoluteUrl(arg)) return undefined;
   const parts = [...arg.matchAll(/(["'\`])((?:\\.|(?!\1)[^\\])*)\1/g)].map((match) => match[2] ?? "");
   if (parts.length === 0) return undefined;
   const joined = parts.join("").replace(/^[a-z]+:\/\/[^/]+/i, "");
@@ -807,8 +818,8 @@ function ca_responseReads(text: string, call: RawCall, types: string): Reads {
 export function frontendOwnRoutes(root: string): { method: string; path: string; file: string }[] {
   const routes: { method: string; path: string; file: string }[] = [];
   for (const rel of listFiles(root)) {
-    const app = /^(?:src\/)?app\/((?:.*\/)?)route\.(?:ts|js|tsx|jsx)$/.exec(rel);
-    const pages = /^(?:src\/)?pages\/(api\/.*)\.(?:ts|js|tsx|jsx)$/.exec(rel);
+    const app = /^(?:apps\/[^/]+\/)?(?:src\/)?app\/((?:.*\/)?)route\.(?:ts|js|tsx|jsx)$/.exec(rel);
+    const pages = /^(?:apps\/[^/]+\/)?(?:src\/)?pages\/(api\/.*)\.(?:ts|js|tsx|jsx)$/.exec(rel);
     if (app === null && pages === null) continue;
     const text = ca_readText(join(root, rel));
     let path: string;
