@@ -625,7 +625,8 @@ export function productGateScript(stack = "node"): string {
   return stampGateScript(
     productGateScriptBody(stack)
       .replace("/*TRIO_CONTRACT_ANALYSIS*/", () => contractAnalysisSource())
-      .replace("/*TRIO_TURBOREPO_LAYOUT*/", () => (stack === "nextjs" || stack === "nestjs" ? turborepoLayoutSource() : "")),
+      .replace("/*TRIO_TURBOREPO_LAYOUT*/", () => (stack === "nextjs" || stack === "nestjs" ? turborepoLayoutSource() : ""))
+      .replace("/*TRIO_PATH_OWNERSHIP*/", () => pathOwnershipSource()),
   );
 }
 
@@ -645,6 +646,15 @@ function turborepoLayoutSource(): string {
   const js = compiled ? source : ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, removeComments: true } }).outputText;
   const body = js.replace(/^export\s+/gm, "").replace(/^import\s[^;]*;\s*$/gm, "");
   return "const { TURBOREPO_LAYOUT, turborepoLayoutProblems } = (() => {\n" + body + "\nreturn { TURBOREPO_LAYOUT, turborepoLayoutProblems };\n})();";
+}
+
+function pathOwnershipSource(): string {
+  const sourceUrl = new URL("./path-ownership.ts", import.meta.url);
+  const compiled = !existsSync(sourceUrl);
+  const source = readFileSync(compiled ? new URL("./path-ownership.js", import.meta.url) : sourceUrl, "utf8");
+  const js = compiled ? source : ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, removeComments: true } }).outputText;
+  const body = js.replace(/^export\s+/gm, "").replace(/^import\s[^;]*;\s*$/gm, "");
+  return "const { pathOwnershipProblems } = (() => {\n" + body + "\nreturn { pathOwnershipProblems };\n})();";
 }
 
 function stampGateScript(body: string): string {
@@ -669,6 +679,7 @@ import { pathToFileURL } from "node:url";
 
 /*TRIO_CONTRACT_ANALYSIS*/
 /*TRIO_TURBOREPO_LAYOUT*/
+/*TRIO_PATH_OWNERSHIP*/
 
 const TRIO_GATE_SHA256 = "";
 
@@ -1016,6 +1027,8 @@ if (isGitRepo()) {
     const productDiff = [...changed].filter((rel) => rel !== ".trio" && !rel.startsWith(".trio/") && rel !== ".trio-delivery" && !rel.startsWith(".trio-delivery/"));
     const sourceChanged = productDiff.some((rel) => isSourcePath(rel));
     const testChanged = productDiff.some((rel) => isTestPath(rel));
+    const ownershipProblems = pathOwnershipProblems(root);
+    if (ownershipProblems.length > 0) fail(ownershipProblems.join("\\n"));
     if (sourceChanged && !testChanged) {
       fail("Fix: product source changed without adding or updating an automated test under tests/.");
     }

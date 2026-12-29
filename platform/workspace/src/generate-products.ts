@@ -15,7 +15,7 @@ export function generateProductRepo(root: string, product: ProductRepo): string[
   mkdirSync(checkout, { recursive: true });
   const adapter = resolveStackAdapter(product.stack, checkout);
   const written: string[] = [];
-  for (const file of adapter.scaffold({ name: product.name, role: product.role })) {
+  for (const file of adapter.scaffold({ name: product.name, role: product.role, ...(product.contexts ? { contexts: product.contexts } : {}) })) {
     const path = join(checkout, file.path);
     if (existsSync(path)) continue;
     mkdirSync(dirname(path), { recursive: true });

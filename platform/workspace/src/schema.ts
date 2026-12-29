@@ -16,6 +16,18 @@ export const targetRepoSchema = z
     role: productRoleSchema.optional(),
     stack: productStackSchema.optional(),
     path: z.string().regex(/^[A-Za-z0-9._/-]{1,128}$/).optional(),
+    ownedPaths: z.array(z.string().min(1)).optional(),
+    sharedPaths: z
+      .array(
+        z
+          .object({
+            path: z.string().min(1),
+            owner: z.string().regex(TEAM_NAME),
+          })
+          .strict(),
+      )
+      .optional(),
+    contexts: z.array(z.string().min(1)).optional(),
   })
   .strict();
 

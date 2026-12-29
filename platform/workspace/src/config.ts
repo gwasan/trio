@@ -138,3 +138,30 @@ export function resolveDataDir(explicit: string | undefined, root: string): stri
   if (process.env.TRIO_DATA_DIR !== undefined && process.env.TRIO_DATA_DIR !== "") return process.env.TRIO_DATA_DIR;
   return join(root, ".trio-data");
 }
+
+import type { PathOwnershipConfig, SharedPathRule, TeamPathOwner } from "./path-ownership.ts";
+
+export function loadRepoPathOwnership(root: string, team: string, repoSlug: string): PathOwnershipConfig {
+  const teamOwners: TeamPathOwner[] = [];
+  const sharedMap = new Map<string, SharedPathRule>();
+  let ownedPaths: readonly string[] = [];
+
+  for (const name of loadConfiguredTeams(root)) {
+    const repos = loadTargetRepos(root, name);
+    const match = repos.find((item) => item.repo === repoSlug || item.name === repoSlug);
+    if (match === undefined) continue;
+    const paths = match.ownedPaths ?? [];
+    if (paths.length > 0) teamOwners.push({ team: name, paths });
+    if (name === team) ownedPaths = paths;
+    for (const rule of match.sharedPaths ?? []) {
+      sharedMap.set(rule.path, rule);
+    }
+  }
+  return {
+    team,
+    repo: repoSlug,
+    ownedPaths,
+    teamOwners,
+    sharedPaths: [...sharedMap.values()],
+  };
+}
