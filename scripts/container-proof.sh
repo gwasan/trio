@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Builds and boots the containers of freshly generated workspaces from release tarballs.
 # GitHub does not resolve inside any image build here, so trio can only come from tgz/.
-# Usage: bash scripts/container-proof.sh [tarball-dir]. Needs Docker. Uses no cloud account.
+# Usage: bash scripts/container-proof.sh [tarball-dir] [owner/repo]. Needs Docker. Uses no cloud account.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 external="$work/external"
+target=${2:-${TRIO_PROOF_TARGET_REPO:-example-owner/example-product}}
 local_app="$work/local"
 teams="lookup,verification,alerts,operations,architecture,compliance-sre"
 export COMPOSE_PARALLEL_LIMIT=1
@@ -39,7 +40,7 @@ printf '%s\n' '{"name":"trio-runner","private":true}' > "$work/runner/package.js
 (cd "$work/runner" && pnpm add "$tgz/trio-$version.tgz")
 trio="$work/runner/node_modules/.bin/trio"
 
-"$trio" init "$external" --teams "$teams" --target-repo gwasan/trio-demo-truecontact \
+"$trio" init "$external" --teams "$teams" --target-repo "$target" \
   --tgz-dir "$tgz" --app external-proof --git-url https://github.com/example/external-proof.git
 "$trio" init "$local_app" --tgz-dir "$tgz" --app local-proof --git-url https://github.com/example/local-proof.git
 "$trio" add team payments --dir "$local_app" --web-stack nextjs --api-stack nestjs
@@ -169,7 +170,6 @@ refuses partial.json "add a password for alerts"
 # The remote is a bare repository inside the container and gh is a stand-in, so nothing reaches GitHub.
 # A local OpenAI-compatible mock proves model-driven generation inside the deployed portal.
 echo "proof: an approved build reaches the target repository in GitHub delivery mode"
-target=gwasan/trio-demo-truecontact
 cat > "$work/mock-model.mjs" <<'EOF'
 import { createServer } from "node:http";
 
