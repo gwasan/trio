@@ -208,6 +208,7 @@ function removeExcludeEntry(root: string): void {
 }
 
 export function preparePathOwnership(root: string, ownership: PathOwnershipConfig | null): void {
+  if (!existsSync(root) || !statSync(root).isDirectory()) return;
   removeExcludeEntry(root);
   const target = join(root, PATH_OWNERSHIP_FILE);
   if (!ownership || (ownership.ownedPaths.length === 0 && ownership.sharedPaths.length === 0 && !(ownership.teamOwners ?? []).some((owner) => owner.paths.length > 0) && (ownership.defaultOwner === undefined || ownership.defaultOwner === ""))) {

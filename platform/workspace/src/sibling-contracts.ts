@@ -161,6 +161,7 @@ export function collectSiblingContracts(checkout: string, siblings: readonly Sib
 
 export function writeSiblingContracts(checkout: string, contracts: SiblingContracts): boolean {
   if (contracts.backends.length === 0 && contracts.frontends.length === 0) return false;
+  if (!existsSync(checkout) || !statSync(checkout).isDirectory()) return false;
   const path = join(checkout, SIBLING_CONTRACT_FILE);
   mkdirSync(dirname(path), { recursive: true });
   const next = JSON.stringify(contracts, null, 2) + "\n";
