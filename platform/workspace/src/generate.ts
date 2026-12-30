@@ -588,6 +588,37 @@ function keepPartialProductWork(root: string): boolean {
   return true;
 }
 
+function isDefaultBranch(root: string): boolean {
+  const ran = spawnSync("git", ["-C", root, "rev-parse", "--abbrev-ref", "HEAD"], { encoding: "utf8" });
+  if (ran.status !== 0) return true;
+  const branch = String(ran.stdout ?? "").trim();
+  return branch === "" || branch === "HEAD" || branch === "main" || branch === "master";
+}
+
+function restoreBaseline(root: string, before: ReadonlyMap<string, string>): void {
+  const after = checkoutFileSnapshot(root);
+  for (const [path, content] of after) {
+    if (path.startsWith(".trio-delivery/")) continue;
+    const prev = before.get(path);
+    if (prev === undefined) {
+      const full = join(root, path);
+      if (existsSync(full)) unlinkSync(full);
+    } else if (prev !== content) {
+      const full = join(root, path);
+      mkdirSync(dirname(full), { recursive: true });
+      writeFileSync(full, prev);
+    }
+  }
+  for (const [path, content] of before) {
+    if (path.startsWith(".trio-delivery/")) continue;
+    if (!after.has(path)) {
+      const full = join(root, path);
+      mkdirSync(dirname(full), { recursive: true });
+      writeFileSync(full, content);
+    }
+  }
+}
+
 function resetFailedCheckoutToMain(root: string): void {
   const git = (args: readonly string[]): boolean =>
     spawnSync("git", ["-C", root, ...args], { encoding: "utf8" }).status === 0;
@@ -812,7 +843,7 @@ function expandGlobArgs(root: string, args: readonly string[]): { ok: true; args
   return { ok: true, args: expanded };
 }
 
-export function runTests(root: string, command: string, timeoutOverride?: number): { ok: boolean; out: string } {
+export function runTests(root: string, command: string, timeoutOverride?: number, extraEnv?: Readonly<Record<string, string>>): { ok: boolean; out: string } {
   ensureNodeModulesIgnored(root);
   if (packageJsonNeedsInstall(root)) {
     const installed = installDependencies(root);
@@ -834,13 +865,13 @@ export function runTests(root: string, command: string, timeoutOverride?: number
         cwd: root,
         encoding: "utf8",
         timeout: timeoutMs,
-        env: childEnv(),
+        env: extraEnv === undefined ? childEnv() : { ...childEnv(), ...extraEnv },
       })
     : spawnSync(bin, expanded.args, {
         cwd: root,
         encoding: "utf8",
         timeout: timeoutMs,
-        env: childEnv(),
+        env: extraEnv === undefined ? childEnv() : { ...childEnv(), ...extraEnv },
       });
   const timedOut = (result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT";
   if (grouped && result.pid !== undefined) killProcessGroup(result.pid);
@@ -1150,7 +1181,15 @@ export function scaffoldManifestProblems(
   const problems: string[] = [];
   const rewritten = files.find((file) => file.path === "package.json");
   const nextPackage = rewritten === undefined ? originalPackage : parsePackageContent(rewritten.content) ?? originalPackage;
-  const installed = packageDependencySet(nextPackage);
+  const installed = new Set(packageDependencySet(nextPackage));
+  for (const dir of ["apps", "packages"]) {
+    const base = join(root, dir);
+    if (!existsSync(base)) continue;
+    for (const entry of readdirSync(base, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      for (const dep of packageDependencySet(readPackageJson(join(base, entry.name)))) installed.add(dep);
+    }
+  }
   const originalDeps = packageDependencySet(originalPackage);
   for (const file of files) {
     const path = file.path.replaceAll("\\", "/");
@@ -1800,6 +1839,7 @@ export async function verifyGeneratedProduct(input: {
   readonly root: string;
   readonly title: string;
   readonly issues?: string;
+  readonly team?: string;
 }): Promise<{ ok: boolean; out: string }> {
   const booted = await bootProductHttp(input.root);
   if (!booted.ok) return booted;
@@ -1823,7 +1863,12 @@ export async function verifyGeneratedProduct(input: {
 ${suite.out}` };
   }
   if (packageHasGate(input.root)) {
-    const gated = runTests(input.root, "npm run gate");
+    const gated = runTests(
+      input.root,
+      "npm run gate",
+      undefined,
+      input.team === undefined || input.team === "" ? undefined : { TRIO_TEAM: input.team },
+    );
     if (!gated.ok) return { ok: false, out: gated.out };
   }
   const charterProblems = productCharterProblems(input.root);
@@ -1918,10 +1963,17 @@ async function generateProductWithToolLoop(input: {
   untrackLegacyBuildArtefacts(input.checkout);
   const snapshot = writeCharterSnapshot(input.checkout, charterHints);
   if (snapshot !== undefined) written.add(snapshot);
+  const preDelivery = checkoutFileSnapshot(input.checkout);
   const failGeneration = (result: GenerateResult): GenerateResult => {
     restoreOriginals(input.checkout, originals);
     restoreStagedBuildArtefactDeletions(input.checkout);
-    if (!keepPartialProductWork(input.checkout)) resetFailedCheckoutToMain(input.checkout);
+    if (!keepPartialProductWork(input.checkout)) {
+      if (isDefaultBranch(input.checkout)) {
+        restoreBaseline(input.checkout, preDelivery);
+      } else {
+        resetFailedCheckoutToMain(input.checkout);
+      }
+    }
     return result;
   };
   if (input.pathOwnership !== undefined) preparePathOwnership(input.checkout, input.pathOwnership);
@@ -2074,6 +2126,7 @@ async function generateProductWithToolLoop(input: {
       root: input.checkout,
       title: input.title,
       issues: input.issues ?? "",
+      team: input.team,
     });
     if (!verified.ok) return { ok: false, output: verified.out };
     return { ok: true, output: `${tested.out}\n${verified.out}` };
@@ -2165,10 +2218,17 @@ export async function generateProduct(input: {
   untrackLegacyBuildArtefacts(input.checkout);
   const snapshot = writeCharterSnapshot(input.checkout, charterHints);
   if (snapshot !== undefined) written.add(snapshot);
+  const preDelivery = checkoutFileSnapshot(input.checkout);
   const failGeneration = (result: GenerateResult): GenerateResult => {
     restoreOriginals(input.checkout, originals);
     restoreStagedBuildArtefactDeletions(input.checkout);
-    if (!keepPartialProductWork(input.checkout)) resetFailedCheckoutToMain(input.checkout);
+    if (!keepPartialProductWork(input.checkout)) {
+      if (isDefaultBranch(input.checkout)) {
+        restoreBaseline(input.checkout, preDelivery);
+      } else {
+        resetFailedCheckoutToMain(input.checkout);
+      }
+    }
     return result;
   };
   if (input.pathOwnership !== undefined) preparePathOwnership(input.checkout, input.pathOwnership);
@@ -2367,6 +2427,7 @@ export async function generateProduct(input: {
         root: input.checkout,
         title: input.title,
         issues: input.issues ?? "",
+        team: input.team,
       });
       if (!verified.ok) {
         lastError = verified.out;

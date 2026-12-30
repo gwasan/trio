@@ -172,7 +172,15 @@ test("#286 platform shell plan stays in scope and each context team receives and
             [
               { path: "apps/web/app/" + team + "/nav.ts", content: 'export const nav = { href: "/' + team + '", label: "' + team + ' entry" };\n' },
               { path: "apps/web/app/" + team + "/page.tsx", content: "export default function Page() {\n  return <h1>" + team + " page</h1>;\n}\n" },
-              { path: "apps/web/tests/" + team + "/nav.test.mjs", content: "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\ntest(\"nav\", () => assert.equal(1, 1));\n" },
+              {
+                path: "apps/web/tests/" + team + "/journey.spec.ts",
+                content:
+                  'import { expect, test } from "@playwright/test";\n' +
+                  'test("' + team + ' page renders", async ({ page }) => {\n' +
+                  '  await page.goto("/' + team + '");\n' +
+                  '  await expect(page.getByRole("heading", { name: "' + team + ' page" })).toBeVisible();\n' +
+                  "});\n",
+              },
             ],
           ],
           prompts,
@@ -185,12 +193,36 @@ test("#286 platform shell plan stays in scope and each context team receives and
       const incoming = cards(ctx).filter((card) => card.purpose === "plan").at(-1);
       assert.ok(incoming, text);
       await handleSelect(ctx, "chief-of-staff", { cardId: incoming.id, optionIds: ["approve-build"] });
+      assert.equal(attempts(prompts), 1, "expected 1 attempt for " + team);
       assert.equal(readFileSync(join(repo, "apps/web/app/" + team + "/nav.ts"), "utf8").includes(team + " entry"), true, chatText(ctx));
       assert.equal(readFileSync(join(repo, "apps/web/app/" + team + "/page.tsx"), "utf8").includes(team + " page"), true);
       assert.doesNotMatch(chatText(ctx), /is outside team/);
       assert.equal(readFileSync(join(repo, "apps/web/app/" + other + "/page.tsx"), "utf8").includes(team + " page"), false);
-      git(repo, "checkout", "-q", "main");
+      if (team === "alpha") {
+        git(repo, "add", "apps/web/app/alpha", "apps/web/tests/alpha");
+        git(repo, "commit", "-q", "-m", "alpha merged");
+      }
     }
+
+    const failingPlatformPrompts: string[] = [];
+    const failingPlatform = context(
+      root,
+      "platform",
+      builderProvider(
+        shellPlan,
+        [[{ path: "apps/web/app/alpha/nav.ts", content: 'export const nav = { href: "/alpha", label: "Overwritten" };\n' }]],
+        failingPlatformPrompts,
+      ),
+    );
+    await handleChat(failingPlatform, "chief-of-staff", "Update the shell header");
+    const retryPlan = cards(failingPlatform).filter((card) => card.purpose === "plan").at(-1)!;
+    const retryChoice = retryPlan.options.find((option) => option.id !== "hold" && !option.id.startsWith("adjust"))!;
+    await handleSelect(failingPlatform, "chief-of-staff", { cardId: retryPlan.id, optionIds: [retryChoice.id] });
+    assert.equal(attempts(failingPlatformPrompts), 1);
+    assert.equal(readFileSync(join(repo, "apps/web/app/alpha/nav.ts"), "utf8").includes("alpha entry"), true);
+    assert.equal(readFileSync(join(repo, "apps/web/app/alpha/page.tsx"), "utf8").includes("alpha page"), true);
+    assert.equal(readFileSync(join(repo, "apps/web/app/beta/nav.ts"), "utf8").includes("beta entry"), true);
+    assert.equal(readFileSync(join(repo, "apps/web/app/beta/page.tsx"), "utf8").includes("beta page"), true);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
