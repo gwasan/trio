@@ -360,7 +360,7 @@ test("a viewport size list is not a missing README path", () => {
   assert.equal(missingReadmePaths(readme, trio).includes("360/390/1280"), false);
 });
 
-test("a README path with dotdot other than ../trio-demo fails", () => {
+test("a README path with dotdot other than ../example-app fails", () => {
   const readme = `${readFileSync(join(trio, "README.md"), "utf8")}\nSee \`docs/../nope.md\`.\n`;
   assert.ok(missingReadmePaths(readme, trio).includes("docs/../nope.md"));
 });

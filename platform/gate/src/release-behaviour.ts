@@ -391,9 +391,6 @@ function pnpmEnv(): NodeJS.ProcessEnv {
 }
 
 function runBlock(script: string, timeout: number, report: boolean): BlockRun {
-  // The README and the old block both `cd ../trio-demo`. That sibling has to
-  // stay inside this temp directory, or a later run finds /tmp/trio-demo and
-  // keeps going (pnpm gate) until the timeout.
   const parent = createTempDir("trio-prop-readme-");
   const dir = join(parent, "work");
   mkdirSync(dir);
@@ -410,7 +407,7 @@ function runBlock(script: string, timeout: number, report: boolean): BlockRun {
     console.error(`readme script status=${result.status ?? "none"} signal=${result.signal ?? "none"}`);
     console.error(lines.slice(-40).join("\n"));
   }
-  const pkgPath = join(dir, "trio-demo", "package.json");
+  const pkgPath = join(dir, "example-app", "package.json");
   const dependencies =
     existsSync(pkgPath)
       ? ((JSON.parse(readFileSync(pkgPath, "utf8")) as { dependencies?: Record<string, string> }).dependencies ?? {})
@@ -438,8 +435,8 @@ function pieceHolds(run: BlockRun, piece: string): boolean {
 }
 
 const oldNewApp = `set -eu
-pnpm exec create-trio ../trio-demo
-cd ../trio-demo
+pnpm exec create-trio ../example-app
+cd ../example-app
 pnpm install
 pnpm exec trio add team payments
 pnpm gate

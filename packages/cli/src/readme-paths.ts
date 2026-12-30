@@ -12,7 +12,7 @@ export function missingReadmePaths(readme: string, root: string): string[] {
 }
 
 function isAllowedReadmePath(token: string): boolean {
-  return token === "../trio-demo" || actionName.test(token);
+  return token === "../example-app" || actionName.test(token);
 }
 
 function readmePaths(readme: string): string[] {

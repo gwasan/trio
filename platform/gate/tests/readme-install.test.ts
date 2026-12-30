@@ -122,7 +122,7 @@ test(
             const runnerPkg = JSON.parse(readFileSync(join(parent, "runner/package.json"), "utf8")) as {
               dependencies?: Record<string, string>;
             };
-            const appPkg = JSON.parse(readFileSync(join(parent, "trio-demo/package.json"), "utf8")) as {
+            const appPkg = JSON.parse(readFileSync(join(parent, "example-app/package.json"), "utf8")) as {
               dependencies?: Record<string, string>;
             };
             for (const name of ["trio", "@trio/runtime", "@trio/gate"]) {
@@ -132,13 +132,13 @@ test(
             const runnerWorkspace = readFileSync(join(parent, "runner/pnpm-workspace.yaml"), "utf8");
             assert.match(runnerWorkspace, /allowBuilds:[\s\S]*\n {2}esbuild: true/);
             assert.equal(runnerWorkspace.includes("blockExoticSubdeps"), false, runnerWorkspace);
-            const appWorkspace = readFileSync(join(parent, "trio-demo/pnpm-workspace.yaml"), "utf8");
+            const appWorkspace = readFileSync(join(parent, "example-app/pnpm-workspace.yaml"), "utf8");
             assert.match(appWorkspace, /esbuild: true/);
             assert.equal(appWorkspace.includes("blockExoticSubdeps"), false, appWorkspace);
             assert.match(appWorkspace, new RegExp(`"@trio/runtime": "${version}"`));
             assert.equal(output.includes("ELIFECYCLE"), false, `${pnpmVersion}\n${output}`);
             assert.equal(output.includes("peer @trio/runtime"), false, `${pnpmVersion}\n${output}`);
-            const appDir = join(parent, "trio-demo");
+            const appDir = join(parent, "example-app");
             assert.equal(existsSync(join(appDir, "apps/payments/web/node_modules/next/package.json")), true, pnpmVersion);
             assert.equal(existsSync(join(appDir, "apps/payments/api/node_modules/@nestjs/cli/package.json")), true, pnpmVersion);
             const frameworkStarted = Date.now();
