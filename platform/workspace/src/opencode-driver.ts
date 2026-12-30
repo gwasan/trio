@@ -390,6 +390,9 @@ export function createOpencodeDriver(
         }
         lastFailure = gate.output;
         notes.push(`Attempt ${attempt}/${maxGateAttempts} failed: ${gate.output.slice(0, 2500)}`);
+        if (gate.stop === true) {
+          return { ok: false, attempts: attempt, notes, lastFailure, toolTurns: attempt };
+        }
       }
       return { ok: false, attempts: maxGateAttempts, notes, lastFailure, toolTurns: maxGateAttempts };
     },

@@ -20,9 +20,11 @@ import {
   productNameScanHint,
 } from "./product-gate.ts";
 import { formatCharterContext, loadResolvedCharter, writeCharterSnapshot } from "./charter.ts";
-import { supportsToolCalling } from "./builder-driver.ts";
+import { supportsToolCalling, type GateEvaluation } from "./builder-driver.ts";
 import { resolveBuilderDriver, selectBuilderDriver } from "./opencode-driver.ts";
-import { emptyDeliveryProblems, isDeliveryMetadataPath, prepareSiblingContracts, siblingContractProblems } from "./sibling-contracts.ts";
+import { emptyDeliveryProblems, extractFrontendCalls, isDeliveryMetadataPath, prepareSiblingContracts, siblingContractProblems } from "./sibling-contracts.ts";
+import { crossTeamDependencies, loadTeamScope, ownershipDependencies, recordDependencies, siblingScopeRoots, type CrossTeamDependency } from "./cross-team-dependency.ts";
+import type { Call } from "./contract-analysis.ts";
 import { ownershipOverlapProblems, pathOwnershipProblems, pathOwnershipReadOnlyContext, preparePathOwnership, type PathOwnershipConfig } from "./path-ownership.ts";
 
 const manifestSchema = z
@@ -1419,6 +1421,7 @@ function engineerPrompt(input: {
   readonly contracts: string;
   readonly checkout: string;
   readonly repair?: string;
+  readonly dependencyRule?: string;
 }): string {
   const adapter = resolveStackAdapter(input.stack, input.checkout);
   const shared = [
@@ -1442,6 +1445,7 @@ function engineerPrompt(input: {
     "Never require('../src/*.ts') or import TypeScript source from a plain Node test.",
     "Never copy packages from devDependencies into dependencies.",
     "Never overwrite scripts/trio-product-gate.mjs or .github/workflows/trio-gate.yml. Keep the existing framework dependencies and package.json build, start, and test scripts intact.",
+    ...(input.dependencyRule === undefined || input.dependencyRule === "" ? [] : [input.dependencyRule]),
     "Generated tests may import only packages already listed in package.json dependencies or devDependencies.",
     "Use built-in Node fetch (Node 22+) and never import uninstalled packages such as node-fetch.",
   ];
@@ -1928,6 +1932,29 @@ async function generateProductWithToolLoop(input: {
   const ownershipContext = input.pathOwnership ? pathOwnershipReadOnlyContext(input.checkout, input.pathOwnership) : "";
   const siblingContracts = [prepareSiblingContracts(input.checkout, input.dataDir), ownershipContext].filter((part) => part !== "").join("\n\n");
   const baseline = checkoutFileSnapshot(input.checkout);
+  const teamScope = loadTeamScope(input.team, [input.checkout, ...siblingScopeRoots(input.checkout, input.dataDir)], input.pathOwnership);
+  const observedCalls: Call[] = [];
+  const requestText = [input.title, input.plan ?? "", input.requirements ?? ""].join("\n");
+  const dependencyRule = "If a backend route or field is missing and it belongs to another team's owned paths or context, do not retry by pointing the call at a different existing route. Leave the call as it is; Trio stops and raises a cross-team dependency on the owning team. Edit only files inside this team's owned paths; work in another team's paths is raised as a cross-team request to that team.";
+  const dependencyCheck = (): CrossTeamDependency[] => {
+    for (const call of extractFrontendCalls(input.checkout)) {
+      if (!observedCalls.some((item) => item.method === call.method && item.path === call.path)) observedCalls.push(call);
+    }
+    const routes = crossTeamDependencies({
+      checkout: input.checkout,
+      scope: teamScope,
+      ...(input.dataDir === undefined ? {} : { dataDir: input.dataDir }),
+      requestText,
+      observedCalls,
+    });
+    const ownership = ownershipDependencies(teamScope, pathOwnershipProblems(input.checkout, undefined, input.team));
+    const all = [...routes];
+    for (const item of ownership) {
+      if (!all.some((entry) => entry.ownerTeam === item.ownerTeam && entry.contract === item.contract)) all.push(item);
+    }
+    return all;
+  };
+
   const requestedPaths = requestedFilePaths([input.title, input.plan ?? ""].join("\n"));
   const adapter = resolveStackAdapter(input.stack, input.checkout);
   const brief = [
@@ -1945,6 +1972,7 @@ async function generateProductWithToolLoop(input: {
     "Write ZERO code comments (no `//` or `/* */`) unless a comment contains an external `http://` or `https://` URL for an upstream bug.",
     "Write real runtime automated tests that exercise behaviour. Start the app or import its modules, send requests, and assert responses.",
     "Never overwrite scripts/trio-product-gate.mjs or .github/workflows/trio-gate.yml.",
+    dependencyRule,
     ...(driverName === "opencode" ? OPENCODE_BUILDER_RULES : []),
     `Team: ${input.team}`,
     `Feature brief: ${input.title}`,
@@ -1962,10 +1990,15 @@ async function generateProductWithToolLoop(input: {
   ]
     .filter((line) => line !== "")
     .join("\n\n");
-  const evaluateGates = async (): Promise<{ ok: boolean; output: string }> => {
+  const evaluateGates = async (): Promise<GateEvaluation> => {
     const changedNow = changedSinceSnapshot(input.checkout, baseline);
     const emptyProblems = emptyDeliveryProblems(input.checkout);
     const contractProblems = [...siblingContractProblems(input.checkout), ...pathOwnershipProblems(input.checkout, undefined, input.team)];
+    const dependencies = dependencyCheck();
+    if (dependencies.length > 0) {
+      recordDependencies(input.checkout, input.dataDir, dependencies);
+      return { ok: false, stop: true, output: [...emptyProblems, ...contractProblems, ...dependencies.map((item) => item.message)].join("\n") };
+    }
     if (emptyProblems.length > 0 || contractProblems.length > 0) {
       return { ok: false, output: [...emptyProblems, ...contractProblems].join("\n") };
     }
@@ -2146,6 +2179,29 @@ export async function generateProduct(input: {
   const ownershipContext = input.pathOwnership ? pathOwnershipReadOnlyContext(input.checkout, input.pathOwnership) : "";
   const siblingContracts = [prepareSiblingContracts(input.checkout, input.dataDir), ownershipContext].filter((part) => part !== "").join("\n\n");
   const baseline = checkoutFileSnapshot(input.checkout);
+  const teamScope = loadTeamScope(input.team, [input.checkout, ...siblingScopeRoots(input.checkout, input.dataDir)], input.pathOwnership);
+  const observedCalls: Call[] = [];
+  const requestText = [input.title, input.plan ?? "", input.requirements ?? ""].join("\n");
+  const dependencyRule = "If a backend route or field is missing and it belongs to another team's owned paths or context, do not retry by pointing the call at a different existing route. Leave the call as it is; Trio stops and raises a cross-team dependency on the owning team. Edit only files inside this team's owned paths; work in another team's paths is raised as a cross-team request to that team.";
+  const dependencyCheck = (): CrossTeamDependency[] => {
+    for (const call of extractFrontendCalls(input.checkout)) {
+      if (!observedCalls.some((item) => item.method === call.method && item.path === call.path)) observedCalls.push(call);
+    }
+    const routes = crossTeamDependencies({
+      checkout: input.checkout,
+      scope: teamScope,
+      ...(input.dataDir === undefined ? {} : { dataDir: input.dataDir }),
+      requestText,
+      observedCalls,
+    });
+    const ownership = ownershipDependencies(teamScope, pathOwnershipProblems(input.checkout, undefined, input.team));
+    const all = [...routes];
+    for (const item of ownership) {
+      if (!all.some((entry) => entry.ownerTeam === item.ownerTeam && entry.contract === item.contract)) all.push(item);
+    }
+    return all;
+  };
+
   const requestedPaths = requestedFilePaths([input.title, input.plan ?? ""].join("\\n"));
   for (let attempt = 0; attempt < MAX_GENERATION_ATTEMPTS; attempt += 1) {
     const n = attempt + 1;
@@ -2167,6 +2223,7 @@ export async function generateProduct(input: {
           stack: adapter.id,
           checkout: input.checkout,
           contracts: [input.contracts ?? "", siblingContracts].filter((part) => part.trim() !== "").join("\n\n"),
+          dependencyRule,
           ...(repair === undefined ? {} : { repair }),
         }),
         maxTokens: 16384,
@@ -2236,6 +2293,13 @@ export async function generateProduct(input: {
       const changedNow = changedSinceSnapshot(input.checkout, baseline);
       const emptyProblems = emptyDeliveryProblems(input.checkout);
       const contractProblems = [...siblingContractProblems(input.checkout), ...pathOwnershipProblems(input.checkout, undefined, input.team)];
+      const dependencies = dependencyCheck();
+      if (dependencies.length > 0) {
+        recordDependencies(input.checkout, input.dataDir, dependencies);
+        lastError = [...emptyProblems, ...contractProblems, ...dependencies.map((item) => item.message)].join("\n");
+        notes.push("Attempt " + String(n) + "/" + String(MAX_GENERATION_ATTEMPTS) + " failed: " + lastError);
+        break;
+      }
       if (emptyProblems.length > 0 || contractProblems.length > 0) {
         lastError = [...emptyProblems, ...contractProblems].join("\n");
         notes.push("Attempt " + String(n) + "/" + String(MAX_GENERATION_ATTEMPTS) + " failed: " + lastError);
