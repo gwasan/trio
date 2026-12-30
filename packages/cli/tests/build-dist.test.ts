@@ -98,3 +98,40 @@ test("concurrent packs do not race on dist publish temp files", async () => {
     for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("pack-release produces byte-identical archives across different umask, timestamps, and TMPDIR", { timeout: 300_000 }, async () => {
+  const scratch = mkdtempSync(join(tmpdir(), "trio-pack-det-"));
+  const out1 = join(scratch, "out1");
+  const out2 = join(scratch, "out2");
+  const tmp1 = join(scratch, "tmp1");
+  const tmp2 = join(scratch, "tmp2");
+  try {
+    const packOnce = (outDir: string, tmpDir: string, mask: string) =>
+      spawnSync(
+        "sh",
+        ["-c", `umask ${mask} && mkdir -p "$1" && exec "$2" --experimental-strip-types scripts/pack-release.ts "$3"`, "--", tmpDir, process.execPath, outDir],
+        {
+          cwd: repo,
+          encoding: "utf8",
+          timeout: 240_000,
+          env: { ...process.env, TMPDIR: tmpDir, TRIO_PACK_LOCKED: "0" },
+        },
+      );
+    const first = packOnce(out1, tmp1, "0022");
+    assert.equal(first.status, 0, String(first.stdout) + String(first.stderr));
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    const second = packOnce(out2, tmp2, "0077");
+    assert.equal(second.status, 0, String(second.stdout) + String(second.stderr));
+    const version = (JSON.parse(readFileSync(join(repo, "package.json"), "utf8")) as { version: string }).version;
+    for (const name of [`trio-${version}.tgz`, `trio-gate-${version}.tgz`, `trio-runtime-${version}.tgz`]) {
+      const a = readFileSync(join(out1, name));
+      const b = readFileSync(join(out2, name));
+      assert.equal(a.equals(b), true, `archive ${name} differed across umask/timestamp/TMPDIR`);
+      assert.equal(a[3], 0, `${name} gzip header flags must be 0`);
+      assert.equal(a.readUInt32LE(4), 0, `${name} gzip header mtime must be 0`);
+      assert.equal(a[9], 3, `${name} gzip header OS byte must be fixed`);
+    }
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});

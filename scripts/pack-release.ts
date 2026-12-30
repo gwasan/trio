@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
+import { gunzipSync, gzipSync } from "node:zlib";
 
 import { peerExoticTrioDependencies, publishedRuntimeDependencies, runtimeReleaseUrl } from "../platform/gate/src/runtime-pack.ts";
 
@@ -14,6 +15,135 @@ const runtimeUrl = runtimeReleaseUrl(version);
 function run(command: string, args: readonly string[], cwd: string): void {
   const result = spawnSync(command, args, { cwd, stdio: "inherit" });
   if (result.status !== 0) process.exit(result.status ?? 1);
+}
+
+
+function resolveFixedMtime(): number {
+  const envEpoch = process.env.SOURCE_DATE_EPOCH;
+  if (envEpoch !== undefined && /^\d+$/.test(envEpoch.trim())) {
+    return Number(envEpoch.trim());
+  }
+  const gitTime = spawnSync("git", ["log", "-1", "--format=%ct"], { cwd: root, encoding: "utf8" });
+  if (gitTime.status === 0 && /^\d+$/.test(String(gitTime.stdout ?? "").trim())) {
+    return Number(String(gitTime.stdout).trim());
+  }
+  return 499162500;
+}
+
+function readTarString(buf: Buffer, start: number, end: number): string {
+  let stop = start;
+  while (stop < end && buf[stop] !== 0) stop += 1;
+  return buf.subarray(start, stop).toString("utf8");
+}
+
+function parsePaxPath(data: Buffer): string | undefined {
+  const text = data.toString("utf8");
+  let offset = 0;
+  while (offset < text.length) {
+    const space = text.indexOf(" ", offset);
+    if (space === -1) break;
+    const len = Number(text.slice(offset, space));
+    if (!Number.isFinite(len) || len <= 0) break;
+    const record = text.slice(space + 1, offset + len - 1);
+    const eq = record.indexOf("=");
+    if (eq !== -1 && record.slice(0, eq) === "path") return record.slice(eq + 1);
+    offset += len;
+  }
+  return undefined;
+}
+
+function splitTarPath(fullPath: string): { name: string; prefix: string } {
+  if (Buffer.byteLength(fullPath, "utf8") <= 100) return { name: fullPath, prefix: "" };
+  let splitAt = fullPath.lastIndexOf("/");
+  while (splitAt > 0) {
+    const prefix = fullPath.slice(0, splitAt);
+    const name = fullPath.slice(splitAt + 1);
+    if (Buffer.byteLength(prefix, "utf8") <= 155 && Buffer.byteLength(name, "utf8") <= 100) {
+      return { name, prefix };
+    }
+    splitAt = fullPath.lastIndexOf("/", splitAt - 1);
+  }
+  throw new Error("Fix: archive entry path exceeds ustar limits: " + fullPath);
+}
+
+function buildTarHeader(fullPath: string, size: number, mode: number, mtime: number): Buffer {
+  const header = Buffer.alloc(512, 0);
+  const { name, prefix } = splitTarPath(fullPath);
+  header.write(name, 0, 100, "utf8");
+  header.write(mode.toString(8).padStart(7, "0") + "\0", 100, 8, "ascii");
+  header.write("0000000\0", 108, 8, "ascii");
+  header.write("0000000\0", 116, 8, "ascii");
+  header.write(size.toString(8).padStart(11, "0") + "\0", 124, 12, "ascii");
+  header.write(mtime.toString(8).padStart(11, "0") + "\0", 136, 12, "ascii");
+  header.fill(0x20, 148, 156);
+  header[156] = 0x30;
+  header.write("ustar\0", 257, 6, "ascii");
+  header.write("00", 263, 2, "ascii");
+  header.write("0000000\0", 329, 8, "ascii");
+  header.write("0000000\0", 337, 8, "ascii");
+  if (prefix !== "") header.write(prefix, 345, 155, "utf8");
+  let sum = 0;
+  for (let i = 0; i < 512; i += 1) sum += header[i]!;
+  header.write(sum.toString(8).padStart(6, "0") + "\0 ", 148, 8, "ascii");
+  return header;
+}
+
+function normalizeTarball(tgzPath: string, mtime: number): void {
+  const raw = gunzipSync(readFileSync(tgzPath));
+  const entries: { name: string; mode: number; content: Buffer }[] = [];
+  let offset = 0;
+  let pendingPath: string | undefined;
+  while (offset + 512 <= raw.length) {
+    const block = raw.subarray(offset, offset + 512);
+    let empty = true;
+    for (let i = 0; i < 512; i += 1) {
+      if (block[i] !== 0) {
+        empty = false;
+        break;
+      }
+    }
+    if (empty) break;
+    const rawName = readTarString(block, 0, 100);
+    const prefix = readTarString(block, 345, 500);
+    const headerPath = prefix !== "" ? prefix + "/" + rawName : rawName;
+    const mode = Number.parseInt(readTarString(block, 100, 108).trim(), 8) || 0o644;
+    const size = Number.parseInt(readTarString(block, 124, 136).trim(), 8) || 0;
+    const typeFlag = block[156] ?? 0;
+    const dataStart = offset + 512;
+    const dataEnd = dataStart + size;
+    const content = Buffer.from(raw.subarray(dataStart, dataEnd));
+    offset = dataStart + Math.ceil(size / 512) * 512;
+    if (typeFlag === 0x78) {
+      pendingPath = parsePaxPath(content);
+      continue;
+    }
+    if (typeFlag === 0x4c) {
+      pendingPath = readTarString(content, 0, content.length);
+      continue;
+    }
+    const name = pendingPath ?? headerPath;
+    pendingPath = undefined;
+    if (typeFlag !== 0x30 && typeFlag !== 0) continue;
+    const normalizedMode = (mode & 0o100) !== 0 ? 0o755 : 0o644;
+    entries.push({ name, mode: normalizedMode, content });
+  }
+  entries.sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
+  const chunks: Buffer[] = [];
+  for (const entry of entries) {
+    chunks.push(buildTarHeader(entry.name, entry.content.length, entry.mode, mtime));
+    chunks.push(entry.content);
+    const rem = entry.content.length % 512;
+    if (rem !== 0) chunks.push(Buffer.alloc(512 - rem, 0));
+  }
+  chunks.push(Buffer.alloc(1024, 0));
+  const gz = gzipSync(Buffer.concat(chunks), { level: 9 });
+  gz[3] = 0;
+  gz[4] = 0;
+  gz[5] = 0;
+  gz[6] = 0;
+  gz[7] = 0;
+  gz[9] = 3;
+  writeFileSync(tgzPath, gz);
 }
 
 function writeJson(file: string, value: unknown): void {
@@ -189,8 +319,9 @@ function packStamp(): string {
   return hash.digest("hex");
 }
 
+const fixedMtime = resolveFixedMtime();
 const releaseNames = [`trio-${version}.tgz`, `trio-runtime-${version}.tgz`, `trio-gate-${version}.tgz`];
-const cache = join(tmpdir(), "trio-pack-cache", packStamp());
+const cache = join(tmpdir(), "trio-pack-cache", createHash("sha256").update(packStamp()).update(String(fixedMtime)).digest("hex"));
 if (releaseNames.every((name) => existsSync(join(cache, name)))) {
   rmSync(destination, { recursive: true, force: true });
   mkdirSync(destination, { recursive: true });
@@ -214,6 +345,7 @@ stageRuntime(runtime);
 run("pnpm", ["pack", "--pack-destination", destination], root);
 run("pnpm", ["pack", "--pack-destination", destination], runtime);
 run("pnpm", ["pack", "--pack-destination", destination], gate);
+for (const name of releaseNames) normalizeTarball(join(destination, name), fixedMtime);
 rmSync(stage, { recursive: true, force: true });
 mkdirSync(cache, { recursive: true });
 for (const name of releaseNames) cpSync(join(destination, name), join(cache, name));
