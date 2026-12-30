@@ -60,12 +60,14 @@ services:
       - "127.0.0.1::8080"
     volumes:
       - $work/passwords.json:/run/trio/passwords.json:ro
+      - proof-data:/var/lib/trio
       - teams:/var/lib/trio/teams
       - $external:/opt/trio:ro
   agent:
     build:
       extra_hosts: $blocked
 volumes:
+  proof-data:
   teams:
 YAML
 cat > "$work/dev.yaml" <<YAML
@@ -88,9 +90,11 @@ node -e 'console.log(JSON.stringify(Object.fromEntries(process.argv[1].split(","
       - "127.0.0.1::8080"
     volumes:
       - $work/local-passwords.json:/run/trio/passwords.json:ro
+      - proof-data:/var/lib/trio
       - teams:/var/lib/trio/teams
       - $local_app:/opt/trio:ro
 volumes:
+  proof-data:
   teams:
 YAML
 } > "$work/apps.yaml"
@@ -176,6 +180,22 @@ import { createServer } from "node:http";
 const manifest = JSON.stringify({
   files: [
     {
+      path: "openapi.json",
+      content: JSON.stringify({
+        openapi: "3.0.3",
+        info: { title: "Example app", version: "1.0.0" },
+        paths: {
+          "/health": {
+            get: {
+              responses: {
+                "200": { description: "Service is healthy" },
+              },
+            },
+          },
+        },
+      }) + "\n",
+    },
+    {
       path: "src/generated-proof.js",
       content: "export const generated = true;\n",
     },
@@ -209,20 +229,86 @@ const chat = JSON.stringify({
   ],
 });
 
+function messageText(content) {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content.map((part) => (typeof part === "string" ? part : typeof part?.text === "string" ? part.text : "")).join("\n");
+}
+
+function conversationText(messages) {
+  return (Array.isArray(messages) ? messages : []).map((message) => messageText(message?.content)).join("\n");
+}
+
+function toolNames(tools) {
+  return (Array.isArray(tools) ? tools : []).map((tool) => tool?.function?.name ?? tool?.name ?? "");
+}
+
+function alreadyWrote(messages) {
+  return (Array.isArray(messages) ? messages : []).some((message) => message?.role === "tool" || Array.isArray(message?.tool_calls));
+}
+
+function writeCalls(tools) {
+  const names = toolNames(tools);
+  const checkout = process.env.PROOF_CHECKOUT || "";
+  const opencode = names.includes("write");
+  if (!opencode && !names.includes("write_file")) return [];
+  return JSON.parse(manifest).files.map((file, index) => ({
+    index,
+    id: "call_proof_write_" + index,
+    type: "function",
+    function: {
+      name: opencode ? "write" : "write_file",
+      arguments: JSON.stringify(
+        opencode
+          ? { filePath: checkout + "/" + file.path, content: file.content }
+          : { path: file.path, content: file.content },
+      ),
+    },
+  }));
+}
+
+function sendJson(res, payload) {
+  res.writeHead(200, { "content-type": "application/json" });
+  res.end(JSON.stringify(payload));
+}
+
+function sendStream(res, delta, finish) {
+  res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+  const base = { id: "chatcmpl-proof", object: "chat.completion.chunk", created: 0, model: "proof-model" };
+  res.write("data: " + JSON.stringify({ ...base, choices: [{ index: 0, delta, finish_reason: null }] }) + "\n\n");
+  res.write("data: " + JSON.stringify({ ...base, choices: [{ index: 0, delta: {}, finish_reason: finish }] }) + "\n\n");
+  res.write("data: [DONE]\n\n");
+  res.end();
+}
+
 const server = createServer((req, res) => {
   const chunks = [];
   req.on("data", (chunk) => chunks.push(chunk));
   req.on("end", () => {
-    let message = "";
+    let body = {};
     try {
-      const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-      message = body?.messages?.[0]?.content ?? "";
+      body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
     } catch {
-      message = "";
+      body = {};
     }
-    const text = message.includes("You are the Trio Engineer") ? manifest : chat;
-    res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({ choices: [{ message: { content: text } }] }));
+    const messages = Array.isArray(body?.messages) ? body.messages : [];
+    const engineer = conversationText(messages).includes("You are the Trio Engineer");
+    const stream = body?.stream === true;
+    const toolCalls = engineer && !alreadyWrote(messages) ? writeCalls(body?.tools) : [];
+    if (toolCalls.length > 0) {
+      if (stream) {
+        sendStream(res, { role: "assistant", tool_calls: toolCalls }, "tool_calls");
+        return;
+      }
+      sendJson(res, { choices: [{ index: 0, message: { role: "assistant", content: null, tool_calls: toolCalls }, finish_reason: "tool_calls" }] });
+      return;
+    }
+    const text = engineer ? (toolNames(body?.tools).length > 0 ? "Wrote the generated proof files." : manifest) : chat;
+    if (stream) {
+      sendStream(res, { role: "assistant", content: text }, "stop");
+      return;
+    }
+    sendJson(res, { choices: [{ message: { content: text } }] });
   });
 });
 server.listen(0, "0.0.0.0", () => {
@@ -230,7 +316,7 @@ server.listen(0, "0.0.0.0", () => {
   process.stdout.write(String(typeof address === "object" && address !== null ? address.port : ""));
 });
 EOF
-node "$work/mock-model.mjs" > "$work/mock.port" &
+PROOF_CHECKOUT="/var/lib/trio/teams/team-a/checkout/${target/\//__}" node "$work/mock-model.mjs" > "$work/mock.port" &
 mock_pid=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do
   [[ -s "$work/mock.port" ]] && break
@@ -270,8 +356,9 @@ delivery=("${stack[@]}" -f "$work/delivery.yaml")
 "${delivery[@]}" up -d --wait --wait-timeout 120 portal
 base="http://$("${delivery[@]}" port portal 8080)"
 "${delivery[@]}" exec -T -e target="$target" portal sh -eu <<'SH'
-git init -q -b main /tmp/seed
-cd /tmp/seed
+seed=$(mktemp -d)
+git init -q -b main "$seed"
+cd "$seed"
 mkdir src tests
 printf '%s\n' 'FROM scratch' 'USER 65534' 'HEALTHCHECK CMD true' 'CMD ["true"]' > Dockerfile
 echo 'export {};' > src/app.ts
@@ -280,7 +367,7 @@ echo '{"scripts":{"test":"node --test","start":"node server.js"}}' > package.jso
 printf '%s\n' 'const { createServer } = require("node:http");' 'const port = Number(process.env.PORT || 3000);' 'createServer((req, res) => { res.writeHead(200); res.end(req.url === "/health" ? "ok" : "home"); }).listen(port);' > server.js
 git add .
 git -c user.name=seed -c user.email=seed@localhost commit -qm seed
-git clone -q --bare /tmp/seed "/srv/remotes/$target.git"
+git clone -q --bare "$seed" "/srv/remotes/$target.git"
 SH
 expect_page /team/team-a/chat '"approve-build"' "${json[@]}" \
   --data '{"bot":"chief-of-staff","message":"Add a receipt note"}'
