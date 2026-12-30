@@ -9,18 +9,48 @@ export type JourneyResult = { readonly ok: boolean; readonly lines: string[] };
 
 const NOTE = "docs/architecture/rehearsal-note.md";
 
-function manifest(team: string): string {
-  const path = team === "platform" ? "apps/web/app/page.tsx" : "apps/web/app/" + team + "/page.tsx";
-  const files: Record<string, string> = {
-    [path]: "export default function Page() {\n  return <main>" + team + " page</main>;\n}\n",
-    ["tests/" + team + "/page.test.js"]: "const assert = require(\"node:assert/strict\");\nconst { test } = require(\"node:test\");\ntest(\"" + team + " page\", async () => { const { createServer } = require(\"node:http\"); assert.equal(typeof createServer, \"function\"); });\n",
+function changeFiles(team: string): Record<string, string> {
+  const owner = team === "alpha" || team === "beta" ? team : "alpha";
+  return {
+    ["apps/web/app/" + owner + "/page.tsx"]: [
+      "export default function ContextPage() {",
+      "  return (",
+      '    <section className="hero">',
+      "      <h1>" + owner + "</h1>",
+      "      <p>Bounded context module.</p>",
+      '<p data-testid="' + owner + '-note">Updated by team ' + owner + ' during the release rehearsal.</p>',
+      "    </section>",
+      "  );",
+      "}",
+      "",
+    ].join("\n"),
+    ["apps/web/tests/" + owner + "/journey.spec.ts"]: [
+      'import { expect, test } from "@playwright/test";',
+      "",
+      'test("' + owner + ' page shows its note without scrolling on mobile viewport", async ({ page }) => {',
+      "  await page.setViewportSize({ width: 390, height: 844 });",
+      '  await page.goto("/' + owner + '");',
+      '  const note = page.getByTestId("' + owner + '-note");',
+      "  await expect(note).toBeVisible();",
+      "  const box = await note.boundingBox();",
+      "  const viewport = page.viewportSize();",
+      "  expect(box).not.toBeNull();",
+      "  expect(viewport).not.toBeNull();",
+      "  if (box && viewport) {",
+      "    expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);",
+      "  }",
+      "});",
+      "",
+    ].join("\n"),
   };
-  if (team === "platform") delete files["tests/platform/page.test.js"];
-  return ["SUMMARY: Add the " + team + " page.", "TEST_COMMAND: npm test", "DOCKERFILE_PATH: Dockerfile", "", ...Object.entries(files).flatMap(([file, content]) => ["<<<FILE: " + file + ">>>", content.trimEnd(), "<<<END_FILE>>>"])].join("\n");
 }
 
 function teamFromPrompt(text: string): string {
-  const match = /trio\/([a-z-]+)\//.exec(text) ?? /team ([a-z-]+)/.exec(text);
+  const named = /^Team: ([a-z-]+)$/m.exec(text);
+  if (named !== null) return named[1]!;
+  const dirs = [...text.matchAll(/teams\/([a-z-]+)\/checkout/g)].map((m) => m[1]);
+  const branches = [...text.matchAll(/trio\/([a-z-]+)\//g)].map((m) => m[1]);
+  const match = dirs.length > 0 ? ["", dirs.at(-1)] : branches.length > 0 ? ["", branches.at(-1)] : /team ([a-z-]+)/.exec(text);
   return match?.[1] ?? "alpha";
 }
 
@@ -31,25 +61,42 @@ export function startStubModel(): Promise<{ url: string; server: Server; calls: 
     req.on("data", (chunk: Buffer) => chunks.push(chunk));
     req.on("end", () => {
       let text = "";
+      let messages: { role?: unknown; content?: unknown; tool_calls?: unknown }[] = [];
+      let hasTools = false;
       try {
-        const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { messages?: { content?: unknown }[] };
-        text = (body.messages ?? []).map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content))).join("\n");
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { messages?: { role?: unknown; content?: unknown; tool_calls?: unknown }[]; tools?: unknown[] };
+        messages = body.messages ?? [];
+        hasTools = Array.isArray(body.tools) && body.tools.length > 0;
+        text = messages.map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content))).join("\n");
       } catch {
         text = "";
       }
-      const engineer = text.includes("You are the Trio Engineer");
+      const engineer = hasTools || text.includes("You are the Trio Engineer");
       calls.push(engineer ? "engineer" : "chat");
-      const content = engineer
-        ? manifest(teamFromPrompt(text))
-        : JSON.stringify({
-            reply: "I drafted a short plan with acceptance criteria.",
-            options: [
-              { id: "approve-build", label: "Approve and build", detail: "Dispatch Engineer, then Quality Assurance." },
-              { id: "adjust-scope", label: "Adjust scope", detail: "Keep chatting to narrow or widen the request." },
-              { id: "hold", label: "Hold for now", detail: "Save the plan without starting work." },
-            ],
-          });
       res.writeHead(200, { "content-type": "application/json" });
+      if (engineer) {
+        const wrote = messages.some((m) => m.role === "tool" || m.role === "assistant" && Array.isArray(m.tool_calls));
+        if (wrote) {
+          res.end(JSON.stringify({ choices: [{ message: { role: "assistant", content: "Wrote the page note and its journey spec." }, finish_reason: "stop" }] }));
+          return;
+        }
+        const team = teamFromPrompt(text);
+        const toolCalls = Object.entries(changeFiles(team)).map(([path, content], index) => ({
+          id: "call_" + String(index + 1),
+          type: "function",
+          function: { name: "write_file", arguments: JSON.stringify({ path, content }) },
+        }));
+        res.end(JSON.stringify({ choices: [{ message: { role: "assistant", content: null, tool_calls: toolCalls }, finish_reason: "tool_calls" }] }));
+        return;
+      }
+      const content = JSON.stringify({
+        reply: "I drafted a short plan with acceptance criteria.",
+        options: [
+          { id: "approve-build", label: "Approve and build", detail: "Dispatch Engineer, then Quality Assurance." },
+          { id: "adjust-scope", label: "Adjust scope", detail: "Keep chatting to narrow or widen the request." },
+          { id: "hold", label: "Hold for now", detail: "Save the plan without starting work." },
+        ],
+      });
       res.end(JSON.stringify({ choices: [{ message: { content } }] }));
     });
   });
