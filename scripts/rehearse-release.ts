@@ -1,7 +1,8 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, chmodSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { homedir } from "node:os";
 
 export const DOCKER = process.env.TRIO_DOCKER ?? "/workspace/trio-v052-work/bin/docker";
 export const TEAMS = ["platform", "alpha", "beta", "architect", "delta"] as const;
@@ -22,7 +23,7 @@ export function packFiles(packDir: string): string[] {
 
 export function rehearsalKey(root: string, packDir: string): string {
   const hash = createHash("sha256");
-  hash.update("recipe-4\n");
+  hash.update("recipe-6\n");
   hash.update(readFileSync(join(root, "pnpm-lock.yaml")));
   for (const name of packFiles(packDir)) hash.update(name + ":" + sha256File(join(packDir, name)));
   return hash.digest("hex").slice(0, 16);
@@ -41,6 +42,10 @@ export function ensureRehearsalImage(root: string, packDir: string, scratch: str
   if (copied.status !== 0) throw new Error("Fix: could not copy node_modules for the rehearsal image.");
   const unpacked = spawnSync("tar", ["-xf", "-", "-C", join(context, "node_modules")], { input: copied.stdout, maxBuffer: 1024 * 1024 * 1024 });
   if (unpacked.status !== 0) throw new Error("Fix: could not unpack node_modules for the rehearsal image.");
+  const pnpmHome = process.env.COREPACK_HOME ?? join(homedir(), ".cache", "node", "corepack");
+  const pnpmSource = join(pnpmHome, "v1", "pnpm", "10.33.4");
+  if (!existsSync(pnpmSource)) throw new Error("Fix: pnpm 10.33.4 is not in the corepack cache at " + pnpmSource + ". Run corepack prepare pnpm@10.33.4 first.");
+  cpSync(pnpmSource, join(context, "pnpm"), { recursive: true, dereference: true });
   const main = packFiles(packDir).find((name) => /^trio-[0-9]/.test(name));
   if (main === undefined) throw new Error("Fix: the pack folder has no trio-<version>.tgz.");
   writeFileSync(join(context, "gh"), GH_STUB);
@@ -52,7 +57,9 @@ export function ensureRehearsalImage(root: string, packDir: string, scratch: str
       "RUN mkdir -p /opt/trio-release && tar -xzf /packs/" + main + " -C /opt/trio-release --strip-components=1",
       "COPY node_modules /opt/trio-release/node_modules",
       "COPY gh /usr/local/bin/gh",
-      "RUN chmod 0755 /usr/local/bin/gh && git config --system user.name rehearsal && git config --system user.email rehearsal@example.invalid",
+      "COPY pnpm /opt/pnpm",
+      "RUN ln -s /opt/pnpm/bin/pnpm.cjs /usr/local/bin/pnpm && ln -s /opt/trio-release/node_modules/.bin/turbo /usr/local/bin/turbo",
+      "RUN chmod 0755 /usr/local/bin/gh && git config --system user.name rehearsal && git config --system user.email rehearsal@example.invalid && git config --system --add safe.directory '*' && chmod -R a+rwX /repos 2>/dev/null || true",
       "LABEL trio.rehearsal.key=" + key,
       "",
     ].join("\n"),
@@ -142,13 +149,51 @@ function git(args: readonly string[], cwd: string): void {
   if (result.status !== 0) throw new Error("Fix: git " + args.join(" ") + " failed: " + String(result.stderr ?? ""));
 }
 
+function writeSeedFile(seed: string, file: string, content: string): void {
+  mkdirSync(dirname(join(seed, file)), { recursive: true });
+  writeFileSync(join(seed, file), content);
+}
+
+function seedTurborepo(seed: string, name: string, stack: "nextjs" | "nestjs"): void {
+  const app = stack === "nextjs" ? "web" : "api";
+  const shared = { "@repo/typescript-config": "workspace:*", "@repo/eslint-config": "workspace:*" };
+  const rootScripts = { build: "turbo run build", lint: "turbo run lint", typecheck: "turbo run typecheck", test: "turbo run test", start: "node server.js" };
+  writeSeedFile(seed, "package.json", JSON.stringify({ name, private: true, packageManager: "pnpm@10.33.4", scripts: rootScripts, devDependencies: { turbo: "2.11.16" } }, null, 2) + "\n");
+  writeSeedFile(seed, "pnpm-workspace.yaml", "packages:\n  - apps/*\n  - packages/*\n");
+  writeSeedFile(seed, "turbo.json", JSON.stringify({ $schema: "https://turbo.build/schema.json", tasks: { build: { dependsOn: ["^build"], outputs: ["dist/**"] }, lint: {}, typecheck: { dependsOn: ["^typecheck"] }, test: { dependsOn: ["^test"] } } }, null, 2) + "\n");
+  const taskScripts = { build: "node -e 'process.exit(0)'", lint: "node -e 'process.exit(0)'", typecheck: "node -e 'process.exit(0)'", test: "node --test" };
+  writeSeedFile(seed, "apps/" + app + "/package.json", JSON.stringify({ name: app, private: true, scripts: taskScripts, devDependencies: shared }, null, 2) + "\n");
+  writeSeedFile(seed, "apps/" + app + "/tsconfig.json", JSON.stringify({ extends: "@repo/typescript-config/base.json" }, null, 2) + "\n");
+  writeSeedFile(seed, "apps/" + app + "/eslint.config.mjs", 'import config from "@repo/eslint-config";\nexport default config;\n');
+  if (stack === "nextjs") writeSeedFile(seed, "apps/web/next.config.mjs", "export default {};\n");
+  if (stack === "nextjs") writeSeedFile(seed, "apps/web/app/page.tsx", "export default function Page() {\n  return <main>Shell</main>;\n}\n");
+  else writeSeedFile(seed, "apps/api/src/main.ts", "export const api = true;\n");
+  writeSeedFile(seed, "apps/" + app + "/tests/seed.test.js", "const assert = require('node:assert/strict');\nconst { test } = require('node:test');\ntest('seed', () => { assert.equal(1, 1); });\n");
+  for (const pkg of ["typescript-config", "eslint-config"]) {
+    writeSeedFile(seed, "packages/" + pkg + "/package.json", JSON.stringify({ name: "@repo/" + pkg, private: true, version: "0.0.0" }, null, 2) + "\n");
+  }
+  writeSeedFile(seed, "packages/typescript-config/base.json", JSON.stringify({ compilerOptions: { strict: true } }, null, 2) + "\n");
+  writeSeedFile(seed, "packages/eslint-config/index.js", "module.exports = [];\n");
+  if (stack === "nestjs") {
+    writeSeedFile(seed, "packages/api-contract/package.json", JSON.stringify({ name: "@repo/api-contract", private: true, version: "0.0.0", devDependencies: shared }, null, 2) + "\n");
+    writeSeedFile(seed, "packages/api-contract/tsconfig.json", JSON.stringify({ extends: "@repo/typescript-config/base.json" }, null, 2) + "\n");
+    writeSeedFile(seed, "packages/api-contract/eslint.config.mjs", 'import config from "@repo/eslint-config";\nexport default config;\n');
+    writeSeedFile(seed, "packages/api-contract/openapi.json", JSON.stringify({ openapi: "3.1.0", info: { title: "api", version: "0.0.0" }, paths: {} }, null, 2) + "\n");
+  }
+  writeSeedFile(seed, "server.js", "const { createServer } = require('node:http');\ncreateServer((req, res) => {\n  res.writeHead(200, { 'content-type': req.url === '/health' ? 'application/json' : 'text/plain' });\n  res.end(req.url === '/health' ? JSON.stringify({ status: 'ok' }) : 'ok');\n}).listen(Number(process.env.PORT || 3000), '0.0.0.0');\n");
+  writeSeedFile(seed, ".gitignore", ".turbo/\nnode_modules/\n");
+  writeSeedFile(seed, "README.md", "# " + name + "\n");
+  writeSeedFile(seed, "Dockerfile", "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nRUN npx turbo prune " + app + " --docker\nUSER node\nHEALTHCHECK CMD node -e 'process.exit(0)'\nCMD [\"npm\", \"test\"]\n");
+  const lock = spawnSync("pnpm", ["install", "--lockfile-only", "--ignore-scripts", "--offline"], { cwd: seed, encoding: "utf8", env: { ...process.env, COREPACK_ENABLE_DOWNLOAD_PROMPT: "0" } });
+  if (lock.status !== 0) throw new Error("Fix: could not write pnpm-lock.yaml for the throwaway " + name + " repo.\n" + String(lock.stdout ?? "") + String(lock.stderr ?? ""));
+  rmSync(join(seed, "node_modules"), { recursive: true, force: true });
+}
+
 export function createThrowawayRepos(dir: string): void {
   for (const name of ["web", "api"]) {
     const seed = join(dir, "seed-" + name);
-    mkdirSync(join(seed, "apps/web/app"), { recursive: true });
-    writeFileSync(join(seed, "package.json"), JSON.stringify({ name, private: true, scripts: { test: "node --test" } }, null, 2) + "\n");
-    writeFileSync(join(seed, "apps/web/app/page.tsx"), "export default function Page() {\n  return <main>Shell</main>;\n}\n");
-    writeFileSync(join(seed, "README.md"), "# " + name + "\n");
+    mkdirSync(seed, { recursive: true });
+    seedTurborepo(seed, name, name === "web" ? "nextjs" : "nestjs");
     git(["init", "-q", "-b", "main"], seed);
     git(["add", "-A"], seed);
     git(["commit", "-q", "-m", "seed"], seed);
@@ -180,7 +225,7 @@ export async function startRehearsal(root: string, packDir: string, options: { r
   chmodRecursiveWritable(config);
   const container = "trio-release-rehearsal-" + work.split("-").at(-1);
   const run = docker([
-    "run", "-d", "--name", container,
+    "run", "-d", "--memory", "3g", "--name", container,
     "-p", "127.0.0.1::8080",
     "-v", config + ":/opt/trio:ro",
     "-v", data + ":/var/lib/trio",
@@ -195,7 +240,8 @@ export async function startRehearsal(root: string, packDir: string, options: { r
     "-e", "GIT_CONFIG_KEY_0=url.file:///repos/.insteadOf",
     "-e", "GIT_CONFIG_VALUE_0=https://github.com/",
     "-e", "TRIO_PROVIDER=openai-compatible",
-    "-e", "TRIO_BASE_URL=http://127.0.0.1:9/v1",
+    "--add-host", "host.docker.internal:host-gateway",
+    "-e", "TRIO_BASE_URL=" + (process.env.TRIO_REHEARSAL_MODEL_URL ?? "http://127.0.0.1:9/v1"),
     "-e", "TRIO_MODEL=stub",
     "-e", "TRIO_API_KEY=stub",
     "-e", "HOME=/tmp",
