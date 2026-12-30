@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # Builds and boots the containers of freshly generated workspaces from release tarballs.
 # GitHub does not resolve inside any image build here, so trio can only come from tgz/.
-# Usage: bash scripts/container-proof.sh [tarball-dir]. Needs Docker. Uses no cloud account.
+# Usage: bash scripts/container-proof.sh [tarball-dir] [owner/repo]. Needs Docker. Uses no cloud account.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 external="$work/external"
+target=${2:-${TRIO_PROOF_TARGET_REPO:-example-owner/example-product}}
 local_app="$work/local"
-teams="lookup,verification,alerts,operations,architecture,compliance-sre"
+teams="team-a,team-b,team-c,operations,architecture,platform-team"
 export COMPOSE_PARALLEL_LIMIT=1
 unset TRIO_GATE_PACK AWS_REGION AWS_DEFAULT_REGION TRIO_REGION TRIO_MODEL
 
@@ -39,7 +40,7 @@ printf '%s\n' '{"name":"trio-runner","private":true}' > "$work/runner/package.js
 (cd "$work/runner" && pnpm add "$tgz/trio-$version.tgz")
 trio="$work/runner/node_modules/.bin/trio"
 
-"$trio" init "$external" --teams "$teams" --target-repo gwasan/trio-demo-truecontact \
+"$trio" init "$external" --teams "$teams" --target-repo "$target" \
   --tgz-dir "$tgz" --app external-proof --git-url https://github.com/example/external-proof.git
 "$trio" init "$local_app" --tgz-dir "$tgz" --app local-proof --git-url https://github.com/example/local-proof.git
 "$trio" add team payments --dir "$local_app" --web-stack nextjs --api-stack nestjs
@@ -59,12 +60,14 @@ services:
       - "127.0.0.1::8080"
     volumes:
       - $work/passwords.json:/run/trio/passwords.json:ro
+      - proof-data:/var/lib/trio
       - teams:/var/lib/trio/teams
       - $external:/opt/trio:ro
   agent:
     build:
       extra_hosts: $blocked
 volumes:
+  proof-data:
   teams:
 YAML
 cat > "$work/dev.yaml" <<YAML
@@ -87,9 +90,11 @@ node -e 'console.log(JSON.stringify(Object.fromEntries(process.argv[1].split(","
       - "127.0.0.1::8080"
     volumes:
       - $work/local-passwords.json:/run/trio/passwords.json:ro
+      - proof-data:/var/lib/trio
       - teams:/var/lib/trio/teams
       - $local_app:/opt/trio:ro
 volumes:
+  proof-data:
   teams:
 YAML
 } > "$work/apps.yaml"
@@ -110,48 +115,48 @@ expect_page() {
   echo "200 $path"
 }
 expect_page /health '"status":"ok"'
-expect_page / 'href="/team/lookup"'
+expect_page / 'href="/team/team-a"'
 for team in ${teams//,/ }; do
   expect_page "/team/$team" 'type="password"'
   expect_page "/team/$team" "/team/$team/workspace.js" --data-urlencode "password=proof-$team"
   expect_page "/team/$team/workspace" "\"team\":\"$team\"" -u "trio:proof-$team"
 done
 
-echo "proof: the signed-in lookup workspace answers chat, select, graph, and events"
+echo "proof: the signed-in team-a workspace answers chat, select, graph, and events"
 jar="$work/cookies"
 json=(-b "$jar" -H "content-type: application/json")
-expect_page /team/lookup "lookup workspace" -c "$jar" --data-urlencode "password=proof-lookup"
-grep -q trio_lookup "$jar"
-expect_page /team/lookup/workspace '"team":"lookup"' -b "$jar"
-expect_page /team/lookup/workspace.js "/graph-state" -b "$jar"
-expect_page /team/lookup/chat '"skip-slot"' "${json[@]}" \
+expect_page /team/team-a "team-a workspace" -c "$jar" --data-urlencode "password=proof-team-a"
+grep -q trio_team-a "$jar"
+expect_page /team/team-a/workspace '"team":"team-a"' -b "$jar"
+expect_page /team/team-a/workspace.js "/graph-state" -b "$jar"
+expect_page /team/team-a/chat '"skip-slot"' "${json[@]}" \
   --data '{"bot":"chief-of-staff","message":"Add a CSV export button"}'
 select_body=$(node -e '
 const { messages } = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
 const card = messages.flatMap((message) => message.blocks).findLast((block) => block.kind === "option-card");
 console.log(JSON.stringify({ bot: "chief-of-staff", cardId: card.payload.id, optionIds: ["skip-slot"] }));
 ' "$work/body")
-expect_page /team/lookup/select '"approve-build"' "${json[@]}" --data "$select_body"
+expect_page /team/team-a/select '"approve-build"' "${json[@]}" --data "$select_body"
 select_body=$(node -e '
 const { messages } = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
 const card = messages.flatMap((message) => message.blocks).findLast((block) => block.kind === "option-card");
 console.log(JSON.stringify({ bot: "chief-of-staff", cardId: card.payload.id, optionIds: ["hold"] }));
 ' "$work/body")
-expect_page /team/lookup/select '"team":"lookup"' "${json[@]}" --data "$select_body"
-expect_page /team/lookup/graph-state '"graph"' -b "$jar"
+expect_page /team/team-a/select '"team":"team-a"' "${json[@]}" --data "$select_body"
+expect_page /team/team-a/graph-state '"graph"' -b "$jar"
 # The event stream stays open, so curl stops it after three seconds.
-events=$(curl -sS -N --max-time 3 -b "$jar" "$base/team/lookup/events" 2>/dev/null) || true
-[[ "$events" == *"data: ready"* ]] || { echo "Fix: /team/lookup/events sent no ready event." >&2; exit 1; }
-echo "200 /team/lookup/events"
+events=$(curl -sS -N --max-time 3 -b "$jar" "$base/team/team-a/events" 2>/dev/null) || true
+[[ "$events" == *"data: ready"* ]] || { echo "Fix: /team/team-a/events sent no ready event." >&2; exit 1; }
+echo "200 /team/team-a/events"
 
 echo "proof: team data survives a new portal container"
 "${stack[@]}" up -d --wait --wait-timeout 120 --force-recreate portal
 base="http://$("${stack[@]}" port portal 8080)"
-expect_page /team/lookup/workspace "Add a CSV export button" -b "$jar"
+expect_page /team/team-a/workspace "Add a CSV export button" -b "$jar"
 
 echo "proof: the portal refuses to start without its passwords"
 mkdir -p "$work/fixtures/directory"
-printf '%s\n' '{"lookup":"proof-lookup"}' > "$work/fixtures/partial.json"
+printf '%s\n' '{"team-a":"proof-team-a"}' > "$work/fixtures/partial.json"
 refuses() {
   local file=$1 message=$2 output status=0
   output=$(timeout 60 "${stack[@]}" run --rm --no-deps -T -v "$work/fixtures:/fixtures:ro" \
@@ -164,17 +169,32 @@ refuses() {
 }
 refuses absent.json "TRIO_TEAM_PASSWORDS_FILE /fixtures/absent.json does not exist."
 refuses directory "TRIO_TEAM_PASSWORDS_FILE is not a file."
-refuses partial.json "add a password for alerts"
+refuses partial.json "add a password for architecture"
 
 # The remote is a bare repository inside the container and gh is a stand-in, so nothing reaches GitHub.
 # A local OpenAI-compatible mock proves model-driven generation inside the deployed portal.
 echo "proof: an approved build reaches the target repository in GitHub delivery mode"
-target=gwasan/trio-demo-truecontact
 cat > "$work/mock-model.mjs" <<'EOF'
 import { createServer } from "node:http";
 
 const manifest = JSON.stringify({
   files: [
+    {
+      path: "openapi.json",
+      content: JSON.stringify({
+        openapi: "3.0.3",
+        info: { title: "Example app", version: "1.0.0" },
+        paths: {
+          "/health": {
+            get: {
+              responses: {
+                "200": { description: "Service is healthy" },
+              },
+            },
+          },
+        },
+      }) + "\n",
+    },
     {
       path: "src/generated-proof.js",
       content: "export const generated = true;\n",
@@ -185,7 +205,7 @@ const manifest = JSON.stringify({
     },
     {
       path: "server.js",
-      content: 'const { createServer } = require("node:http");\nconst port = Number(process.env.PORT || 3000);\ncreateServer((req, res) => {\n  if (req.url === "/health") {\n    res.writeHead(200, { "content-type": "application/json" });\n    res.end(JSON.stringify({ status: "ok" }));\n    return;\n  }\n  res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });\n  res.end("lookup");\n}).listen(port, "0.0.0.0");\n',
+      content: 'const { createServer } = require("node:http");\nconst port = Number(process.env.PORT || 3000);\ncreateServer((req, res) => {\n  if (req.url === "/health") {\n    res.writeHead(200, { "content-type": "application/json" });\n    res.end(JSON.stringify({ status: "ok" }));\n    return;\n  }\n  res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });\n  res.end("team-a");\n}).listen(port, "0.0.0.0");\n',
     },
     {
       path: "tests/generated-proof.test.js",
@@ -201,7 +221,7 @@ const manifest = JSON.stringify({
   dockerfilePath: "Dockerfile",
 });
 const chat = JSON.stringify({
-  reply: "Lookup can add the requested change.",
+  reply: "Team-a can add the requested change.",
   options: [
     { id: "approve-build", label: "Approve and build", detail: "Recommended." },
     { id: "adjust-scope", label: "Adjust scope", detail: "Narrow the request." },
@@ -209,20 +229,86 @@ const chat = JSON.stringify({
   ],
 });
 
+function messageText(content) {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content.map((part) => (typeof part === "string" ? part : typeof part?.text === "string" ? part.text : "")).join("\n");
+}
+
+function conversationText(messages) {
+  return (Array.isArray(messages) ? messages : []).map((message) => messageText(message?.content)).join("\n");
+}
+
+function toolNames(tools) {
+  return (Array.isArray(tools) ? tools : []).map((tool) => tool?.function?.name ?? tool?.name ?? "");
+}
+
+function alreadyWrote(messages) {
+  return (Array.isArray(messages) ? messages : []).some((message) => message?.role === "tool" || Array.isArray(message?.tool_calls));
+}
+
+function writeCalls(tools) {
+  const names = toolNames(tools);
+  const checkout = process.env.PROOF_CHECKOUT || "";
+  const opencode = names.includes("write");
+  if (!opencode && !names.includes("write_file")) return [];
+  return JSON.parse(manifest).files.map((file, index) => ({
+    index,
+    id: "call_proof_write_" + index,
+    type: "function",
+    function: {
+      name: opencode ? "write" : "write_file",
+      arguments: JSON.stringify(
+        opencode
+          ? { filePath: checkout + "/" + file.path, content: file.content }
+          : { path: file.path, content: file.content },
+      ),
+    },
+  }));
+}
+
+function sendJson(res, payload) {
+  res.writeHead(200, { "content-type": "application/json" });
+  res.end(JSON.stringify(payload));
+}
+
+function sendStream(res, delta, finish) {
+  res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+  const base = { id: "chatcmpl-proof", object: "chat.completion.chunk", created: 0, model: "proof-model" };
+  res.write("data: " + JSON.stringify({ ...base, choices: [{ index: 0, delta, finish_reason: null }] }) + "\n\n");
+  res.write("data: " + JSON.stringify({ ...base, choices: [{ index: 0, delta: {}, finish_reason: finish }] }) + "\n\n");
+  res.write("data: [DONE]\n\n");
+  res.end();
+}
+
 const server = createServer((req, res) => {
   const chunks = [];
   req.on("data", (chunk) => chunks.push(chunk));
   req.on("end", () => {
-    let message = "";
+    let body = {};
     try {
-      const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-      message = body?.messages?.[0]?.content ?? "";
+      body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
     } catch {
-      message = "";
+      body = {};
     }
-    const text = message.includes("You are the Trio Engineer") ? manifest : chat;
-    res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({ choices: [{ message: { content: text } }] }));
+    const messages = Array.isArray(body?.messages) ? body.messages : [];
+    const engineer = conversationText(messages).includes("You are the Trio Engineer");
+    const stream = body?.stream === true;
+    const toolCalls = engineer && !alreadyWrote(messages) ? writeCalls(body?.tools) : [];
+    if (toolCalls.length > 0) {
+      if (stream) {
+        sendStream(res, { role: "assistant", tool_calls: toolCalls }, "tool_calls");
+        return;
+      }
+      sendJson(res, { choices: [{ index: 0, message: { role: "assistant", content: null, tool_calls: toolCalls }, finish_reason: "tool_calls" }] });
+      return;
+    }
+    const text = engineer ? (toolNames(body?.tools).length > 0 ? "Wrote the generated proof files." : manifest) : chat;
+    if (stream) {
+      sendStream(res, { role: "assistant", content: text }, "stop");
+      return;
+    }
+    sendJson(res, { choices: [{ message: { content: text } }] });
   });
 });
 server.listen(0, "0.0.0.0", () => {
@@ -230,7 +316,7 @@ server.listen(0, "0.0.0.0", () => {
   process.stdout.write(String(typeof address === "object" && address !== null ? address.port : ""));
 });
 EOF
-node "$work/mock-model.mjs" > "$work/mock.port" &
+PROOF_CHECKOUT="/var/lib/trio/teams/team-a/checkout/${target/\//__}" node "$work/mock-model.mjs" > "$work/mock.port" &
 mock_pid=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do
   [[ -s "$work/mock.port" ]] && break
@@ -270,8 +356,9 @@ delivery=("${stack[@]}" -f "$work/delivery.yaml")
 "${delivery[@]}" up -d --wait --wait-timeout 120 portal
 base="http://$("${delivery[@]}" port portal 8080)"
 "${delivery[@]}" exec -T -e target="$target" portal sh -eu <<'SH'
-git init -q -b main /tmp/seed
-cd /tmp/seed
+seed=$(mktemp -d)
+git init -q -b main "$seed"
+cd "$seed"
 mkdir src tests
 printf '%s\n' 'FROM scratch' 'USER 65534' 'HEALTHCHECK CMD true' 'CMD ["true"]' > Dockerfile
 echo 'export {};' > src/app.ts
@@ -280,27 +367,27 @@ echo '{"scripts":{"test":"node --test","start":"node server.js"}}' > package.jso
 printf '%s\n' 'const { createServer } = require("node:http");' 'const port = Number(process.env.PORT || 3000);' 'createServer((req, res) => { res.writeHead(200); res.end(req.url === "/health" ? "ok" : "home"); }).listen(port);' > server.js
 git add .
 git -c user.name=seed -c user.email=seed@localhost commit -qm seed
-git clone -q --bare /tmp/seed "/srv/remotes/$target.git"
+git clone -q --bare "$seed" "/srv/remotes/$target.git"
 SH
-expect_page /team/lookup/chat '"approve-build"' "${json[@]}" \
+expect_page /team/team-a/chat '"approve-build"' "${json[@]}" \
   --data '{"bot":"chief-of-staff","message":"Add a receipt note"}'
 select_body=$(node -e '
 const { messages } = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
 const card = messages.flatMap((message) => message.blocks).findLast((block) => block.kind === "option-card");
 console.log(JSON.stringify({ bot: "chief-of-staff", cardId: card.payload.id, optionIds: ["approve-build"] }));
 ' "$work/body")
-expect_page /team/lookup/select "https://github.com/$target/pull/2" "${json[@]}" --data "$select_body"
+expect_page /team/team-a/select "https://github.com/$target/pull/2" "${json[@]}" --data "$select_body"
 grep -qF '"status":"qa-passed"' "$work/body" || { echo "Fix: delivery did not pass QA: $(head -c 2000 "$work/body")" >&2; exit 1; }
-branch=$("${delivery[@]}" exec -T portal git -C "/srv/remotes/$target.git" branch --list 'trio/lookup/*' | awk '{print $NF}')
-[[ "$branch" == trio/lookup/* ]] || { echo "Fix: delivery did not publish a lookup branch." >&2; exit 1; }
+branch=$("${delivery[@]}" exec -T portal git -C "/srv/remotes/$target.git" branch --list 'trio/team-a/*' | awk '{print $NF}')
+[[ "$branch" == trio/team-a/* ]] || { echo "Fix: delivery did not publish a team-a branch." >&2; exit 1; }
 "${delivery[@]}" exec -T portal git -C "/srv/remotes/$target.git" cat-file -e "$branch:src/generated-proof.js" \
   || { echo "Fix: the approved build did not commit generated product code." >&2; exit 1; }
 "${delivery[@]}" exec -T portal git -C "/srv/remotes/$target.git" cat-file -e "$branch:Dockerfile" \
   || { echo "Fix: the approved build did not commit a Dockerfile." >&2; exit 1; }
-expect_page /team/lookup/graph-state '"title":"GET /health"' -b "$jar"
+expect_page /team/team-a/graph-state '"title":"GET /health"' -b "$jar"
 
 echo "proof: the image's own gh gives git the token"
-checkout="/var/lib/trio/teams/lookup/checkout/${target/\//__}"
+checkout="/var/lib/trio/teams/team-a/checkout/${target/\//__}"
 printf 'protocol=https\nhost=github.com\n\n' \
   | "${delivery[@]}" exec -T portal env PATH=/usr/bin:/bin git -C "$checkout" credential fill \
   | grep -qx 'password=proof-token' || { echo "Fix: git got no token from gh." >&2; exit 1; }

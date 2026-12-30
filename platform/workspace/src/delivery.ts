@@ -5,11 +5,13 @@ import { dirname, join } from "node:path";
 
 import type { ModelProvider } from "../../model-provider/src/index.ts";
 import { apiContractPrompt, recordApiContracts } from "./api-contract.ts";
-import { checkoutPath } from "./config.ts";
+import { checkoutPath, resolveDeliveryPathOwnership } from "./config.ts";
+import { ownershipOverlapProblems, pathOwnershipProblems, type PathOwnershipConfig } from "./path-ownership.ts";
 import { productCheckoutPath } from "./generate-products.ts";
 import { checkoutHasAutomatedTests, ensureNodeModulesIgnored, generateProduct } from "./generate.ts";
 import { refreshRepoMemory } from "./memory-refresh.ts";
 import { committedBuildArtefactProblems, productDockerfileProblems, productGateIntegrityProblems } from "./product-gate.ts";
+import { emptyDeliveryProblems, isDeliveryMetadataPath } from "./sibling-contracts.ts";
 import type { TargetRepo } from "./schema.ts";
 import { openWorkspaceMemory } from "../../team-store/src/workspace-memory.ts";
 
@@ -532,6 +534,23 @@ function run(command: string, args: readonly string[], timeout = 30_000): { ok: 
 const CREDENTIAL = "credential.helper=!gh auth git-credential";
 
 /** Leaves `dir` on `branch`, starting from the latest default branch or the published feature branch. */
+function savedPartialWork(dir: string, branch: string): boolean {
+  if (!existsSync(join(dir, ".git"))) return false;
+  const local = run("git", ["-C", dir, "rev-parse", "--verify", "--quiet", "refs/heads/" + branch]);
+  if (!local.ok) return false;
+  const names = new Set<string>();
+  for (const args of [["diff", "--name-only", "HEAD"], ["diff", "--name-only", "--cached"], ["ls-files", "--others", "--exclude-standard"]]) {
+    for (const line of run("git", ["-C", dir, ...args]).out.split("\\n")) if (line.trim() !== "") names.add(line.trim());
+  }
+  for (const base of ["origin/main", "main"]) {
+    const merge = run("git", ["-C", dir, "merge-base", base, branch]);
+    if (!merge.ok) continue;
+    for (const line of run("git", ["-C", dir, "diff", "--name-only", merge.out.trim() + ".." + branch]).out.split("\\n")) if (line.trim() !== "") names.add(line.trim());
+    break;
+  }
+  return [...names].some((rel) => !isDeliveryMetadataPath(rel.replaceAll("\\", "/")));
+}
+
 function prepareCheckout(repo: TargetRepo, dir: string, branch: string): { ok: boolean; out: string } {
   const url = `https://github.com/${repo.repo}.git`;
   mkdirSync(dirname(dir), { recursive: true });
@@ -543,10 +562,13 @@ function prepareCheckout(repo: TargetRepo, dir: string, branch: string): { ok: b
     ? run("git", ["-C", dir, "fetch", "--prune", "origin", repo.defaultBranch], 120_000)
     : run("git", ["clone", "--no-single-branch", "-c", CREDENTIAL, url, dir], 120_000);
   if (!synced.ok) return synced;
-  const cleaned = run("git", ["-C", dir, "reset", "--hard"]);
-  if (!cleaned.ok) return cleaned;
-  const swept = run("git", ["-C", dir, "clean", "-fd"]);
-  if (!swept.ok) return swept;
+  const resume = savedPartialWork(dir, branch);
+  if (!resume) {
+    const cleaned = run("git", ["-C", dir, "reset", "--hard"]);
+    if (!cleaned.ok) return cleaned;
+    const swept = run("git", ["-C", dir, "clean", "-fd"]);
+    if (!swept.ok) return swept;
+  }
   const latest = run("git", ["-C", dir, "rev-parse", "--verify", "--quiet", `origin/${repo.defaultBranch}`]);
   if (!latest.ok) {
     const pulled = run("git", ["-C", dir, "pull", "--ff-only", "origin", repo.defaultBranch], 120_000);
@@ -555,6 +577,11 @@ function prepareCheckout(repo: TargetRepo, dir: string, branch: string): { ok: b
   run("git", ["-C", dir, "fetch", "--prune", "origin", branch], 120_000);
   const published = run("git", ["-C", dir, "rev-parse", "--verify", "--quiet", `origin/${branch}`]);
   const base = published.ok ? `origin/${branch}` : `origin/${repo.defaultBranch}`;
+  if (resume) {
+    const kept = run("git", ["-C", dir, "checkout", "--force", branch]);
+    if (!kept.ok) return kept;
+    return { ok: true, out: "Resumed saved partial builder work on " + branch + "." };
+  }
   const checked = run("git", ["-C", dir, "checkout", "--force", "-B", branch, base]);
   if (!checked.ok) return checked;
   if (!published.ok) {
@@ -586,6 +613,7 @@ async function deliverOnGitHub(input: {
   readonly branch: string;
   readonly provider?: ModelProvider;
   readonly dataDir?: string;
+  readonly pathOwnership?: PathOwnershipConfig | null;
 }): Promise<EngineerResult> {
   const { repo, checkout, id, branch } = input;
   const checks: { name: string; ok: boolean; detail: string }[] = [];
@@ -617,6 +645,7 @@ async function deliverOnGitHub(input: {
       ...(input.dataDir === undefined ? {} : { dataDir: input.dataDir }),
       ...(repo.stack === undefined ? {} : { stack: repo.stack }),
       contracts: contractContext(input.dataDir),
+      ...(input.pathOwnership === undefined || input.pathOwnership === null ? {} : { pathOwnership: input.pathOwnership }),
     });
     if (built.unavailable) {
       generationUnavailable = true;
@@ -655,6 +684,14 @@ async function deliverOnGitHub(input: {
   let pullUrl = "";
   const generationReady = input.provider === undefined || generated !== undefined || generationUnavailable;
   const blocked = checks.some((check) => !check.ok);
+  if (prepared.ok && generationReady && !blocked && input.provider !== undefined && !generationUnavailable) {
+    const empty = emptyDeliveryProblems(checkout);
+    if (empty.length > 0) {
+      checks.push({ name: "product-change", ok: false, detail: empty.join("\\n") });
+      return { mode: "github", issueUrl, pullUrl: "", commit: "", branch, checks };
+    }
+    checks.push({ name: "product-change", ok: true, detail: "The delivery changes product code or tests." });
+  }
   if (prepared.ok && generationReady && !blocked) {
     const deliveryDir = join(checkout, ".trio-delivery");
     mkdirSync(deliveryDir, { recursive: true });
@@ -662,6 +699,13 @@ async function deliverOnGitHub(input: {
       join(deliveryDir, `${id}.json`),
       `${JSON.stringify({ team: input.team, title: input.title, branch, issueUrl }, null, 2)}\n`,
     );
+    if (input.pathOwnership) {
+      const problems = pathOwnershipProblems(checkout, undefined, input.team);
+      if (problems.length > 0) {
+        checks.push({ name: "path-ownership", ok: false, detail: problems.join("\n") });
+        return { mode: "github", issueUrl, pullUrl: "", commit: "", branch, checks };
+      }
+    }
     stageDeliveryFiles(checkout);
     const integrity = [...productGateIntegrityProblems(checkout), ...committedBuildArtefactProblems(checkout)];
     if (integrity.length > 0) {
@@ -760,6 +804,21 @@ export async function runEngineer(input: {
   const branch = `trio/${input.team}/${id}`;
   const commit = createHash("sha256").update(`${branch}:${input.title}`).digest("hex");
 
+  for (const target of input.repos) {
+    const ownership = resolveDeliveryPathOwnership(input.team, target, input.configRoot);
+    const overlaps = ownership === null ? [] : ownershipOverlapProblems(ownership);
+    if (overlaps.length > 0) {
+      return {
+        mode: deliveryMode(input.repos),
+        issueUrl: "",
+        pullUrl: "",
+        commit: "",
+        branch,
+        checks: [{ name: "path-ownership", ok: false, detail: overlaps.join("\n") }],
+      };
+    }
+  }
+
   if (deliveryMode(input.repos) === "github" && repo !== undefined) {
     const results: EngineerResult[] = [];
     for (const target of input.repos) {
@@ -778,6 +837,7 @@ export async function runEngineer(input: {
           checkout,
           id,
           branch,
+          pathOwnership: resolveDeliveryPathOwnership(input.team, target, input.configRoot),
           ...(input.provider === undefined ? {} : { provider: input.provider }),
           ...(input.dataDir === undefined ? {} : { dataDir: input.dataDir }),
         }),
@@ -827,6 +887,7 @@ export async function runEngineer(input: {
         ok: listed.ok,
         detail: listed.ok ? "Target checkout is a git work tree." : listed.out || "Target checkout is missing git.",
       });
+      const localOwnership = resolveDeliveryPathOwnership(input.team, local.repo, input.configRoot);
       if (input.provider !== undefined && listed.ok) {
         const built = await generateProduct({
           checkout: local.checkout,
@@ -840,6 +901,7 @@ export async function runEngineer(input: {
           ...(input.dataDir === undefined ? {} : { dataDir: input.dataDir }),
           ...(local.repo?.stack === undefined ? {} : { stack: local.repo.stack }),
           contracts: contractContext(input.dataDir),
+          ...(localOwnership === null ? {} : { pathOwnership: localOwnership }),
         });
         if (!built.unavailable) {
           checks.push({ name: "generate", ok: built.ok, detail: built.detail });
@@ -852,6 +914,10 @@ export async function runEngineer(input: {
         }
       }
       if (!trioOwnedCheckout(local.checkout)) checks.push(...productStandardChecks(local.checkout));
+      if (localOwnership !== null && listed.ok) {
+        const problems = [...ownershipOverlapProblems(localOwnership), ...pathOwnershipProblems(local.checkout, undefined, input.team)];
+        checks.push({ name: "path-ownership", ok: problems.length === 0, detail: problems.length === 0 ? "The delivery changes only paths owned by " + input.team + "." : [...new Set(problems)].join("\n") });
+      }
     }
   } else {
     checks.push({ name: "target-root", ok: true, detail: "Local mode uses a recorded commit without a remote checkout." });

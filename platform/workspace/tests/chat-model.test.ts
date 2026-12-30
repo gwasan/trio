@@ -27,14 +27,14 @@ function stubProvider(
 
 test("team chat calls the model with team context and returns a domain-aware reply plus ranked cards", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "trio-chat-model-"));
-  const store = openTeamStore({ team: "lookup", dataDir });
+  const store = openTeamStore({ team: "team-a", dataDir });
   const seen: string[] = [];
   const seenTokens: number[] = [];
   try {
     const ctx = {
-      team: "lookup",
+      team: "team-a",
       store,
-      teams: ["lookup", "verification"],
+      teams: ["team-a", "team-b"],
       targetRepos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
       provider: stubProvider((message) => {
         seen.push(message);
@@ -78,7 +78,7 @@ test("team chat calls the model with team context and returns a domain-aware rep
 
 test("engineer and custom bots also call the configured model", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "trio-chat-bot-"));
-  const store = openTeamStore({ team: "lookup", dataDir });
+  const store = openTeamStore({ team: "team-a", dataDir });
   try {
     store.upsertBot({
       id: "site-reliability",
@@ -89,9 +89,9 @@ test("engineer and custom bots also call the configured model", async () => {
       limits: "Recommend only.",
     });
     const ctx = {
-      team: "lookup",
+      team: "team-a",
       store,
-      teams: ["lookup"],
+      teams: ["team-a"],
       targetRepos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
       provider: stubProvider((message) => `Model reply for lookup: ${message.slice(0, 40)}`),
     };
@@ -109,7 +109,7 @@ test("engineer and custom bots also call the configured model", async () => {
 
 test("a json-fenced chief reply with a nested mermaid fence still produces ranked option cards", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "trio-chat-mermaid-"));
-  const store = openTeamStore({ team: "lookup", dataDir });
+  const store = openTeamStore({ team: "team-a", dataDir });
   try {
     const payload = {
       reply: "Lookup can search contacts three ways.",
@@ -121,9 +121,9 @@ test("a json-fenced chief reply with a nested mermaid fence still produces ranke
       ],
     };
     const ctx = {
-      team: "lookup",
+      team: "team-a",
       store,
-      teams: ["lookup", "verification"],
+      teams: ["team-a", "team-b"],
       targetRepos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
       provider: stubProvider(() => `\`\`\`json\n${JSON.stringify(payload, null, 2)}\n\`\`\``),
     };
@@ -165,12 +165,12 @@ test("a truncated chief JSON reply salvages prose and complete options instead o
   assert.equal(salvaged.options?.[0]?.id, "approve-build");
 
   const dataDir = mkdtempSync(join(tmpdir(), "trio-chat-truncated-"));
-  const store = openTeamStore({ team: "lookup", dataDir });
+  const store = openTeamStore({ team: "team-a", dataDir });
   try {
     const ctx = {
-      team: "lookup",
+      team: "team-a",
       store,
-      teams: ["lookup", "verification"],
+      teams: ["team-a", "team-b"],
       targetRepos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
       provider: stubProvider(() => truncated),
     };

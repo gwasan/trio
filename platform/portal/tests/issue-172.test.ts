@@ -6,12 +6,12 @@ import { test } from "node:test";
 import { renderIndex } from "../src/page.ts";
 import { start } from "../src/server.ts";
 
-const teams = ["lookup", "verification", "alerts", "operations", "architecture", "compliance-sre"] as const;
+const teams = ["team-a", "team-b", "team-c", "operations", "architecture", "platform-team"] as const;
 
 test("the demo home page keeps a mobile viewport tag and wrapping team links", () => {
-  const html = renderIndex([...teams], new Set(["lookup"]));
+  const html = renderIndex([...teams], new Set(["team-a"]));
   assert.match(html, /<meta name="viewport" content="width=device-width, initial-scale=1">/);
-  assert.match(html, /verification/);
+  assert.match(html, /team-b/);
   assert.match(html, /flex-wrap:\s*wrap/);
 });
 

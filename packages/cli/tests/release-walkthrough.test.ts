@@ -138,9 +138,9 @@ async function walkthroughOn(pnpmVersion: string, packed: string, script: string
     });
     const output = `${walk.stdout}\n${walk.stderr}`;
     const elapsed = Date.now() - started;
-    const workspacePath = join(parent, "trio-demo", "pnpm-workspace.yaml");
+    const workspacePath = join(parent, "example-app", "pnpm-workspace.yaml");
     const workspace = existsSync(workspacePath) ? readFileSync(workspacePath, "utf8") : "";
-    const launcher = join(parent, "trio-demo", "bin", "pnpm");
+    const launcher = join(parent, "example-app", "bin", "pnpm");
     const launcherMode = existsSync(launcher) ? (statSync(launcher).mode & 0o777).toString(8) : "missing";
     assert.equal(walk.status, 0, `${pnpmVersion} ${elapsed}ms launcher ${launcherMode}\n${output}\n${workspace}`);
     assert.equal(workspace.includes("minimumReleaseAge: 0"), false, workspace);
@@ -152,7 +152,7 @@ async function walkthroughOn(pnpmVersion: string, packed: string, script: string
     assert.equal(output.includes("ERR_PNPM_IGNORED_BUILDS"), false, pnpmVersion);
     const left = portalCommands(parent);
     assert.deepEqual(left, [], `${pnpmVersion} left a portal running\n${left.join("\n")}\n${output}`);
-    const app = join(parent, "trio-demo");
+    const app = join(parent, "example-app");
     env.PATH = `${join(app, "bin")}:${env.PATH ?? ""}`;
     const dependency = (
       JSON.parse(readFileSync(join(app, "package.json"), "utf8")) as { dependencies: Record<string, string> }

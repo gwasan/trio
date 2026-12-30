@@ -22,16 +22,16 @@ function lastCard(store: ReturnType<typeof openTeamStore>): OptionCard {
 
 test("#274 a clear feature request asks at most one setup question before the plan", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "trio-274-charter-"));
-  const store = openTeamStore({ team: "lookup", dataDir });
+  const store = openTeamStore({ team: "team-a", dataDir });
   const memory = openWorkspaceMemory({ dataDir });
   try {
-    ensureCharterPlaceholders(memory, "lookup");
+    ensureCharterPlaceholders(memory, "team-a");
     const ctx = {
-      team: "lookup",
+      team: "team-a",
       store,
       dataDir,
       memory,
-      teams: ["lookup"],
+      teams: ["team-a"],
       targetRepos: [{ name: "web", repo: "example/web", defaultBranch: "main" }],
     };
     const human =
@@ -39,7 +39,7 @@ test("#274 a clear feature request asks at most one setup question before the pl
     await handleChat(ctx, "chief-of-staff", human);
     const asked = lastCard(store);
     assert.equal(asked.purpose, "charter");
-    await handleChat(ctx, "chief-of-staff", "Northwind Lookup");
+    await handleChat(ctx, "chief-of-staff", "Northwind Catalog");
     const next = lastCard(store);
     assert.equal(next.purpose, "plan");
     const charterQuestions = store
@@ -57,16 +57,16 @@ test("#274 a clear feature request asks at most one setup question before the pl
 
 test("#274 skipping the setup question on a clear feature request goes straight to the plan", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "trio-274-skip-"));
-  const store = openTeamStore({ team: "lookup", dataDir });
+  const store = openTeamStore({ team: "team-a", dataDir });
   const memory = openWorkspaceMemory({ dataDir });
   try {
-    ensureCharterPlaceholders(memory, "lookup");
+    ensureCharterPlaceholders(memory, "team-a");
     const ctx = {
-      team: "lookup",
+      team: "team-a",
       store,
       dataDir,
       memory,
-      teams: ["lookup"],
+      teams: ["team-a"],
       targetRepos: [{ name: "web", repo: "example/web", defaultBranch: "main" }],
     };
     await handleChat(ctx, "chief-of-staff", "Build a homepage with a search form and clear verdicts.");

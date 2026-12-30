@@ -171,7 +171,7 @@ test("health contract", () => {
     let prompt = "";
     await generateProduct({
       checkout,
-      team: "lookup",
+      team: "team-a",
       title: "Add a lookup endpoint",
       stack: "nestjs",
       provider: stubProvider((message) => {
@@ -202,7 +202,7 @@ test("githubIssueTitle stays concise and githubIssueBody is structured", () => {
   assert.equal(title.includes("Can you open the GitHub issue"), false);
   assert.notEqual(title, goal.slice(0, 80));
   const body = githubIssueBody({
-    team: "lookup",
+    team: "team-a",
     humanGoal: goal,
     plan: "Acceptance:\n- Search by phone, domain, and sender.\n- Automated tests cover the new routes.",
     repo: "example/api",
@@ -212,7 +212,7 @@ test("githubIssueTitle stays concise and githubIssueBody is structured", () => {
   assert.match(body, /Target Repo:/);
   assert.match(body, /example\/api/);
   assert.match(body, /Team:/);
-  assert.match(body, /lookup/);
+  assert.match(body, /team-a/);
   assert.match(body, /Search by phone, domain, and sender/);
 });
 
@@ -251,11 +251,11 @@ exit 1
       GIT_CONFIG_VALUE_0: "https://github.com/",
     });
     const failed = await runEngineer({
-      team: "lookup",
+      team: "team-a",
       title: "Keep a live generation error blocked",
       humanGoal: "Keep a live generation error blocked",
       repos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
-      teamDir: join(scratch, "data/teams/lookup"),
+      teamDir: join(scratch, "data/teams/team-a"),
       provider: stubProvider(() => {
         throw new Error("Fix: generated tests failed.");
       }),
@@ -281,6 +281,7 @@ test("GitHub delivery success opens a real pull request and records a 40-charact
     repository(join(scratch, "seed"), {
       "README.md": "shop\n",
       "pnpm-workspace.yaml": "packages:\n  - .\n",
+      "pnpm-lock.yaml": "lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\nimporters:\n\n  .: {}\n",
       "package.json": `${JSON.stringify({ name: "shop", packageManager: "pnpm@10.33.4", scripts: { test: "node --test" } })}\n`,
     });
     git(scratch, "clone", "--bare", join(scratch, "seed"), remote);
@@ -311,12 +312,12 @@ exit 1
     const goal =
       "Love that, let's keep the first change small: add a lookup health service with tests. Can you open the GitHub issue and put together a grounded plan?";
     const result = await runEngineer({
-      team: "lookup",
+      team: "team-a",
       title: goal,
       humanGoal: goal,
       plan: "Acceptance:\n- Health endpoint returns ok.\n- Automated tests cover /health.",
       repos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
-      teamDir: join(scratch, "data/teams/lookup"),
+      teamDir: join(scratch, "data/teams/team-a"),
       provider: stubProvider(() =>
         JSON.stringify({
           files: [

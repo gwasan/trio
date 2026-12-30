@@ -30,14 +30,24 @@ function tempDir(): string {
 
 test("create-trio writes a pinned app and refuses a second copy", () => {
   const dir = tempDir();
+  const previous = tempDir();
   try {
-    assert.equal(createApp(dir), 0);
+    const previousUrl = "https://github.com/example-owner/example-app.git";
+    assert.equal(createApp(previous, process.env, previous, { app: "example-app", repo: previousUrl, owner: "example-owner" }), 0);
+    const previousConfig = readFileSync(join(previous, "trio.config.yaml"), "utf8");
+    assert.equal(previousConfig.includes(previousUrl), true);
+    assert.equal(createApp(dir, process.env, previous), 0);
     const config = readFileSync(join(dir, "trio.config.yaml"), "utf8");
     assert.match(config, new RegExp(`trio: "${versionPattern}"`));
     assert.match(config, /extends: trio\/defaults/);
     assert.doesNotMatch(config, /__TRIO_VERSION__/);
-    assert.doesNotMatch(config, /trio-demo/);
-    assert.doesNotMatch(config, /login: gwasan/);
+    const expectedName = basename(dir).toLowerCase();
+    const written = parse(config) as { app: string; git: { url: string } };
+    assert.equal(written.app, expectedName);
+    assert.equal(written.git.url, "https://example.invalid/" + expectedName + ".git");
+    assert.equal(config.includes(previousUrl), false);
+    assert.equal(config.includes("example-owner"), false);
+    assert.equal(config.includes("example-app"), false);
     assert.match(config, new RegExp(`^app: ${basename(dir).toLowerCase()}$`, "m"));
     assert.match(config, new RegExp(`login: ${NEUTRAL_OWNER}`));
     assert.match(config, new RegExp(`url: "https://example\\.invalid/${basename(dir).toLowerCase()}\\.git"`));
@@ -56,6 +66,7 @@ test("create-trio writes a pinned app and refuses a second copy", () => {
     assert.equal(createApp(dir), 1);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+    rmSync(previous, { recursive: true, force: true });
   }
 });
 
@@ -360,7 +371,7 @@ test("a viewport size list is not a missing README path", () => {
   assert.equal(missingReadmePaths(readme, trio).includes("360/390/1280"), false);
 });
 
-test("a README path with dotdot other than ../trio-demo fails", () => {
+test("a README path with dotdot other than ../example-app fails", () => {
   const readme = `${readFileSync(join(trio, "README.md"), "utf8")}\nSee \`docs/../nope.md\`.\n`;
   assert.ok(missingReadmePaths(readme, trio).includes("docs/../nope.md"));
 });
@@ -778,7 +789,14 @@ test("a fresh app installs the commit under test and passes trio check", { timeo
     assert.equal(spec.startsWith("file:"), true, spec);
     assert.equal(spec.includes("github:gwasan/trio"), false, spec);
     assert.equal(tarballPackageVersion(spec), version);
-    const install = spawnSync("pnpm", ["install", "--no-frozen-lockfile"], {
+    const initial = spawnSync("pnpm", ["install", "--lockfile-only", "--ignore-scripts", "--config.frozen-lockfile=false"], {
+      cwd: app,
+      encoding: "utf8",
+      env: process.env,
+      timeout: 240_000,
+    });
+    assert.equal(initial.status, 0, String(initial.stdout) + String(initial.stderr));
+    const install = spawnSync("pnpm", ["install", "--frozen-lockfile"], {
       cwd: app,
       encoding: "utf8",
       env: process.env,

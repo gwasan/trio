@@ -51,15 +51,15 @@ test("the product group node stays the target repository name when public/ exist
     mkdirSync(join(root, "public"));
     writeFileSync(join(root, "public", "index.html"), "<!doctype html><title>lookup</title>\n");
     const graph = buildFlowGraph({
-      team: "lookup",
-      targetRepos: [{ name: "trio-demo-truecontact", repo: "example/trio-demo-truecontact", defaultBranch: "main" }],
+      team: "team-a",
+      targetRepos: [{ name: "example-app", repo: "example/example-app", defaultBranch: "main" }],
       targetRoot: root,
       changedPaths: ["public/index.html"],
     });
     const parsed = flowGraphSchema.parse(graph);
     const product = parsed.nodes.find((node) => node.column === 1);
-    assert.equal(product?.title, "trio-demo-truecontact");
-    assert.equal(product?.path, "trio-demo-truecontact");
+    assert.equal(product?.title, "example-app");
+    assert.equal(product?.path, "example-app");
     assert.equal(parsed.nodes.some((node) => node.column === 1 && node.title === "public"), false);
     assert.equal(parsed.nodes.some((node) => node.path === "public" && node.title === "public"), true);
   } finally {

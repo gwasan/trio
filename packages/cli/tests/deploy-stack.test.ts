@@ -16,7 +16,7 @@ import { trioRootFrom, trioVersion } from "../src/version.ts";
 
 const trio = trioRootFrom(import.meta.url);
 const version = trioVersion(trio);
-const externalTeams = ["lookup", "verification", "alerts", "operations", "architecture", "compliance-sre"];
+const externalTeams = ["team-a", "team-b", "team-c", "operations", "architecture", "platform-team"];
 
 type Service = {
   readonly build?: { readonly context: string; readonly dockerfile: string };
@@ -26,7 +26,7 @@ type Service = {
 
 function initWithTarballs(parent: string, extra: readonly string[]): string {
   const downloads = join(parent, "downloads");
-  const dir = join(parent, "trio-demo");
+  const dir = join(parent, "example-app");
   mkdirSync(downloads);
   for (const name of [`trio-${version}.tgz`, `trio-runtime-${version}.tgz`, `trio-gate-${version}.tgz`]) {
     writeFileSync(join(downloads, name), `${name}\n`);
@@ -34,7 +34,7 @@ function initWithTarballs(parent: string, extra: readonly string[]): string {
   const env = { ...process.env };
   delete env.TRIO_GATE_PACK;
   const status = initWorkspace(
-    [dir, "--tgz-dir", downloads, "--git-url", "https://github.com/example/trio-demo.git", "--app", "trio-demo", ...extra],
+    [dir, "--tgz-dir", downloads, "--git-url", "https://github.com/example/example-app.git", "--app", "example-app", ...extra],
     env,
     parent,
   );
@@ -107,7 +107,7 @@ test("an external-repo workspace renders no app services, and every COPY source 
       "--teams",
       externalTeams.join(","),
       "--target-repo",
-      "gwasan/trio-demo-truecontact",
+      "example-owner/example-app",
     ]);
     assert.equal(existsSync(join(dir, "apps")), false);
     assert.equal(existsSync(join(dir, "tgz", `trio-${version}.tgz`)), true);
@@ -170,12 +170,12 @@ test("the container portal exits with a Fix line when its passwords are missing"
   try {
     const partial = join(parent, "partial.json");
     const empty = join(parent, "empty.json");
-    writeFileSync(partial, JSON.stringify({ lookup: "pw-lookup" }));
+    writeFileSync(partial, JSON.stringify({ "team-a": "pw-team-a" }));
     writeFileSync(empty, "{}");
     const cases = [
-      { file: join(parent, "absent.json"), teams: "lookup", fix: /does not exist/ },
-      { file: parent, teams: "lookup", fix: /is not a file/ },
-      { file: partial, teams: "lookup,alerts,operations", fix: /add a password for alerts, operations / },
+      { file: join(parent, "absent.json"), teams: "team-a", fix: /does not exist/ },
+      { file: parent, teams: "team-a", fix: /is not a file/ },
+      { file: partial, teams: "team-a,team-c,operations", fix: /add a password for team-c, operations / },
       { file: empty, teams: "", fix: /set TRIO_TEAMS/ },
     ];
     for (const item of cases) {
@@ -201,7 +201,7 @@ test("the external-repo portal serves each team workspace, and trio deploy smoke
       "--teams",
       externalTeams.join(","),
       "--target-repo",
-      "gwasan/trio-demo-truecontact",
+      "example-owner/example-app",
     ]);
     const environment = renderStack(dir).services.portal?.environment ?? {};
     const passwordsFile = join(parent, "passwords.json");
@@ -238,10 +238,10 @@ test("the external-repo portal serves each team workspace, and trio deploy smoke
       assert.equal(pages.includes(`/${team}/api/health`), false, `${team} links to an api that was not deployed`);
     }
 
-    const form = await fetch(`${base}/team/lookup`, { method: "POST", body: new URLSearchParams({ password: "pw-lookup" }) });
+    const form = await fetch(`${base}/team/team-a`, { method: "POST", body: new URLSearchParams({ password: "pw-team-a" }) });
     const cookie = (form.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
-    assert.match(await form.text(), /src="\/team\/lookup\/workspace\.js"/);
-    const turn = await fetch(`${base}/team/lookup/chat`, {
+    assert.match(await form.text(), /src="\/team\/team-a\/workspace\.js"/);
+    const turn = await fetch(`${base}/team/team-a/chat`, {
       method: "POST",
       headers: { cookie, "content-type": "application/json" },
       body: JSON.stringify({ bot: "chief-of-staff", message: "Add a CSV export button" }),
@@ -252,7 +252,7 @@ test("the external-repo portal serves each team workspace, and trio deploy smoke
       messages: Array<{ blocks: Array<{ kind: string; payload: { id?: string } }> }>;
     };
     const charterCard = charter.messages.flatMap((message) => message.blocks).filter((block) => block.kind === "option-card").at(-1);
-    const planned = await fetch(`${base}/team/lookup/select`, {
+    const planned = await fetch(`${base}/team/team-a/select`, {
       method: "POST",
       headers: { cookie, "content-type": "application/json" },
       body: JSON.stringify({ bot: "chief-of-staff", cardId: charterCard?.payload.id, optionIds: ["skip-slot"] }),
@@ -260,13 +260,13 @@ test("the external-repo portal serves each team workspace, and trio deploy smoke
     const reply = await planned.text();
     assert.equal(planned.status, 200, reply);
     assert.match(reply, /approve-build/);
-    assert.match(reply, /gwasan\/trio-demo-truecontact/);
-    const graph = await fetch(`${base}/team/lookup/graph-state`, { headers: { cookie } });
+    assert.match(reply, /example-owner\/example-app/);
+    const graph = await fetch(`${base}/team/team-a/graph-state`, { headers: { cookie } });
     assert.equal(graph.status, 200);
     const flow = (await graph.json()) as { team: string; graph: { nodes: { type: string; path: string }[] } };
-    assert.equal(flow.team, "lookup");
+    assert.equal(flow.team, "team-a");
     const modules = flow.graph.nodes.filter((node) => node.type !== "customer" && node.type !== "agent");
-    assert.deepEqual(modules.map((node) => node.path), ["trio-demo-truecontact"], "the graph shows the workspace folders");
+    assert.deepEqual(modules.map((node) => node.path), ["example-app"], "the graph shows the workspace folders");
 
     const smoke = spawn(process.execPath, [
       join(trio, "deploy/aws/smoke-run.mjs"),

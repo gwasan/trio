@@ -27,7 +27,7 @@ test("each team gets a dormant Compliance and Site Reliability bot by default", 
 
 test("compliance-sre stays dormant and spends no model tokens during normal feature chat", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "trio-sre-dormant-"));
-  const store = openTeamStore({ team: "lookup", dataDir });
+  const store = openTeamStore({ team: "team-a", dataDir });
   let calls = 0;
   const provider: ModelProvider = {
     id: "openai-compatible",
@@ -39,7 +39,7 @@ test("compliance-sre stays dormant and spends no model tokens during normal feat
   };
   try {
     const ctx = {
-      team: "lookup",
+      team: "team-a",
       store,
       targetRepos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
       provider,
@@ -94,12 +94,12 @@ policy:
 
 test("compliance_sre false keeps the bot off the team snapshot", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "trio-sre-off-"));
-  const store = openTeamStore({ team: "lookup", dataDir });
+  const store = openTeamStore({ team: "team-a", dataDir });
   const configRoot = mkdtempSync(join(tmpdir(), "trio-sre-off-config-"));
   try {
     writeFileSync(join(configRoot, "trio.config.yaml"), "compliance_sre: false\n");
     const ctx = {
-      team: "lookup",
+      team: "team-a",
       store,
       targetRepos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
       configRoot,

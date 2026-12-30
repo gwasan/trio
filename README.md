@@ -178,10 +178,10 @@ pnpm add \
   https://github.com/gwasan/trio/releases/download/v0.5.5/trio-0.5.5.tgz \
   https://github.com/gwasan/trio/releases/download/v0.5.5/trio-runtime-0.5.5.tgz \
   https://github.com/gwasan/trio/releases/download/v0.5.5/trio-gate-0.5.5.tgz
-pnpm exec create-trio ../trio-demo
-cd ../trio-demo
-# create-trio points trio at the tarball above, so this install updates that one lockfile entry.
-pnpm install --no-frozen-lockfile
+pnpm exec create-trio ../example-app
+cd ../example-app
+# create-trio points trio at the tarball above, so this initial install updates that one lockfile entry.
+pnpm install --config.frozen-lockfile=false
 pnpm add -w https://github.com/gwasan/trio/releases/download/v0.5.5/trio-runtime-0.5.5.tgz
 pnpm exec trio add team payments --web-stack nextjs --api-stack nestjs
 # One area only: pnpm exec trio add team ledger --stack nextjs
@@ -214,7 +214,7 @@ exit "$code"
 
 The portal chat panel posts to that team's chief of staff. The reply comes from the chief of staff agent. The portal uses the fake provider and does not call a paid model.
 
-In `trio-demo`, the app that block created, these three commands use the release just installed: [trio-0.5.5.tgz](https://github.com/gwasan/trio/releases/download/v0.5.5/trio-0.5.5.tgz), [trio-runtime-0.5.5.tgz](https://github.com/gwasan/trio/releases/download/v0.5.5/trio-runtime-0.5.5.tgz), and [trio-gate-0.5.5.tgz](https://github.com/gwasan/trio/releases/download/v0.5.5/trio-gate-0.5.5.tgz). `pnpm exec trio` is that CLI.
+In `example-app`, the app that block created, these three commands use the release just installed: [trio-0.5.5.tgz](https://github.com/gwasan/trio/releases/download/v0.5.5/trio-0.5.5.tgz), [trio-runtime-0.5.5.tgz](https://github.com/gwasan/trio/releases/download/v0.5.5/trio-runtime-0.5.5.tgz), and [trio-gate-0.5.5.tgz](https://github.com/gwasan/trio/releases/download/v0.5.5/trio-gate-0.5.5.tgz). `pnpm exec trio` is that CLI.
 
 Start the portal, the payments web app, and the payments API, and leave them running. Ports are in `config/dev-ports.yaml`. `trio add team` fills `teams.payments.web` and `teams.payments.api`. Next.js and the NestJS API read `PORT`.
 
@@ -374,8 +374,8 @@ agents:
 Generate the five-team app, install it, and push `git.url` at `git.ref`:
 
 ```sh
-pnpm exec trio new trio-demo
-cd trio-demo
+pnpm exec trio new example-app
+cd example-app
 pnpm install
 pnpm exec trio add team payments --web-stack nextjs --api-stack nestjs
 pnpm exec trio add team orders --web-stack nextjs --api-stack nestjs

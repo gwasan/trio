@@ -57,7 +57,7 @@ test("issue 250: Next.js builder prompt reuses one already-built Next.js server 
     };
     await generateProduct({
       checkout,
-      team: "alerts",
+      team: "team-c",
       title: "Create app/alerts/page.tsx, app/api/alerts/route.ts and tests/alerts.test.js.",
       plan: "Write tests/alerts.test.js against a started Next.js server.",
       provider,

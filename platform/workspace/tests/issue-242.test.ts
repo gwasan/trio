@@ -48,22 +48,22 @@ async function alertsPortal(): Promise<{
 }> {
   const dir = mkdtempSync(join(tmpdir(), "trio-242-http-"));
   const root = join(dir, "app");
-  mkdirSync(join(root, "config/teams/alerts"), { recursive: true });
+  mkdirSync(join(root, "config/teams/team-c"), { recursive: true });
   writeFileSync(
     join(root, "config/portal.yaml"),
-    "links:\n  - team: alerts\n    path: /team/alerts\n    password_secret: secret://team-alerts-password\n",
+    "links:\n  - team: team-c\n    path: /team/team-c\n    password_secret: secret://team-team-c-password\n",
   );
   writeFileSync(
-    join(root, "config/teams/alerts/team.yaml"),
-    "team: alerts\nextra_checks: []\ntools: []\ntargetRepos:\n  - name: alerts\n    repo: example/alerts\n    defaultBranch: main\n",
+    join(root, "config/teams/team-c/team.yaml"),
+    "team: team-c\nextra_checks: []\ntools: []\ntargetRepos:\n  - name: alerts\n    repo: example/alerts\n    defaultBranch: main\n",
   );
   const secrets = join(dir, "secrets");
-  writeFileSync(secrets, "team-alerts-password=correct-horse\n", { mode: 0o600 });
-  const store = openTeamStore({ team: "alerts", dataDir: dir });
+  writeFileSync(secrets, "team-team-c-password=correct-horse\n", { mode: 0o600 });
+  const store = openTeamStore({ team: "team-c", dataDir: dir });
   const ctx = {
-    team: "alerts",
+    team: "team-c",
     store,
-    teams: ["alerts"],
+    teams: ["team-c"],
     targetRepos: [{ name: "alerts", repo: "example/alerts", defaultBranch: "main" }],
     provider: stubProvider(JSON.stringify(rankedPlan)),
   };
@@ -94,7 +94,7 @@ async function alertsPortal(): Promise<{
 }
 
 function engineerStarts(dataDir: string): number {
-  const store = openTeamStore({ team: "alerts", dataDir });
+  const store = openTeamStore({ team: "team-c", dataDir });
   try {
     return store.listMessages("chief-of-staff").filter((message) => message.text.includes("Engineer is working")).length;
   } finally {
@@ -106,11 +106,11 @@ test("issue 242: a duplicate /select on an already approved card returns 409 and
   const portal = await alertsPortal();
   try {
     const body = JSON.stringify({ bot: "chief-of-staff", cardId: portal.cardId, optionIds: ["1"] });
-    const first = await fetch(`${portal.base}/team/alerts/select`, { method: "POST", headers: portal.headers, body });
+    const first = await fetch(`${portal.base}/team/team-c/select`, { method: "POST", headers: portal.headers, body });
     assert.equal(first.status, 200);
     const starts = engineerStarts(portal.dataDir);
     assert.equal(starts, 1);
-    const duplicate = await fetch(`${portal.base}/team/alerts/select`, { method: "POST", headers: portal.headers, body });
+    const duplicate = await fetch(`${portal.base}/team/team-c/select`, { method: "POST", headers: portal.headers, body });
     assert.equal(duplicate.status, 409);
     const payload = (await duplicate.json()) as { error?: string };
     assert.match(payload.error ?? "", /already approved/);
@@ -123,10 +123,10 @@ test("issue 242: a duplicate /select on an already approved card returns 409 and
 test("issue 242: /select while the team has an active build returns 409 and starts no second build", async () => {
   const portal = await alertsPortal();
   try {
-    const store = openTeamStore({ team: "alerts", dataDir: portal.dataDir });
+    const store = openTeamStore({ team: "team-c", dataDir: portal.dataDir });
     store.upsertTask({ id: "task-active", title: "Active alerts build", status: "building" });
     store.close();
-    const selected = await fetch(`${portal.base}/team/alerts/select`, {
+    const selected = await fetch(`${portal.base}/team/team-c/select`, {
       method: "POST",
       headers: portal.headers,
       body: JSON.stringify({ bot: "chief-of-staff", cardId: portal.cardId, optionIds: ["1"] }),
@@ -135,7 +135,7 @@ test("issue 242: /select while the team has an active build returns 409 and star
     const payload = (await selected.json()) as { error?: string };
     assert.match(payload.error ?? "", /active build/);
     assert.equal(engineerStarts(portal.dataDir), 0);
-    const after = openTeamStore({ team: "alerts", dataDir: portal.dataDir });
+    const after = openTeamStore({ team: "team-c", dataDir: portal.dataDir });
     try {
       assert.equal(after.listTasks().filter((task) => task.status === "building").length, 1);
       assert.equal(after.listApprovals().some((approval) => approval.cardId === portal.cardId), false);
@@ -152,8 +152,8 @@ test("issue 242: concurrent /select calls on one plan card start only one build"
   try {
     const body = JSON.stringify({ bot: "chief-of-staff", cardId: portal.cardId, optionIds: ["1"] });
     const responses = await Promise.all([
-      fetch(`${portal.base}/team/alerts/select`, { method: "POST", headers: portal.headers, body }),
-      fetch(`${portal.base}/team/alerts/select`, { method: "POST", headers: portal.headers, body }),
+      fetch(`${portal.base}/team/team-c/select`, { method: "POST", headers: portal.headers, body }),
+      fetch(`${portal.base}/team/team-c/select`, { method: "POST", headers: portal.headers, body }),
     ]);
     const statuses = responses.map((response) => response.status).sort();
     assert.deepEqual(statuses, [200, 409]);
@@ -215,7 +215,7 @@ test("issue 242: an attempt that changes product source without adding or updati
     };
     const result = await generateProduct({
       checkout,
-      team: "alerts",
+      team: "team-c",
       title: "Add the alerts API route",
       stack: "nextjs",
       provider,
@@ -241,7 +241,7 @@ test("issue 242: an attempt missing an explicitly requested file path fails with
     };
     const result = await generateProduct({
       checkout,
-      team: "alerts",
+      team: "team-c",
       title: "Build the Next.js Alerts page (/alerts, app/alerts/page.tsx) and the Next.js App Router API route (app/api/v1/alerts/route.ts)",
       stack: "nextjs",
       provider,

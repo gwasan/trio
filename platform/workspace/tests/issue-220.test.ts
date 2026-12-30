@@ -86,7 +86,7 @@ test("frontend and UI cues route to the Next.js repo even when an API path is me
   assert.deepEqual(pickedRepos("Add a Next.js page and React component for lookup search", dualRepos), [
     "example/acme-web",
   ]);
-  assert.deepEqual(pickedRepos("Build the frontend screen for official contact search", dualRepos), [
+  assert.deepEqual(pickedRepos("Build the frontend screen for catalog search", dualRepos), [
     "example/acme-web",
   ]);
   assert.deepEqual(pickedRepos("Create the search UI in the web repository", apiFirstRepos), ["example/shop-web"]);
@@ -98,7 +98,7 @@ test("backend and API cues route to the NestJS repo", () => {
   assert.deepEqual(pickedRepos("Add a NestJS controller, DTO, and service for POST /api/v1/verify", dualRepos), [
     "example/acme-api",
   ]);
-  assert.deepEqual(pickedRepos("Implement the backend endpoint for official contact search", genericRepos), [
+  assert.deepEqual(pickedRepos("Implement the backend endpoint for catalog search", genericRepos), [
     "example/api",
   ]);
 });
@@ -137,8 +137,8 @@ test("NestJS Engineer instructions cover package imports, strict DTOs, and POST 
     writeFileSync(join(checkout, "src/app.module.ts"), "export class AppModule {}\n");
     await generateProduct({
       checkout,
-      team: "lookup",
-      title: "Add POST /api/v1/verify for official contact checks.",
+      team: "team-a",
+      title: "Add POST /api/v1/verify for catalog checks.",
       stack: "nestjs",
       provider: {
         id: "openai-compatible",
@@ -200,10 +200,10 @@ test("repairHints cover class-validator, TS2564, and POST 201 mismatches", () =>
 
 test("githubIssueTitle skips greeting-only sentences and advances to the feature sentence", () => {
   const greetings = [
-    "Hi lookup team. Add lookup search for phone, domain, and sender.",
+    "Hi team-a team. Add lookup search for phone, domain, and sender.",
     "Hi team. Add lookup search for phone, domain, and sender.",
     "Hello team. Add lookup search for phone, domain, and sender.",
-    "Hey lookup team. Add lookup search for phone, domain, and sender.",
+    "Hey team-a team. Add lookup search for phone, domain, and sender.",
     "Good morning team. Add lookup search for phone, domain, and sender.",
     "Morning. Add lookup search for phone, domain, and sender.",
     "Hi. Add lookup search for phone, domain, and sender.",
@@ -216,7 +216,7 @@ test("githubIssueTitle skips greeting-only sentences and advances to the feature
   }
 
   const fromPlan = githubIssueTitle(
-    "Hi lookup team. Please open the GitHub issue.",
+    "Hi team-a team. Please open the GitHub issue.",
     "Add lookup search for phone, domain, and sender.",
   );
   assert.equal(fromPlan, "Add lookup search for phone, domain, and sender");
@@ -224,7 +224,7 @@ test("githubIssueTitle skips greeting-only sentences and advances to the feature
 
 test("githubIssueTitle trims long titles at a word boundary and drops dangling words", () => {
   const goal =
-    "Add a lookup search UI for official contact verification across phone domain and sender channels in the customer portal.";
+    "Add a lookup search UI for catalog record verification across phone domain and sender channels in the customer portal.";
   const title = githubIssueTitle(goal, "");
   assert.equal(title.length <= 80, true);
   assert.equal(/\s(?:in|for|to|of|with|on|at|by|from|and|or|the|a|an)$/i.test(title), false);
@@ -234,7 +234,7 @@ test("githubIssueTitle trims long titles at a word boundary and drops dangling w
   assert.equal(/\bin$/i.test(title), false);
 
   const clipped = githubIssueTitle(
-    "Ship the official contact lookup search UI in the Next.js customer portal for phone and domain queries.",
+    "Ship the catalog lookup search UI in the Next.js customer portal for phone and domain queries.",
     "",
   );
   assert.equal(clipped.length <= 80, true);

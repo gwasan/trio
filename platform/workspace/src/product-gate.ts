@@ -5,7 +5,10 @@ import { createServer } from "node:net";
 import { dirname, join, relative } from "node:path";
 
 import { readCharterSnapshot, writeCharterSnapshot } from "./charter.ts";
+import ts from "typescript";
 import { resolveStackAdapter } from "./adapters/index.ts";
+import { journeyLocationsSource } from "./journey-locations.ts";
+import { turborepoCharterEntries } from "./turborepo-layout.ts";
 import { loadProductPolicyFile, type QualityTools } from "./policy.ts";
 
 const HARDCODED_PORT = /(?:listen\s*\(\s*(?:3000|8080)\b)|(?::(?:3000|8080)\b)|(?:PORT\s*(?:\|\||\?\?|=)\s*(?:3000|8080)\b)/;
@@ -25,7 +28,7 @@ function walkFiles(root: string, found: string[]): void {
     const dir = stack.pop();
     if (dir === undefined) continue;
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      if (entry.name === "node_modules" || entry.name === ".git" || entry.name === "dist" || entry.name === ".next") continue;
+      if (entry.name === "node_modules" || entry.name === ".git" || entry.name === "dist" || entry.name === ".next" || entry.name === ".turbo" || entry.name === "out") continue;
       const path = join(dir, entry.name);
       if (entry.isDirectory()) {
         stack.push(path);
@@ -41,18 +44,18 @@ function isTestFile(root: string, path: string): boolean {
   const base = rel.split("/").at(-1) ?? rel;
   if (/\.(?:test|spec)\./i.test(base)) return true;
   if (/^test\.(?:js|mjs|cjs|ts)$/i.test(base)) return true;
-  return /(?:^|\/)tests?\//.test(rel);
+  return /(?:^|\/)(?:tests?|e2e)\//.test(rel);
 }
 
-function isNextjsRepo(root: string): boolean {
+function isNextjsDir(dir: string): boolean {
   if (
-    existsSync(join(root, "next.config.js")) ||
-    existsSync(join(root, "next.config.mjs")) ||
-    existsSync(join(root, "next.config.ts"))
+    existsSync(join(dir, "next.config.js")) ||
+    existsSync(join(dir, "next.config.mjs")) ||
+    existsSync(join(dir, "next.config.ts"))
   ) {
     return true;
   }
-  const pkgPath = join(root, "package.json");
+  const pkgPath = join(dir, "package.json");
   if (!existsSync(pkgPath)) return false;
   try {
     const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as {
@@ -63,6 +66,20 @@ function isNextjsRepo(root: string): boolean {
   } catch {
     return false;
   }
+}
+
+function isNextjsRepo(root: string): boolean {
+  if (isNextjsDir(root)) return true;
+  const appsDir = join(root, "apps");
+  if (!existsSync(appsDir)) return false;
+  try {
+    for (const entry of readdirSync(appsDir, { withFileTypes: true })) {
+      if (entry.isDirectory() && isNextjsDir(join(appsDir, entry.name))) return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
 }
 
 export function packageUsesNodeTest(root: string): boolean {
@@ -335,7 +352,7 @@ export function generatedTestProblems(root: string): string[] {
     if (!/\.(?:js|mjs|cjs|ts)$/i.test(path)) continue;
     const rel = relative(root, path).replaceAll("\\", "/");
     const text = readFileSync(path, "utf8");
-    if (!NODE_TEST_IMPORT.test(text)) {
+    if (!NODE_TEST_IMPORT.test(text) && !/@playwright\/test/.test(text)) {
       problems.push(`Fix: ${rel} must import test helpers from node:test.`);
     }
     if (JEST_HOOK.test(text)) {
@@ -606,7 +623,39 @@ export async function bootProductHttp(root: string): Promise<{ ok: boolean; out:
 }
 
 export function productGateScript(stack = "node"): string {
-  return stampGateScript(productGateScriptBody(stack));
+  return stampGateScript(
+    productGateScriptBody(stack)
+      .replace("/*TRIO_CONTRACT_ANALYSIS*/", () => contractAnalysisSource())
+      .replace("/*TRIO_TURBOREPO_LAYOUT*/", () => (stack === "nextjs" || stack === "nestjs" ? turborepoLayoutSource() : ""))
+      .replace("/*TRIO_PATH_OWNERSHIP*/", () => journeyLocationsSource() + "\n" + pathOwnershipSource()),
+  );
+}
+
+function contractAnalysisSource(): string {
+  const sourceUrl = new URL("./contract-analysis.ts", import.meta.url);
+  const compiled = !existsSync(sourceUrl);
+  const source = readFileSync(compiled ? new URL("./contract-analysis.js", import.meta.url) : sourceUrl, "utf8");
+  const js = compiled ? source : ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, removeComments: true } }).outputText;
+  const body = js.replace(/^export\s+/gm, "").replace(/^import\s[^;]*;\s*$/gm, "");
+  return "const { extractFrontendCalls, compareCalls, backendContract, backendCodeRoutes, readOpenApiDocument } = (() => {\n" + body + "\nreturn { extractFrontendCalls, compareCalls, backendContract, backendCodeRoutes, readOpenApiDocument };\n})();";
+}
+
+function turborepoLayoutSource(): string {
+  const sourceUrl = new URL("./turborepo-layout.ts", import.meta.url);
+  const compiled = !existsSync(sourceUrl);
+  const source = readFileSync(compiled ? new URL("./turborepo-layout.js", import.meta.url) : sourceUrl, "utf8");
+  const js = compiled ? source : ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, removeComments: true } }).outputText;
+  const body = js.replace(/^export\s+/gm, "").replace(/^import\s[^;]*;\s*$/gm, "");
+  return "const { TURBOREPO_LAYOUT, turborepoLayoutProblems } = (() => {\n" + body + "\nreturn { TURBOREPO_LAYOUT, turborepoLayoutProblems };\n})();";
+}
+
+function pathOwnershipSource(): string {
+  const sourceUrl = new URL("./path-ownership.ts", import.meta.url);
+  const compiled = !existsSync(sourceUrl);
+  const source = readFileSync(compiled ? new URL("./path-ownership.js", import.meta.url) : sourceUrl, "utf8");
+  const js = compiled ? source : ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, removeComments: true } }).outputText;
+  const body = js.replace(/^export\s+/gm, "").replace(/^import\s[^;]*;\s*$/gm, "");
+  return "const { pathOwnershipProblems } = (() => {\n" + body + "\nreturn { pathOwnershipProblems };\n})();";
 }
 
 function stampGateScript(body: string): string {
@@ -624,10 +673,14 @@ function productGateScriptBody(stack = "node"): string {
   const skipUnused = adapter.id === "nextjs" || adapter.id === "nestjs";
   return `import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
+
+/*TRIO_CONTRACT_ANALYSIS*/
+/*TRIO_TURBOREPO_LAYOUT*/
+/*TRIO_PATH_OWNERSHIP*/
 
 const TRIO_GATE_SHA256 = "";
 
@@ -712,7 +765,7 @@ function commentsIn(text) {
 function walk(dir, files) {
   if (!existsSync(dir)) return;
   for (const name of readdirSync(dir, { withFileTypes: true })) {
-    if (name.name === "node_modules" || name.name === ".git" || name.name === "dist" || name.name === ".next") continue;
+    if (name.name === "node_modules" || name.name === ".git" || name.name === "dist" || name.name === ".next" || name.name === ".turbo" || name.name === "out") continue;
     const path = join(dir, name.name);
     if (name.isDirectory()) walk(path, files);
     else files.push(path);
@@ -777,7 +830,7 @@ function isGitRepo() {
 }
 
 function isTestPath(rel) {
-  return new RegExp("(?:^|/)tests?/").test(rel) || new RegExp("\\\\.(?:test|spec)\\\\.", "i").test(rel);
+  return new RegExp("(?:^|/)(?:tests?|e2e)/").test(rel) || new RegExp("\\\\.(?:test|spec)\\\\.", "i").test(rel);
 }
 
 function isGatePath(rel) {
@@ -858,6 +911,60 @@ if (isGitRepo()) {
       fail("Fix: " + rel + " is a committed build artefact. Remove it with git rm --cached and add *.tsbuildinfo and .next/ to .gitignore.");
     }
   }
+if (isGitRepo()) {
+  const deliveryHead = gitOut(["rev-parse", "--verify", "HEAD"]);
+  if (deliveryHead.status === 0) {
+    const deliveryChanged = new Set();
+    addGitNames(deliveryChanged, ["diff", "--name-only", "HEAD"]);
+    addGitNames(deliveryChanged, ["diff", "--name-only", "--cached"]);
+    addGitNames(deliveryChanged, ["ls-files", "--others", "--exclude-standard"]);
+    const deliveryHeadSha = String(deliveryHead.stdout).trim();
+    let deliveryCompared = false;
+    const deliveryBase = resolveBaseRef();
+    if (deliveryBase !== "") {
+      const deliveryMerge = gitOut(["merge-base", deliveryBase, "HEAD"]);
+      if (deliveryMerge.status === 0) {
+        const deliveryMergeBase = String(deliveryMerge.stdout).trim();
+        if (deliveryMergeBase !== "" && deliveryMergeBase !== deliveryHeadSha) {
+          addGitNames(deliveryChanged, ["diff", "--name-only", deliveryMergeBase + "..HEAD"]);
+          deliveryCompared = true;
+        }
+      }
+    }
+    let deliveryJudge = true;
+    if (!deliveryCompared && deliveryChanged.size === 0) {
+      const deliveryBranch = String(gitOut(["rev-parse", "--abbrev-ref", "HEAD"]).stdout).trim();
+      if (deliveryBranch !== "main" && deliveryBranch !== "master") addGitNames(deliveryChanged, ["diff", "--name-only", "HEAD~1..HEAD"]);
+      else deliveryJudge = false;
+    }
+    const trioGitignoreOnly = () => {
+      const ignoreLines = new Set(["node_modules", "node_modules/", "/node_modules", ".next/", "/.next/", "*.tsbuildinfo"]);
+      const current = existsSync(join(root, ".gitignore")) ? readFileSync(join(root, ".gitignore"), "utf8") : "";
+      let before = "";
+      for (const candidate of [deliveryBase, "HEAD~1", "HEAD"]) {
+        if (candidate === "") continue;
+        const shown = gitFileAt(candidate, ".gitignore");
+        if (shown !== undefined) {
+          before = shown;
+          break;
+        }
+      }
+      const beforeLines = new Set(before.split(String.fromCharCode(10)).map((line) => line.trim()));
+      const currentLines = new Set(current.split(String.fromCharCode(10)).map((line) => line.trim()));
+      for (const line of beforeLines) if (line !== "" && !currentLines.has(line)) return false;
+      for (const line of currentLines) {
+        if (line === "" || beforeLines.has(line)) continue;
+        if (!ignoreLines.has(line)) return false;
+      }
+      return true;
+    };
+    const deliveryProduct = [...deliveryChanged].filter((rel) => rel !== ".trio" && !rel.startsWith(".trio/") && rel !== ".trio-delivery" && !rel.startsWith(".trio-delivery/") && !(rel === ".gitignore" && trioGitignoreOnly()));
+    if (deliveryJudge && deliveryProduct.length === 0) {
+      fail("Fix: the builder produced no change. The delivery diff contains only .trio-delivery/ or .trio/ metadata and no product code or test changes. Implement the requested change in product code and tests before delivering.");
+    }
+  }
+}
+
   const changedTests = new Set();
   addGitNames(changedTests, ["diff", "--name-only", "HEAD"]);
   addGitNames(changedTests, ["diff", "--name-only", "--cached"]);
@@ -894,6 +1001,17 @@ if (isGitRepo()) {
   }
 }
 
+if (existsSync(join(root, "pnpm-workspace.yaml"))) {
+  if (!existsSync(join(root, "pnpm-lock.yaml"))) {
+    fail("Fix: pnpm-lock.yaml is missing. Run pnpm install --lockfile-only and commit pnpm-lock.yaml.");
+  }
+  const lockCheck = spawnSync("pnpm", ["install", "--frozen-lockfile", "--lockfile-only", "--ignore-scripts"], { cwd: root, encoding: "utf8", timeout: 180000, env: { ...process.env, COREPACK_ENABLE_DOWNLOAD_PROMPT: "0" } });
+  if (lockCheck.error && lockCheck.error.code === "ENOENT") fail("Fix: pnpm is required to verify pnpm-lock.yaml. Enable the pinned pnpm with corepack enable.");
+  if (lockCheck.status !== 0) {
+    fail("Fix: pnpm-lock.yaml is out of date with the package.json files. Run pnpm install --lockfile-only and commit pnpm-lock.yaml.\\n" + String(lockCheck.stdout || "") + String(lockCheck.stderr || ""));
+  }
+}
+
 if (isGitRepo()) {
   const head = gitOut(["rev-parse", "--verify", "HEAD"]);
   if (head.status === 0) {
@@ -918,10 +1036,42 @@ if (isGitRepo()) {
       const parent = gitOut(["rev-parse", "--verify", "HEAD~1"]);
       if (parent.status === 0) addGitNames(changed, ["diff", "--name-only", "HEAD~1..HEAD"]);
     }
-    const sourceChanged = [...changed].some((rel) => isSourcePath(rel));
-    const testChanged = [...changed].some((rel) => isTestPath(rel));
+    const productDiff = [...changed].filter((rel) => rel !== ".trio" && !rel.startsWith(".trio/") && rel !== ".trio-delivery" && !rel.startsWith(".trio-delivery/"));
+    const sourceChanged = productDiff.some((rel) => isSourcePath(rel));
+    const testChanged = productDiff.some((rel) => isTestPath(rel));
+    const ownershipProblems = pathOwnershipProblems(root);
+    if (ownershipProblems.length > 0) fail(ownershipProblems.join("\\n"));
     if (sourceChanged && !testChanged) {
       fail("Fix: product source changed without adding or updating an automated test under tests/.");
+    }
+  }
+}
+
+{
+  const siblingPath = join(root, ".trio/sibling-contracts.json");
+  if (existsSync(siblingPath)) {
+    let sibling;
+    try {
+      sibling = JSON.parse(readFileSync(siblingPath, "utf8"));
+    } catch {
+      sibling = undefined;
+    }
+    if (sibling !== undefined && sibling !== null && typeof sibling === "object") {
+      const problems = [];
+      const backends = Array.isArray(sibling.backends) ? sibling.backends : [];
+      const frontends = Array.isArray(sibling.frontends) ? sibling.frontends : [];
+      if (backends.length > 0) {
+        const ownCalls = extractFrontendCalls(root);
+        for (const backend of backends) {
+          const routes = Array.isArray(backend.routes) ? backend.routes : backendContract(backend.openapi, []);
+          problems.push(...compareCalls(backend.name, routes, "this frontend", ownCalls));
+        }
+      }
+      if (frontends.length > 0) {
+        const routes = backendContract(readOpenApiDocument(root), backendCodeRoutes(root));
+        for (const frontend of frontends) problems.push(...compareCalls("this backend", routes, frontend.name, Array.isArray(frontend.calls) ? frontend.calls : []));
+      }
+      if (problems.length > 0) fail([...new Set(problems)].join(String.fromCharCode(10)));
     }
   }
 }
@@ -1015,7 +1165,23 @@ if (existsSync(charterPath)) {
 
 var trioVisualProblems = [];
 
-if (existsSync(join(root, "app")) && (existsSync(join(root, "next.config.js")) || existsSync(join(root, "next.config.mjs")) || existsSync(join(root, "next.config.ts")))) {
+const hasNextConfigIn = (dir) =>
+  existsSync(join(dir, "next.config.js")) || existsSync(join(dir, "next.config.mjs")) || existsSync(join(dir, "next.config.ts"));
+const trioNextAppDirs = [];
+if (existsSync(join(root, "app")) && hasNextConfigIn(root)) {
+  trioNextAppDirs.push(root);
+}
+if (existsSync(join(root, "apps"))) {
+  for (const appEntry of readdirSync(join(root, "apps"), { withFileTypes: true })) {
+    if (!appEntry.isDirectory()) continue;
+    const appDir = join(root, "apps", appEntry.name);
+    if (existsSync(join(appDir, "app")) && hasNextConfigIn(appDir)) {
+      trioNextAppDirs.push(appDir);
+    }
+  }
+}
+
+if (trioNextAppDirs.length > 0) {
   var trioPageRoutes = [];
   var trioRouteHandlers = new Set();
   var trioDynamicPrefixes = [];
@@ -1041,10 +1207,16 @@ if (existsSync(join(root, "app")) && (existsSync(join(root, "next.config.js")) |
       }
     }
   };
-  collectPages(join(root, "app"), [], false);
+  for (const appDir of trioNextAppDirs) {
+    collectPages(join(appDir, "app"), [], false);
+  }
   trioPageRoutes.sort((a, b) => a.route.localeCompare(b.route));
   const trioPageRouteSet = new Set(trioPageRoutes.map((page) => page.route));
-  const layoutPath = ["app/layout.tsx", "app/layout.jsx"].map((name) => join(root, name)).find((path) => existsSync(path));
+  const layoutCandidates = trioNextAppDirs.flatMap((appDir) => [
+    join(appDir, "app/layout.tsx"),
+    join(appDir, "app/layout.jsx"),
+  ]);
+  const layoutPath = layoutCandidates.find((path) => existsSync(path));
   const layoutText = layoutPath === undefined ? "" : readFileSync(layoutPath, "utf8");
   const cssImport = /import\\s+["'][^"']+\\.css["']/;
   const cssImported = cssImport.test(layoutText) || files.some((file) => /\\.(?:tsx|jsx)$/i.test(file) && cssImport.test(readFileSync(file, "utf8")));
@@ -1065,6 +1237,15 @@ if (existsSync(join(root, "app")) && (existsSync(join(root, "next.config.js")) |
   for (const file of files) {
     if (!/\\.(?:tsx|jsx)$/i.test(file)) continue;
     for (const href of extractSharedHrefs(readFileSync(file, "utf8"))) navHrefs.add(href);
+  }
+  for (const file of files) {
+    const rel = relative(root, file).replaceAll("\\\\", "/");
+    if (!/(?:^|\\/)app\\/[^/]+\\/nav\\.(?:ts|tsx|js|mjs)$/.test(rel)) continue;
+    for (const href of readFileSync(file, "utf8").matchAll(/href\\s*:\\s*["'\\x60]([^"'\\x60]*)["'\\x60]/g)) {
+      const raw = (href[1] ?? "").trim();
+      if (raw === "" || raw.startsWith("#") || /^[a-z]+:/i.test(raw)) continue;
+      navHrefs.add(raw.split(/[?#]/)[0].replace(/\\/$/, "") || "/");
+    }
   }
   if (trioPageRoutes.length > 1) {
     const missing = trioPageRoutes.map((page) => page.route).filter((route) => !navHrefs.has(route));
@@ -1127,7 +1308,13 @@ for (const name of ["typecheck", "lint", "build"]) {
     fail("Fix: " + name + " must run a real check, not a no-op stub.");
   }
 }
+
+${extras}
 if (existsSync(join(root, "tsconfig.json"))) {
+  const nextBin = join(root, "node_modules/next/dist/bin/next");
+  if (existsSync(nextBin) && (existsSync(join(root, "next.config.js")) || existsSync(join(root, "next.config.mjs")) || existsSync(join(root, "next.config.ts")))) {
+    spawnSync(process.execPath, [nextBin, "typegen"], { cwd: root, encoding: "utf8", env: process.env, timeout: 120000 });
+  }
   const tsc = resolveTsc();
   if (tsc === undefined) fail("Fix: TypeScript is required for typecheck.");
   const typed = spawnSync(process.execPath, [tsc, "--noEmit", "-p", "tsconfig.json"], { cwd: root, encoding: "utf8", env: process.env });
@@ -1227,7 +1414,15 @@ try {
     return false;
   };
   const origin = "http://127.0.0.1:" + port;
-  const trioLayoutFile = ["app/layout.tsx", "app/layout.jsx"].map((name) => join(root, name)).find((path) => existsSync(path));
+  const trioLayoutCandidates = ["app/layout.tsx", "app/layout.jsx"].map((name) => join(root, name));
+  if (existsSync(join(root, "apps"))) {
+    for (const appEntry of readdirSync(join(root, "apps"), { withFileTypes: true })) {
+      if (appEntry.isDirectory()) {
+        trioLayoutCandidates.push(join(root, "apps", appEntry.name, "app/layout.tsx"), join(root, "apps", appEntry.name, "app/layout.jsx"));
+      }
+    }
+  }
+  const trioLayoutFile = trioLayoutCandidates.find((path) => existsSync(path));
   const layoutHasClient = trioLayoutFile !== undefined && fileHasUseClient(trioLayoutFile, new Set());
   const htmlTargets = typeof trioPageRoutes !== "undefined" && trioPageRoutes.length > 0
     ? trioPageRoutes
@@ -1535,6 +1730,43 @@ try {
       await browser.close();
     }
   }
+  if (existsSync(join(root, "pnpm-workspace.yaml")) && existsSync(join(root, "apps"))) {
+    const strayJourneySpecs = files
+      .map((file) => relative(root, file).replaceAll("\\\\", "/"))
+      .filter((rel) => trioIsAnyJourneySpecPath(rel) && !trioIsRunJourneySpecPath(rel, true));
+    if (strayJourneySpecs.length > 0) {
+      fail("Fix: journey spec outside the Playwright run locations (apps/<app>/{" + TRIO_JOURNEY_SPEC_DIRS.join(",") + "}/**/*.{spec,journey}.{ts,tsx,js,mjs}): " + strayJourneySpecs.join(", ") + ". Move it into a run location so the gate executes it.");
+    }
+    const journeySpecs = files.filter((file) => {
+      const rel = relative(root, file).replaceAll("\\\\", "/");
+      return trioIsRunJourneySpecPath(rel, true) && /@playwright\\/test/.test(readFileSync(file, "utf8"));
+    });
+    if (journeySpecs.length > 0) {
+      const appDirs = [...new Set(journeySpecs.map((file) => relative(root, file).replaceAll("\\\\", "/").split("/").slice(0, 2).join("/")))];
+      for (const appRel of appDirs) {
+        const appDir = join(root, appRel);
+        const cliCandidates = [join(appDir, "node_modules/@playwright/test/cli.js"), join(root, "node_modules/@playwright/test/cli.js")];
+        const cli = cliCandidates.find((candidate) => existsSync(candidate));
+        if (cli === undefined) {
+          fail("Fix: @playwright/test is not installed in " + appRel + ". Add the pinned @playwright/test dev dependency, run pnpm install --frozen-lockfile, then run pnpm --filter ./" + appRel + " exec playwright install chromium.");
+        }
+        const configPath = join(process.env.TMPDIR || "/tmp", "trio-playwright-gate-" + process.pid + ".cjs");
+        mkdirSync(dirname(configPath), { recursive: true });
+        const specs = journeySpecs.filter((file) => relative(root, file).replaceAll("\\\\", "/").startsWith(appRel + "/"));
+        const configRequire = existsSync(join(appDir, "node_modules/@playwright/test")) ? join(appDir, "node_modules/@playwright/test") : join(root, "node_modules/@playwright/test");
+        writeFileSync(configPath, "const { defineConfig } = require(" + JSON.stringify(configRequire) + ");\\nmodule.exports = defineConfig({\\n  testDir: " + JSON.stringify(appDir) + ",\\n  testMatch: " + JSON.stringify(trioJourneyTestMatchPatterns()) + ",\\n  reporter: [[\\"list\\"]],\\n  outputDir: " + JSON.stringify(join(process.env.TMPDIR || "/tmp", "trio-playwright-results-" + process.pid)) + ",\\n  projects: [{ name: \\"mobile-390\\", use: { viewport: { width: 390, height: 844 } } }],\\n  use: { baseURL: \\"http://127.0.0.1:" + port + "\\" },\\n});\\n");
+        const ran = spawnSync(process.execPath, [cli, "test", "--config", configPath], { cwd: appDir, encoding: "utf8", timeout: 300000, env: { ...process.env, CI: "1" } });
+        const output = String(ran.stdout || "") + String(ran.stderr || "");
+        if (ran.status !== 0) {
+          if (/Executable doesn't exist|browserType\\.launch.*(?:install|executable)/i.test(output)) {
+            fail("Fix: the Playwright Chromium browser is missing. Run pnpm --filter ./" + appRel + " exec playwright install chromium.\\n" + output);
+          }
+          const failed = output.split(/\\r?\\n/).filter((line) => /^\\s+\\[.+\\] \\u203a /.test(line) || /^\\s+\\d+\\) \\[/.test(line)).map((line) => line.trim());
+          fail("Fix: Playwright journey tests failed against the live app at http://127.0.0.1:" + port + ": " + [...new Set(failed)].join("; ") + "\\n" + output);
+        }
+      }
+    }
+  }
 } finally {
   if (child.pid) {
     try { process.kill(-child.pid, "SIGTERM"); } catch { try { child.kill("SIGTERM"); } catch {} }
@@ -1543,7 +1775,6 @@ try {
 
 if (trioVisualProblems.length > 0) fail([...new Set(trioVisualProblems)].join("\\n"));
 
-${extras}
 console.log("trio-product-gate: ok");
 `;
 }
@@ -1592,10 +1823,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: install
+        run: if [ -f pnpm-lock.yaml ]; then corepack enable && pnpm install --frozen-lockfile && pnpm -r exec playwright install --with-deps chromium; npm install --no-save axe-core; else npm install --no-audit --no-fund && npm install --no-save playwright axe-core && npx playwright install --with-deps chromium; fi
       - name: tests
         run: npm test
-      - name: browser-tools
-        run: npm install --no-save playwright axe-core && npx playwright install --with-deps chromium
       - name: product-gate
         run: npm run gate
       - name: health
@@ -1611,10 +1842,14 @@ export function attachProductGate(
   const charter = typeof charterOrStack === "string" ? [] : charterOrStack;
   const resolvedStack = typeof charterOrStack === "string" ? charterOrStack : stack;
   const written: string[] = [];
-  const snapshot = writeCharterSnapshot(root, charter);
-  if (snapshot !== undefined) written.push(snapshot);
   const policy = loadProductPolicyFile(root);
   const adapter = resolveStackAdapter(resolvedStack, root);
+  const mergedCharter =
+    adapter.id === "nextjs" || adapter.id === "nestjs"
+      ? [...charter, ...turborepoCharterEntries().filter((entry) => !charter.some((item) => item.title === entry.title))]
+      : charter;
+  const snapshot = writeCharterSnapshot(root, mergedCharter);
+  if (snapshot !== undefined) written.push(snapshot);
   const workflowPath = join(root, ".github/workflows/trio-product-gate.yml");
   mkdirSync(dirname(workflowPath), { recursive: true });
   writeFileSync(workflowPath, workflowText(policy.qualityTools));

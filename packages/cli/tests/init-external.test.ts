@@ -11,10 +11,10 @@ import { main } from "../src/cli.ts";
 import { trioRootFrom } from "../src/version.ts";
 
 const trio = trioRootFrom(import.meta.url);
-const teams = ["lookup", "verification", "alerts", "operations", "architecture", "compliance-sre"] as const;
+const teams = ["team-a", "team-b", "team-c", "operations", "architecture", "platform-team"] as const;
 const targetRepo = {
-  name: "trio-demo-truecontact",
-  repo: "gwasan/trio-demo-truecontact",
+  name: "example-app",
+  repo: "example-owner/example-app",
   defaultBranch: "main",
 };
 
@@ -51,7 +51,7 @@ function installApp(dir: string): NodeJS.ProcessEnv {
 
 test("trio init writes a six-team external workspace and trio gate passes", { timeout: 300_000 }, async () => {
   const parent = createTempDir("trio-init-external-");
-  const dir = join(parent, "trio-demo");
+  const dir = join(parent, "example-app");
   try {
     const status = await main([
       "init",
@@ -59,15 +59,15 @@ test("trio init writes a six-team external workspace and trio gate passes", { ti
       "--teams",
       teams.join(","),
       "--target-repo",
-      "gwasan/trio-demo-truecontact",
+      "example-owner/example-app",
       "--region",
       "ap-southeast-2",
       "--models",
       "openai.gpt-oss-20b-1:0,amazon.nova-lite-v1:0",
       "--git-url",
-      "https://github.com/example/trio-demo.git",
+      "https://github.com/example/example-app.git",
       "--app",
-      "trio-demo",
+      "example-app",
     ]);
     assert.equal(status, 0);
     assert.equal(existsSync(join(dir, "apps")), false);
@@ -79,9 +79,9 @@ test("trio init writes a six-team external workspace and trio gate passes", { ti
       models: string[];
       secrets: { team_passwords: Record<string, string> };
     };
-    assert.equal(config.app, "trio-demo");
+    assert.equal(config.app, "example-app");
     assert.equal(config.region, "ap-southeast-2");
-    assert.equal(config.git.url, "https://github.com/example/trio-demo.git");
+    assert.equal(config.git.url, "https://github.com/example/example-app.git");
     assert.deepEqual([...config.teams].sort(), [...teams].sort());
     assert.deepEqual(config.models, ["openai.gpt-oss-20b-1:0", "amazon.nova-lite-v1:0"]);
     for (const team of teams) {

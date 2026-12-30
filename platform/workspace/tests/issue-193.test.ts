@@ -16,7 +16,7 @@ const demo = join(repoRoot(import.meta.url), "template/fixtures/demo");
 test("generated stack.compose.yaml mounts the whole /var/lib/trio data directory", () => {
   const rendered = renderStack({
     appName: "trio-app",
-    teams: ["lookup"],
+    teams: ["team-a"],
     host: "13-55-44-133.sslip.io",
     region: "ap-southeast-2",
     modelId: "openai.gpt-oss-20b-1:0",

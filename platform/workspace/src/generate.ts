@@ -22,6 +22,8 @@ import {
 import { formatCharterContext, loadResolvedCharter, writeCharterSnapshot } from "./charter.ts";
 import { supportsToolCalling } from "./builder-driver.ts";
 import { resolveBuilderDriver, selectBuilderDriver } from "./opencode-driver.ts";
+import { emptyDeliveryProblems, isDeliveryMetadataPath, prepareSiblingContracts, siblingContractProblems } from "./sibling-contracts.ts";
+import { ownershipOverlapProblems, pathOwnershipProblems, pathOwnershipReadOnlyContext, preparePathOwnership, type PathOwnershipConfig } from "./path-ownership.ts";
 
 const manifestSchema = z
   .object({
@@ -556,6 +558,32 @@ function declaredDependencyNames(pkg: { dependencies?: unknown; devDependencies?
 
 function declaredDependencyCount(pkg: { dependencies?: unknown; devDependencies?: unknown }): number {
   return declaredDependencyNames(pkg).length;
+}
+
+function keepPartialProductWork(root: string): boolean {
+  const git = (args: readonly string[]): { ok: boolean; out: string } => {
+    const ran = spawnSync("git", ["-C", root, ...args], { encoding: "utf8" });
+    return { ok: ran.status === 0, out: String(ran.stdout ?? "").trim() };
+  };
+  if (!git(["rev-parse", "--is-inside-work-tree"]).ok) return false;
+  const branch = git(["rev-parse", "--abbrev-ref", "HEAD"]).out;
+  if (branch === "" || branch === "HEAD" || branch === "main" || branch === "master") return false;
+  ensureNodeModulesIgnored(root);
+  git(["add", "-A"]);
+  const staged = git(["diff", "--cached", "--name-only"]).out.split("\n").map((line) => line.trim()).filter((line) => line !== "");
+  if (!staged.some((path) => !isDeliveryMetadataPath(path))) {
+    git(["reset", "-q"]);
+    return false;
+  }
+  const committed = spawnSync(
+    "git",
+    ["-C", root, "-c", "user.name=Trio Engineer", "-c", "user.email=trio@localhost", "commit", "-q", "-m", "Save partial builder work for the next attempt"],
+    { encoding: "utf8" },
+  );
+  if (committed.status !== 0) return false;
+  git(["checkout", "-q", "-f", "main"]);
+  git(["clean", "-q", "-fd"]);
+  return true;
 }
 
 function resetFailedCheckoutToMain(root: string): void {
@@ -1359,7 +1387,7 @@ function nextjsEngineerGuidance(): string[] {
     "Keep Next.js intact: preserve package.json, next.config.*, and app/health/route.ts. Never replace Next.js with Express, Fastify, or another server.",
     "Squads may update app/layout.tsx, app/globals.css, and app/page.tsx. When the home page is being built, or app/page.tsx is still the starter landing page or the old Items starter, replace it with the product home page. Add every new page to the shared <nav> in app/layout.tsx, and apply the charter brand colours through the semantic CSS variables in app/globals.css.",
     "Style pages with the semantic CSS variables in app/globals.css (--bg, --surface, --ink, --muted, --brand-primary, --brand-accent, --border, --radius, --shadow) and the shared header, nav, and footer in app/layout.tsx. Import ./globals.css from app/layout.tsx. Reuse the card, badge, button, grid, and hero classes instead of leaving pages unstyled.",
-    "Render results, verdicts, and statuses as human-readable cards or badges with plain-language labels (for example Official contact: Yes). NEVER dump raw booleans, raw JSON, or bare values such as true, false, or Risk Score: 10 as the result.",
+    "Render results, verdicts, and statuses as human-readable cards or badges with plain-language labels (for example Record status: Yes). NEVER dump raw booleans, raw JSON, or bare values such as true, false, or Risk Score: 10 as the result.",
     "Make every visible input, select, textarea, and button at least 44px tall with a font size of at least 16px so phone users can tap and read them.",
     "NEVER run npm run build inside individual test files, because the test runner and product gate already build first and parallel builds race on .next. Bind each Next.js test server to an ephemeral free port: pick one with net.createServer().listen(0), read address().port, close it, then pass that port with -p. NEVER hard-code a port such as 3002, so default parallel npm test (node --test) never collides.",
     'Put "use client"; at line 1 of any component that uses React hooks (useState, useEffect, and similar) or browser event handlers.',
@@ -1864,6 +1892,7 @@ async function generateProductWithToolLoop(input: {
   readonly dataDir?: string;
   readonly stack?: string;
   readonly contracts?: string;
+  readonly pathOwnership?: PathOwnershipConfig | null;
 }, driverName: "tool-loop" | "opencode" = "tool-loop"): Promise<GenerateResult> {
   const converse = input.provider.converseTools;
   if (converse === undefined && driverName !== "opencode") {
@@ -1888,9 +1917,16 @@ async function generateProductWithToolLoop(input: {
   const failGeneration = (result: GenerateResult): GenerateResult => {
     restoreOriginals(input.checkout, originals);
     restoreStagedBuildArtefactDeletions(input.checkout);
-    resetFailedCheckoutToMain(input.checkout);
+    if (!keepPartialProductWork(input.checkout)) resetFailedCheckoutToMain(input.checkout);
     return result;
   };
+  if (input.pathOwnership !== undefined) preparePathOwnership(input.checkout, input.pathOwnership);
+  const ownershipOverlaps = input.pathOwnership ? ownershipOverlapProblems(input.pathOwnership) : [];
+  if (ownershipOverlaps.length > 0) {
+    return failGeneration({ ok: false, unavailable: false, detail: ownershipOverlaps.join("\n"), summary: "", files: [], testOutput: "" });
+  }
+  const ownershipContext = input.pathOwnership ? pathOwnershipReadOnlyContext(input.checkout, input.pathOwnership) : "";
+  const siblingContracts = [prepareSiblingContracts(input.checkout, input.dataDir), ownershipContext].filter((part) => part !== "").join("\n\n");
   const baseline = checkoutFileSnapshot(input.checkout);
   const requestedPaths = requestedFilePaths([input.title, input.plan ?? ""].join("\n"));
   const adapter = resolveStackAdapter(input.stack, input.checkout);
@@ -1920,7 +1956,7 @@ async function generateProductWithToolLoop(input: {
       ? ""
       : [charterText, productNameReminder].filter((part) => part !== "").join("\n"),
     input.issues === undefined || input.issues === "" ? "Open handoff issues: none listed." : `Open handoff issues:\n${input.issues}`,
-    input.contracts === undefined || input.contracts === "" ? "" : input.contracts,
+    [input.contracts ?? "", siblingContracts].filter((part) => part.trim() !== "").join("\n\n"),
     `Repository context:\n${generationContext(input.checkout)}`,
     ...adapter.engineerInstructions().filter((line) => !line.includes("<<<")),
   ]
@@ -1928,6 +1964,11 @@ async function generateProductWithToolLoop(input: {
     .join("\n\n");
   const evaluateGates = async (): Promise<{ ok: boolean; output: string }> => {
     const changedNow = changedSinceSnapshot(input.checkout, baseline);
+    const emptyProblems = emptyDeliveryProblems(input.checkout);
+    const contractProblems = [...siblingContractProblems(input.checkout), ...pathOwnershipProblems(input.checkout, undefined, input.team)];
+    if (emptyProblems.length > 0 || contractProblems.length > 0) {
+      return { ok: false, output: [...emptyProblems, ...contractProblems].join("\n") };
+    }
     for (const path of changedNow) written.add(path);
     const changedFiles = changedNow
       .filter((path) => existsSync(join(input.checkout, path)))
@@ -2065,6 +2106,7 @@ export async function generateProduct(input: {
   readonly dataDir?: string;
   readonly stack?: string;
   readonly contracts?: string;
+  readonly pathOwnership?: PathOwnershipConfig | null;
 }): Promise<GenerateResult> {
   const driverName = resolveBuilderDriver({ roots: [input.checkout, input.dataDir] });
   if (driverName === "opencode" || (supportsToolCalling(input.provider) && driverName === "tool-loop")) {
@@ -2093,9 +2135,16 @@ export async function generateProduct(input: {
   const failGeneration = (result: GenerateResult): GenerateResult => {
     restoreOriginals(input.checkout, originals);
     restoreStagedBuildArtefactDeletions(input.checkout);
-    resetFailedCheckoutToMain(input.checkout);
+    if (!keepPartialProductWork(input.checkout)) resetFailedCheckoutToMain(input.checkout);
     return result;
   };
+  if (input.pathOwnership !== undefined) preparePathOwnership(input.checkout, input.pathOwnership);
+  const ownershipOverlaps = input.pathOwnership ? ownershipOverlapProblems(input.pathOwnership) : [];
+  if (ownershipOverlaps.length > 0) {
+    return failGeneration({ ok: false, unavailable: false, detail: ownershipOverlaps.join("\n"), summary: "", files: [], testOutput: "" });
+  }
+  const ownershipContext = input.pathOwnership ? pathOwnershipReadOnlyContext(input.checkout, input.pathOwnership) : "";
+  const siblingContracts = [prepareSiblingContracts(input.checkout, input.dataDir), ownershipContext].filter((part) => part !== "").join("\n\n");
   const baseline = checkoutFileSnapshot(input.checkout);
   const requestedPaths = requestedFilePaths([input.title, input.plan ?? ""].join("\\n"));
   for (let attempt = 0; attempt < MAX_GENERATION_ATTEMPTS; attempt += 1) {
@@ -2117,7 +2166,7 @@ export async function generateProduct(input: {
             : { charter: [charterText, productNameReminder].filter((part) => part !== "").join("\n") }),
           stack: adapter.id,
           checkout: input.checkout,
-          contracts: input.contracts ?? "",
+          contracts: [input.contracts ?? "", siblingContracts].filter((part) => part.trim() !== "").join("\n\n"),
           ...(repair === undefined ? {} : { repair }),
         }),
         maxTokens: 16384,
@@ -2185,6 +2234,14 @@ export async function generateProduct(input: {
         throw new Error("Fix: add automated tests for the product.");
       }
       const changedNow = changedSinceSnapshot(input.checkout, baseline);
+      const emptyProblems = emptyDeliveryProblems(input.checkout);
+      const contractProblems = [...siblingContractProblems(input.checkout), ...pathOwnershipProblems(input.checkout, undefined, input.team)];
+      if (emptyProblems.length > 0 || contractProblems.length > 0) {
+        lastError = [...emptyProblems, ...contractProblems].join("\n");
+        notes.push("Attempt " + String(n) + "/" + String(MAX_GENERATION_ATTEMPTS) + " failed: " + lastError);
+        repair = otherRepairPrompt(lastError, writtenFiles());
+        continue;
+      }
       if (changedNow.some((path) => isProductSourcePath(path)) && !changedNow.some((path) => isAutomatedTestPath(path))) {
         lastError =
           "Fix: product source changed without adding or updating an automated test under tests/. Add or update a runtime automated test that covers the changed behaviour.";

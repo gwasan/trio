@@ -86,7 +86,7 @@ test("generateProduct retry prompt keeps the failing assertion at the tail of lo
   try {
     const result = await generateProduct({
       checkout,
-      team: "alerts",
+      team: "team-c",
       title: "Add an alerts health service",
       issues: "Lookup used #0b5cad",
       provider: stubProvider((message) => {

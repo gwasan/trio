@@ -22,7 +22,7 @@ import { optionCardSchema } from "../src/schema.ts";
 process.env.TRIO_DELIVERY_MODE = "local";
 
 const TURN_1 =
-  "Add GET /api/v1/lookup?query= for official contact search. Keep the query parameter named query and return id, name, and channel.";
+  "Add GET /api/v1/lookup?query= for catalog search. Keep the query parameter named query and return id, name, and channel.";
 const TURN_2 = "Thanks, that sounds right. Please open the GitHub issue and put together a grounded plan.";
 const PLAN_OPTION = "Full stateless lookup with seeded registry";
 
@@ -121,7 +121,7 @@ test("NestJS engineer instructions match CommonJS node:test conventions", async 
     );
     await generateProduct({
       checkout,
-      team: "lookup",
+      team: "team-a",
       title: TURN_1,
       stack: "nestjs",
       provider: {
@@ -164,7 +164,7 @@ test("engineer repair loop appends deterministic hints after node:test hook fail
     writeFileSync(join(checkout, "nest-cli.json"), `${JSON.stringify({ sourceRoot: "src" })}\n`);
     await generateProduct({
       checkout,
-      team: "lookup",
+      team: "team-a",
       title: TURN_1,
       stack: "nestjs",
       provider: {
@@ -211,7 +211,7 @@ ${passingDockerfile}
 test("clicking a short plan option keeps Turn 1 contract details in the Engineer prompt", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "trio-213-chat-"));
   const checkout = mkdtempSync(join(tmpdir(), "trio-213-chat-repo-"));
-  const store = openTeamStore({ team: "lookup", dataDir });
+  const store = openTeamStore({ team: "team-a", dataDir });
   const prompts: string[] = [];
   try {
     mkdirSync(checkout, { recursive: true });
@@ -246,11 +246,11 @@ test("clicking a short plan option keeps Turn 1 contract details in the Engineer
       },
     };
     const ctx = {
-      team: "lookup",
+      team: "team-a",
       store,
       dataDir,
       targetRoot: checkout,
-      teams: ["lookup"],
+      teams: ["team-a"],
       targetRepos: [{ name: "api", repo: "example/api", defaultBranch: "main" }],
       provider: chatProvider,
       engineerProvider,
@@ -337,7 +337,7 @@ test("failed uncommitted engineer runs do not overwrite shared ApiContract memor
     git(checkout, "init", "-b", "main");
     git(checkout, "add", ".");
     git(checkout, "commit", "-m", "seed");
-    recordApiContracts(memory, { root: checkout, team: "lookup" });
+    recordApiContracts(memory, { root: checkout, team: "team-a" });
     const before = memory.listNodes({ status: "active", type: "ApiContract", pageSize: 50 }).items;
     assert.equal(before.some((node) => node.title === "GET /health"), true);
 
@@ -347,7 +347,7 @@ test("failed uncommitted engineer runs do not overwrite shared ApiContract memor
     );
     assert.equal(checkoutAllowsContractWrites(checkout), false);
     refreshRepoMemory(memory, {
-      team: "lookup",
+      team: "team-a",
       targetRoot: checkout,
       targetRepos: [{ name: "api", repo: "example/api", defaultBranch: "main" }],
     });
@@ -356,12 +356,12 @@ test("failed uncommitted engineer runs do not overwrite shared ApiContract memor
     assert.equal(dirty.some((node) => node.title === "GET /api/v1/lookup"), false);
 
     const failed = await runEngineer({
-      team: "lookup",
+      team: "team-a",
       title: TURN_1,
       humanGoal: TURN_1,
       plan: TURN_1,
       repos: [{ name: "api", repo: "example/api", defaultBranch: "main" }],
-      teamDir: join(dataDir, "teams/lookup"),
+      teamDir: join(dataDir, "teams/team-a"),
       targetRoot: checkout,
       dataDir,
       provider: {
@@ -397,12 +397,12 @@ test("successful engineer runs publish ApiContract nodes after generation passes
     git(checkout, "add", ".");
     git(checkout, "commit", "-m", "seed");
     const result = await runEngineer({
-      team: "lookup",
+      team: "team-a",
       title: "Add a lookup health service",
       humanGoal: "Add a lookup health service",
       plan: "Add a lookup health service",
       repos: [{ name: "api", repo: "example/api", defaultBranch: "main", stack: "node" }],
-      teamDir: join(dataDir, "teams/lookup"),
+      teamDir: join(dataDir, "teams/team-a"),
       targetRoot: checkout,
       dataDir,
       provider: {

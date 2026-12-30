@@ -11,8 +11,8 @@ import { githubIssueTitle } from "../src/delivery.ts";
 import { generateProduct, repairHints } from "../src/generate.ts";
 import { productCharterProblems, productGateScript } from "../src/product-gate.ts";
 
-const PRODUCT_NAME = "Northwind Lookup";
-const PLAN_REQUEST = "Please put the plan for the stateless official-contact lookup endpoint up so I can approve it.";
+const PRODUCT_NAME = "Northwind Catalog";
+const PLAN_REQUEST = "Please put the plan for the stateless catalog lookup endpoint up so I can approve it.";
 
 function writeCheckoutFile(root: string, relativePath: string, content: string): void {
   const path = join(root, relativePath);
@@ -43,7 +43,7 @@ test("product-name gate failure names the scanned files and fields", () => {
     const problems = productCharterProblems(root);
     assert.equal(problems.length, 1);
     const message = problems[0] ?? "";
-    assert.match(message, /include the resolved product name Northwind Lookup in the product/);
+    assert.match(message, /include the resolved product name Northwind Catalog in the product/);
     assert.match(message, /openapi\.json/);
     assert.match(message, /info\.title/);
     assert.match(message, /package\.json/);
@@ -93,12 +93,12 @@ test("Engineer prompt reminds the model to include the resolved product name", a
     const slot = CHARTER_SLOTS.find((item) => item.nodeKey === "charter:product-name");
     assert.notEqual(slot, undefined);
     if (slot === undefined) return;
-    writeCharterSlot(memory, { team: "lookup", slot, content: PRODUCT_NAME, sourceRef: "chat:lookup" });
+    writeCharterSlot(memory, { team: "team-a", slot, content: PRODUCT_NAME, sourceRef: "chat:lookup" });
     memory.close();
     await generateProduct({
       checkout,
-      team: "lookup",
-      title: "Add GET /api/v1/lookup for official contact verification.",
+      team: "team-a",
+      title: "Add GET /api/v1/lookup for catalog record verification.",
       dataDir,
       provider: {
         id: "openai-compatible",
@@ -111,8 +111,8 @@ test("Engineer prompt reminds the model to include the resolved product name", a
     });
     const prompt = prompts[0] ?? "";
     assert.match(prompt, /Resolved workspace charter/);
-    assert.match(prompt, /Northwind Lookup/);
-    assert.match(prompt, /Include the resolved product name Northwind Lookup/);
+    assert.match(prompt, /Northwind Catalog/);
+    assert.match(prompt, /Include the resolved product name Northwind Catalog/);
     assert.match(prompt, /openapi\.json/);
     assert.match(prompt, /package\.json/);
     assert.match(prompt, /src\//);
@@ -129,7 +129,7 @@ test("repair hints name product-name files and the NestJS dist path", () => {
   assert.match(named[0] ?? "", /openapi\.json/);
   assert.match(named[0] ?? "", /package\.json/);
   assert.match(named[0] ?? "", /src\//);
-  assert.match(named[0] ?? "", /Northwind Lookup/);
+  assert.match(named[0] ?? "", /Northwind Catalog/);
   assert.equal((named[0] ?? "").includes("\n"), false);
 
   const nestMissing = repairHints("Error [ERR_MODULE_NOT_FOUND]: Cannot find module '../dist/src/app.module'");
@@ -155,28 +155,28 @@ test("repair hints name product-name files and the NestJS dist path", () => {
 
 test("githubIssueTitle strips meta plan-request phrasing and approval clauses", () => {
   const title = githubIssueTitle(PLAN_REQUEST, "");
-  assert.equal(title, "Stateless official-contact lookup endpoint");
+  assert.equal(title, "Stateless catalog lookup endpoint");
   assert.equal(title.length <= 80, true);
   assert.equal(/please put the plan for/i.test(title), false);
   assert.equal(/so I/i.test(title), false);
   assert.equal(/approve/i.test(title), false);
 
   const variants = [
-    "Please show the plan for the stateless official-contact lookup endpoint so I can review it.",
-    "Please open the plan for the stateless official-contact lookup endpoint up so I can approve it.",
-    "Show me the plan for the stateless official-contact lookup endpoint so I can review it.",
-    "Can you put the plan for the stateless official-contact lookup endpoint up so I can approve it?",
-    "Can you show the plan for the stateless official-contact lookup endpoint so I can review it",
-    "Could you open the plan for the stateless official-contact lookup endpoint so I can approve it.",
+    "Please show the plan for the stateless catalog lookup endpoint so I can review it.",
+    "Please open the plan for the stateless catalog lookup endpoint up so I can approve it.",
+    "Show me the plan for the stateless catalog lookup endpoint so I can review it.",
+    "Can you put the plan for the stateless catalog lookup endpoint up so I can approve it?",
+    "Can you show the plan for the stateless catalog lookup endpoint so I can review it",
+    "Could you open the plan for the stateless catalog lookup endpoint so I can approve it.",
   ];
   for (const goal of variants) {
     const picked = githubIssueTitle(goal, "");
-    assert.equal(picked, "Stateless official-contact lookup endpoint");
+    assert.equal(picked, "Stateless catalog lookup endpoint");
     assert.equal(/please|can you|show me|plan for|so i can/i.test(picked), false);
   }
 
   const fromPlanLead = githubIssueTitle(PLAN_REQUEST, PLAN_REQUEST);
-  assert.equal(fromPlanLead, "Stateless official-contact lookup endpoint");
+  assert.equal(fromPlanLead, "Stateless catalog lookup endpoint");
 });
 
 test("@a2a-js/sdk stays pinned at ^0.3.14", () => {

@@ -67,11 +67,11 @@ test("GitHub delivery pushes to the target repository from its own checkout, nev
     });
 
     const input = {
-      team: "lookup",
+      team: "team-a",
       title: "Add a receipt note",
       repos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
       targetRoot: workspace,
-      teamDir: join(scratch, "data/teams/lookup"),
+      teamDir: join(scratch, "data/teams/team-a"),
     };
     const first = await runEngineer(input);
     assert.deepEqual(first.checks.filter((check) => !check.ok), []);

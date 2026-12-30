@@ -74,7 +74,7 @@ test("issue 240: the Next.js engineer prompt asks for runtime tests and bans esl
   const checkout = nextCheckout("trio-240-prompt-");
   try {
     const rec = recorder([{ text: "not a manifest" }]);
-    await generateProduct({ checkout, team: "alerts", title: "Add alerts page", stack: "nextjs", provider: rec.provider });
+    await generateProduct({ checkout, team: "team-c", title: "Add alerts page", stack: "nextjs", provider: rec.provider });
     const prompt = rec.prompts[0] ?? "";
     assert.notEqual(prompt, "");
     assert.doesNotMatch(prompt, /inspect contract and source files/i);
@@ -101,7 +101,7 @@ test("issue 240: an unclosed FILE block sends the END_FILE hint, the stopReason,
       "const tailMarker240 = true;",
     ].join("\n");
     const rec = recorder([{ text: truncated, stopReason: "max_tokens" }, { text: "still not a manifest" }]);
-    const result = await generateProduct({ checkout, team: "alerts", title: "Add alerts page", stack: "nextjs", provider: rec.provider });
+    const result = await generateProduct({ checkout, team: "team-c", title: "Add alerts page", stack: "nextjs", provider: rec.provider });
     assert.equal(result.ok, false);
     assert.ok(rec.prompts.length >= 2);
     const retry = rec.prompts[1] ?? "";
@@ -133,7 +133,7 @@ test("issue 240: repair hints cover an unused request parameter and App Router i
       { text: delimited([{ path: "tests/alerts.test.js", content: failingTest("Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/work/app/api/v1/alerts/route' imported from /work/tests/alerts.test.ts") }]) },
       { text: "not a manifest" },
     ]);
-    await generateProduct({ checkout, team: "alerts", title: "Add alerts page", stack: "nextjs", provider: rec.provider });
+    await generateProduct({ checkout, team: "team-c", title: "Add alerts page", stack: "nextjs", provider: rec.provider });
     assert.ok(rec.prompts.length >= 3, rec.prompts.join("\n=====\n"));
     assert.match(rec.prompts[1] ?? "", /declare it with no parameter, for example export async function GET\(\)/);
     assert.match(rec.prompts[2] ?? "", /do not directly import \.ts\/\.tsx Next\.js App Router route or page files from node --test/);

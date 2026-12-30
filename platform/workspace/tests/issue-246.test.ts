@@ -48,7 +48,7 @@ test("issue 246: code generation requests at least 16384 output tokens", async (
         return "not a manifest";
       },
     };
-    await generateProduct({ checkout, team: "alerts", title: "Add app/alerts/page.tsx", provider });
+    await generateProduct({ checkout, team: "team-c", title: "Add app/alerts/page.tsx", provider });
     assert.ok(budgets.length > 0);
     for (const budget of budgets) assert.ok(budget >= 16384, `maxTokens ${budget} is below 16384`);
   } finally {
@@ -70,7 +70,7 @@ test("issue 246: builder prompt does not contradict a requested tests/*.test.ts 
     };
     await generateProduct({
       checkout,
-      team: "alerts",
+      team: "team-c",
       title: "Create app/alerts/page.tsx, app/api/alerts/route.ts and tests/alerts.test.ts.",
       plan: "Write tests/alerts.test.ts with node:test.",
       provider,
@@ -97,7 +97,7 @@ test("issue 246: server startup timeouts add a startup repair hint", () => {
 test("issue 246: a failed generation removes empty untracked directories and returns to clean main", async () => {
   const checkout = seedWebCheckout("trio-246-clean-");
   try {
-    git(checkout, ["checkout", "-q", "-b", "trio/alerts/1196893004f6"]);
+    git(checkout, ["checkout", "-q", "-b", "trio/team-c/1196893004f6"]);
     writeFile(checkout, "node_modules/next/package.json", "{}\n");
     const provider: ModelProvider = {
       id: "openai-compatible",
@@ -111,7 +111,7 @@ test("issue 246: a failed generation removes empty untracked directories and ret
     };
     const result = await generateProduct({
       checkout,
-      team: "alerts",
+      team: "team-c",
       title: "Create app/alerts/page.tsx, app/api/alerts/route.ts and tests/alerts.test.ts.",
       provider,
     });

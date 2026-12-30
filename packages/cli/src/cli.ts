@@ -8,6 +8,7 @@ import { devPortsFile, packagesFromApp, planDev, portalPort, readDevPorts, spend
 import { addTeam, type AreaStacks } from "./add-team.ts";
 import { check } from "./check.ts";
 import { generateWorkspaceProducts } from "../../../platform/workspace/src/generate-products.ts";
+import { resetProductRepo } from "../../../platform/workspace/src/reset-product.ts";
 import { initWorkspace } from "./init.ts";
 import { createApp, type CreateAppIdentity } from "./new-app.ts";
 import { parseTargetRepoList, type TargetRepo } from "./target-repo.ts";
@@ -169,6 +170,29 @@ export async function main(argv: readonly string[]): Promise<number> {
     }
   }
   if (command === "init") return initWorkspace(rest);
+  if (command === "generate" && rest.includes("--reset")) {
+    const resetIndex = rest.indexOf("--reset");
+    const product = rest[resetIndex + 1];
+    if (product === undefined || product.startsWith("--")) {
+      console.error("Fix: trio generate --reset needs a product name.");
+      return 1;
+    }
+    const others = rest.filter((arg, index) => index !== resetIndex && index !== resetIndex + 1 && arg !== "--yes");
+    const positionalDir = others[0] !== undefined && !others[0].startsWith("--") ? others[0] : undefined;
+    const dir = positionalDir === undefined ? directory(others) : resolve(positionalDir);
+    try {
+      const result = await resetProductRepo({ root: dir, product, yes: rest.includes("--yes") });
+      if (result.status !== 0) {
+        console.error(result.message);
+        return result.status;
+      }
+      console.log(result.message);
+      return 0;
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : "trio generate --reset failed");
+      return 1;
+    }
+  }
   if (command === "generate") {
     const positional = rest[0] !== undefined && !rest[0].startsWith("--") ? rest[0] : undefined;
     const dir = positional === undefined ? directory(rest) : resolve(positional);
@@ -252,7 +276,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     printVersion();
     return 0;
   }
-  console.error("Fix: use trio init <dir> [--teams <list>] [--target-repo <repo>] [--frontend-repo <repo> --backend-repo <repo>] [--tgz-dir <dir>] [--region <region>] [--models <list>] [--git-url <url>] [--app <name>], trio generate [dir], trio new <dir> [--repo <url>] [--owner <login>], trio add team <name> [--stack <id> | --web-stack <id> --api-stack <id>] [--target-repo <repo>], trio add-team <name> [--stack <id> | --web-stack <id> --api-stack <id>] [--target-repo <repo>], trio check, trio gate, trio upgrade [version], trio dev, trio run <team> \"<request>\", trio deploy aws, trio deploy smoke, or trio destroy aws.");
+  console.error("Fix: use trio init <dir> [--teams <list>] [--target-repo <repo>] [--frontend-repo <repo> --backend-repo <repo>] [--tgz-dir <dir>] [--region <region>] [--models <list>] [--git-url <url>] [--app <name>], trio generate [dir], trio generate --reset <product> [--yes] [--dir <dir>], trio new <dir> [--repo <url>] [--owner <login>], trio add team <name> [--stack <id> | --web-stack <id> --api-stack <id>] [--target-repo <repo>], trio add-team <name> [--stack <id> | --web-stack <id> --api-stack <id>] [--target-repo <repo>], trio check, trio gate, trio upgrade [version], trio dev, trio run <team> \"<request>\", trio deploy aws, trio deploy smoke, or trio destroy aws.");
   return 1;
 }
 

@@ -152,7 +152,7 @@ test("issue 252: Next.js builder prompt starts Next.js directly in a detached pr
     };
     await generateProduct({
       checkout,
-      team: "alerts",
+      team: "team-c",
       title: "Create app/alerts/page.tsx, app/api/alerts/route.ts and tests/alerts.test.js.",
       plan: "Write tests/alerts.test.js against a started Next.js server.",
       provider,

@@ -43,16 +43,16 @@ function planCardFrom(store: ReturnType<typeof openTeamStore>) {
 
 test("selecting a model-generated ranked plan option starts the Engineer build", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "trio-plan-select-"));
-  const store = openTeamStore({ team: "lookup", dataDir });
+  const store = openTeamStore({ team: "team-a", dataDir });
   try {
     const ctx = {
-      team: "lookup",
+      team: "team-a",
       store,
-      teams: ["lookup"],
+      teams: ["team-a"],
       targetRepos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
       provider: stubProvider(JSON.stringify(rankedPlan)),
     };
-    await handleChat(ctx, "chief-of-staff", "Build a contact lookup web app with tests and Docker");
+    await handleChat(ctx, "chief-of-staff", "Build a catalog search web app with tests and Docker");
     const card = planCardFrom(store);
     assert.equal(card.purpose, "plan");
     assert.equal(card.options.some((option) => option.id === "1"), true);
@@ -74,16 +74,16 @@ test("selecting a model-generated ranked plan option starts the Engineer build",
 
 test("selecting full-demo on a ranked plan card starts the Engineer build", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "trio-plan-full-demo-"));
-  const store = openTeamStore({ team: "lookup", dataDir });
+  const store = openTeamStore({ team: "team-a", dataDir });
   try {
     const ctx = {
-      team: "lookup",
+      team: "team-a",
       store,
-      teams: ["lookup"],
+      teams: ["team-a"],
       targetRepos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
       provider: stubProvider(JSON.stringify(rankedPlan)),
     };
-    await handleChat(ctx, "chief-of-staff", "Build a contact lookup web app with tests and Docker");
+    await handleChat(ctx, "chief-of-staff", "Build a catalog search web app with tests and Docker");
     const card = planCardFrom(store);
     await handleSelect(ctx, "chief-of-staff", { cardId: card.id, optionIds: ["full-demo"] });
     const after = snapshot(ctx, "chief-of-staff");
@@ -98,12 +98,12 @@ test("selecting full-demo on a ranked plan card starts the Engineer build", asyn
 
 test("hold on a ranked plan card does not start the Engineer build", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "trio-plan-hold-"));
-  const store = openTeamStore({ team: "lookup", dataDir });
+  const store = openTeamStore({ team: "team-a", dataDir });
   try {
     const ctx = {
-      team: "lookup",
+      team: "team-a",
       store,
-      teams: ["lookup"],
+      teams: ["team-a"],
       targetRepos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
       provider: stubProvider(
         JSON.stringify({
@@ -115,7 +115,7 @@ test("hold on a ranked plan card does not start the Engineer build", async () =>
         }),
       ),
     };
-    await handleChat(ctx, "chief-of-staff", "Build a contact lookup web app with tests and Docker");
+    await handleChat(ctx, "chief-of-staff", "Build a catalog search web app with tests and Docker");
     const card = planCardFrom(store);
     await handleSelect(ctx, "chief-of-staff", { cardId: card.id, optionIds: ["3"] });
     const after = snapshot(ctx, "chief-of-staff");
@@ -171,9 +171,9 @@ test("HTTP /team/<team>/select starts the Engineer build for model option ids 1 
     targetRepos: [{ name: "payments", repo: "example/payments", defaultBranch: "main" }],
     provider: stubProvider(JSON.stringify(rankedPlan)),
   };
-  await handleChat(ctx, "chief-of-staff", "Build a contact lookup web app with tests and Docker");
+  await handleChat(ctx, "chief-of-staff", "Build a catalog search web app with tests and Docker");
   const card = planCardFrom(store);
-  await handleChat(ctx, "chief-of-staff", "Build a contact lookup web app with tests and Docker");
+  await handleChat(ctx, "chief-of-staff", "Build a catalog search web app with tests and Docker");
   const nextCard = optionCardSchema.parse(
     store
       .listMessages("chief-of-staff")

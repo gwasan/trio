@@ -15,7 +15,7 @@ function okResponse(): Response {
     status: 200,
     text: async () =>
       JSON.stringify({
-        output: { message: { content: [{ text: "Hello from the alerts team." }] } },
+        output: { message: { content: [{ text: "Hello from team team-c." }] } },
         stopReason: "end_turn",
       }),
   } as Response;
@@ -44,7 +44,7 @@ test("issue 250: Bedrock caps maxTokens for openai.gpt-oss-20b-1:0", async () =>
     },
   });
   const reply = await provider.complete({ message: "Write the alerts page.", maxTokens: 16384 });
-  assert.equal(reply, "Hello from the alerts team.");
+  assert.equal(reply, "Hello from team team-c.");
   assert.deepEqual(tokenBodies(bodies), [9500]);
 });
 
@@ -113,6 +113,6 @@ test("issue 250: Bedrock retries once when a ValidationException names a lower t
     },
   });
   const reply = await provider.complete({ message: "Write the alerts page.", maxTokens: 16384 });
-  assert.equal(reply, "Hello from the alerts team.");
+  assert.equal(reply, "Hello from team team-c.");
   assert.deepEqual(tokenBodies(bodies), [16384, 10000]);
 });

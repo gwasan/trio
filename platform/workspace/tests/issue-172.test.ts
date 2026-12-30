@@ -89,10 +89,10 @@ test("custom bot setup keeps the requested name and structured skills", () => {
 
 test("custom bot approval persists the requested role and skills", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "trio-172-bot-"));
-  const store = openTeamStore({ team: "lookup", dataDir });
+  const store = openTeamStore({ team: "team-a", dataDir });
   try {
     const ctx = {
-      team: "lookup",
+      team: "team-a",
       store,
       targetRepos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
     };
@@ -300,7 +300,7 @@ test("generateProduct refuses a Dockerfile that still runs as root", async () =>
   try {
     const result = await generateProduct({
       checkout,
-      team: "lookup",
+      team: "team-a",
       title: "Add a lookup health service",
       provider: stubProvider(() =>
         JSON.stringify({

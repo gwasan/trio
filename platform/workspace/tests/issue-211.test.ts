@@ -21,7 +21,7 @@ import { workspaceStyles } from "../src/ui/styles.ts";
 process.env.TRIO_DELIVERY_MODE = "local";
 
 const TURN_1 =
-  "Add GET /api/v1/lookup?q= for official contact search across major banks and telcos, and keep the query parameter named q.";
+  "Add GET /api/v1/lookup?q= for catalog search across sample organizations, and keep the query parameter named q.";
 const TURN_2 = "Thanks, that sounds right. Please open the GitHub issue and put together a grounded plan.";
 
 function git(cwd: string, ...args: string[]): string {
@@ -89,7 +89,7 @@ test("runTests does not inherit PORT or HOST from the portal process", () => {
 test("githubIssueTitle skips conversational acknowledgements and uses the plan", () => {
   const plan = [
     "Title: Add GET /api/v1/lookup search",
-    "Summary: Search official contacts by the q query parameter.",
+    "Summary: Search catalog records by the q query parameter.",
     "Acceptance:",
     "- GET /api/v1/lookup?q= returns matching contacts.",
   ].join("\n");
@@ -128,9 +128,9 @@ test("engineer prompt includes the approved plan and recent feature-requirement 
     writeFileSync(join(checkout, "README.md"), "lookup\n");
     await generateProduct({
       checkout,
-      team: "lookup",
+      team: "team-a",
       title: TURN_2,
-      plan: "Human goal: " + TURN_1 + "\nChief of Staff plan:\nAdd GET /api/v1/lookup?q= with seeded bank and telco contacts.",
+      plan: "Human goal: " + TURN_1 + "\nChief of Staff plan:\nAdd GET /api/v1/lookup?q= with seeded provider contacts.",
       requirements: featureRequirementTurns([TURN_1, TURN_2]),
       provider: {
         id: "openai-compatible",
@@ -156,7 +156,7 @@ test("engineer prompt includes the approved plan and recent feature-requirement 
 test("approving after a conversational turn still grounds the Engineer prompt in Turn 1", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "trio-211-chat-"));
   const checkout = mkdtempSync(join(tmpdir(), "trio-211-chat-repo-"));
-  const store = openTeamStore({ team: "lookup", dataDir });
+  const store = openTeamStore({ team: "team-a", dataDir });
   const prompts: string[] = [];
   try {
     mkdirSync(checkout, { recursive: true });
@@ -191,11 +191,11 @@ test("approving after a conversational turn still grounds the Engineer prompt in
       },
     };
     const ctx = {
-      team: "lookup",
+      team: "team-a",
       store,
       dataDir,
       targetRoot: checkout,
-      teams: ["lookup"],
+      teams: ["team-a"],
       targetRepos: [{ name: "api", repo: "example/api", defaultBranch: "main" }],
       provider: chatProvider,
       engineerProvider,

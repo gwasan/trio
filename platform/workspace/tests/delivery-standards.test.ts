@@ -29,7 +29,7 @@ test("engineer delivery fails a target checkout that has no Dockerfile or tests"
     mkdirSync(join(root, ".git"));
     writeFileSync(join(root, "README.md"), "product\n");
     const missing = await runEngineer({
-      team: "lookup",
+      team: "team-a",
       title: "Add a receipt note",
       repos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
       teamDir: root,
@@ -42,7 +42,7 @@ test("engineer delivery fails a target checkout that has no Dockerfile or tests"
     writeFileSync(join(root, "tests/app.test.ts"), "export {};\n");
     writeFileSync(join(root, "package.json"), `${JSON.stringify({ scripts: { test: "node --test", start: "node src/index.ts" } }, null, 2)}\n`);
     const present = await runEngineer({
-      team: "lookup",
+      team: "team-a",
       title: "Add a receipt note",
       repos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
       teamDir: root,
@@ -65,7 +65,7 @@ test("engineer delivery accepts a root test.js as automated tests", async () => 
     writeFileSync(join(root, "test.js"), "console.log('ok');\n");
     writeFileSync(join(root, "package.json"), `${JSON.stringify({ scripts: { test: "node test.js", start: "node server.js" } }, null, 2)}\n`);
     const present = await runEngineer({
-      team: "lookup",
+      team: "team-a",
       title: "Add a receipt note",
       repos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
       teamDir: root,

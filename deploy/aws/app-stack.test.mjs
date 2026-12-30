@@ -791,7 +791,7 @@ test("deploy refuses a placeholder or unreachable git.url before tofu", async ()
   const initLine = script.indexOf("init -input=false");
   assert.ok(preflightLine > 0 && preflightLine < installLine && preflightLine < initLine);
   const cases = [
-    ["https://example.invalid/trio-demo.git", "0"],
+    ["https://example.invalid/example-app.git", "0"],
     ["https://app.example-host.com/app.git", "1"],
   ];
   for (const [url, gitExit] of cases) {

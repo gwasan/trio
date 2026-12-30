@@ -6,7 +6,7 @@ import { createApp, NEUTRAL_OWNER, neutralGitUrl, writtenIdentity, type CreateAp
 import { createTempDir, deleteTempDir } from "./temp-dir.ts";
 
 /** The identity create-trio used to copy out of the template. */
-const COPIED_URL = "https://github.com/gwasan/trio-demo.git";
+const COPIED_URL = "https://github.com/example-owner/example-app.git";
 const COPIED_LOGIN = "gwasan";
 const COPIED_APP = "trio-app";
 

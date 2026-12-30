@@ -27,23 +27,23 @@ function scaffoldFile(path: string): string {
 }
 
 test("Next.js scaffold ships a design system, shared shell, and neutral landing page", () => {
-  const css = scaffoldFile("app/globals.css");
+  const css = scaffoldFile("apps/web/app/globals.css");
   for (const token of ["--bg", "--surface", "--ink", "--muted", "--brand-primary", "--brand-accent", "--border", "--radius", "--shadow"]) {
     assert.equal(css.includes(token + ":"), true, token);
   }
   assert.match(css, /font-family:\s*system-ui, -apple-system, sans-serif/);
   assert.match(css, /min-height:\s*4[48]px/);
   assert.match(css, /font-size:\s*16px/);
-  const layout = scaffoldFile("app/layout.tsx");
+  const layout = scaffoldFile("apps/web/app/layout.tsx");
   assert.equal(layout.includes('import "./globals.css"'), true);
   assert.equal(layout.includes("<nav"), true);
   assert.equal(layout.includes("<main>"), true);
   assert.equal(layout.includes("<footer"), true);
-  const page = scaffoldFile("app/page.tsx");
+  const page = scaffoldFile("apps/web/app/page.tsx");
   assert.equal(page.includes("Add item"), false);
   assert.equal(page.includes("<h1>Items</h1>"), false);
   assert.equal(page.includes('className="hero"'), true);
-  const homeTest = scaffoldFile("tests/home.test.js");
+  const homeTest = scaffoldFile("apps/web/tests/home.test.js");
   assert.equal(homeTest.includes('includes("Add item"), true'), false);
 });
 
@@ -77,7 +77,7 @@ test("Next.js builder guidance allows shared shell edits and requires design tok
         return "not a manifest";
       },
     };
-    await generateProduct({ checkout, team: "lookup", title: "Build the lookup page", provider, stack: "nextjs" });
+    await generateProduct({ checkout, team: "team-a", title: "Build the lookup page", provider, stack: "nextjs" });
     const prompt = prompts.join("\n");
     assert.equal(prompt.includes("preserve package.json, next.config.*, app/layout.tsx, app/page.tsx"), false);
     assert.match(prompt, /shared <nav> in app\/layout\.tsx/);
@@ -170,7 +170,7 @@ test("product gate checks every route for Times New Roman and short mobile contr
 test("merge without a deploy URL reports Merged to main, and with one reports live", async () => {
   for (const deployed of [false, true]) {
     const dataDir = mkdtempSync(join(tmpdir(), "trio-050-merge-"));
-    const store = openTeamStore({ team: "lookup", dataDir });
+    const store = openTeamStore({ team: "team-a", dataDir });
     const saved = { ...process.env };
     const originalFetch = globalThis.fetch;
     try {
@@ -198,7 +198,7 @@ test("merge without a deploy URL reports Merged to main, and with one reports li
       const repo = deployed
         ? { name: "shop", repo: "example/shop", defaultBranch: "main", deployUrl: "https://shop.example.com" }
         : { name: "shop", repo: "example/shop", defaultBranch: "main" };
-      await handleSelect({ team: "lookup", store, dataDir, targetRepos: [repo] }, "chief-of-staff", {
+      await handleSelect({ team: "team-a", store, dataDir, targetRepos: [repo] }, "chief-of-staff", {
         cardId: card.id,
         optionIds: ["merge-deploy"],
       });
