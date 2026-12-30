@@ -26,7 +26,7 @@ export type CrossTeamDependency = {
   readonly message: string;
 };
 
-export type PlanOption = { readonly id: string; readonly label: string; readonly detail?: string };
+export type PlanOption = { readonly id: string; readonly label: string; readonly detail?: string | undefined };
 
 const GENERIC_SEGMENTS = new Set(["app", "apps", "src", "tests", "test", "e2e", "web", "api", "shared", "components", "lib", "public", "pages"]);
 
