@@ -434,6 +434,9 @@ export const toolLoopDriver: BuilderDriver = {
       }
       lastFailure = gate.output;
       notes.push(`Attempt ${attempt}/${maxGateAttempts} failed: ${gate.output.slice(0, 2500)}`);
+      if (gate.stop === true) {
+        return { ok: false, attempts: attempt, notes, lastFailure, toolTurns };
+      }
       if (attempt < maxGateAttempts) {
         messages.push({
           role: "user",

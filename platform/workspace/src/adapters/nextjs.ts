@@ -497,6 +497,15 @@ export async function GET() {
 `,
       },
       {
+        path: appDir + "/app/favicon.ico/route.ts",
+        content: `export const dynamic = "force-dynamic";
+
+export async function GET() {
+  return new Response(null, { status: 204 });
+}
+`,
+      },
+      {
         path: appDir + "/app/items/route.ts",
         content: `import { NextResponse } from "next/server";
 

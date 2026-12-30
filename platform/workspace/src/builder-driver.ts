@@ -7,6 +7,7 @@ export type ToolCallingProvider = ModelProvider & {
 export type GateEvaluation = {
   readonly ok: boolean;
   readonly output: string;
+  readonly stop?: boolean;
 };
 
 export type BuilderRunInput = {

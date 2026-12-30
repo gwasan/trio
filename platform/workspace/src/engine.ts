@@ -14,7 +14,22 @@ import { defaultBotsFor, knownBotIds, slugBotId } from "./bots.ts";
 import { loadWorkspaceTargetRepos } from "./config.ts";
 import { loadProductPolicyFile } from "./policy.ts";
 import { customBotCard, deployCard, handoffCard, handoffTargetCard, planCard, steppedCard } from "./cards.ts";
-import { extractJsonObject } from "./generate.ts";
+import { changedSinceSnapshot, checkoutFileSnapshot, extractJsonObject } from "./generate.ts";
+import {
+  completeFulfilledRequests,
+  listScopeRepoFiles,
+  pendingIncomingRequests,
+  dependenciesFrom,
+  incomingRequestText,
+  loadTeamScope,
+  outgoingRequestText,
+  planningDependencies,
+  recordDependencies,
+  scopePlanOptions,
+  scopePrompt,
+  surfaceIncomingRequests,
+  UNOWNED_ROUTE_FAILURE,
+} from "./cross-team-dependency.ts";
 import { createHandoffIssue, featureRequirementTurns, isConversationalTurn, mergePullRequest, runEngineer, runQualityAssurance } from "./delivery.ts";
 import { buildCustomerFlowGraph, buildFlowGraph, customerFlowMermaid } from "./graph.ts";
 import { acceptanceCriteria, classifyIntent, proposeCustomBot, type IntentPrior } from "./intent.ts";
@@ -406,6 +421,11 @@ function chatPrompt(ctx: EngineContext, bot: string, text: string): string {
       ? "reply is 2-3 concise sentences. diagram is a compact 4-8 node Mermaid flowchart starting with Customer. Each option detail is 1-2 short plain-English sentences under 180 characters. Put the most complete option that fulfills the user request at rank 1. Never rank a stripped-down Minimal MVP or no-backend option first when the user asked for a full product."
       : "If a diagram helps, include a mermaid flowchart.",
     chief ? "Keep the JSON compact so the full object completes well inside the output token budget." : "Prefer JSON with keys reply, diagram, and options. options items use id, label, and detail.",
+    chief ? scopePrompt(loadTeamScope(ctx.team, scopeRoots(ctx))) : "",
+    chief ? outgoingRequestText(pendingIncomingRequests(memoryDataDir(ctx), ctx.team).filter((item) => item.sourceTeam === ctx.team)) : "",
+    chief && pendingIncomingRequests(memoryDataDir(ctx), ctx.team).length > 0
+      ? "Open cross-team requests for this team:\n" + pendingIncomingRequests(memoryDataDir(ctx), ctx.team).map((item) => item.message).join("\n")
+      : "",
     "Conversation:",
     historyText(ctx, bot),
     `User: ${text}`,
@@ -415,17 +435,19 @@ function chatPrompt(ctx: EngineContext, bot: string, text: string): string {
 export type ModelChat = {
   readonly reply: string;
   readonly diagram?: string;
-  readonly options?: readonly { id: string; label: string; detail?: string }[];
+  readonly options?: readonly { id: string; label: string; detail?: string; paths?: readonly string[] }[];
 };
 
-function optionFromUnknown(item: unknown): { id: string; label: string; detail?: string } | undefined {
+function optionFromUnknown(item: unknown): { id: string; label: string; detail?: string; paths?: readonly string[] } | undefined {
   if (typeof item !== "object" || item === null) return undefined;
-  const option = item as { id?: unknown; label?: unknown; detail?: unknown };
+  const option = item as { id?: unknown; label?: unknown; detail?: unknown; paths?: unknown };
   if (typeof option.id !== "string" || typeof option.label !== "string") return undefined;
+  const paths = Array.isArray(option.paths) ? option.paths.filter((entry): entry is string => typeof entry === "string" && entry.trim() !== "") : [];
   return {
     id: option.id,
     label: option.label,
     ...(typeof option.detail === "string" ? { detail: option.detail } : {}),
+    ...(paths.length > 0 ? { paths } : {}),
   };
 }
 
@@ -519,10 +541,10 @@ function sliceBalanced(text: string, start: number): string | undefined {
   return undefined;
 }
 
-function extractCompleteOptions(raw: string): { id: string; label: string; detail?: string }[] {
+function extractCompleteOptions(raw: string): { id: string; label: string; detail?: string; paths?: readonly string[] }[] {
   const marker = /"options"\s*:\s*\[/.exec(raw);
   if (marker === null) return [];
-  const options: { id: string; label: string; detail?: string }[] = [];
+  const options: { id: string; label: string; detail?: string; paths?: readonly string[] }[] = [];
   let index = marker.index + marker[0].length;
   while (index < raw.length) {
     while (index < raw.length && /[\s,]/.test(raw[index] ?? "")) index += 1;
@@ -606,10 +628,10 @@ function optionFitScore(
   return score;
 }
 
-export function rankPlanOptions(
-  options: readonly { id: string; label: string; detail?: string }[],
+export function rankPlanOptions<T extends { id: string; label: string; detail?: string; paths?: readonly string[] }>(
+  options: readonly T[],
   request: string,
-): { id: string; label: string; detail?: string }[] {
+): T[] {
   return [...options].sort((left, right) => optionFitScore(right, request) - optionFitScore(left, request));
 }
 
@@ -620,7 +642,7 @@ function renderModeledReply(modeled: ModelChat | undefined, fallback: string, ca
 }
 
 function rankedOptions(
-  items: readonly { id: string; label: string; detail?: string }[],
+  items: readonly { id: string; label: string; detail?: string; paths?: readonly string[] }[],
 ): OptionCard["options"] {
   return items.map((item, index) => ({
     id: item.id,
@@ -628,6 +650,7 @@ function rankedOptions(
     rank: index + 1,
     recommended: index === 0,
     ...(item.detail === undefined ? {} : { detail: item.detail }),
+    ...(item.paths === undefined || item.paths.length === 0 ? {} : { paths: [...item.paths] }),
   }));
 }
 
@@ -815,8 +838,9 @@ function finishCharterTurn(ctx: EngineContext, pendingRequest?: string): void {
     if (pendingRequest !== undefined && pendingRequest !== "") {
       const selection = selectionText(ctx, "chief-of-staff", pendingRequest);
       const brief = currentBrief(ctx, pendingRequest, selection);
-      const next = tailoredPlanCard(cardId("plan"), pendingRequest, brief.criteria, undefined, brief, planTargetFields(ctx, selection));
-      replyPlan(ctx, pendingRequest, brief, next, "I drafted a short plan with acceptance criteria.");
+      const scoped = scopePlanCard(ctx, tailoredPlanCard(cardId("plan"), pendingRequest, brief.criteria, undefined, brief, planTargetFields(ctx, selection)), pendingRequest);
+      const next = scoped.card;
+      replyPlan(ctx, pendingRequest, brief, next, withScopeNotes("I drafted a short plan with acceptance criteria.", scoped.notes));
       return;
     }
     reply(ctx, "chief-of-staff", "Saved the workspace charter to shared memory.", blocks({ kind: "status", payload: { state: "charter-ready" } }));
@@ -874,7 +898,7 @@ function deferCharterTurn(ctx: EngineContext, card: OptionCard): void {
   if (pending !== undefined && pending !== "") {
     const selection = selectionText(ctx, "chief-of-staff", pending);
     const brief = currentBrief(ctx, pending, selection);
-    const next = tailoredPlanCard(cardId("plan"), pending, brief.criteria, undefined, brief, planTargetFields(ctx, selection));
+    const next = scopePlanCard(ctx, tailoredPlanCard(cardId("plan"), pending, brief.criteria, undefined, brief, planTargetFields(ctx, selection)), pending).card;
     reply(
       ctx,
       "chief-of-staff",
@@ -905,6 +929,76 @@ function deferCharterTurn(ctx: EngineContext, card: OptionCard): void {
   );
 }
 
+function scopeRoots(ctx: EngineContext): string[] {
+  const roots = [ctx.configRoot, ctx.targetRoot, ...productRoots(ctx)].filter((root): root is string => root !== undefined && root !== "");
+  return [...new Set(roots)];
+}
+
+function scopePlanCard(ctx: EngineContext, card: OptionCard, goal: string): { readonly card: OptionCard; readonly notes: readonly string[] } {
+  const roots = scopeRoots(ctx);
+  const scope = loadTeamScope(ctx.team, roots);
+  if (scope.teams.length < 2) return { card, notes: [] };
+  const checkoutRoots = productRoots(ctx);
+  const repoFiles = listScopeRepoFiles(checkoutRoots.length > 0 ? checkoutRoots : [ctx.targetRoot]);
+  const filtered = scopePlanOptions(scope, card.options, repoFiles);
+  const requests = planningDependencies(scope, goal, repoFiles, filtered.outOfScopeByOwner);
+  if (requests.length > 0) {
+    recordDependencies(roots[roots.length - 1] ?? memoryDataDir(ctx), memoryDataDir(ctx), requests);
+  }
+  const notes = [...filtered.dependencies];
+  for (const item of requests) {
+    if (!notes.some((note) => note.includes("team " + item.ownerTeam))) notes.push(item.message);
+  }
+  if (filtered.dependencies.length === 0) return { card, notes };
+  let kept: { id: string; label: string; detail?: string; paths?: string[] }[] = filtered.kept.map((option) => ({
+    id: option.id,
+    label: option.label,
+    ...(option.detail === undefined ? {} : { detail: option.detail }),
+    ...(option.paths === undefined ? {} : { paths: [...option.paths] }),
+  }));
+  if (!kept.some((option) => !isPlanHold(option.id, { ...option, rank: 1, recommended: false }) && !isPlanAdjust(option.id, { ...option, rank: 1, recommended: false }))) {
+    kept = [
+      {
+        id: "own-scope",
+        label: "Build only team " + ctx.team + "'s owned paths",
+        detail: "Plan and build only inside team " + ctx.team + "'s owned paths. Work owned by other teams is requested from them.",
+      },
+      ...kept,
+    ];
+  }
+  return { card: { ...card, options: rankedOptions(kept) }, notes };
+}
+
+function withScopeNotes(text: string, notes: readonly string[]): string {
+  return notes.length === 0 ? text : [text, ...notes].join("\n\n");
+}
+
+function surfaceIncoming(ctx: EngineContext): void {
+  const incoming = surfaceIncomingRequests(memoryDataDir(ctx), ctx.team);
+  if (incoming.length === 0) return;
+  const request = incoming.map((item) => "Add the " + item.contract + " (requested by team " + item.sourceTeam + ").").join(" ");
+  const brief = currentBrief(ctx, request, request);
+  const card = planCard(cardId("plan"), request, brief.criteria, {
+    engineeringBrief: brief.briefText,
+    files: brief.files,
+    contracts: brief.contracts,
+    ...planTargetFields(ctx, request),
+  });
+  replyPlan(ctx, request, brief, card, incomingRequestText(ctx.team, incoming));
+}
+
+function reportOutgoing(ctx: EngineContext): void {
+  const outgoing = dependenciesFrom(memoryDataDir(ctx), ctx.team);
+  const previous = ctx.store
+    .listMessages("chief-of-staff")
+    .filter((message) => message.role === "assistant")
+    .map((message) => message.text)
+    .join("\n");
+  const fresh = outgoing.filter((item) => !previous.includes(item.message));
+  if (fresh.length === 0) return;
+  reply(ctx, "chief-of-staff", outgoingRequestText(fresh), blocks({ kind: "status", payload: { state: "cross-team-request", dependencies: fresh } }));
+}
+
 export async function handleChat(ctx: EngineContext, bot: string, message: string): Promise<TurnResult> {
   assertBot(ctx, bot);
   const text = message.trim();
@@ -927,6 +1021,7 @@ export async function handleChat(ctx: EngineContext, bot: string, message: strin
   ctx.store.recordUsage(bot, 1);
 
   if (bot === "chief-of-staff") {
+    surfaceIncoming(ctx);
     if (applyCharterChat(ctx, text)) {
       return { messages: ctx.store.listMessages(bot), snapshot: snapshot(ctx, bot) };
     }
@@ -1018,9 +1113,10 @@ export async function handleChat(ctx: EngineContext, bot: string, message: strin
     const brief = currentBrief(ctx, specification, selection);
     const criteria = brief.criteria.length > 0 ? brief.criteria : acceptanceCriteria(specification);
     const target = planTargetFields(ctx, selection);
-    const card = tailoredPlanCard(cardId("plan"), specification, criteria, modeled, brief, target);
+    const scoped = scopePlanCard(ctx, tailoredPlanCard(cardId("plan"), specification, criteria, modeled, brief, target), specification);
+    const card = scoped.card;
     const fallback = "I drafted a short plan with acceptance criteria.";
-    const answer = guardChatReply(renderModeledReply(modeled, fallback, true));
+    const answer = withScopeNotes(guardChatReply(renderModeledReply(modeled, fallback, true)), scoped.notes);
     reply(
       ctx,
       bot,
@@ -1080,7 +1176,38 @@ function findCard(store: TeamStore, bot: string, id: string): OptionCard | undef
   return undefined;
 }
 
+function deliveryAccepted(task: ReturnType<TeamStore["listTasks"]>[number] | undefined): boolean {
+  if (task === undefined || task.status === "qa-failed") return false;
+  if (typeof task.qaEvidence !== "string" || task.qaEvidence === "") return true;
+  try {
+    const checks = JSON.parse(task.qaEvidence) as { name?: unknown; ok?: unknown }[];
+    if (!Array.isArray(checks)) return true;
+    return !checks.some((item) => (item.name === "generate" || item.name === "generated-tests" || item.name === "path-ownership") && item.ok === false);
+  } catch {
+    return false;
+  }
+}
+
 async function runDelivery(
+  ctx: EngineContext,
+  request: string,
+  humanGoal = request,
+  taskTitle = humanGoal,
+  plan?: OptionCard,
+): Promise<void> {
+  const repos = persistedDeliveryRepos(ctx, plan, humanGoal);
+  const root = planningRoot(ctx, repos);
+  const before = root !== undefined && existsSync(root) ? checkoutFileSnapshot(root) : undefined;
+  await deliverAndReport(ctx, request, humanGoal, taskTitle, plan);
+  reportOutgoing(ctx);
+  const latest = ctx.store.listTasks().slice().sort((left, right) => String(right.updatedAt ?? "").localeCompare(String(left.updatedAt ?? "")))[0];
+  if (deliveryAccepted(latest) && pendingIncomingRequests(memoryDataDir(ctx), ctx.team).length > 0) {
+    const changed = root !== undefined && before !== undefined && existsSync(root) ? changedSinceSnapshot(root, before) : [];
+    completeFulfilledRequests(memoryDataDir(ctx), ctx.team, changed, root);
+  }
+}
+
+async function deliverAndReport(
   ctx: EngineContext,
   request: string,
   humanGoal = request,
@@ -1140,6 +1267,17 @@ async function runDelivery(
     issueUrl: engineered.issueUrl,
     pullUrl: engineered.pullUrl,
   });
+  const unownedErrors = new Set<string>();
+  for (const check of engineered.checks) {
+    if (check.name !== "generate" || check.ok) continue;
+    for (const line of check.detail.split("\n")) {
+      const start = line.indexOf("Fix: ");
+      if (start >= 0 && line.includes(UNOWNED_ROUTE_FAILURE)) unownedErrors.add(line.slice(start));
+    }
+  }
+  for (const error of unownedErrors) {
+    reply(ctx, "chief-of-staff", error, blocks({ kind: "status", payload: { state: "cross-team-request", taskId } }));
+  }
   reply(
     ctx,
     "engineer",
@@ -1524,8 +1662,9 @@ async function applySelect(
     const request = proposalPlanRequest(ctx, card, selected);
     const selection = selectionText(ctx, bot, request);
     const brief = currentBrief(ctx, request, selection);
-    const next = tailoredPlanCard(cardId("plan"), request, brief.criteria, undefined, brief, planTargetFields(ctx, selection));
-    replyPlan(ctx, request, brief, next, "I drafted a short plan with acceptance criteria.");
+    const scoped = scopePlanCard(ctx, tailoredPlanCard(cardId("plan"), request, brief.criteria, undefined, brief, planTargetFields(ctx, selection)), request);
+    const next = scoped.card;
+    replyPlan(ctx, request, brief, next, withScopeNotes("I drafted a short plan with acceptance criteria.", scoped.notes));
   } else {
     reply(
       ctx,

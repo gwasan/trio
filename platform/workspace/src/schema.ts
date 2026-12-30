@@ -36,6 +36,7 @@ export const optionSchema = z
     id: z.string().regex(CARD_ID),
     label: z.string().min(1).max(200),
     detail: z.string().max(400).optional(),
+    paths: z.array(z.string().min(1)).optional(),
     rank: z.number().int().positive(),
     recommended: z.boolean(),
   })

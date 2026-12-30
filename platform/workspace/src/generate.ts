@@ -20,9 +20,11 @@ import {
   productNameScanHint,
 } from "./product-gate.ts";
 import { formatCharterContext, loadResolvedCharter, writeCharterSnapshot } from "./charter.ts";
-import { supportsToolCalling } from "./builder-driver.ts";
+import { supportsToolCalling, type GateEvaluation } from "./builder-driver.ts";
 import { resolveBuilderDriver, selectBuilderDriver } from "./opencode-driver.ts";
-import { emptyDeliveryProblems, isDeliveryMetadataPath, prepareSiblingContracts, siblingContractProblems } from "./sibling-contracts.ts";
+import { emptyDeliveryProblems, extractFrontendCalls, isDeliveryMetadataPath, prepareSiblingContracts, siblingContractProblems } from "./sibling-contracts.ts";
+import { crossTeamDependencies, loadTeamScope, UnownedRouteError, ownershipDependencies, recordDependencies, siblingScopeRoots, type CrossTeamDependency } from "./cross-team-dependency.ts";
+import type { Call } from "./contract-analysis.ts";
 import { ownershipOverlapProblems, pathOwnershipProblems, pathOwnershipReadOnlyContext, preparePathOwnership, type PathOwnershipConfig } from "./path-ownership.ts";
 
 const manifestSchema = z
@@ -439,6 +441,27 @@ function listCheckoutFiles(root: string, limit = 200): string[] {
   return files;
 }
 
+function listAllCheckoutFiles(root: string): string[] {
+  const files: string[] = [];
+  const stack = [root];
+  while (stack.length > 0) {
+    const dir = stack.pop();
+    if (dir === undefined) continue;
+    if (!existsSync(dir)) continue;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === "node_modules" || entry.name === ".git" || entry.name === "dist" || entry.name === ".next") continue;
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        stack.push(path);
+        continue;
+      }
+      files.push(relative(root, path).replaceAll("\\", "/"));
+    }
+  }
+  files.sort();
+  return files;
+}
+
 function snippetExcluded(file: string): boolean {
   return file === "scripts/trio-product-gate.mjs" || file.startsWith(".trio-delivery/") || file.startsWith(".github/");
 }
@@ -584,6 +607,42 @@ function keepPartialProductWork(root: string): boolean {
   git(["checkout", "-q", "-f", "main"]);
   git(["clean", "-q", "-fd"]);
   return true;
+}
+
+function isDefaultBranch(root: string): boolean {
+  const ran = spawnSync("git", ["-C", root, "rev-parse", "--abbrev-ref", "HEAD"], { encoding: "utf8" });
+  if (ran.status !== 0) return true;
+  const branch = String(ran.stdout ?? "").trim();
+  return branch === "" || branch === "HEAD" || branch === "main" || branch === "master";
+}
+
+function bytesEqual(left: Uint8Array | undefined, right: Uint8Array | undefined): boolean {
+  if (left === undefined || right === undefined) return left === right;
+  return Buffer.compare(left, right) === 0;
+}
+
+export function restoreBaseline(root: string, before: ReadonlyMap<string, Uint8Array>): void {
+  const after = checkoutFileSnapshot(root);
+  for (const [path, content] of after) {
+    if (path.startsWith(".trio-delivery/")) continue;
+    const prev = before.get(path);
+    if (prev === undefined) {
+      const full = join(root, path);
+      if (existsSync(full)) unlinkSync(full);
+    } else if (!bytesEqual(prev, content)) {
+      const full = join(root, path);
+      mkdirSync(dirname(full), { recursive: true });
+      writeFileSync(full, prev);
+    }
+  }
+  for (const [path, content] of before) {
+    if (path.startsWith(".trio-delivery/")) continue;
+    if (!after.has(path)) {
+      const full = join(root, path);
+      mkdirSync(dirname(full), { recursive: true });
+      writeFileSync(full, content);
+    }
+  }
 }
 
 function resetFailedCheckoutToMain(root: string): void {
@@ -810,7 +869,7 @@ function expandGlobArgs(root: string, args: readonly string[]): { ok: true; args
   return { ok: true, args: expanded };
 }
 
-export function runTests(root: string, command: string, timeoutOverride?: number): { ok: boolean; out: string } {
+export function runTests(root: string, command: string, timeoutOverride?: number, extraEnv?: Readonly<Record<string, string>>): { ok: boolean; out: string } {
   ensureNodeModulesIgnored(root);
   if (packageJsonNeedsInstall(root)) {
     const installed = installDependencies(root);
@@ -832,13 +891,13 @@ export function runTests(root: string, command: string, timeoutOverride?: number
         cwd: root,
         encoding: "utf8",
         timeout: timeoutMs,
-        env: childEnv(),
+        env: extraEnv === undefined ? childEnv() : { ...childEnv(), ...extraEnv },
       })
     : spawnSync(bin, expanded.args, {
         cwd: root,
         encoding: "utf8",
         timeout: timeoutMs,
-        env: childEnv(),
+        env: extraEnv === undefined ? childEnv() : { ...childEnv(), ...extraEnv },
       });
   const timedOut = (result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT";
   if (grouped && result.pid !== undefined) killProcessGroup(result.pid);
@@ -1148,7 +1207,15 @@ export function scaffoldManifestProblems(
   const problems: string[] = [];
   const rewritten = files.find((file) => file.path === "package.json");
   const nextPackage = rewritten === undefined ? originalPackage : parsePackageContent(rewritten.content) ?? originalPackage;
-  const installed = packageDependencySet(nextPackage);
+  const installed = new Set(packageDependencySet(nextPackage));
+  for (const dir of ["apps", "packages"]) {
+    const base = join(root, dir);
+    if (!existsSync(base)) continue;
+    for (const entry of readdirSync(base, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      for (const dep of packageDependencySet(readPackageJson(join(base, entry.name)))) installed.add(dep);
+    }
+  }
   const originalDeps = packageDependencySet(originalPackage);
   for (const file of files) {
     const path = file.path.replaceAll("\\", "/");
@@ -1419,6 +1486,7 @@ function engineerPrompt(input: {
   readonly contracts: string;
   readonly checkout: string;
   readonly repair?: string;
+  readonly dependencyRule?: string;
 }): string {
   const adapter = resolveStackAdapter(input.stack, input.checkout);
   const shared = [
@@ -1442,6 +1510,7 @@ function engineerPrompt(input: {
     "Never require('../src/*.ts') or import TypeScript source from a plain Node test.",
     "Never copy packages from devDependencies into dependencies.",
     "Never overwrite scripts/trio-product-gate.mjs or .github/workflows/trio-gate.yml. Keep the existing framework dependencies and package.json build, start, and test scripts intact.",
+    ...(input.dependencyRule === undefined || input.dependencyRule === "" ? [] : [input.dependencyRule]),
     "Generated tests may import only packages already listed in package.json dependencies or devDependencies.",
     "Use built-in Node fetch (Node 22+) and never import uninstalled packages such as node-fetch.",
   ];
@@ -1796,6 +1865,7 @@ export async function verifyGeneratedProduct(input: {
   readonly root: string;
   readonly title: string;
   readonly issues?: string;
+  readonly team?: string;
 }): Promise<{ ok: boolean; out: string }> {
   const booted = await bootProductHttp(input.root);
   if (!booted.ok) return booted;
@@ -1819,7 +1889,12 @@ export async function verifyGeneratedProduct(input: {
 ${suite.out}` };
   }
   if (packageHasGate(input.root)) {
-    const gated = runTests(input.root, "npm run gate");
+    const gated = runTests(
+      input.root,
+      "npm run gate",
+      undefined,
+      input.team === undefined || input.team === "" ? undefined : { TRIO_TEAM: input.team },
+    );
     if (!gated.ok) return { ok: false, out: gated.out };
   }
   const charterProblems = productCharterProblems(input.root);
@@ -1827,23 +1902,19 @@ ${suite.out}` };
   return { ok: true, out: booted.out };
 }
 
-function checkoutFileSnapshot(root: string): Map<string, string> {
-  const snapshot = new Map<string, string>();
-  for (const path of listCheckoutFiles(root, 5000)) {
-    try {
-      snapshot.set(path, readFileSync(join(root, path), "utf8"));
-    } catch {
-      snapshot.set(path, "");
-    }
+export function checkoutFileSnapshot(root: string): Map<string, Uint8Array> {
+  const snapshot = new Map<string, Uint8Array>();
+  for (const path of listAllCheckoutFiles(root)) {
+    snapshot.set(path, readFileSync(join(root, path)));
   }
   return snapshot;
 }
 
-function changedSinceSnapshot(root: string, before: ReadonlyMap<string, string>): string[] {
+export function changedSinceSnapshot(root: string, before: ReadonlyMap<string, Uint8Array>): string[] {
   const after = checkoutFileSnapshot(root);
   const changed = new Set<string>();
   for (const [path, content] of after) {
-    if (before.get(path) !== content) changed.add(path);
+    if (!bytesEqual(before.get(path), content)) changed.add(path);
   }
   for (const path of before.keys()) {
     if (!after.has(path)) changed.add(path);
@@ -1914,10 +1985,17 @@ async function generateProductWithToolLoop(input: {
   untrackLegacyBuildArtefacts(input.checkout);
   const snapshot = writeCharterSnapshot(input.checkout, charterHints);
   if (snapshot !== undefined) written.add(snapshot);
+  const preDelivery = checkoutFileSnapshot(input.checkout);
   const failGeneration = (result: GenerateResult): GenerateResult => {
     restoreOriginals(input.checkout, originals);
     restoreStagedBuildArtefactDeletions(input.checkout);
-    if (!keepPartialProductWork(input.checkout)) resetFailedCheckoutToMain(input.checkout);
+    if (!keepPartialProductWork(input.checkout)) {
+      if (isDefaultBranch(input.checkout)) {
+        restoreBaseline(input.checkout, preDelivery);
+      } else {
+        resetFailedCheckoutToMain(input.checkout);
+      }
+    }
     return result;
   };
   if (input.pathOwnership !== undefined) preparePathOwnership(input.checkout, input.pathOwnership);
@@ -1928,6 +2006,37 @@ async function generateProductWithToolLoop(input: {
   const ownershipContext = input.pathOwnership ? pathOwnershipReadOnlyContext(input.checkout, input.pathOwnership) : "";
   const siblingContracts = [prepareSiblingContracts(input.checkout, input.dataDir), ownershipContext].filter((part) => part !== "").join("\n\n");
   const baseline = checkoutFileSnapshot(input.checkout);
+  const teamScope = loadTeamScope(input.team, [input.checkout, ...siblingScopeRoots(input.checkout, input.dataDir)], input.pathOwnership);
+  const observedCalls: Call[] = [];
+  const requestText = [input.title, input.plan ?? "", input.requirements ?? ""].join("\n");
+  const dependencyRule = "If a backend route or field is missing and it belongs to another team's owned paths or context, do not retry by pointing the call at a different existing route. Leave the call as it is; Trio stops and raises a cross-team dependency on the owning team. Edit only files inside this team's owned paths; work in another team's paths is raised as a cross-team request to that team.";
+  const dependencyCheck = (): CrossTeamDependency[] => {
+    for (const call of extractFrontendCalls(input.checkout)) {
+      if (!observedCalls.some((item) => item.method === call.method && item.path === call.path)) observedCalls.push(call);
+    }
+    const routes = crossTeamDependencies({
+      checkout: input.checkout,
+      scope: teamScope,
+      ...(input.dataDir === undefined ? {} : { dataDir: input.dataDir }),
+      requestText,
+      observedCalls,
+    });
+    const ownership = ownershipDependencies(teamScope, pathOwnershipProblems(input.checkout, undefined, input.team));
+    const all = [...routes];
+    for (const item of ownership) {
+      if (!all.some((entry) => entry.ownerTeam === item.ownerTeam && entry.contract === item.contract)) all.push(item);
+    }
+    return all;
+  };
+  const checkDependencies = (): { readonly dependencies: CrossTeamDependency[]; readonly unowned?: string } => {
+    try {
+      return { dependencies: dependencyCheck() };
+    } catch (error) {
+      if (error instanceof UnownedRouteError) return { dependencies: [...error.dependencies], unowned: error.message };
+      throw error;
+    }
+  };
+
   const requestedPaths = requestedFilePaths([input.title, input.plan ?? ""].join("\n"));
   const adapter = resolveStackAdapter(input.stack, input.checkout);
   const brief = [
@@ -1945,6 +2054,7 @@ async function generateProductWithToolLoop(input: {
     "Write ZERO code comments (no `//` or `/* */`) unless a comment contains an external `http://` or `https://` URL for an upstream bug.",
     "Write real runtime automated tests that exercise behaviour. Start the app or import its modules, send requests, and assert responses.",
     "Never overwrite scripts/trio-product-gate.mjs or .github/workflows/trio-gate.yml.",
+    dependencyRule,
     ...(driverName === "opencode" ? OPENCODE_BUILDER_RULES : []),
     `Team: ${input.team}`,
     `Feature brief: ${input.title}`,
@@ -1962,10 +2072,20 @@ async function generateProductWithToolLoop(input: {
   ]
     .filter((line) => line !== "")
     .join("\n\n");
-  const evaluateGates = async (): Promise<{ ok: boolean; output: string }> => {
+  const evaluateGates = async (): Promise<GateEvaluation> => {
     const changedNow = changedSinceSnapshot(input.checkout, baseline);
     const emptyProblems = emptyDeliveryProblems(input.checkout);
     const contractProblems = [...siblingContractProblems(input.checkout), ...pathOwnershipProblems(input.checkout, undefined, input.team)];
+    const checked = checkDependencies();
+    const dependencies = checked.dependencies;
+    if (checked.unowned !== undefined) {
+      recordDependencies(input.checkout, input.dataDir, dependencies);
+      return { ok: false, stop: true, output: [...emptyProblems, ...contractProblems, checked.unowned, ...dependencies.map((item) => item.message)].join("\n") };
+    }
+    if (dependencies.length > 0) {
+      recordDependencies(input.checkout, input.dataDir, dependencies);
+      return { ok: false, stop: true, output: [...emptyProblems, ...contractProblems, ...dependencies.map((item) => item.message)].join("\n") };
+    }
     if (emptyProblems.length > 0 || contractProblems.length > 0) {
       return { ok: false, output: [...emptyProblems, ...contractProblems].join("\n") };
     }
@@ -2041,6 +2161,7 @@ async function generateProductWithToolLoop(input: {
       root: input.checkout,
       title: input.title,
       issues: input.issues ?? "",
+      team: input.team,
     });
     if (!verified.ok) return { ok: false, output: verified.out };
     return { ok: true, output: `${tested.out}\n${verified.out}` };
@@ -2132,10 +2253,17 @@ export async function generateProduct(input: {
   untrackLegacyBuildArtefacts(input.checkout);
   const snapshot = writeCharterSnapshot(input.checkout, charterHints);
   if (snapshot !== undefined) written.add(snapshot);
+  const preDelivery = checkoutFileSnapshot(input.checkout);
   const failGeneration = (result: GenerateResult): GenerateResult => {
     restoreOriginals(input.checkout, originals);
     restoreStagedBuildArtefactDeletions(input.checkout);
-    if (!keepPartialProductWork(input.checkout)) resetFailedCheckoutToMain(input.checkout);
+    if (!keepPartialProductWork(input.checkout)) {
+      if (isDefaultBranch(input.checkout)) {
+        restoreBaseline(input.checkout, preDelivery);
+      } else {
+        resetFailedCheckoutToMain(input.checkout);
+      }
+    }
     return result;
   };
   if (input.pathOwnership !== undefined) preparePathOwnership(input.checkout, input.pathOwnership);
@@ -2146,6 +2274,37 @@ export async function generateProduct(input: {
   const ownershipContext = input.pathOwnership ? pathOwnershipReadOnlyContext(input.checkout, input.pathOwnership) : "";
   const siblingContracts = [prepareSiblingContracts(input.checkout, input.dataDir), ownershipContext].filter((part) => part !== "").join("\n\n");
   const baseline = checkoutFileSnapshot(input.checkout);
+  const teamScope = loadTeamScope(input.team, [input.checkout, ...siblingScopeRoots(input.checkout, input.dataDir)], input.pathOwnership);
+  const observedCalls: Call[] = [];
+  const requestText = [input.title, input.plan ?? "", input.requirements ?? ""].join("\n");
+  const dependencyRule = "If a backend route or field is missing and it belongs to another team's owned paths or context, do not retry by pointing the call at a different existing route. Leave the call as it is; Trio stops and raises a cross-team dependency on the owning team. Edit only files inside this team's owned paths; work in another team's paths is raised as a cross-team request to that team.";
+  const dependencyCheck = (): CrossTeamDependency[] => {
+    for (const call of extractFrontendCalls(input.checkout)) {
+      if (!observedCalls.some((item) => item.method === call.method && item.path === call.path)) observedCalls.push(call);
+    }
+    const routes = crossTeamDependencies({
+      checkout: input.checkout,
+      scope: teamScope,
+      ...(input.dataDir === undefined ? {} : { dataDir: input.dataDir }),
+      requestText,
+      observedCalls,
+    });
+    const ownership = ownershipDependencies(teamScope, pathOwnershipProblems(input.checkout, undefined, input.team));
+    const all = [...routes];
+    for (const item of ownership) {
+      if (!all.some((entry) => entry.ownerTeam === item.ownerTeam && entry.contract === item.contract)) all.push(item);
+    }
+    return all;
+  };
+  const checkDependencies = (): { readonly dependencies: CrossTeamDependency[]; readonly unowned?: string } => {
+    try {
+      return { dependencies: dependencyCheck() };
+    } catch (error) {
+      if (error instanceof UnownedRouteError) return { dependencies: [...error.dependencies], unowned: error.message };
+      throw error;
+    }
+  };
+
   const requestedPaths = requestedFilePaths([input.title, input.plan ?? ""].join("\\n"));
   for (let attempt = 0; attempt < MAX_GENERATION_ATTEMPTS; attempt += 1) {
     const n = attempt + 1;
@@ -2167,6 +2326,7 @@ export async function generateProduct(input: {
           stack: adapter.id,
           checkout: input.checkout,
           contracts: [input.contracts ?? "", siblingContracts].filter((part) => part.trim() !== "").join("\n\n"),
+          dependencyRule,
           ...(repair === undefined ? {} : { repair }),
         }),
         maxTokens: 16384,
@@ -2236,6 +2396,20 @@ export async function generateProduct(input: {
       const changedNow = changedSinceSnapshot(input.checkout, baseline);
       const emptyProblems = emptyDeliveryProblems(input.checkout);
       const contractProblems = [...siblingContractProblems(input.checkout), ...pathOwnershipProblems(input.checkout, undefined, input.team)];
+      const checked = checkDependencies();
+      const dependencies = checked.dependencies;
+      if (checked.unowned !== undefined) {
+        recordDependencies(input.checkout, input.dataDir, dependencies);
+        lastError = [...emptyProblems, ...contractProblems, checked.unowned, ...dependencies.map((item) => item.message)].join("\n");
+        notes.push("Attempt " + String(n) + "/" + String(MAX_GENERATION_ATTEMPTS) + " failed: " + lastError);
+        break;
+      }
+      if (dependencies.length > 0) {
+        recordDependencies(input.checkout, input.dataDir, dependencies);
+        lastError = [...emptyProblems, ...contractProblems, ...dependencies.map((item) => item.message)].join("\n");
+        notes.push("Attempt " + String(n) + "/" + String(MAX_GENERATION_ATTEMPTS) + " failed: " + lastError);
+        break;
+      }
       if (emptyProblems.length > 0 || contractProblems.length > 0) {
         lastError = [...emptyProblems, ...contractProblems].join("\n");
         notes.push("Attempt " + String(n) + "/" + String(MAX_GENERATION_ATTEMPTS) + " failed: " + lastError);
@@ -2303,6 +2477,7 @@ export async function generateProduct(input: {
         root: input.checkout,
         title: input.title,
         issues: input.issues ?? "",
+        team: input.team,
       });
       if (!verified.ok) {
         lastError = verified.out;
