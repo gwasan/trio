@@ -14,7 +14,7 @@ export function headCommit(repo: string): string {
 
 export function tagCommit(gitDir: string, version: string): string | undefined {
   try {
-    return execFileSync("git", ["--git-dir", gitDir, "rev-parse", "--verify", `v${version}^{commit}`], {
+    return execFileSync("git", ["--git-dir", gitDir, "rev-parse", "--verify", `refs/tags/v${version}^{commit}`], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
     }).trim();
