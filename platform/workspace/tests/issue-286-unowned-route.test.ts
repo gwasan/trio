@@ -143,12 +143,12 @@ const page = (path: string): string =>
   path +
   '");\n  const data = await response.json();\n  return <h1>{String(data.title ?? "")}</h1>;\n}\n';
 
-async function buildLookup(root: string, prompts: string[], firstPath = "/api/v1/lookup"): Promise<EngineContext> {
+async function buildShipments(root: string, prompts: string[], firstPath = "/api/v1/shipments"): Promise<EngineContext> {
   const alpha = context(
     root,
     "alpha",
     builderProvider(
-      { reply: "Plan.", options: [{ id: "page", label: "Alpha page with lookup data", detail: "Show lookup data from GET /api/v1/lookup." }] },
+      { reply: "Plan.", options: [{ id: "page", label: "Alpha page with shipments data", detail: "Show shipments data from GET /api/v1/shipments." }] },
       [
         [{ path: "apps/web/app/alpha/page.tsx", content: page(firstPath) }],
         [{ path: "apps/web/app/alpha/page.tsx", content: page("/items") }],
@@ -157,7 +157,7 @@ async function buildLookup(root: string, prompts: string[], firstPath = "/api/v1
       prompts,
     ),
   );
-  await handleChat(alpha, "chief-of-staff", "Build the alpha page that shows GET /api/v1/lookup");
+  await handleChat(alpha, "chief-of-staff", "Build the alpha page that shows GET /api/v1/shipments");
   const plan = cards(alpha).filter((card) => card.purpose === "plan").at(-1);
   assert.ok(plan, chatText(alpha));
   const choice = plan.options.find((option) => option.id !== "hold" && !option.id.startsWith("adjust"))!;
@@ -175,15 +175,15 @@ test("#286 unowned missing route stops after one attempt and asks the contract o
   const root = workspace();
   try {
     const prompts: string[] = [];
-    const alpha = await buildLookup(root, prompts);
+    const alpha = await buildShipments(root, prompts);
     assert.equal(attempts(prompts), 1, "alpha must stop after 1 attempt on an unowned route");
     const recorded = sharedRecords(root);
-    const request = recorded.find((item) => item.contract === "GET /api/v1/lookup");
+    const request = recorded.find((item) => item.contract === "GET /api/v1/shipments");
     assert.ok(request, JSON.stringify(recorded) + "\n" + chatText(alpha));
     assert.equal(request.ownerTeam, "architect", JSON.stringify(recorded));
-    assert.match(request.message, /define GET \/api\/v1\/lookup and give it an owner/);
+    assert.match(request.message, /define GET \/api\/v1\/shipments and give it an owner/);
     assert.equal(recorded.some((item) => item.ownerTeam === "beta" || item.ownerTeam === "alpha"), false, JSON.stringify(recorded));
-    assert.deepEqual(recorded.map((item) => item.contract), ["GET /api/v1/lookup"]);
+    assert.deepEqual(recorded.map((item) => item.contract), ["GET /api/v1/shipments"]);
     assert.equal(chatText(alpha).includes(request.message), true, chatText(alpha));
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -194,11 +194,11 @@ test("#286 unowned missing route with no contract owner fails closed with a Fix 
   const root = workspace({ contractOwner: false });
   try {
     const prompts: string[] = [];
-    const alpha = await buildLookup(root, prompts);
+    const alpha = await buildShipments(root, prompts);
     assert.equal(attempts(prompts), 1, "alpha must stop after 1 attempt when no team owns the route or the contract");
-    assert.match(chatText(alpha), /Fix: GET \/api\/v1\/lookup is missing and no team owns its route or the contract or openapi path/, chatText(alpha));
+    assert.match(chatText(alpha), /Fix: GET \/api\/v1\/shipments is missing and no team owns its route or the contract or openapi path/, chatText(alpha));
     const evidence = alpha.store.listTasks().map((task) => task.qaEvidence ?? "").join("\n");
-    assert.match(evidence, /Attempt 1\/3 failed: [\s\S]*Fix: GET \/api\/v1\/lookup is missing and no team owns its route or the contract or openapi path/, evidence);
+    assert.match(evidence, /Attempt 1\/3 failed: [\s\S]*Fix: GET \/api\/v1\/shipments is missing and no team owns its route or the contract or openapi path/, evidence);
     assert.doesNotMatch(evidence, /Attempt 2\//, evidence);
     assert.deepEqual(sharedRecords(root), []);
   } finally {
@@ -211,14 +211,14 @@ test("#286 unowned missing route stops after one attempt when the builder rerout
     const root = workspace({ contractOwner });
     try {
       const prompts: string[] = [];
-      const alpha = await buildLookup(root, prompts, "/items");
+      const alpha = await buildShipments(root, prompts, "/items");
       assert.equal(attempts(prompts), 1, chatText(alpha));
       const recorded = sharedRecords(root);
       if (contractOwner) {
-        assert.deepEqual(recorded.map((item) => [item.ownerTeam, item.contract]), [["architect", "GET /api/v1/lookup"]]);
+        assert.deepEqual(recorded.map((item) => [item.ownerTeam, item.contract]), [["architect", "GET /api/v1/shipments"]]);
       } else {
         assert.deepEqual(recorded, []);
-        const message = "Fix: GET /api/v1/lookup is missing and no team owns its route or the contract or openapi path";
+        const message = "Fix: GET /api/v1/shipments is missing and no team owns its route or the contract or openapi path";
         assert.equal(chatText(alpha).includes(message), true, chatText(alpha));
         const evidence = alpha.store.listTasks().map((task) => task.qaEvidence ?? "").join("\n");
         assert.equal(evidence.includes(message), true, evidence);
@@ -234,10 +234,10 @@ test("#286 route owner is never guessed from defaultOwner or the single backend 
     const root = workspace(layout);
     try {
       const repo = join(root, "products/web");
-      write(repo, "apps/web/app/alpha/page.tsx", page("/api/v1/lookup"));
+      write(repo, "apps/web/app/alpha/page.tsx", page("/api/v1/shipments"));
       const scope = loadTeamScope("alpha", [root, repo]);
       const requestText = [
-        "Build the alpha page that shows GET /api/v1/lookup.",
+        "Build the alpha page that shows GET /api/v1/shipments.",
         "The starter serves GET /items and POST /items.",
         "Shared packages: @repo/eslint-config and @repo/typescript-config.",
       ].join("\n");
@@ -252,12 +252,12 @@ test("#286 route owner is never guessed from defaultOwner or the single backend 
       const label = JSON.stringify(layout);
       assert.equal(recorded.some((item) => item.ownerTeam === "delta"), false, label + " " + JSON.stringify(recorded));
       assert.equal(recorded.some((item) => /\/(items|eslint-config|typescript-config)$/.test(item.contract)), false, label + " " + JSON.stringify(recorded));
-      const lookup = recorded.filter((item) => item.contract === "GET /api/v1/lookup");
+      const shipments = recorded.filter((item) => item.contract === "GET /api/v1/shipments");
       if (layout.contractOwner === false) {
-        assert.deepEqual(lookup, [], label + " " + JSON.stringify(recorded));
-        assert.match(failure, /^Fix: GET \/api\/v1\/lookup is missing and no team owns its route or the contract or openapi path/, label + " " + failure);
+        assert.deepEqual(shipments, [], label + " " + JSON.stringify(recorded));
+        assert.match(failure, /^Fix: GET \/api\/v1\/shipments is missing and no team owns its route or the contract or openapi path/, label + " " + failure);
       } else {
-        assert.deepEqual(lookup.map((item) => item.ownerTeam), ["architect"], label + " " + JSON.stringify(recorded) + failure);
+        assert.deepEqual(shipments.map((item) => item.ownerTeam), ["architect"], label + " " + JSON.stringify(recorded) + failure);
       }
     } finally {
       rmSync(root, { recursive: true, force: true });
