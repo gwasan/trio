@@ -168,6 +168,8 @@ export function rulesForTeamFile(
 }
 
 export function teamFileClass(fileRel: string, stackId: string): FileClass {
+  const located = locateTeam(fileRel);
+  if (located?.area === "config/teams" && extensionOf(fileRel) === ".md") return "data";
   const context = rulesForTeamFile(fileRel, stackId);
   return classify(context.relative, context.rules);
 }
@@ -670,7 +672,7 @@ export function analyzeTeamFiles(
     const found = new Map<string, Finding>();
     const extension = extensionOf(file.fileRel);
     const context = rulesForTeamFile(file.fileRel, stackFor(file.fileRel));
-    const kind = classify(context.relative, context.rules);
+    const kind = teamFileClass(file.fileRel, stackFor(file.fileRel));
     if (kind === "data" || kind === "asset") {
       out.set(file.fileRel, []);
       continue;

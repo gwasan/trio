@@ -20,6 +20,7 @@ export interface PathOwnershipConfig {
   readonly teamOwners: readonly TeamPathOwner[];
   readonly sharedPaths: readonly SharedPathRule[];
   readonly defaultBranch?: string;
+  readonly defaultOwner?: string;
 }
 
 export interface PathOverlap {
@@ -146,6 +147,7 @@ interface CommittedPathOwnership {
   readonly teams: readonly TeamPathOwner[];
   readonly sharedPaths: readonly SharedPathRule[];
   readonly defaultBranch?: string;
+  readonly defaultOwner?: string;
 }
 
 function contextTestPaths(paths: readonly string[]): string[] {
@@ -183,6 +185,7 @@ function committedOwnershipText(ownership: PathOwnershipConfig): string {
     teams: [...teams.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([team, paths]) => ({ team, paths: [...paths].sort() })),
     sharedPaths: [...ownership.sharedPaths].sort((a, b) => a.path.localeCompare(b.path) || a.owner.localeCompare(b.owner)),
     ...(ownership.defaultBranch === undefined ? {} : { defaultBranch: ownership.defaultBranch }),
+    ...(ownership.defaultOwner === undefined || ownership.defaultOwner === "" ? {} : { defaultOwner: ownership.defaultOwner }),
   };
   return JSON.stringify(document, null, 2) + "\n";
 }
@@ -207,7 +210,7 @@ function removeExcludeEntry(root: string): void {
 export function preparePathOwnership(root: string, ownership: PathOwnershipConfig | null): void {
   removeExcludeEntry(root);
   const target = join(root, PATH_OWNERSHIP_FILE);
-  if (!ownership || (ownership.ownedPaths.length === 0 && ownership.sharedPaths.length === 0 && !(ownership.teamOwners ?? []).some((owner) => owner.paths.length > 0))) {
+  if (!ownership || (ownership.ownedPaths.length === 0 && ownership.sharedPaths.length === 0 && !(ownership.teamOwners ?? []).some((owner) => owner.paths.length > 0) && (ownership.defaultOwner === undefined || ownership.defaultOwner === ""))) {
     return;
   }
   const next = committedOwnershipText(ownership);
@@ -345,10 +348,11 @@ function parseCommittedOwnership(text: string): CommittedPathOwnership | undefin
     ? (parsed.sharedPaths as SharedPathRule[]).filter((rule) => rule && typeof rule.path === "string" && typeof rule.owner === "string")
     : [];
   const defaultBranch = typeof parsed.defaultBranch === "string" ? parsed.defaultBranch : undefined;
+  const defaultOwner = typeof parsed.defaultOwner === "string" && parsed.defaultOwner !== "" ? parsed.defaultOwner : undefined;
   const repo = typeof parsed.repo === "string" ? parsed.repo : "";
   if (Array.isArray(parsed.teams)) {
     const teams = (parsed.teams as TeamPathOwner[]).filter((entry) => entry && typeof entry.team === "string" && Array.isArray(entry.paths));
-    return { repo, teams, sharedPaths, ...(defaultBranch === undefined ? {} : { defaultBranch }) };
+    return { repo, teams, sharedPaths, ...(defaultBranch === undefined ? {} : { defaultBranch }), ...(defaultOwner === undefined ? {} : { defaultOwner }) };
   }
   if (Array.isArray(parsed.teamOwners) || Array.isArray(parsed.ownedPaths)) {
     const teams = new Map<string, string[]>();
@@ -359,7 +363,7 @@ function parseCommittedOwnership(text: string): CommittedPathOwnership | undefin
     if (typeof parsed.team === "string" && Array.isArray(parsed.ownedPaths)) {
       teams.set(parsed.team, [...new Set([...(teams.get(parsed.team) ?? []), ...(parsed.ownedPaths as string[])])]);
     }
-    return { repo, teams: [...teams.entries()].map(([team, paths]) => ({ team, paths })), sharedPaths, ...(defaultBranch === undefined ? {} : { defaultBranch }) };
+    return { repo, teams: [...teams.entries()].map(([team, paths]) => ({ team, paths })), sharedPaths, ...(defaultBranch === undefined ? {} : { defaultBranch }), ...(defaultOwner === undefined ? {} : { defaultOwner }) };
   }
   return undefined;
 }
@@ -385,7 +389,7 @@ export function pathOwnershipProblems(root: string, changedFiles?: readonly stri
   if (actor === undefined) {
     return ["Fix: " + PATH_OWNERSHIP_FILE + " declares path ownership, but the delivering team is unknown. Deliver on a trio/<team>/<id> branch or set TRIO_TEAM."];
   }
-  const known = config.teams.some((entry) => entry.team === actor) || config.sharedPaths.some((rule) => rule.owner === actor);
+  const known = config.teams.some((entry) => entry.team === actor) || config.sharedPaths.some((rule) => rule.owner === actor) || config.defaultOwner === actor;
   if (!known) {
     return ["Fix: team " + actor + " has no entry in " + PATH_OWNERSHIP_FILE + ". Add the team to the committed path ownership before delivering."];
   }
@@ -434,15 +438,25 @@ export function pathOwnershipProblems(root: string, changedFiles?: readonly stri
           peer.team +
           " instead of editing it directly.",
       );
+    } else if (config.defaultOwner !== undefined && config.defaultOwner === actor) {
+      continue;
+    } else if (config.defaultOwner !== undefined) {
+      problems.push(
+        "Fix: " +
+          changed +
+          " is not covered by any path ownership pattern and belongs to defaultOwner " +
+          config.defaultOwner +
+          ", not " +
+          actor +
+          ". Submit a cross-team request to " +
+          config.defaultOwner +
+          " instead of editing it directly.",
+      );
     } else {
       problems.push(
         "Fix: " +
           changed +
-          " is outside team " +
-          actor +
-          "'s owned paths (" +
-          ownedPaths.join(", ") +
-          "). Submit a cross-team request to the owning team or platform team instead of editing it directly.",
+          " is not covered by any path ownership pattern and defaultOwner is not set. Set defaultOwner in trio.config.yaml or add an ownership pattern before editing it.",
       );
     }
   }

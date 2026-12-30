@@ -182,6 +182,7 @@
         "compliance_sre": { "type": "boolean" }
       }
     }
+,    "defaultOwner": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$" }
   },
   "$defs": {
     "productRepos": {

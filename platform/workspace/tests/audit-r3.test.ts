@@ -318,7 +318,7 @@ test("a context team delivers a new page, nav entry, journey spec and API endpoi
     write(web, "apps/web/app/layout.tsx", readFileSync(join(web, "apps/web/app/layout.tsx"), "utf8") + "\n");
     const layout = gate(web);
     assert.notEqual(layout.status, 0);
-    assert.match(layout.out, /apps\/web\/app\/layout\.tsx is outside team team-a's owned paths/);
+    assert.match(layout.out, /apps\/web\/app\/layout\.tsx is not covered by any path ownership pattern and defaultOwner is not set/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
