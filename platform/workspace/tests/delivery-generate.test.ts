@@ -122,9 +122,9 @@ test("GitHub delivery generates product files, runs tests, passes Quality Assura
     git(scratch, "clone", "--bare", join(scratch, "seed"), remote);
     githubEnv(scratch, remotes);
     const prompts: string[] = [];
-    const teamDir = join(scratch, "data/teams/lookup");
+    const teamDir = join(scratch, "data/teams/team-a");
     const result = await runEngineer({
-      team: "lookup",
+      team: "team-a",
       title: "Add a lookup health service",
       repos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
       teamDir,
@@ -161,21 +161,21 @@ test("delivery inspects latest origin/main and keeps earlier teams' files", asyn
     const seed = join(scratch, "seed");
     repository(seed, {
       "README.md": "shop\n",
-      "lookup/contacts.js": "const team = 'lookup';\nvoid team;\n",
+      "team-a/contacts.js": "const team = 'team-a';\nvoid team;\n",
     });
     git(scratch, "clone", "--bare", seed, remote);
     githubEnv(scratch, remotes);
-    writeFileSync(join(seed, "lookup/contacts.js"), "const team = 'lookup';\nconst ready = true;\nvoid team;\nvoid ready;\n");
-    git(seed, "add", "lookup/contacts.js");
-    git(seed, "commit", "-m", "lookup landed on main");
+    writeFileSync(join(seed, "team-a/contacts.js"), "const team = 'team-a';\nconst ready = true;\nvoid team;\nvoid ready;\n");
+    git(seed, "add", "team-a/contacts.js");
+    git(seed, "commit", "-m", "team-a landed on main");
     git(seed, "remote", "add", "origin", remote);
     git(seed, "push", "origin", "main");
 
     const prompts: string[] = [];
-    const teamDir = join(scratch, "data/teams/verification");
+    const teamDir = join(scratch, "data/teams/team-b");
     const result = await runEngineer({
-      team: "verification",
-      title: "Add verification on top of lookup",
+      team: "team-b",
+      title: "Add team-b on top of team-a",
       repos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
       teamDir,
       provider: stubProvider((message) => {
@@ -184,17 +184,17 @@ test("delivery inspects latest origin/main and keeps earlier teams' files", asyn
           ...generatedApp,
           files: [
             ...generatedApp.files,
-            { path: "verification/check.js", content: "const team = 'verification';\nvoid team;\n" },
+            { path: "team-b/check.js", content: "const team = 'team-b';\nvoid team;\n" },
           ],
         });
       }),
     });
     assert.equal(result.checks.every((check) => check.ok), true);
     const checkout = checkoutPath(teamDir, { name: "shop", repo: "example/shop", defaultBranch: "main" });
-    assert.equal(readFileSync(join(checkout, "lookup/contacts.js"), "utf8").includes("ready = true"), true);
-    assert.equal(existsSync(join(checkout, "verification/check.js")), true);
-    assert.match(prompts[0] ?? "", /lookup\/contacts\.js/);
-    assert.equal(git(remote, "show", `${result.branch}:lookup/contacts.js`).includes("ready = true"), true);
+    assert.equal(readFileSync(join(checkout, "team-a/contacts.js"), "utf8").includes("ready = true"), true);
+    assert.equal(existsSync(join(checkout, "team-b/check.js")), true);
+    assert.match(prompts[0] ?? "", /team-a\/contacts\.js/);
+    assert.equal(git(remote, "show", `${result.branch}:team-a/contacts.js`).includes("ready = true"), true);
   } finally {
     process.env = saved;
     rmSync(scratch, { recursive: true, force: true });
@@ -210,9 +210,9 @@ test("delivery repairs an invalid manifest and rejects path traversal", async ()
     repository(join(scratch, "seed"), { "README.md": "shop\n" });
     git(scratch, "clone", "--bare", join(scratch, "seed"), remote);
     githubEnv(scratch, remotes);
-    const teamDir = join(scratch, "data/teams/lookup");
+    const teamDir = join(scratch, "data/teams/team-a");
     const repaired = await runEngineer({
-      team: "lookup",
+      team: "team-a",
       title: "Repair a broken lookup build",
       repos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
       teamDir,
@@ -221,10 +221,10 @@ test("delivery repairs an invalid manifest and rejects path traversal", async ()
     assert.equal(repaired.checks.every((check) => check.ok), true);
 
     const blocked = await runEngineer({
-      team: "lookup",
+      team: "team-a",
       title: "Refuse a traversal write",
       repos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
-      teamDir: join(scratch, "data/teams/alerts"),
+      teamDir: join(scratch, "data/teams/team-c"),
       provider: stubProvider(() =>
         JSON.stringify({
           ...generatedApp,
@@ -233,7 +233,7 @@ test("delivery repairs an invalid manifest and rejects path traversal", async ()
       ),
     });
     assert.equal(blocked.checks.some((check) => check.ok === false), true);
-    const checkout = checkoutPath(join(scratch, "data/teams/alerts"), {
+    const checkout = checkoutPath(join(scratch, "data/teams/team-c"), {
       name: shopRepo.name,
       repo: shopRepo.repo,
       defaultBranch: shopRepo.defaultBranch,
@@ -265,10 +265,10 @@ exit 1
     );
     chmodSync(join(scratch, "bin", "gh"), 0o755);
     const result = await runEngineer({
-      team: "lookup",
+      team: "team-a",
       title: "Generate despite a missing issue list",
       repos: [shopRepo],
-      teamDir: join(scratch, "data/teams/lookup"),
+      teamDir: join(scratch, "data/teams/team-a"),
       provider: stubProvider(() => JSON.stringify(generatedApp)),
     });
     assert.equal(result.checks.every((check) => check.ok), true);
@@ -296,10 +296,10 @@ test("missing model credentials fall back to marker delivery, and a live generat
     githubEnv(scratch, remotes);
 
     const fallback = await runEngineer({
-      team: "lookup",
+      team: "team-a",
       title: "Deliver without live credentials",
       repos: [shopRepo],
-      teamDir: join(scratch, "data/teams/lookup"),
+      teamDir: join(scratch, "data/teams/team-a"),
       provider: {
         id: "bedrock",
         modelId: "openai.gpt-oss-20b-1:0",
@@ -313,10 +313,10 @@ test("missing model credentials fall back to marker delivery, and a live generat
     assert.equal(fallback.checks.some((check) => check.name === "generate"), false);
 
     const failed = await runEngineer({
-      team: "lookup",
+      team: "team-a",
       title: "Keep a live generation error blocked",
       repos: [shopRepo],
-      teamDir: join(scratch, "data/teams/alerts"),
+      teamDir: join(scratch, "data/teams/team-c"),
       provider: {
         id: "bedrock",
         modelId: "openai.gpt-oss-20b-1:0",
@@ -347,9 +347,9 @@ test("GitHub delivery installs generated dependencies and never commits node_mod
     });
     git(scratch, "clone", "--bare", seed, remote);
     githubEnv(scratch, remotes);
-    const teamDir = join(scratch, "data/teams/lookup");
+    const teamDir = join(scratch, "data/teams/team-a");
     const result = await runEngineer({
-      team: "lookup",
+      team: "team-a",
       title: "Add a lookup service that uses a local dependency",
       repos: [shopRepo],
       teamDir,
@@ -412,9 +412,9 @@ test("prepareCheckout cleans leftover untracked files before starting a new deli
     repository(join(scratch, "seed"), { "README.md": "shop\n" });
     git(scratch, "clone", "--bare", join(scratch, "seed"), remote);
     githubEnv(scratch, remotes);
-    const teamDir = join(scratch, "data/teams/lookup");
+    const teamDir = join(scratch, "data/teams/team-a");
     const first = await runEngineer({
-      team: "lookup",
+      team: "team-a",
       title: "Add a lookup health service",
       repos: [shopRepo],
       teamDir,
@@ -425,7 +425,7 @@ test("prepareCheckout cleans leftover untracked files before starting a new deli
     writeFileSync(join(checkout, "leftover-from-failed-run.js"), "export const dirty = true;\n");
     writeFileSync(join(checkout, "README.md"), "dirty tracked file\n");
     const second = await runEngineer({
-      team: "lookup",
+      team: "team-a",
       title: "Add a second lookup health service",
       repos: [shopRepo],
       teamDir,

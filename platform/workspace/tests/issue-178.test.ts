@@ -165,7 +165,7 @@ test("health payload is ok", () => {
 test("plain-language prompt makes the Chief of Staff discover real repo files and write a grounded brief", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "trio-178-plan-"));
   const checkout = mkdtempSync(join(tmpdir(), "trio-178-repo-"));
-  const store = openTeamStore({ team: "lookup", dataDir });
+  const store = openTeamStore({ team: "team-a", dataDir });
   try {
     seedLookupCheckout(checkout);
     const index = indexRepository(checkout);
@@ -174,12 +174,12 @@ test("plain-language prompt makes the Chief of Staff discover real repo files an
     assert.equal(index.tests.includes("tests/lookup.test.js"), true);
     assert.equal(index.packages.includes("@lookup/contacts"), true);
 
-    const human = "Add an official phone-number lookup search box with instant feedback";
+    const human = "Add a phone-number lookup search box with instant feedback";
     assert.equal(/server\.js|\/lookup|tests\/lookup/.test(human), false);
     const brief = draftEngineeringBrief({
       request: human,
       index,
-      memory: [{ type: "ProductCharter", title: "Product name", content: "Northwind Lookup" }],
+      memory: [{ type: "ProductCharter", title: "Product name", content: "Northwind Catalog" }],
     });
     assert.equal(brief.humanGoal, human);
     assert.equal(brief.briefText.includes(human), true);
@@ -189,11 +189,11 @@ test("plain-language prompt makes the Chief of Staff discover real repo files an
     assert.equal(brief.criteria.length > 0, true);
 
     const ctx = {
-      team: "lookup",
+      team: "team-a",
       store,
       dataDir,
       targetRoot: checkout,
-      teams: ["lookup"],
+      teams: ["team-a"],
       targetRepos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
     };
     await handleChat(ctx, "chief-of-staff", human);
@@ -214,8 +214,8 @@ test("plain-language prompt makes the Chief of Staff discover real repo files an
 
 test("pull request body separates the human goal, Chief of Staff plan, engineer summary, and verification", () => {
   const body = buildPullRequestBody({
-    team: "lookup",
-    humanGoal: "Add an official phone-number lookup search box with instant feedback",
+    team: "team-a",
+    humanGoal: "Add a phone-number lookup search box with instant feedback",
     plan: "Extend server.js and public/index.html so GET /lookup can search by phone number.",
     engineerSummary: "Added a search form and lookup route.",
     files: ["server.js", "public/index.html"],
@@ -224,14 +224,14 @@ test("pull request body separates the human goal, Chief of Staff plan, engineer 
     checks: [{ name: "generated-tests", ok: true, detail: "Automated tests passed." }],
   });
   assert.match(body, /Human goal/);
-  assert.match(body, /Add an official phone-number lookup search box with instant feedback/);
+  assert.match(body, /Add a phone-number lookup search box with instant feedback/);
   assert.match(body, /Chief of Staff plan/);
   assert.match(body, /Extend server\.js and public\/index\.html/);
   assert.match(body, /Engineer summary/);
   assert.match(body, /Added a search form and lookup route/);
   assert.match(body, /Verification/);
   assert.match(body, /Automated tests passed/);
-  assert.equal(body.includes("Team lookup delivery for: Add an official phone-number lookup search box with instant feedback"), false);
+  assert.equal(body.includes("Team team-a delivery for: Add a phone-number lookup search box with instant feedback"), false);
 });
 
 test("incremental second task preserves and builds on the first task files", async () => {
@@ -241,8 +241,8 @@ test("incremental second task preserves and builds on the first task files", asy
     writeCheckoutFile(checkout, "legacy/keep.txt", "kept: true\n");
     const first = await generateProduct({
       checkout,
-      team: "lookup",
-      title: "Add an official phone-number lookup search box with instant feedback",
+      team: "team-a",
+      title: "Add a phone-number lookup search box with instant feedback",
       provider: {
         id: "openai-compatible",
         modelId: "stub-engineer",
@@ -266,7 +266,7 @@ test("incremental second task preserves and builds on the first task files", asy
 
     const second = await generateProduct({
       checkout,
-      team: "lookup",
+      team: "team-a",
       title: secondBrief.briefText,
       provider: {
         id: "openai-compatible",
@@ -306,17 +306,17 @@ test("empty state message is set", () => {
 
 test("chat-only charter Q&A writes shared memory, is visible to another team, and supersedes updates", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "trio-178-charter-"));
-  const lookupStore = openTeamStore({ team: "lookup", dataDir });
+  const lookupStore = openTeamStore({ team: "team-a", dataDir });
   const ordersStore = openTeamStore({ team: "orders", dataDir });
   const memory = openWorkspaceMemory({ dataDir });
   try {
-    ensureCharterPlaceholders(memory, "lookup");
+    ensureCharterPlaceholders(memory, "team-a");
     const lookup = {
-      team: "lookup",
+      team: "team-a",
       store: lookupStore,
       dataDir,
       memory,
-      teams: ["lookup", "orders"],
+      teams: ["team-a", "orders"],
       targetRepos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
     };
     await handleChat(lookup, "chief-of-staff", "We want to start building.");
@@ -325,12 +325,12 @@ test("chat-only charter Q&A writes shared memory, is visible to another team, an
     assert.equal(first.options.length >= 1, true);
 
     const answers = [
-      "Northwind Lookup",
-      "Help operators find a verified contact quickly",
+      "Northwind Catalog",
+      "Help operators find a verified record quickly",
       "Support operators",
       "lookup, contact, verification",
       "Calm blue interface with high contrast",
-      "lookup owns search, orders owns fulfilment",
+      "team-a owns search, orders owns fulfilment",
       "Keep team chats separate and share only written contracts",
     ];
     for (const answer of answers) {
@@ -340,7 +340,7 @@ test("chat-only charter Q&A writes shared memory, is visible to another team, an
     }
 
     const active = memory.listNodes({ status: "active", pageSize: 100 }).items;
-    assert.equal(active.some((node) => node.type === "ProductCharter" && node.content.includes("Northwind Lookup")), true);
+    assert.equal(active.some((node) => node.type === "ProductCharter" && node.content.includes("Northwind Catalog")), true);
     assert.equal(active.some((node) => node.type === "GlossaryTerm" && /lookup|contact|verification/i.test(node.content)), true);
 
     const orders = {
@@ -348,27 +348,27 @@ test("chat-only charter Q&A writes shared memory, is visible to another team, an
       store: ordersStore,
       dataDir,
       memory,
-      teams: ["lookup", "orders"],
+      teams: ["team-a", "orders"],
       targetRepos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
       provider: {
         id: "openai-compatible" as const,
         modelId: "stub-chat",
         async complete(request: { message: string }) {
-          assert.match(request.message, /Northwind Lookup/);
+          assert.match(request.message, /Northwind Catalog/);
           return JSON.stringify({ reply: "Orders can use the shared product name.", options: [] });
         },
       } satisfies ModelProvider,
     };
     await handleChat(orders, "chief-of-staff", "What is the product name?");
     const ordersSnap = snapshot(orders);
-    assert.equal(ordersSnap.workspaceMemory.nodes.some((node) => node.content.includes("Northwind Lookup") && node.status === "active"), true);
+    assert.equal(ordersSnap.workspaceMemory.nodes.some((node) => node.content.includes("Northwind Catalog") && node.status === "active"), true);
 
     await handleChat(lookup, "chief-of-staff", "Actually our product name is Northwind Directory");
     const renamed = memory.listNodes({ status: "active", type: "ProductCharter", pageSize: 50 }).items;
     assert.equal(renamed.some((node) => node.content.includes("Northwind Directory")), true);
-    assert.equal(renamed.some((node) => node.content.includes("Northwind Lookup") && !node.content.includes("Directory")), false);
+    assert.equal(renamed.some((node) => node.content.includes("Northwind Catalog") && !node.content.includes("Directory")), false);
     const stale = memory.listNodes({ status: "superseded", pageSize: 50 }).items;
-    assert.equal(stale.some((node) => node.content.includes("Northwind Lookup")), true);
+    assert.equal(stale.some((node) => node.content.includes("Northwind Catalog")), true);
 
     await handleChat(lookup, "chief-of-staff", "Change the target audience to Field technicians");
     const audience = memory.listNodes({ status: "active", type: "ProductCharter", pageSize: 50 }).items;
@@ -421,12 +421,12 @@ echo https://github.com/example/shop/pull/2
       GIT_CONFIG_VALUE_0: "https://github.com/",
     });
     const result = await runEngineer({
-      team: "lookup",
+      team: "team-a",
       title: "Extend server.js so phone lookup returns instant feedback.",
-      humanGoal: "Add an official phone-number lookup search box with instant feedback",
+      humanGoal: "Add a phone-number lookup search box with instant feedback",
       plan: "Extend server.js and public/index.html so GET /lookup can search by phone number.",
       repos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
-      teamDir: join(scratch, "data/teams/lookup"),
+      teamDir: join(scratch, "data/teams/team-a"),
       provider: {
         id: "openai-compatible",
         modelId: "stub-engineer",
@@ -438,7 +438,7 @@ echo https://github.com/example/shop/pull/2
     assert.equal(result.checks.filter((check) => !check.ok).length, 0, JSON.stringify(result.checks));
     const args = readFileSync(`${gh}.pr`, "utf8");
     assert.match(args, /Human goal/);
-    assert.match(args, /Add an official phone-number lookup search box with instant feedback/);
+    assert.match(args, /Add a phone-number lookup search box with instant feedback/);
     assert.match(args, /Chief of Staff plan/);
     assert.match(args, /Extend server\.js and public\/index\.html/);
     assert.match(args, /Engineer summary/);
@@ -452,21 +452,21 @@ echo https://github.com/example/shop/pull/2
 test("Ask me later defers the charter slot and lets a feature request produce a grounded plan", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "trio-178-defer-"));
   const checkout = mkdtempSync(join(tmpdir(), "trio-178-defer-repo-"));
-  const store = openTeamStore({ team: "lookup", dataDir });
+  const store = openTeamStore({ team: "team-a", dataDir });
   const memory = openWorkspaceMemory({ dataDir });
   try {
     seedLookupCheckout(checkout);
-    ensureCharterPlaceholders(memory, "lookup");
+    ensureCharterPlaceholders(memory, "team-a");
     const ctx = {
-      team: "lookup",
+      team: "team-a",
       store,
       dataDir,
       memory,
       targetRoot: checkout,
-      teams: ["lookup"],
+      teams: ["team-a"],
       targetRepos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
     };
-    const human = "Add an official phone-number lookup search box with instant feedback";
+    const human = "Add a phone-number lookup search box with instant feedback";
     await handleChat(ctx, "chief-of-staff", human);
     const asked = lastCard(store);
     assert.equal(asked.purpose, "charter");
@@ -485,17 +485,17 @@ test("Ask me later defers the charter slot and lets a feature request produce a 
     assert.match(String(next.context?.request ?? ""), /empty-state/);
 
     const skipDir = mkdtempSync(join(tmpdir(), "trio-178-skip-"));
-    const skipStore = openTeamStore({ team: "lookup", dataDir: skipDir });
+    const skipStore = openTeamStore({ team: "team-a", dataDir: skipDir });
     const skipMemory = openWorkspaceMemory({ dataDir: skipDir });
     try {
-      ensureCharterPlaceholders(skipMemory, "lookup");
+      ensureCharterPlaceholders(skipMemory, "team-a");
       const skipCtx = {
-        team: "lookup",
+        team: "team-a",
         store: skipStore,
         dataDir: skipDir,
         memory: skipMemory,
         targetRoot: checkout,
-        teams: ["lookup"],
+        teams: ["team-a"],
         targetRepos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
       };
       await handleChat(skipCtx, "chief-of-staff", human);
@@ -518,25 +518,25 @@ test("Ask me later defers the charter slot and lets a feature request produce a 
 
 test("a plain chat reply resolves the pending charter slot", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "trio-178-plain-"));
-  const store = openTeamStore({ team: "lookup", dataDir });
+  const store = openTeamStore({ team: "team-a", dataDir });
   const memory = openWorkspaceMemory({ dataDir });
   try {
-    ensureCharterPlaceholders(memory, "lookup");
+    ensureCharterPlaceholders(memory, "team-a");
     const ctx = {
-      team: "lookup",
+      team: "team-a",
       store,
       dataDir,
       memory,
-      teams: ["lookup"],
+      teams: ["team-a"],
       targetRepos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
     };
     await handleChat(ctx, "chief-of-staff", "We want to start building.");
     const asked = lastCard(store);
     assert.equal(asked.purpose, "charter");
     assert.equal(String(asked.context?.slot ?? ""), "charter:product-name");
-    await handleChat(ctx, "chief-of-staff", "Northwind Lookup");
+    await handleChat(ctx, "chief-of-staff", "Northwind Catalog");
     const product = memory.listNodes({ status: "active", pageSize: 50 }).items.find((node) => node.nodeKey === "charter:product-name");
-    assert.equal(product?.content, "Northwind Lookup");
+    assert.equal(product?.content, "Northwind Catalog");
     const next = lastCard(store);
     assert.equal(next.purpose, "charter");
     assert.notEqual(String(next.context?.slot ?? ""), "charter:product-name");
@@ -558,43 +558,43 @@ test("scaffolding, the Engineer prompt, and the product gate consume resolved ch
     for (const slot of CHARTER_SLOTS) {
       const content =
         slot.nodeKey === "charter:product-name"
-          ? "Northwind Lookup"
+          ? "Northwind Catalog"
           : slot.nodeKey === "glossary:core"
             ? "lookup, contact, verification"
             : slot.nodeKey === "rule:team-boundaries"
               ? "Keep team chats separate and share only written contracts"
               : `${slot.title} is set`;
-      writeCharterSlot(memory, { team: "lookup", slot, content, sourceRef: "chat:lookup" });
+      writeCharterSlot(memory, { team: "team-a", slot, content, sourceRef: "chat:lookup" });
     }
     writeCheckoutFile(checkout, "public/index.html", "<!doctype html><html lang=\"en\"><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Lookup</title></head><body><main><h1>Lookup</h1></main></body></html>\n");
-    writeCheckoutFile(checkout, ".trio/charter.json", `${JSON.stringify({ slots: [{ type: "ProductCharter", title: "Product name", content: "Northwind Lookup" }] }, null, 2)}\n`);
-    assert.equal(productCharterProblems(checkout).some((problem) => /Northwind Lookup/.test(problem)), true);
+    writeCheckoutFile(checkout, ".trio/charter.json", `${JSON.stringify({ slots: [{ type: "ProductCharter", title: "Product name", content: "Northwind Catalog" }] }, null, 2)}\n`);
+    assert.equal(productCharterProblems(checkout).some((problem) => /Northwind Catalog/.test(problem)), true);
     assert.deepEqual(productCharterProblems(generic), []);
 
     const namedFiles = lookupAppFiles().map((file) =>
       file.path === "public/index.html"
         ? {
             path: file.path,
-            content: file.content.replace("<title>Lookup</title>", "<title>Northwind Lookup</title>").replace("<h1>Lookup</h1>", "<h1>Northwind Lookup</h1>"),
+            content: file.content.replace("<title>Lookup</title>", "<title>Northwind Catalog</title>").replace("<h1>Lookup</h1>", "<h1>Northwind Catalog</h1>"),
           }
         : file.path === "server.js"
           ? {
               path: file.path,
-              content: file.content.replace("<title>Lookup</title>", "<title>Northwind Lookup</title>").replace("<h1>Lookup</h1>", "<h1>Northwind Lookup</h1>"),
+              content: file.content.replace("<title>Lookup</title>", "<title>Northwind Catalog</title>").replace("<h1>Lookup</h1>", "<h1>Northwind Catalog</h1>"),
             }
           : file,
     );
     const built = await generateProduct({
       checkout,
-      team: "lookup",
-      title: "Add an official phone-number lookup search box with instant feedback",
+      team: "team-a",
+      title: "Add a phone-number lookup search box with instant feedback",
       dataDir,
       provider: {
         id: "openai-compatible",
         modelId: "stub-engineer",
         async complete(request) {
           assert.match(request.message, /Resolved workspace charter/);
-          assert.match(request.message, /Northwind Lookup/);
+          assert.match(request.message, /Northwind Catalog/);
           assert.match(request.message, /lookup, contact, verification/);
           assert.match(request.message, /Keep team chats separate/);
           return engineerManifest(namedFiles, "Added the phone-number search box.");
@@ -603,13 +603,13 @@ test("scaffolding, the Engineer prompt, and the product gate consume resolved ch
     });
     assert.equal(built.ok, true, built.detail);
     assert.equal(existsSync(join(checkout, ".trio/charter.json")), true);
-    assert.match(readFileSync(join(checkout, ".trio/charter.json"), "utf8"), /Northwind Lookup/);
+    assert.match(readFileSync(join(checkout, ".trio/charter.json"), "utf8"), /Northwind Catalog/);
     assert.deepEqual(productCharterProblems(checkout), []);
 
     const genericBuilt = await generateProduct({
       checkout: generic,
-      team: "lookup",
-      title: "Add an official phone-number lookup search box with instant feedback",
+      team: "team-a",
+      title: "Add a phone-number lookup search box with instant feedback",
       provider: {
         id: "openai-compatible",
         modelId: "stub-engineer",

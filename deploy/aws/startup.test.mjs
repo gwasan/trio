@@ -71,7 +71,7 @@ test("the rendered app stack passes Bedrock and GitHub delivery into portal and 
 test("the rendered stack propagates every configured model into TRIO_MODELS", () => {
   const rendered = renderStack({
     appName: "trio-app",
-    teams: ["lookup"],
+    teams: ["team-a"],
     appTeams: [],
     host: "203-0-113-10.sslip.io",
     region: "ap-southeast-2",

@@ -74,7 +74,7 @@ test("a gate file attached by Trio on a failed attempt does not block the next d
         return { text: "fixed", toolCalls: [], stopReason: "end_turn" };
       },
     };
-    const result = await generateProduct({ checkout, team: "lookup", title: "Add a lookup health service", provider });
+    const result = await generateProduct({ checkout, team: "team-a", title: "Add a lookup health service", provider });
     assert.equal(result.detail.includes("refused to write scripts/trio-product-gate.mjs"), false, result.detail);
     assert.equal(result.ok, true, result.detail);
     assert.equal(readFileSync(join(checkout, "tests/health.test.js"), "utf8").includes("health payload is ok"), true);

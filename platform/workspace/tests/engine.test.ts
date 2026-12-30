@@ -112,22 +112,22 @@ test("written handoff approval records an issue and stays out of the other team 
   }
 });
 
-test("a written handoff to the verification team renders the handoff card on the first turn", async () => {
-  const lookup = open("lookup");
+test("a written handoff to the team-b team renders the handoff card on the first turn", async () => {
+  const lookup = open("team-a");
   try {
     const ctx = {
-      team: "lookup",
+      team: "team-a",
       store: lookup.store,
       targetRepos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
-      teams: ["lookup", "verification", "alerts"],
+      teams: ["team-a", "team-b", "team-c"],
     };
-    await handleChat(ctx, "chief-of-staff", "Need a written handoff to the verification team for the lookup contract");
+    await handleChat(ctx, "chief-of-staff", "Need a written handoff to the team-b team for the lookup contract");
     const card = optionCardSchema.parse(
       lookup.store.listMessages("chief-of-staff").flatMap((message) => message.blocks).find((block) => block.kind === "option-card")?.payload,
     );
     assert.equal(card.purpose, "handoff");
     assert.equal(card.context?.needsTarget, undefined);
-    assert.equal(card.context?.targetTeam, "verification");
+    assert.equal(card.context?.targetTeam, "team-b");
     const reply = lookup.store.listMessages("chief-of-staff").find((message) => message.role === "assistant");
     assert.equal(reply?.text.includes("Name the other team"), false);
   } finally {
@@ -137,18 +137,18 @@ test("a written handoff to the verification team renders the handoff card on the
 });
 
 test("a long product brief that mentions handoff still plans, and Skip does not store skip as the target team", async () => {
-  const lookup = open("lookup");
+  const lookup = open("team-a");
   try {
     const ctx = {
-      team: "lookup",
+      team: "team-a",
       store: lookup.store,
-      targetRepos: [{ name: "trio-demo-truecontact", repo: "example/trio-demo-truecontact", defaultBranch: "main" }],
-      teams: ["lookup", "verification"],
+      targetRepos: [{ name: "example-app", repo: "example/example-app", defaultBranch: "main" }],
+      teams: ["team-a", "team-b"],
     };
     await handleChat(
       ctx,
       "chief-of-staff",
-      "Build a mobile-first contact lookup web app for customers. Customers search by phone or email and see verified contact cards. When identity checks are required, the lookup team should use a written cross-team handoff to verification. Include a Dockerfile, automated tests, and a health endpoint.",
+      "Build a mobile-first catalog search web app for customers. Customers search by phone or email and see verified result cards. When identity checks are required, the team-a team should use a written cross-team handoff to team-b. Include a Dockerfile, automated tests, and a health endpoint.",
     );
     const plan = optionCardSchema.parse(
       lookup.store.listMessages("chief-of-staff").flatMap((message) => message.blocks).find((block) => block.kind === "option-card")?.payload,

@@ -57,7 +57,7 @@ test("issue 248: builder prompt includes force-dynamic guidance for Next.js API 
     };
     await generateProduct({
       checkout,
-      team: "alerts",
+      team: "team-c",
       title: "Create app/alerts/page.tsx, app/api/alerts/route.ts and tests/alerts.test.js.",
       plan: "Write app/api/alerts/route.ts with GET and POST handlers.",
       provider,

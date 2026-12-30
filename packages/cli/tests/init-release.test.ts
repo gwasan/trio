@@ -43,7 +43,7 @@ test("trio init without --tgz-dir keeps the github pin and matches pnpm-lock.yam
   try {
     assert.equal(
       initWorkspace(
-        [dir, "--teams", "lookup", "--git-url", "https://github.com/example/trio-demo.git", "--app", "trio-demo"],
+        [dir, "--teams", "team-a", "--git-url", "https://github.com/example/example-app.git", "--app", "example-app"],
         userEnv(),
         runner,
       ),
@@ -73,13 +73,13 @@ test("trio init --tgz-dir copies release tarballs and pins file:tgz", () => {
         [
           dir,
           "--teams",
-          "lookup",
+          "team-a",
           "--tgz-dir",
           tgzDir,
           "--git-url",
-          "https://github.com/example/trio-demo.git",
+          "https://github.com/example/example-app.git",
           "--app",
-          "trio-demo",
+          "example-app",
         ],
         userEnv(),
         parent,
@@ -119,13 +119,13 @@ test("trio init writes pnpm-workspace.yaml identical to the template", () => {
         [
           withTgz,
           "--teams",
-          "lookup",
+          "team-a",
           "--tgz-dir",
           tgzDir,
           "--git-url",
-          "https://github.com/example/trio-demo.git",
+          "https://github.com/example/example-app.git",
           "--app",
-          "trio-demo",
+          "example-app",
         ],
         userEnv(),
         parent,
@@ -135,7 +135,7 @@ test("trio init writes pnpm-workspace.yaml identical to the template", () => {
     assert.equal(readFileSync(join(withTgz, "pnpm-workspace.yaml"), "utf8"), template);
     assert.equal(
       initWorkspace(
-        [withoutTgz, "--teams", "lookup", "--git-url", "https://github.com/example/trio-demo.git", "--app", "trio-demo"],
+        [withoutTgz, "--teams", "team-a", "--git-url", "https://github.com/example/example-app.git", "--app", "example-app"],
         userEnv(),
         parent,
       ),
@@ -161,15 +161,15 @@ test("trio init --teams writes the first team name into the generated README", (
   try {
     assert.equal(
       initWorkspace(
-        [dir, "--teams", "lookup,verification", "--git-url", "https://github.com/example/trio-demo.git", "--app", "trio-demo"],
+        [dir, "--teams", "team-a,team-b", "--git-url", "https://github.com/example/example-app.git", "--app", "example-app"],
         userEnv(),
         parent,
       ),
       0,
     );
     const readme = readFileSync(join(dir, "README.md"), "utf8");
-    assert.match(readme, /pnpm exec trio add team lookup --web-stack nextjs --api-stack nestjs/);
-    assert.match(readme, /pnpm exec trio run lookup "add GET \/refunds\/:id"/);
+    assert.match(readme, /pnpm exec trio add team team-a --web-stack nextjs --api-stack nestjs/);
+    assert.match(readme, /pnpm exec trio run team-a "add GET \/refunds\/:id"/);
     assert.equal(readme.includes("payments"), false, readme);
   } finally {
     deleteTempDir(parent);

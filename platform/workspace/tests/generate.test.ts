@@ -75,7 +75,7 @@ test("engineer prompt prefers Node built-ins and requires a customer-facing page
     writeFileSync(join(checkout, "README.md"), "shop\n");
     const result = await generateProduct({
       checkout,
-      team: "lookup",
+      team: "team-a",
       title: "Build a mobile-first web app with colours #0b1f3f and #2bc4b8, typography, and a customer page",
       provider: stubProvider((message) => {
         prompts.push(message);
@@ -176,7 +176,7 @@ test("generateProduct repairs a manifest schema failure on attempt 2 and records
   try {
     const result = await generateProduct({
       checkout,
-      team: "lookup",
+      team: "team-a",
       title: "Add a lookup health service",
       provider: stubProvider((message) => {
         prompts.push(message);
@@ -206,7 +206,7 @@ test("generateProduct repairs an npm test failure on attempt 2 with stderr and f
   try {
     const result = await generateProduct({
       checkout,
-      team: "lookup",
+      team: "team-a",
       title: "Add a lookup health service",
       provider: stubProvider((message) => {
         prompts.push(message);
@@ -260,7 +260,7 @@ test("generateProduct stops after 5 failed attempts", async () => {
   try {
     const result = await generateProduct({
       checkout,
-      team: "lookup",
+      team: "team-a",
       title: "Add a lookup health service",
       provider: stubProvider(() => {
         calls += 1;
@@ -300,7 +300,7 @@ test("generateProduct accepts a root test.js wired through package.json scripts.
   try {
     const result = await generateProduct({
       checkout,
-      team: "lookup",
+      team: "team-a",
       title: "Add a lookup health service",
       provider: stubProvider(() =>
         JSON.stringify({
@@ -337,7 +337,7 @@ test("generateProduct installs declared dependencies before running tests and ig
     writeFileSync(join(checkout, "vendor/tiny/index.js"), "export const ready = true;\n");
     const result = await generateProduct({
       checkout,
-      team: "lookup",
+      team: "team-a",
       title: "Add a lookup service that uses a local dependency",
       provider: stubProvider(() =>
         JSON.stringify({
@@ -441,7 +441,7 @@ test("generateProduct runs node --check and repairs a JavaScript syntax error", 
   try {
     const result = await generateProduct({
       checkout,
-      team: "lookup",
+      team: "team-a",
       title: "Add a lookup health service",
       provider: stubProvider((message) => {
         prompts.push(message);
@@ -492,7 +492,7 @@ test("generateProduct keeps previously written files when a repair returns only 
   try {
     const result = await generateProduct({
       checkout,
-      team: "lookup",
+      team: "team-a",
       title: "Add a lookup health service",
       provider: stubProvider((message) => {
         prompts.push(message);
@@ -694,7 +694,7 @@ test("generateProduct succeeds when the model returns a delimited manifest", asy
   try {
     const result = await generateProduct({
       checkout,
-      team: "lookup",
+      team: "team-a",
       title: "Add a lookup health service",
       provider: stubProvider(() =>
         delimitedManifest(
@@ -822,7 +822,7 @@ test("generateProduct fails npm run gate when generated server.js contains a com
   try {
     const result = await generateProduct({
       checkout,
-      team: "lookup",
+      team: "team-a",
       title: "Add a lookup health service",
       provider: stubProvider(() =>
         JSON.stringify({

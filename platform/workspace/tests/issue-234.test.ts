@@ -106,7 +106,7 @@ test("generateProduct removes a generated .js test when a repair writes the same
   try {
     const result = await generateProduct({
       checkout,
-      team: "lookup",
+      team: "team-a",
       title: "Add a lookup health service",
       provider: stubProvider((_message, call) => {
         if (call === 1) {
@@ -144,7 +144,7 @@ test("generateProduct keeps a pre-existing test file when a generated test share
     writeCheckoutFile(checkout, "tests/lookup.test.js", passingTest);
     const result = await generateProduct({
       checkout,
-      team: "lookup",
+      team: "team-a",
       title: "Add a lookup health service",
       provider: stubProvider(() =>
         manifest(

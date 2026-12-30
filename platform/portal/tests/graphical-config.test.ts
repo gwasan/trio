@@ -19,7 +19,7 @@ function appRoot(flag: boolean | undefined): { root: string; secrets: string } {
   const ui = flag === undefined ? "" : `ui:\n  graphical_answers: ${flag}\n`;
   writeFileSync(
     join(root, "trio.config.yaml"),
-    `git:\n  url: https://github.com/gwasan/trio-demo.git\n${ui}`,
+    `git:\n  url: https://github.com/example-owner/example-app.git\n${ui}`,
   );
   writeFileSync(secrets, "team-payments-password=correct-horse\n", { mode: 0o600 });
   return { root, secrets };

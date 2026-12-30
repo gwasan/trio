@@ -13,13 +13,13 @@ import { optionCardSchema } from "../src/schema.ts";
 process.env.TRIO_DELIVERY_MODE = "local";
 
 const CHARTER =
-  "Workspace Charter: the Next.js frontend lives in gwasan/trio-demo-truecontact-web and the NestJS backend lives in gwasan/trio-demo-truecontact-api.";
-const BACKEND_REQUEST = "Add GET /api/v1/lookup to the NestJS backend API for official contact search.";
+  "Workspace Charter: the Next.js frontend lives in example-owner/example-web and the NestJS backend lives in example-owner/example-api.";
+const BACKEND_REQUEST = "Add GET /api/v1/lookup to the NestJS backend API for catalog search.";
 
 const dualRepos = [
   {
     name: "web",
-    repo: "gwasan/trio-demo-truecontact-web",
+    repo: "example-owner/example-web",
     defaultBranch: "main",
     role: "frontend" as const,
     stack: "nextjs",
@@ -27,7 +27,7 @@ const dualRepos = [
   },
   {
     name: "api",
-    repo: "gwasan/trio-demo-truecontact-api",
+    repo: "example-owner/example-api",
     defaultBranch: "main",
     role: "backend" as const,
     stack: "nestjs",
@@ -67,13 +67,13 @@ function writeDualWorkspace(root: string): void {
     join(root, "trio.config.yaml"),
     `products:
   - name: web
-    repo: gwasan/trio-demo-truecontact-web
+    repo: example-owner/example-web
     defaultBranch: main
     role: frontend
     stack: nextjs
     path: products/web
   - name: api
-    repo: gwasan/trio-demo-truecontact-api
+    repo: example-owner/example-api
     defaultBranch: main
     role: backend
     stack: nestjs
@@ -99,7 +99,7 @@ function seedCharter(dataDir: string): void {
       type: "ProductCharter",
       title: "Repository roles",
       content: CHARTER,
-      team: "lookup",
+      team: "team-a",
       sourceRef: "charter:architecture",
     });
   } finally {
@@ -110,14 +110,14 @@ function seedCharter(dataDir: string): void {
 test("a NestJS backend request persists the API repo through plan drafting and Option 1 delivery", async () => {
   const root = mkdtempSync(join(tmpdir(), "trio-199-target-"));
   const dataDir = mkdtempSync(join(tmpdir(), "trio-199-target-data-"));
-  const store = openTeamStore({ team: "lookup", dataDir });
+  const store = openTeamStore({ team: "team-a", dataDir });
   try {
     writeDualWorkspace(root);
     seedCharter(dataDir);
     const ctx = {
-      team: "lookup",
+      team: "team-a",
       store,
-      teams: ["lookup"],
+      teams: ["team-a"],
       configRoot: root,
       dataDir,
       targetRoot: join(root, "products/web"),
@@ -133,14 +133,14 @@ test("a NestJS backend request persists the API repo through plan drafting and O
     const card = lastCard(store);
     assert.equal(card.purpose, "plan");
     assert.equal(plan?.targetProductId ?? card.context?.targetProductId, "api");
-    assert.equal(plan?.targetRepo ?? card.context?.targetRepo, "gwasan/trio-demo-truecontact-api");
+    assert.equal(plan?.targetRepo ?? card.context?.targetRepo, "example-owner/example-api");
     assert.equal(String(card.context?.engineeringBrief ?? plan?.engineeringBrief ?? "").includes("Next.js"), true);
     await handleSelect(ctx, "chief-of-staff", { cardId: card.id, optionIds: [card.options[0]?.id ?? "approve-build"] });
     const task = store.listTasks()[0];
     assert.ok(task !== undefined);
-    assert.match(task.pullUrl ?? "", /gwasan\/trio-demo-truecontact-api/);
-    assert.equal((task.pullUrl ?? "").includes("gwasan/trio-demo-truecontact-web"), false);
-    assert.equal((task.issueUrl ?? "").includes("gwasan/trio-demo-truecontact-web"), false);
+    assert.match(task.pullUrl ?? "", /example-owner\/example-api/);
+    assert.equal((task.pullUrl ?? "").includes("example-owner/example-web"), false);
+    assert.equal((task.issueUrl ?? "").includes("example-owner/example-web"), false);
   } finally {
     store.close();
     rmSync(root, { recursive: true, force: true });
@@ -150,13 +150,13 @@ test("a NestJS backend request persists the API repo through plan drafting and O
 
 test("local stub delivery never marks QA Passed or renders a Merge and deploy card", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "trio-199-stub-"));
-  const store = openTeamStore({ team: "lookup", dataDir });
+  const store = openTeamStore({ team: "team-a", dataDir });
   try {
     const ctx = {
-      team: "lookup",
+      team: "team-a",
       store,
-      teams: ["lookup"],
-      targetRepos: [{ name: "api", repo: "gwasan/trio-demo-truecontact-api", defaultBranch: "main" }],
+      teams: ["team-a"],
+      targetRepos: [{ name: "api", repo: "example-owner/example-api", defaultBranch: "main" }],
       provider: stubProvider(),
     };
     await handleChat(ctx, "chief-of-staff", BACKEND_REQUEST);

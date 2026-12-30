@@ -76,7 +76,7 @@ test("generateProduct uses the tool loop when the provider supports native tool 
     };
     const result = await generateProduct({
       checkout,
-      team: "lookup",
+      team: "team-a",
       title: "Add a lookup health service",
       provider,
     });

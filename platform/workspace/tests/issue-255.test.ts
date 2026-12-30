@@ -77,7 +77,7 @@ test("Next.js builder guidance allows shared shell edits and requires design tok
         return "not a manifest";
       },
     };
-    await generateProduct({ checkout, team: "lookup", title: "Build the lookup page", provider, stack: "nextjs" });
+    await generateProduct({ checkout, team: "team-a", title: "Build the lookup page", provider, stack: "nextjs" });
     const prompt = prompts.join("\n");
     assert.equal(prompt.includes("preserve package.json, next.config.*, app/layout.tsx, app/page.tsx"), false);
     assert.match(prompt, /shared <nav> in app\/layout\.tsx/);
@@ -170,7 +170,7 @@ test("product gate checks every route for Times New Roman and short mobile contr
 test("merge without a deploy URL reports Merged to main, and with one reports live", async () => {
   for (const deployed of [false, true]) {
     const dataDir = mkdtempSync(join(tmpdir(), "trio-050-merge-"));
-    const store = openTeamStore({ team: "lookup", dataDir });
+    const store = openTeamStore({ team: "team-a", dataDir });
     const saved = { ...process.env };
     const originalFetch = globalThis.fetch;
     try {
@@ -198,7 +198,7 @@ test("merge without a deploy URL reports Merged to main, and with one reports li
       const repo = deployed
         ? { name: "shop", repo: "example/shop", defaultBranch: "main", deployUrl: "https://shop.example.com" }
         : { name: "shop", repo: "example/shop", defaultBranch: "main" };
-      await handleSelect({ team: "lookup", store, dataDir, targetRepos: [repo] }, "chief-of-staff", {
+      await handleSelect({ team: "team-a", store, dataDir, targetRepos: [repo] }, "chief-of-staff", {
         cardId: card.id,
         optionIds: ["merge-deploy"],
       });

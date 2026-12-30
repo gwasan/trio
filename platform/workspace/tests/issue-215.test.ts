@@ -14,7 +14,7 @@ const MERGE_SHA = "abcdef1234567890abcdef1234567890abcdef12";
 const PULL_URL = "https://github.com/example/shop/pull/12";
 const ISSUE_URL = "https://github.com/example/shop/issues/7";
 const APPROVAL_LEAD =
-  "Thanks, the stateless seeded registry option sounds right. Please build GET /api/v1/lookup for official contact verification.";
+  "Thanks, the stateless seeded registry option sounds right. Please build GET /api/v1/lookup for catalog record verification.";
 
 function git(cwd: string, ...args: string[]): string {
   const identity = ["-c", "user.name=seed", "-c", "user.email=seed@localhost"];
@@ -60,7 +60,7 @@ test("githubIssueTitle skips conversational approval lead-ins and picks the feat
   const title = githubIssueTitle(APPROVAL_LEAD, "");
   assert.equal(title.length <= 80, true);
   assert.match(title, /GET \/api\/v1\/lookup/);
-  assert.match(title, /official contact verification/i);
+  assert.match(title, /catalog record verification/i);
   assert.equal(/sounds right|looks good|works for me|go ahead|approved/i.test(title), false);
   assert.equal(title.toLowerCase().includes("stateless seeded registry option"), false);
   const fromPlanLead = githubIssueTitle(APPROVAL_LEAD, "Thanks, the stateless seeded registry option sounds right.");
@@ -68,16 +68,16 @@ test("githubIssueTitle skips conversational approval lead-ins and picks the feat
   assert.equal(/sounds right/i.test(fromPlanLead), false);
   const recovered = githubIssueTitle(
     "Thanks, the stateless seeded registry option sounds right.",
-    "Add GET /api/v1/lookup for official contact verification.",
+    "Add GET /api/v1/lookup for catalog record verification.",
   );
   assert.match(recovered, /GET \/api\/v1\/lookup/);
   assert.equal(/sounds right/i.test(recovered), false);
   for (const lead of [
-    "Looks good. Please build GET /api/v1/lookup for official contact verification.",
-    "That works for me. Please build GET /api/v1/lookup for official contact verification.",
-    "Go ahead. Please build GET /api/v1/lookup for official contact verification.",
-    "Let's do that. Please build GET /api/v1/lookup for official contact verification.",
-    "Approved. Please build GET /api/v1/lookup for official contact verification.",
+    "Looks good. Please build GET /api/v1/lookup for catalog record verification.",
+    "That works for me. Please build GET /api/v1/lookup for catalog record verification.",
+    "Go ahead. Please build GET /api/v1/lookup for catalog record verification.",
+    "Let's do that. Please build GET /api/v1/lookup for catalog record verification.",
+    "Approved. Please build GET /api/v1/lookup for catalog record verification.",
   ]) {
     const picked = githubIssueTitle(lead, "");
     assert.match(picked, /GET \/api\/v1\/lookup/);
@@ -87,15 +87,15 @@ test("githubIssueTitle skips conversational approval lead-ins and picks the feat
 
 test("pull request body closes the Trio-created GitHub issue", () => {
   const body = buildPullRequestBody({
-    team: "lookup",
-    humanGoal: "Add GET /api/v1/lookup for official contact verification.",
+    team: "team-a",
+    humanGoal: "Add GET /api/v1/lookup for catalog record verification.",
     plan: "Add GET /api/v1/lookup.",
     issueUrl: ISSUE_URL,
   });
   assert.match(body, /Closes #7/);
   const local = buildPullRequestBody({
-    team: "lookup",
-    humanGoal: "Add GET /api/v1/lookup for official contact verification.",
+    team: "team-a",
+    humanGoal: "Add GET /api/v1/lookup for catalog record verification.",
     plan: "Add GET /api/v1/lookup.",
     issueUrl: "local://example/shop/issues/abc",
   });
@@ -153,12 +153,12 @@ exit 1
       GIT_CONFIG_VALUE_0: "https://github.com/",
     });
     const result = await runEngineer({
-      team: "lookup",
-      title: "Add GET /api/v1/lookup for official contact verification.",
-      humanGoal: "Add GET /api/v1/lookup for official contact verification.",
-      plan: "Add GET /api/v1/lookup for official contact verification.",
+      team: "team-a",
+      title: "Add GET /api/v1/lookup for catalog record verification.",
+      humanGoal: "Add GET /api/v1/lookup for catalog record verification.",
+      plan: "Add GET /api/v1/lookup for catalog record verification.",
       repos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
-      teamDir: join(scratch, "data/teams/lookup"),
+      teamDir: join(scratch, "data/teams/team-a"),
     });
     assert.equal(result.pullUrl, PULL_URL);
     assert.equal(result.issueUrl, ISSUE_URL);
@@ -171,7 +171,7 @@ exit 1
 
 test("GitHub merge-deploy squash-merges the pull request and records the merge SHA", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "trio-215-merge-ok-"));
-  const store = openTeamStore({ team: "lookup", dataDir });
+  const store = openTeamStore({ team: "team-a", dataDir });
   const saved = { ...process.env };
   const originalFetch = globalThis.fetch;
   const calls: { url: string; method: string; body: string; authorization: string }[] = [];
@@ -193,7 +193,7 @@ test("GitHub merge-deploy squash-merges the pull request and records the merge S
     }) as typeof fetch;
     const cardId = seedDeploy(store, PULL_URL);
     const ctx = {
-      team: "lookup",
+      team: "team-a",
       store,
       dataDir,
       targetRepos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
@@ -228,7 +228,7 @@ test("GitHub merge-deploy squash-merges the pull request and records the merge S
 
 test("GitHub merge failure keeps the task unmerged and reports the GitHub error", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "trio-215-merge-fail-"));
-  const store = openTeamStore({ team: "lookup", dataDir });
+  const store = openTeamStore({ team: "team-a", dataDir });
   const saved = { ...process.env };
   const originalFetch = globalThis.fetch;
   try {
@@ -241,7 +241,7 @@ test("GitHub merge failure keeps the task unmerged and reports the GitHub error"
       })) as typeof fetch;
     const cardId = seedDeploy(store, PULL_URL);
     const ctx = {
-      team: "lookup",
+      team: "team-a",
       store,
       dataDir,
       targetRepos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
@@ -264,7 +264,7 @@ test("GitHub merge failure keeps the task unmerged and reports the GitHub error"
 
 test("local merge-deploy still marks the task deployed without calling GitHub", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "trio-215-merge-local-"));
-  const store = openTeamStore({ team: "lookup", dataDir });
+  const store = openTeamStore({ team: "team-a", dataDir });
   const saved = { ...process.env };
   const originalFetch = globalThis.fetch;
   let fetches = 0;
@@ -276,7 +276,7 @@ test("local merge-deploy still marks the task deployed without calling GitHub", 
     }) as typeof fetch;
     const cardId = seedDeploy(store, "local://example/shop/pull/abc");
     const ctx = {
-      team: "lookup",
+      team: "team-a",
       store,
       dataDir,
       targetRepos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],

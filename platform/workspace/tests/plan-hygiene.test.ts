@@ -24,12 +24,12 @@ function stubProvider(reply: (message: string) => string): ModelProvider {
 
 test("plan chat prose keeps the mermaid diagram and strips ranked plan lists when option cards render", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "trio-plan-hygiene-"));
-  const store = openTeamStore({ team: "lookup", dataDir });
+  const store = openTeamStore({ team: "team-a", dataDir });
   try {
     const ctx = {
-      team: "lookup",
+      team: "team-a",
       store,
-      teams: ["lookup"],
+      teams: ["team-a"],
       targetRepos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
       provider: stubProvider(() =>
         JSON.stringify({
@@ -43,7 +43,7 @@ test("plan chat prose keeps the mermaid diagram and strips ranked plan lists whe
         }),
       ),
     };
-    await handleChat(ctx, "chief-of-staff", "Build a contact lookup web app with a backend search API");
+    await handleChat(ctx, "chief-of-staff", "Build a catalog search web app with a backend search API");
     const last = store.listMessages("chief-of-staff").filter((message) => message.role === "assistant").at(-1);
     assert.ok(last !== undefined);
     assert.equal(last.text.includes("```mermaid"), true);
@@ -63,8 +63,8 @@ test("plan chat prose keeps the mermaid diagram and strips ranked plan lists whe
 
 test("customer-first mermaid starts at Customer on the left", () => {
   const diagram = customerFlowMermaid({
-    team: "lookup",
-    title: "Contact lookup",
+    team: "team-a",
+    title: "Catalog search",
     repos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
   });
   assert.match(diagram, /^flowchart LR/);

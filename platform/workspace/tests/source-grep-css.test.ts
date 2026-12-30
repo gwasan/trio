@@ -98,7 +98,7 @@ test("a changed test that reads app/page.tsx and app/globals.css is rejected", a
     };
     const result = await generateProduct({
       checkout: dir,
-      team: "lookup",
+      team: "team-a",
       title: "Style the home page",
       provider,
       stack: "nextjs",

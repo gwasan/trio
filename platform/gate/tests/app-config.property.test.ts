@@ -140,11 +140,11 @@ test("a partial ui.graphical_answers true turns the flag on and the gate accepts
   const app = join(dir, "trio.config.yaml");
   try {
     writeFileSync(base, "ui:\n  graphical_answers: false\n  github_token: env:GITHUB_TOKEN\n  github_repository: gwasan/trio\n");
-    writeFileSync(app, "git:\n  url: https://github.com/gwasan/trio-demo.git\nui:\n  graphical_answers: true\n");
+    writeFileSync(app, "git:\n  url: https://github.com/example-owner/example-app.git\nui:\n  graphical_answers: true\n");
     const settings = readGraphicalConfig(base, app);
     assert.equal(settings.enabled, true);
     assert.equal(settings.tokenEnv, "GITHUB_TOKEN");
-    assert.equal(settings.repository, "gwasan/trio-demo");
+    assert.equal(settings.repository, "example-owner/example-app");
     writeFileSync(join(dir, "trio.config.yaml"), appYaml("graphical_answers: true"));
     assert.deepEqual(appOverlayProblems(root, dir), []);
     const omitted = createTempDir("trio-app-off-");

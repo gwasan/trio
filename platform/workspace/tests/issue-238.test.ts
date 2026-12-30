@@ -109,7 +109,7 @@ test("a task change that alters or deletes the gate script or workflow is reject
     attachProductGate(dir, "nextjs");
     assert.equal(readFileSync(gatePath, "utf8"), productGateScript("nextjs"));
     assert.deepEqual(productGateIntegrityProblems(dir), []);
-    git(dir, ["checkout", "-q", "-b", "trio/lookup/refresh"]);
+    git(dir, ["checkout", "-q", "-b", "trio/team-a/refresh"]);
     git(dir, ["commit", "-q", "-am", "trio refresh"]);
     assert.deepEqual(productGateIntegrityProblems(dir), []);
   } finally {
@@ -159,7 +159,7 @@ test("new or changed grep-only tests are rejected while runtime tests and unchan
     const clean = runGate(dir);
     assert.doesNotMatch(clean.out, /only reads source files/);
 
-    git(dir, ["checkout", "-q", "-b", "trio/lookup/task"]);
+    git(dir, ["checkout", "-q", "-b", "trio/team-a/task"]);
     mkdirSync(join(dir, "app/lookup"), { recursive: true });
     writeFileSync(join(dir, "app/lookup/page.tsx"), "export default function Page() { fetch('/api'); return null; }\n");
     writeFileSync(join(dir, "apps/lookup/tests/lookup.test.js"), grepOnlyTest);
@@ -218,17 +218,17 @@ test("portal startup recovers orphaned building tasks and resets dirty trio chec
   const root = mkdtempSync(join(tmpdir(), "trio-238-root-"));
   const dataDir = join(root, "data");
   try {
-    const store = openTeamStore({ team: "alerts", dataDir });
+    const store = openTeamStore({ team: "team-c", dataDir });
     store.upsertTask({ id: "t1", title: "Alerts web", status: "building", issueUrl: "https://github.com/example/repo/issues/1" });
     store.upsertTask({ id: "t2", title: "Done", status: "qa-passed" });
     store.close();
 
-    const checkout = join(dataDir, "teams", "alerts", "checkout", "example__repo");
+    const checkout = join(dataDir, "teams", "team-c", "checkout", "example__repo");
     mkdirSync(checkout, { recursive: true });
     writeFileSync(join(checkout, "README.md"), "main\n");
     initRepo(checkout);
     const mainSha = git(checkout, ["rev-parse", "main"]);
-    git(checkout, ["checkout", "-q", "-b", "trio/alerts/t1"]);
+    git(checkout, ["checkout", "-q", "-b", "trio/team-c/t1"]);
     writeFileSync(join(checkout, "feature.txt"), "committed on branch\n");
     git(checkout, ["add", "-A"]);
     git(checkout, ["commit", "-q", "-m", "branch work"]);
@@ -236,7 +236,7 @@ test("portal startup recovers orphaned building tasks and resets dirty trio chec
     writeFileSync(join(checkout, "README.md"), "dirty\n");
     writeFileSync(join(checkout, "debris.txt"), "untracked\n");
 
-    const clean = join(dataDir, "teams", "alerts", "checkout", "example__clean");
+    const clean = join(dataDir, "teams", "team-c", "checkout", "example__clean");
     mkdirSync(clean, { recursive: true });
     writeFileSync(join(clean, "README.md"), "main\n");
     initRepo(clean);
@@ -245,7 +245,7 @@ test("portal startup recovers orphaned building tasks and resets dirty trio chec
     await once(server, "listening");
     await new Promise<void>((resolve) => server.close(() => resolve()));
 
-    const after = openTeamStore({ team: "alerts", dataDir });
+    const after = openTeamStore({ team: "team-c", dataDir });
     const tasks = after.listTasks();
     after.close();
     const recovered = tasks.find((task) => task.id === "t1");
@@ -260,7 +260,7 @@ test("portal startup recovers orphaned building tasks and resets dirty trio chec
     assert.equal(readFileSync(join(checkout, "README.md"), "utf8"), "main\n");
     assert.equal(existsSync(join(checkout, "debris.txt")), false);
     assert.equal(existsSync(join(checkout, ".git")), true);
-    assert.equal(git(checkout, ["rev-parse", "trio/alerts/t1"]), branchSha);
+    assert.equal(git(checkout, ["rev-parse", "trio/team-c/t1"]), branchSha);
     assert.equal(git(clean, ["rev-parse", "--abbrev-ref", "HEAD"]), "main");
 
     assert.deepEqual(recoverInterruptedBuilds(dataDir), { tasks: 0, checkouts: 0 });

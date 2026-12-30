@@ -128,12 +128,12 @@ test("single-repo trio.config.yaml stays backward compatible", () => {
   const root = temp("trio-179-single-");
   try {
     writeFileSync(join(root, "trio.config.yaml"), "app: demo\nteams:\n  - lookup\n");
-    mkdirSync(join(root, "config/teams/lookup"), { recursive: true });
+    mkdirSync(join(root, "config/teams/team-a"), { recursive: true });
     writeFileSync(
-      join(root, "config/teams/lookup/team.yaml"),
-      "team: lookup\nextra_checks: []\ntools: []\ntargetRepos:\n  - name: shop\n    repo: example/shop\n    defaultBranch: main\n",
+      join(root, "config/teams/team-a/team.yaml"),
+      "team: team-a\nextra_checks: []\ntools: []\ntargetRepos:\n  - name: shop\n    repo: example/shop\n    defaultBranch: main\n",
     );
-    const repos = loadTargetRepos(root, "lookup");
+    const repos = loadTargetRepos(root, "team-a");
     assert.equal(repos.length, 1);
     assert.equal(repos[0]?.repo, "example/shop");
     assert.equal(repos[0]?.stack, undefined);

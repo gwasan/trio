@@ -121,7 +121,7 @@ test("all teams read the same active graph and superseded nodes stay out of bot 
       nodeKey: "contract:lookup-api",
       type: "ServiceContract",
       title: "Lookup API",
-      content: "Lookup returns a verified contact card.",
+      content: "Search returns a verified result card.",
       team: "payments",
       sourceRef: "chat:4",
     });
@@ -131,14 +131,14 @@ test("all teams read the same active graph and superseded nodes stay out of bot 
       nodeKey: "contract:lookup-api",
       type: "ServiceContract",
       title: "Lookup API",
-      content: "Lookup returns a verified contact card and a confidence score.",
+      content: "Search returns a verified result card and a confidence score.",
       team: "orders",
       sourceRef: "chat:5",
     });
     const context = orders.activeContext({ team: "orders", query: "lookup", limit: 8 });
     assert.equal(context.every((node) => node.status === "active"), true);
     assert.equal(context.some((node) => node.content.includes("confidence score")), true);
-    assert.equal(context.some((node) => node.content === "Lookup returns a verified contact card."), false);
+    assert.equal(context.some((node) => node.content === "Search returns a verified result card."), false);
   } finally {
     payments.close();
     orders.close();

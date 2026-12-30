@@ -18,7 +18,7 @@ test("a 500-character handoff request is preserved in full in the GitHub issue b
   const scratch = mkdtempSync(join(tmpdir(), "trio-handoff-body-"));
   const saved = { ...process.env };
   const dataDir = join(scratch, "data");
-  const store = openTeamStore({ team: "lookup", dataDir });
+  const store = openTeamStore({ team: "team-a", dataDir });
   try {
     const remotes = join(scratch, "remotes");
     mkdirSync(join(scratch, "seed"), { recursive: true });
@@ -57,14 +57,14 @@ echo https://github.com/example/shop/pull/2
     });
 
     const request =
-      "Need a cross-team handoff to verification for the lookup contract covering websites and SMS sender IDs, plus any remaining identity checks, document uploads, retry windows, operator notes, and the exact fields verification must return before lookup can mark a contact as confirmed for outbound alerts.";
+      "Need a cross-team handoff to team-b for the lookup contract covering websites and message sender IDs, plus any remaining identity checks, document uploads, retry windows, operator notes, and the exact fields verification must return before lookup can mark a contact as confirmed for outbound alerts.";
     const body = request.padEnd(500, ".");
     assert.equal(body.length, 500);
 
     const ctx = {
-      team: "lookup",
+      team: "team-a",
       store,
-      teams: ["lookup", "verification"],
+      teams: ["team-a", "team-b"],
       targetRepos: [{ name: "shop", repo: "example/shop", defaultBranch: "main" }],
     };
     await handleChat(ctx, "chief-of-staff", body);

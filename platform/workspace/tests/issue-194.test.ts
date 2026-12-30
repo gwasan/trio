@@ -14,9 +14,9 @@ import { optionCardSchema } from "../src/schema.ts";
 process.env.TRIO_DELIVERY_MODE = "local";
 
 const TURN_1 =
-  "Now that our charter is set, let's start with the backend Data APIs for official contact lookup. What data model and endpoints would you suggest for searching by phone number, domain, or SMS sender ID?";
+  "Now that our charter is set, let's start with the backend Data APIs for catalog lookup. What data model and endpoints would you suggest for searching by phone number, domain, or account reference?";
 const TURN_2 =
-  "Love that — let's keep it lean for our first GitHub issue: search by phone number, domain, or SMS sender ID, plus a seeded list of major Australian banks, telcos, and platforms. Can you open the GitHub issue and put together a grounded plan?";
+  "Love that — let's keep it lean for our first GitHub issue: search by phone number, domain, or account reference, plus a seeded list of sample organizations. Can you open the GitHub issue and put together a grounded plan?";
 
 const dualRepos = [
   { name: "web", repo: "example/web", defaultBranch: "main", role: "frontend" as const, stack: "nextjs", path: "products/web" },
@@ -82,7 +82,7 @@ test("natural GitHub-issue and grounded-plan phrasing is a feature request", () 
   assert.equal(
     classifyIntent("Love that, let's keep it lean and proceed with the backend search.", [], {
       priorUser: TURN_1,
-      priorAssistant: "I suggest a Contact record with phone, domain, and sender ID plus GET /contacts.",
+      priorAssistant: "I suggest a Contact record with phone, domain, and account reference plus GET /contacts.",
     }).kind,
     "feature",
   );
@@ -91,13 +91,13 @@ test("natural GitHub-issue and grounded-plan phrasing is a feature request", () 
 test("opening a GitHub issue and asking for a grounded plan drafts against the NestJS backend repo", async () => {
   const root = mkdtempSync(join(tmpdir(), "trio-194-open-"));
   const dataDir = mkdtempSync(join(tmpdir(), "trio-194-open-data-"));
-  const store = openTeamStore({ team: "lookup", dataDir });
+  const store = openTeamStore({ team: "team-a", dataDir });
   try {
     writeDualWorkspace(root);
     const ctx = {
-      team: "lookup",
+      team: "team-a",
       store,
-      teams: ["lookup"],
+      teams: ["team-a"],
       configRoot: root,
       dataDir,
       targetRoot: join(root, "products/web"),
@@ -137,13 +137,13 @@ test("opening a GitHub issue and asking for a grounded plan drafts against the N
 test("Turn 2 of the live lookup transcript drafts a grounded plan against the NestJS backend repo", async () => {
   const root = mkdtempSync(join(tmpdir(), "trio-194-plan-"));
   const dataDir = mkdtempSync(join(tmpdir(), "trio-194-plan-data-"));
-  const store = openTeamStore({ team: "lookup", dataDir });
+  const store = openTeamStore({ team: "team-a", dataDir });
   try {
     writeDualWorkspace(root);
     const ctx = {
-      team: "lookup",
+      team: "team-a",
       store,
-      teams: ["lookup"],
+      teams: ["team-a"],
       configRoot: root,
       dataDir,
       targetRoot: join(root, "products/web"),
@@ -160,7 +160,7 @@ test("Turn 2 of the live lookup transcript drafts a grounded plan against the Ne
           });
         }
         return JSON.stringify({
-          reply: "I suggest a Contact record with phone, domain, and sender ID plus GET /contacts.",
+          reply: "I suggest a Contact record with phone, domain, and account reference plus GET /contacts.",
           options: [
             { id: "1", label: "Full Issue Plan", detail: "Open the first GitHub issue." },
             { id: "2", label: "Alternative Plan", detail: "Keep chatting." },
@@ -195,12 +195,12 @@ test("Turn 2 of the live lookup transcript drafts a grounded plan against the Ne
 
 test("an ordinary chat reply cannot keep a fabricated GitHub issue URL", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "trio-194-hallucination-"));
-  const store = openTeamStore({ team: "lookup", dataDir });
+  const store = openTeamStore({ team: "team-a", dataDir });
   try {
     const ctx = {
-      team: "lookup",
+      team: "team-a",
       store,
-      teams: ["lookup"],
+      teams: ["team-a"],
       targetRepos: [{ name: "api", repo: "example/api", defaultBranch: "main" }],
       provider: stubProvider(() =>
         JSON.stringify({
@@ -224,20 +224,20 @@ test("an ordinary chat reply cannot keep a fabricated GitHub issue URL", async (
 test("selecting Full Issue Plan after a design turn drafts a grounded plan instead of recording 1", async () => {
   const root = mkdtempSync(join(tmpdir(), "trio-194-select-"));
   const dataDir = mkdtempSync(join(tmpdir(), "trio-194-select-data-"));
-  const store = openTeamStore({ team: "lookup", dataDir });
+  const store = openTeamStore({ team: "team-a", dataDir });
   try {
     writeDualWorkspace(root);
     const ctx = {
-      team: "lookup",
+      team: "team-a",
       store,
-      teams: ["lookup"],
+      teams: ["team-a"],
       configRoot: root,
       dataDir,
       targetRoot: join(root, "products/web"),
       targetRepos: dualRepos,
       provider: stubProvider(() =>
         JSON.stringify({
-          reply: "I suggest a Contact record with phone, domain, and sender ID plus GET /contacts.",
+          reply: "I suggest a Contact record with phone, domain, and account reference plus GET /contacts.",
           options: [
             { id: "1", label: "Full Issue Plan", detail: "Open the first GitHub issue." },
             { id: "2", label: "Alternative Plan", detail: "Keep chatting." },
@@ -270,12 +270,12 @@ test("configured products replace a stale single-repo target when products chang
   const root = mkdtempSync(join(tmpdir(), "trio-194-repos-"));
   try {
     writeDualWorkspace(root);
-    mkdirSync(join(root, "config/teams/lookup"), { recursive: true });
+    mkdirSync(join(root, "config/teams/team-a"), { recursive: true });
     writeFileSync(
-      join(root, "config/teams/lookup/team.yaml"),
-      "team: lookup\nextra_checks: []\ntools: []\ntargetRepos:\n  - name: lookup\n    repo: example/legacy\n    defaultBranch: main\n",
+      join(root, "config/teams/team-a/team.yaml"),
+      "team: team-a\nextra_checks: []\ntools: []\ntargetRepos:\n  - name: lookup\n    repo: example/legacy\n    defaultBranch: main\n",
     );
-    const repos = loadTargetRepos(root, "lookup");
+    const repos = loadTargetRepos(root, "team-a");
     assert.deepEqual(
       repos.map((repo) => repo.repo),
       ["example/web", "example/api"],

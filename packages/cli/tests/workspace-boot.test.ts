@@ -9,7 +9,7 @@ import { main } from "../src/cli.ts";
 import { trioExecArgs, trioRootFrom } from "../src/version.ts";
 
 const trio = trioRootFrom(import.meta.url);
-const teams = ["lookup", "verification", "alerts"] as const;
+const teams = ["team-a", "team-b", "team-c"] as const;
 
 function installApp(dir: string): NodeJS.ProcessEnv {
   mkdirSync(join(dir, "node_modules/@types"), { recursive: true });
@@ -66,7 +66,7 @@ test("trio gate boots an external workspace locally and serves health and team p
   const dir = join(parent, "workspace");
   try {
     assert.equal(
-      await main(["init", dir, "--teams", teams.join(","), "--target-repo", "gwasan/trio-demo-truecontact"]),
+      await main(["init", dir, "--teams", teams.join(","), "--target-repo", "example-owner/example-app"]),
       0,
     );
     const env = installApp(dir);

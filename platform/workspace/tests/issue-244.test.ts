@@ -72,7 +72,7 @@ test("issue 244: pickFiles excludes build artefacts and includes new requested p
     writeFile(checkout, ".next/cache.txt", "cache\n");
     const index = indexRepository(checkout);
     const goal =
-      "Build the Australian Scam Alerts web page. Add three new files: app/alerts/page.tsx, app/api/alerts/route.ts, and tests/alerts.test.ts. Keep lookup working.";
+      "Build the Status notices web page. Add three new files: app/alerts/page.tsx, app/api/alerts/route.ts, and tests/alerts.test.ts. Keep lookup working.";
     const brief = draftEngineeringBrief({ request: goal, index });
     assert.equal(brief.files.includes("tsconfig.tsbuildinfo"), false);
     assert.equal(brief.files.some((file) => file.includes(".next/")), false);
@@ -107,7 +107,7 @@ test("issue 244: a failed generation restores a staged tsconfig.tsbuildinfo dele
     };
     const result = await generateProduct({
       checkout,
-      team: "alerts",
+      team: "team-c",
       title: "Add app/alerts/page.tsx",
       plan: "Add app/alerts/page.tsx",
       requirements: "Earlier run asked for app/api/v1/alerts/route.ts",
@@ -139,7 +139,7 @@ test("issue 244: builder prompt tells the builder to use built-in Node fetch", a
     };
     await generateProduct({
       checkout,
-      team: "alerts",
+      team: "team-c",
       title: "Add app/alerts/page.tsx",
       provider,
     });

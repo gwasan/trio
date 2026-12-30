@@ -9,7 +9,7 @@ import { chromium } from "playwright";
 const root = process.cwd();
 const liveFlag = process.argv.includes("--live-provider");
 const prompt =
-  "Build a mobile-first contact lookup web app for customers. Customers search by phone or email and see verified contact cards. Include a Dockerfile, automated tests, and a health endpoint.";
+  "Build a mobile-first catalog search web app for customers. Customers search by phone or email and see verified result cards. Include a Dockerfile, automated tests, and a health endpoint.";
 
 function fail(message) {
   console.error(message);
@@ -40,7 +40,7 @@ function liveKeysPresent() {
 }
 
 const generatedApp = {
-  summary: "Ship a mobile-first contact lookup web app with tests and a Dockerfile.",
+  summary: "Ship a mobile-first catalog search web app with tests and a Dockerfile.",
   files: {
     "package.json": `${JSON.stringify({ scripts: { test: "node --test", start: "node server.js" } }, null, 2)}\n`,
     "server.js": `const { createServer } = require("node:http");
@@ -58,7 +58,7 @@ function start() {
       return;
     }
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-    res.end("<!doctype html><html lang=\\"en\\"><head><meta charset=\\"utf-8\\"><meta name=\\"viewport\\" content=\\"width=device-width, initial-scale=1\\"><title>Lookup</title><style>body{margin:0;font-family:sans-serif}main{padding:1rem;max-width:40rem}input,button{font:inherit;max-width:100%}</style></head><body><main><h1>Contact lookup</h1><form><label for=\\"q\\">Phone or email</label><input id=\\"q\\" name=\\"q\\"><button type=\\"submit\\">Search</button></form></main></body></html>");
+    res.end("<!doctype html><html lang=\\"en\\"><head><meta charset=\\"utf-8\\"><meta name=\\"viewport\\" content=\\"width=device-width, initial-scale=1\\"><title>Lookup</title><style>body{margin:0;font-family:sans-serif}main{padding:1rem;max-width:40rem}input,button{font:inherit;max-width:100%}</style></head><body><main><h1>Catalog search</h1><form><label for=\\"q\\">Phone or email</label><input id=\\"q\\" name=\\"q\\"><button type=\\"submit\\">Search</button></form></main></body></html>");
   }).listen(port, "0.0.0.0");
 }
 if (require.main === module) start();

@@ -89,7 +89,7 @@ test("engineer prompt requires node:test, ephemeral ports, and a valid Dockerfil
   try {
     const result = await generateProduct({
       checkout,
-      team: "lookup",
+      team: "team-a",
       title: "Add a lookup health service",
       provider: stubProvider((message) => {
         prompts.push(message);
@@ -196,7 +196,7 @@ test("generateProduct refuses hardcoded ports, Jest hooks, and a missing Dockerf
   try {
     const ported = await generateProduct({
       checkout,
-      team: "lookup",
+      team: "team-a",
       title: "Add a lookup health service",
       provider: stubProvider(() =>
         passingManifest(
@@ -213,7 +213,7 @@ test("hardcoded", () => fetch("http://127.0.0.1:3000/"));
 
     const jested = await generateProduct({
       checkout,
-      team: "lookup",
+      team: "team-a",
       title: "Add a lookup health service",
       provider: stubProvider(() =>
         passingManifest(
@@ -228,7 +228,7 @@ test("hardcoded", () => fetch("http://127.0.0.1:3000/"));
 
     const docker = await generateProduct({
       checkout,
-      team: "lookup",
+      team: "team-a",
       title: "Add a lookup health service",
       provider: stubProvider(() =>
         passingManifest(
@@ -250,7 +250,7 @@ test("generateProduct runs npm test, boots GET / and GET /health, and attaches t
   try {
     const result = await generateProduct({
       checkout,
-      team: "lookup",
+      team: "team-a",
       title: "Add a lookup health service",
       provider: stubProvider(() => passingManifest()),
     });
@@ -277,7 +277,7 @@ test("generated product gate script exits 0 and does not flag itself", async () 
   try {
     const result = await generateProduct({
       checkout,
-      team: "lookup",
+      team: "team-a",
       title: "Add a lookup health service",
       provider: stubProvider(() => passingManifest()),
     });
@@ -304,7 +304,7 @@ test("QA cannot pass when the generated server does not answer GET /health", asy
   try {
     const result = await generateProduct({
       checkout,
-      team: "lookup",
+      team: "team-a",
       title: "Add a lookup health service",
       provider: stubProvider(() =>
         passingManifest(
