@@ -5,6 +5,9 @@ export type TargetRepo = {
   readonly role?: "frontend" | "backend" | "fullstack";
   readonly stack?: string;
   readonly path?: string;
+  readonly ownedPaths?: readonly string[];
+  readonly sharedPaths?: readonly { readonly path: string; readonly owner: string }[];
+  readonly contexts?: readonly string[];
 };
 
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -70,6 +73,21 @@ export function targetRepoYaml(repos: readonly TargetRepo[]): string {
       if (repo.role !== undefined) lines.push(`    role: ${repo.role}`);
       if (repo.stack !== undefined) lines.push(`    stack: ${repo.stack}`);
       if (repo.path !== undefined) lines.push(`    path: ${repo.path}`);
+      if (repo.ownedPaths !== undefined && repo.ownedPaths.length > 0) {
+        lines.push("    ownedPaths:");
+        for (const pattern of repo.ownedPaths) lines.push(`      - ${JSON.stringify(pattern)}`);
+      }
+      if (repo.sharedPaths !== undefined && repo.sharedPaths.length > 0) {
+        lines.push("    sharedPaths:");
+        for (const rule of repo.sharedPaths) {
+          lines.push(`      - path: ${JSON.stringify(rule.path)}`);
+          lines.push(`        owner: ${rule.owner}`);
+        }
+      }
+      if (repo.contexts !== undefined && repo.contexts.length > 0) {
+        lines.push("    contexts:");
+        for (const context of repo.contexts) lines.push(`      - ${JSON.stringify(context)}`);
+      }
       return lines.join("\n");
     })
     .join("\n");

@@ -5,7 +5,8 @@ import { parse } from "yaml";
 
 import { loadProductWorkspace, productsForTeam, targetReposFromProducts } from "./product-config.ts";
 import type { PathOwnershipConfig, SharedPathRule, TeamPathOwner } from "./path-ownership.ts";
-import { targetRepoSchema, type TargetRepo } from "./schema.ts";
+import { targetRepoMatchesSchema } from "./team-schema-validate.ts";
+import type { TargetRepo } from "./schema.ts";
 
 function envList(name: string): string[] {
   return (process.env[name] ?? "")
@@ -45,8 +46,7 @@ function parseTeamRepos(document: { targetRepos?: unknown }): TargetRepo[] {
   if (!Array.isArray(document.targetRepos)) return [];
   const repos: TargetRepo[] = [];
   for (const entry of document.targetRepos) {
-    const parsed = targetRepoSchema.safeParse(entry);
-    if (parsed.success) repos.push(parsed.data);
+    if (targetRepoMatchesSchema(entry)) repos.push(entry);
   }
   return repos;
 }
@@ -141,6 +141,16 @@ export function resolveDataDir(explicit: string | undefined, root: string): stri
 }
 
 
+
+export function loadDefaultOwner(root: string): string | undefined {
+  const file = join(root, "trio.config.yaml");
+  if (!existsSync(file)) return undefined;
+  const document = parse(readFileSync(file, "utf8")) as { defaultOwner?: unknown };
+  if (typeof document.defaultOwner !== "string") return undefined;
+  const owner = document.defaultOwner.trim();
+  return /^[a-z][a-z0-9-]{0,31}$/.test(owner) ? owner : undefined;
+}
+
 export function loadRepoPathOwnership(root: string, team: string, repoSlug: string): PathOwnershipConfig {
   const teamOwners: TeamPathOwner[] = [];
   const sharedMap = new Map<string, SharedPathRule>();
@@ -161,6 +171,7 @@ export function loadRepoPathOwnership(root: string, team: string, repoSlug: stri
       sharedMap.set(rule.path, rule);
     }
   }
+  const defaultOwner = loadDefaultOwner(root);
   return {
     team,
     repo: repoSlug,
@@ -168,6 +179,7 @@ export function loadRepoPathOwnership(root: string, team: string, repoSlug: stri
     teamOwners,
     sharedPaths: [...sharedMap.values()],
     defaultBranch,
+    ...(defaultOwner === undefined ? {} : { defaultOwner }),
   };
 }
 
