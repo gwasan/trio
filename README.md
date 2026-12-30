@@ -100,7 +100,7 @@ There are eleven states and twenty-four moves. The retry limit is 2. A failed ga
 From a GitHub release tarball (no npm publish):
 
 ```sh
-pnpm add https://github.com/gwasan/trio/releases/download/v0.5.5/trio-0.5.5.tgz
+pnpm add https://github.com/gwasan/trio/releases/download/v0.5.6/trio-0.5.6.tgz
 ```
 
 Or from the tag, after that tag exists. pnpm runs a git dependency's prepare script only when `pnpm-workspace.yaml` allows that artifact. pnpm 10.33.4 allows the package name `trio`. pnpm 12 allows the repository URL `trio@git+https://github.com/gwasan/trio.git`, which also covers a `github:` tarball from codeload. pnpm 10.33.4 rejects that URL key (`ERR_PNPM_INVALID_VERSION_UNION`), so one file cannot list both. pnpm 12 also requires `esbuild: true` because esbuild ships an install script. The command writes the block for the pnpm that is running, then installs the tag. Any other pnpm version stops before the install and names the supported versions.
@@ -142,12 +142,12 @@ if [ "$pnpm_ok" -ne 1 ]; then
   echo "Fix: trio needs pnpm 10.x (>= 10.33.4) or pnpm 12.x. This pnpm is ${pnpm_version}." >&2
   exit 1
 fi
-pnpm add github:gwasan/trio#v0.5.5
+pnpm add github:gwasan/trio#v0.5.6
 ```
 
-Pushing the tag `v0.5.5` runs `.github/workflows/release.yml`. That job verifies the tagged commit is on `main` with a green `gate` check, packs the tarballs, boots containers from those tarballs, and publishes three GitHub Release assets. It does not re-run `pnpm gate` and does not publish to npm. `dist/` is not committed. Tag `v0.2.0` was pushed, but that release was not published: the gate failed because the install tests tried to create a tag the checkout already had.
+Pushing the tag `v0.5.6` runs `.github/workflows/release.yml`. That job verifies the tagged commit is on `main` with a green `gate` check, packs the tarballs, boots containers from those tarballs, and publishes three GitHub Release assets. It does not re-run `pnpm gate` and does not publish to npm. `dist/` is not committed. Tag `v0.2.0` was pushed, but that release was not published: the gate failed because the install tests tried to create a tag the checkout already had.
 
-Apps install the `trio` package for the CLI, the starter, and `deploy/aws`. The `trio` package does not include the agent runtime. The agent runtime is `@trio/runtime`, attached to the same release as `trio-runtime-0.5.5.tgz`, and it also contains the state machine. Install that tarball only when the app runs agents. `@trio/gate` is `trio-gate-0.5.5.tgz` on the same release.
+Apps install the `trio` package for the CLI, the starter, and `deploy/aws`. The `trio` package does not include the agent runtime. The agent runtime is `@trio/runtime`, attached to the same release as `trio-runtime-0.5.6.tgz`, and it also contains the state machine. Install that tarball only when the app runs agents. `@trio/gate` is `trio-gate-0.5.6.tgz` on the same release.
 
 ## New application
 
@@ -155,7 +155,7 @@ Install the release tarballs into an empty folder, then generate the app. The po
 
 `create-trio <dir> --repo <url> --owner <login>` writes that url and login into `trio.config.yaml`. `TRIO_GIT_URL` and `TRIO_OWNER` do the same when the flags are omitted. The directory name is the app name. With neither a flag nor the variable, the url is `https://example.invalid/<app>.git` and the login is `app-owner`.
 
-The tarballs are already built, so this block does not approve a `trio` prepare script. Approving the name `trio` matches a git install only, and pnpm then warns that the permission matched no dependency. `ssh2` builds an optional native crypto binding and falls back to JavaScript when that binding is absent. `cpu-features` is that binding's optional module. The block sets `ssh2: false` and `cpu-features: false`, so pnpm does not run node-gyp. `@trio/gate` lists `@trio/runtime` as a peer, and this block installs that tarball directly. pnpm 10.33.4 reports that URL peer unmet when version 0.5.5 is installed. The workspace allows that exact version. A missing runtime, or any other version, still warns.
+The tarballs are already built, so this block does not approve a `trio` prepare script. Approving the name `trio` matches a git install only, and pnpm then warns that the permission matched no dependency. `ssh2` builds an optional native crypto binding and falls back to JavaScript when that binding is absent. `cpu-features` is that binding's optional module. The block sets `ssh2: false` and `cpu-features: false`, so pnpm does not run node-gyp. `@trio/gate` lists `@trio/runtime` as a peer, and this block installs that tarball directly. pnpm 10.33.4 reports that URL peer unmet when version 0.5.6 is installed. The workspace allows that exact version. A missing runtime, or any other version, still warns.
 
 ```sh
 set -eu
@@ -163,10 +163,10 @@ mkdir -p runner
 cd runner
 cat > pnpm-workspace.yaml << 'EOF'
 overrides:
-  "@trio/runtime": "https://github.com/gwasan/trio/releases/download/v0.5.5/trio-runtime-0.5.5.tgz"
+  "@trio/runtime": "https://github.com/gwasan/trio/releases/download/v0.5.6/trio-runtime-0.5.6.tgz"
 peerDependencyRules:
   allowedVersions:
-    "@trio/runtime": "0.5.5"
+    "@trio/runtime": "0.5.6"
 allowBuilds:
   esbuild: true
   "@google/genai": true
@@ -175,14 +175,14 @@ allowBuilds:
   ssh2: false
 EOF
 pnpm add \
-  https://github.com/gwasan/trio/releases/download/v0.5.5/trio-0.5.5.tgz \
-  https://github.com/gwasan/trio/releases/download/v0.5.5/trio-runtime-0.5.5.tgz \
-  https://github.com/gwasan/trio/releases/download/v0.5.5/trio-gate-0.5.5.tgz
+  https://github.com/gwasan/trio/releases/download/v0.5.6/trio-0.5.6.tgz \
+  https://github.com/gwasan/trio/releases/download/v0.5.6/trio-runtime-0.5.6.tgz \
+  https://github.com/gwasan/trio/releases/download/v0.5.6/trio-gate-0.5.6.tgz
 pnpm exec create-trio ../example-app
 cd ../example-app
 # create-trio points trio at the tarball above, so this initial install updates that one lockfile entry.
 pnpm install --config.frozen-lockfile=false
-pnpm add -w https://github.com/gwasan/trio/releases/download/v0.5.5/trio-runtime-0.5.5.tgz
+pnpm add -w https://github.com/gwasan/trio/releases/download/v0.5.6/trio-runtime-0.5.6.tgz
 pnpm exec trio add team payments --web-stack nextjs --api-stack nestjs
 # One area only: pnpm exec trio add team ledger --stack nextjs
 # Corepack's pnpm 12 file has no shebang. Turbo execs pnpm, so the app launcher has to come first.
@@ -214,7 +214,7 @@ exit "$code"
 
 The portal chat panel posts to that team's chief of staff. The reply comes from the chief of staff agent. The portal uses the fake provider and does not call a paid model.
 
-In `example-app`, the app that block created, these three commands use the release just installed: [trio-0.5.5.tgz](https://github.com/gwasan/trio/releases/download/v0.5.5/trio-0.5.5.tgz), [trio-runtime-0.5.5.tgz](https://github.com/gwasan/trio/releases/download/v0.5.5/trio-runtime-0.5.5.tgz), and [trio-gate-0.5.5.tgz](https://github.com/gwasan/trio/releases/download/v0.5.5/trio-gate-0.5.5.tgz). `pnpm exec trio` is that CLI.
+In `example-app`, the app that block created, these three commands use the release just installed: [trio-0.5.6.tgz](https://github.com/gwasan/trio/releases/download/v0.5.6/trio-0.5.6.tgz), [trio-runtime-0.5.6.tgz](https://github.com/gwasan/trio/releases/download/v0.5.6/trio-runtime-0.5.6.tgz), and [trio-gate-0.5.6.tgz](https://github.com/gwasan/trio/releases/download/v0.5.6/trio-gate-0.5.6.tgz). `pnpm exec trio` is that CLI.
 
 Start the portal, the payments web app, and the payments API, and leave them running. Ports are in `config/dev-ports.yaml`. `trio add team` fills `teams.payments.web` and `teams.payments.api`. Next.js and the NestJS API read `PORT`.
 
