@@ -58,6 +58,7 @@ test("a generated path-ownership workspace passes pnpm gate", () => {
     write(dir, "config/teams/team-a/team.yaml", teamYaml("team-a", "billing", "team-c"));
     write(dir, "config/teams/team-b/team.yaml", teamYaml("team-b", "support", "team-c"));
     write(dir, "config/teams/team-c/team.yaml", teamYaml("team-c", "shared", "team-c"));
+    write(dir, "config/teams/team-a/charter.md", "# Team A\n");
     const configPath = join(dir, "trio.config.yaml");
     const config = parse(readFileSync(configPath, "utf8")) as Record<string, unknown>;
     config.defaultOwner = "team-c";
