@@ -151,7 +151,7 @@ async function buildShipments(root: string, prompts: string[], firstPath = "/api
     root,
     team,
     builderProvider(
-      { reply: "Plan.", options: [{ id: "page", label: "Alpha page with shipments data", detail: "Show shipments data from GET /api/v1/shipments." }] },
+      { reply: "Plan.", options: [{ id: "page", label: team === "alpha" ? "Alpha page with shipments data" : "Team page with shipments data", detail: "Show shipments data from GET /api/v1/shipments." }] },
       [
         [{ path: "apps/web/app/" + team + "/page.tsx", content: page(firstPath) }],
         [{ path: "apps/web/app/" + team + "/page.tsx", content: page("/items") }],
@@ -160,7 +160,7 @@ async function buildShipments(root: string, prompts: string[], firstPath = "/api
       prompts,
     ),
   );
-  await handleChat(alpha, "chief-of-staff", "Build the alpha page that shows GET /api/v1/shipments");
+  await handleChat(alpha, "chief-of-staff", "Build the " + team + " page that shows GET /api/v1/shipments");
   const plan = cards(alpha).filter((card) => card.purpose === "plan").at(-1);
   assert.ok(plan, chatText(alpha));
   const choice = plan.options.find((option) => option.id !== "hold" && !option.id.startsWith("adjust"))!;
