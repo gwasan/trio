@@ -14,9 +14,10 @@ import { defaultBotsFor, knownBotIds, slugBotId } from "./bots.ts";
 import { loadWorkspaceTargetRepos } from "./config.ts";
 import { loadProductPolicyFile } from "./policy.ts";
 import { customBotCard, deployCard, handoffCard, handoffTargetCard, planCard, steppedCard } from "./cards.ts";
-import { extractJsonObject } from "./generate.ts";
+import { changedSinceSnapshot, checkoutFileSnapshot, extractJsonObject } from "./generate.ts";
 import {
-  completeIncomingRequests,
+  completeFulfilledRequests,
+  listScopeRepoFiles,
   pendingIncomingRequests,
   dependenciesFrom,
   incomingRequestText,
@@ -433,17 +434,19 @@ function chatPrompt(ctx: EngineContext, bot: string, text: string): string {
 export type ModelChat = {
   readonly reply: string;
   readonly diagram?: string;
-  readonly options?: readonly { id: string; label: string; detail?: string }[];
+  readonly options?: readonly { id: string; label: string; detail?: string; paths?: readonly string[] }[];
 };
 
-function optionFromUnknown(item: unknown): { id: string; label: string; detail?: string } | undefined {
+function optionFromUnknown(item: unknown): { id: string; label: string; detail?: string; paths?: readonly string[] } | undefined {
   if (typeof item !== "object" || item === null) return undefined;
-  const option = item as { id?: unknown; label?: unknown; detail?: unknown };
+  const option = item as { id?: unknown; label?: unknown; detail?: unknown; paths?: unknown };
   if (typeof option.id !== "string" || typeof option.label !== "string") return undefined;
+  const paths = Array.isArray(option.paths) ? option.paths.filter((entry): entry is string => typeof entry === "string" && entry.trim() !== "") : [];
   return {
     id: option.id,
     label: option.label,
     ...(typeof option.detail === "string" ? { detail: option.detail } : {}),
+    ...(paths.length > 0 ? { paths } : {}),
   };
 }
 
@@ -537,10 +540,10 @@ function sliceBalanced(text: string, start: number): string | undefined {
   return undefined;
 }
 
-function extractCompleteOptions(raw: string): { id: string; label: string; detail?: string }[] {
+function extractCompleteOptions(raw: string): { id: string; label: string; detail?: string; paths?: readonly string[] }[] {
   const marker = /"options"\s*:\s*\[/.exec(raw);
   if (marker === null) return [];
-  const options: { id: string; label: string; detail?: string }[] = [];
+  const options: { id: string; label: string; detail?: string; paths?: readonly string[] }[] = [];
   let index = marker.index + marker[0].length;
   while (index < raw.length) {
     while (index < raw.length && /[\s,]/.test(raw[index] ?? "")) index += 1;
@@ -624,10 +627,10 @@ function optionFitScore(
   return score;
 }
 
-export function rankPlanOptions(
-  options: readonly { id: string; label: string; detail?: string }[],
+export function rankPlanOptions<T extends { id: string; label: string; detail?: string; paths?: readonly string[] }>(
+  options: readonly T[],
   request: string,
-): { id: string; label: string; detail?: string }[] {
+): T[] {
   return [...options].sort((left, right) => optionFitScore(right, request) - optionFitScore(left, request));
 }
 
@@ -638,7 +641,7 @@ function renderModeledReply(modeled: ModelChat | undefined, fallback: string, ca
 }
 
 function rankedOptions(
-  items: readonly { id: string; label: string; detail?: string }[],
+  items: readonly { id: string; label: string; detail?: string; paths?: readonly string[] }[],
 ): OptionCard["options"] {
   return items.map((item, index) => ({
     id: item.id,
@@ -646,6 +649,7 @@ function rankedOptions(
     rank: index + 1,
     recommended: index === 0,
     ...(item.detail === undefined ? {} : { detail: item.detail }),
+    ...(item.paths === undefined || item.paths.length === 0 ? {} : { paths: [...item.paths] }),
   }));
 }
 
@@ -930,12 +934,14 @@ function scopeRoots(ctx: EngineContext): string[] {
 }
 
 function scopePlanCard(ctx: EngineContext, card: OptionCard, goal: string): { readonly card: OptionCard; readonly notes: readonly string[] } {
-  const scope = loadTeamScope(ctx.team, scopeRoots(ctx));
+  const roots = scopeRoots(ctx);
+  const scope = loadTeamScope(ctx.team, roots);
   if (scope.teams.length < 2) return { card, notes: [] };
-  const filtered = scopePlanOptions(scope, card.options);
-  const requests = planningDependencies(scope, goal, filtered.owners);
+  const checkoutRoots = productRoots(ctx);
+  const repoFiles = listScopeRepoFiles(checkoutRoots.length > 0 ? checkoutRoots : [ctx.targetRoot]);
+  const filtered = scopePlanOptions(scope, card.options, repoFiles);
+  const requests = planningDependencies(scope, goal, repoFiles, filtered.outOfScopeByOwner);
   if (requests.length > 0) {
-    const roots = scopeRoots(ctx);
     recordDependencies(roots[roots.length - 1] ?? memoryDataDir(ctx), memoryDataDir(ctx), requests);
   }
   const notes = [...filtered.dependencies];
@@ -943,7 +949,12 @@ function scopePlanCard(ctx: EngineContext, card: OptionCard, goal: string): { re
     if (!notes.some((note) => note.includes("team " + item.ownerTeam))) notes.push(item.message);
   }
   if (filtered.dependencies.length === 0) return { card, notes };
-  let kept: { id: string; label: string; detail?: string }[] = filtered.kept.map((option) => ({ id: option.id, label: option.label, ...(option.detail === undefined ? {} : { detail: option.detail }) }));
+  let kept: { id: string; label: string; detail?: string; paths?: string[] }[] = filtered.kept.map((option) => ({
+    id: option.id,
+    label: option.label,
+    ...(option.detail === undefined ? {} : { detail: option.detail }),
+    ...(option.paths === undefined ? {} : { paths: [...option.paths] }),
+  }));
   if (!kept.some((option) => !isPlanHold(option.id, { ...option, rank: 1, recommended: false }) && !isPlanAdjust(option.id, { ...option, rank: 1, recommended: false }))) {
     kept = [
       {
@@ -1164,6 +1175,18 @@ function findCard(store: TeamStore, bot: string, id: string): OptionCard | undef
   return undefined;
 }
 
+function deliveryAccepted(task: ReturnType<TeamStore["listTasks"]>[number] | undefined): boolean {
+  if (task === undefined || task.status === "qa-failed") return false;
+  if (typeof task.qaEvidence !== "string" || task.qaEvidence === "") return true;
+  try {
+    const checks = JSON.parse(task.qaEvidence) as { name?: unknown; ok?: unknown }[];
+    if (!Array.isArray(checks)) return true;
+    return !checks.some((item) => (item.name === "generate" || item.name === "generated-tests" || item.name === "path-ownership") && item.ok === false);
+  } catch {
+    return false;
+  }
+}
+
 async function runDelivery(
   ctx: EngineContext,
   request: string,
@@ -1171,11 +1194,15 @@ async function runDelivery(
   taskTitle = humanGoal,
   plan?: OptionCard,
 ): Promise<void> {
+  const repos = persistedDeliveryRepos(ctx, plan, humanGoal);
+  const root = planningRoot(ctx, repos);
+  const before = root !== undefined && existsSync(root) ? checkoutFileSnapshot(root) : undefined;
   await deliverAndReport(ctx, request, humanGoal, taskTitle, plan);
   reportOutgoing(ctx);
   const latest = ctx.store.listTasks().slice().sort((left, right) => String(right.updatedAt ?? "").localeCompare(String(left.updatedAt ?? "")))[0];
-  if (latest !== undefined && latest.status !== "qa-failed" && pendingIncomingRequests(memoryDataDir(ctx), ctx.team).length > 0) {
-    completeIncomingRequests(memoryDataDir(ctx), ctx.team);
+  if (deliveryAccepted(latest) && pendingIncomingRequests(memoryDataDir(ctx), ctx.team).length > 0) {
+    const changed = root !== undefined && before !== undefined && existsSync(root) ? changedSinceSnapshot(root, before) : [];
+    completeFulfilledRequests(memoryDataDir(ctx), ctx.team, changed, root);
   }
 }
 

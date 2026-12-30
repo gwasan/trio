@@ -441,6 +441,27 @@ function listCheckoutFiles(root: string, limit = 200): string[] {
   return files;
 }
 
+function listAllCheckoutFiles(root: string): string[] {
+  const files: string[] = [];
+  const stack = [root];
+  while (stack.length > 0) {
+    const dir = stack.pop();
+    if (dir === undefined) continue;
+    if (!existsSync(dir)) continue;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === "node_modules" || entry.name === ".git" || entry.name === "dist" || entry.name === ".next") continue;
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        stack.push(path);
+        continue;
+      }
+      files.push(relative(root, path).replaceAll("\\", "/"));
+    }
+  }
+  files.sort();
+  return files;
+}
+
 function snippetExcluded(file: string): boolean {
   return file === "scripts/trio-product-gate.mjs" || file.startsWith(".trio-delivery/") || file.startsWith(".github/");
 }
@@ -595,7 +616,12 @@ function isDefaultBranch(root: string): boolean {
   return branch === "" || branch === "HEAD" || branch === "main" || branch === "master";
 }
 
-function restoreBaseline(root: string, before: ReadonlyMap<string, string>): void {
+function bytesEqual(left: Uint8Array | undefined, right: Uint8Array | undefined): boolean {
+  if (left === undefined || right === undefined) return left === right;
+  return Buffer.compare(left, right) === 0;
+}
+
+export function restoreBaseline(root: string, before: ReadonlyMap<string, Uint8Array>): void {
   const after = checkoutFileSnapshot(root);
   for (const [path, content] of after) {
     if (path.startsWith(".trio-delivery/")) continue;
@@ -603,7 +629,7 @@ function restoreBaseline(root: string, before: ReadonlyMap<string, string>): voi
     if (prev === undefined) {
       const full = join(root, path);
       if (existsSync(full)) unlinkSync(full);
-    } else if (prev !== content) {
+    } else if (!bytesEqual(prev, content)) {
       const full = join(root, path);
       mkdirSync(dirname(full), { recursive: true });
       writeFileSync(full, prev);
@@ -1876,23 +1902,19 @@ ${suite.out}` };
   return { ok: true, out: booted.out };
 }
 
-function checkoutFileSnapshot(root: string): Map<string, string> {
-  const snapshot = new Map<string, string>();
-  for (const path of listCheckoutFiles(root, 5000)) {
-    try {
-      snapshot.set(path, readFileSync(join(root, path), "utf8"));
-    } catch {
-      snapshot.set(path, "");
-    }
+export function checkoutFileSnapshot(root: string): Map<string, Uint8Array> {
+  const snapshot = new Map<string, Uint8Array>();
+  for (const path of listAllCheckoutFiles(root)) {
+    snapshot.set(path, readFileSync(join(root, path)));
   }
   return snapshot;
 }
 
-function changedSinceSnapshot(root: string, before: ReadonlyMap<string, string>): string[] {
+export function changedSinceSnapshot(root: string, before: ReadonlyMap<string, Uint8Array>): string[] {
   const after = checkoutFileSnapshot(root);
   const changed = new Set<string>();
   for (const [path, content] of after) {
-    if (before.get(path) !== content) changed.add(path);
+    if (!bytesEqual(before.get(path), content)) changed.add(path);
   }
   for (const path of before.keys()) {
     if (!after.has(path)) changed.add(path);
