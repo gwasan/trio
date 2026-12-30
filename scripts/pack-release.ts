@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -88,7 +88,35 @@ function buildTarHeader(fullPath: string, size: number, mode: number, mtime: num
   return header;
 }
 
-function normalizeTarball(tgzPath: string, mtime: number): void {
+function gitFileModes(): Map<string, number> {
+  const listing = execFileSync("git", ["ls-files", "-s", "-z"], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const modes = new Map<string, number>();
+  for (const entry of listing.split("\0")) {
+    if (entry === "") continue;
+    const tab = entry.indexOf("\t");
+    if (tab < 0) continue;
+    const gitMode = entry.slice(0, tab).split(" ")[0] ?? "";
+    modes.set(entry.slice(tab + 1), gitMode === "100755" ? 0o755 : 0o644);
+  }
+  return modes;
+}
+
+function packagedFileMode(name: string, modes: ReadonlyMap<string, number>): number {
+  const rel = name.startsWith("package/") ? name.slice("package/".length) : name;
+  const candidates = [rel];
+  if (rel.endsWith(".js")) {
+    const base = rel.slice(0, -3);
+    candidates.push(base + ".ts", "platform/agent-runtime/src/" + base + ".ts");
+    if (rel.startsWith("agent/")) candidates.push("spikes/runtime/src/" + base.slice("agent/".length) + ".ts");
+  }
+  for (const candidate of candidates) {
+    const mode = modes.get(candidate);
+    if (mode !== undefined) return mode;
+  }
+  return 0o644;
+}
+
+function normalizeTarball(tgzPath: string, mtime: number, modes: ReadonlyMap<string, number>): void {
   const raw = gunzipSync(readFileSync(tgzPath));
   const entries: { name: string; mode: number; content: Buffer }[] = [];
   let offset = 0;
@@ -106,7 +134,6 @@ function normalizeTarball(tgzPath: string, mtime: number): void {
     const rawName = readTarString(block, 0, 100);
     const prefix = readTarString(block, 345, 500);
     const headerPath = prefix !== "" ? prefix + "/" + rawName : rawName;
-    const mode = Number.parseInt(readTarString(block, 100, 108).trim(), 8) || 0o644;
     const size = Number.parseInt(readTarString(block, 124, 136).trim(), 8) || 0;
     const typeFlag = block[156] ?? 0;
     const dataStart = offset + 512;
@@ -124,8 +151,7 @@ function normalizeTarball(tgzPath: string, mtime: number): void {
     const name = pendingPath ?? headerPath;
     pendingPath = undefined;
     if (typeFlag !== 0x30 && typeFlag !== 0) continue;
-    const normalizedMode = (mode & 0o100) !== 0 ? 0o755 : 0o644;
-    entries.push({ name, mode: normalizedMode, content });
+    entries.push({ name, mode: packagedFileMode(name, modes), content });
   }
   entries.sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
   const chunks: Buffer[] = [];
@@ -316,6 +342,10 @@ function packStamp(): string {
     }
   };
   walk(root);
+  for (const [path, mode] of gitFileModes()) {
+    hash.update(path);
+    hash.update(String(mode));
+  }
   return hash.digest("hex");
 }
 
@@ -345,7 +375,8 @@ stageRuntime(runtime);
 run("pnpm", ["pack", "--pack-destination", destination], root);
 run("pnpm", ["pack", "--pack-destination", destination], runtime);
 run("pnpm", ["pack", "--pack-destination", destination], gate);
-for (const name of releaseNames) normalizeTarball(join(destination, name), fixedMtime);
+const gitModes = gitFileModes();
+for (const name of releaseNames) normalizeTarball(join(destination, name), fixedMtime, gitModes);
 rmSync(stage, { recursive: true, force: true });
 mkdirSync(cache, { recursive: true });
 for (const name of releaseNames) cpSync(join(destination, name), join(cache, name));

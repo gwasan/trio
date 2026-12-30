@@ -23,7 +23,7 @@ import { formatCharterContext, loadResolvedCharter, writeCharterSnapshot } from 
 import { supportsToolCalling, type GateEvaluation } from "./builder-driver.ts";
 import { resolveBuilderDriver, selectBuilderDriver } from "./opencode-driver.ts";
 import { emptyDeliveryProblems, extractFrontendCalls, isDeliveryMetadataPath, prepareSiblingContracts, siblingContractProblems } from "./sibling-contracts.ts";
-import { crossTeamDependencies, loadTeamScope, ownershipDependencies, recordDependencies, siblingScopeRoots, type CrossTeamDependency } from "./cross-team-dependency.ts";
+import { crossTeamDependencies, loadTeamScope, UnownedRouteError, ownershipDependencies, recordDependencies, siblingScopeRoots, type CrossTeamDependency } from "./cross-team-dependency.ts";
 import type { Call } from "./contract-analysis.ts";
 import { ownershipOverlapProblems, pathOwnershipProblems, pathOwnershipReadOnlyContext, preparePathOwnership, type PathOwnershipConfig } from "./path-ownership.ts";
 
@@ -2028,6 +2028,14 @@ async function generateProductWithToolLoop(input: {
     }
     return all;
   };
+  const checkDependencies = (): { readonly dependencies: CrossTeamDependency[]; readonly unowned?: string } => {
+    try {
+      return { dependencies: dependencyCheck() };
+    } catch (error) {
+      if (error instanceof UnownedRouteError) return { dependencies: [...error.dependencies], unowned: error.message };
+      throw error;
+    }
+  };
 
   const requestedPaths = requestedFilePaths([input.title, input.plan ?? ""].join("\n"));
   const adapter = resolveStackAdapter(input.stack, input.checkout);
@@ -2068,7 +2076,12 @@ async function generateProductWithToolLoop(input: {
     const changedNow = changedSinceSnapshot(input.checkout, baseline);
     const emptyProblems = emptyDeliveryProblems(input.checkout);
     const contractProblems = [...siblingContractProblems(input.checkout), ...pathOwnershipProblems(input.checkout, undefined, input.team)];
-    const dependencies = dependencyCheck();
+    const checked = checkDependencies();
+    const dependencies = checked.dependencies;
+    if (checked.unowned !== undefined) {
+      recordDependencies(input.checkout, input.dataDir, dependencies);
+      return { ok: false, stop: true, output: [...emptyProblems, ...contractProblems, checked.unowned, ...dependencies.map((item) => item.message)].join("\n") };
+    }
     if (dependencies.length > 0) {
       recordDependencies(input.checkout, input.dataDir, dependencies);
       return { ok: false, stop: true, output: [...emptyProblems, ...contractProblems, ...dependencies.map((item) => item.message)].join("\n") };
@@ -2283,6 +2296,14 @@ export async function generateProduct(input: {
     }
     return all;
   };
+  const checkDependencies = (): { readonly dependencies: CrossTeamDependency[]; readonly unowned?: string } => {
+    try {
+      return { dependencies: dependencyCheck() };
+    } catch (error) {
+      if (error instanceof UnownedRouteError) return { dependencies: [...error.dependencies], unowned: error.message };
+      throw error;
+    }
+  };
 
   const requestedPaths = requestedFilePaths([input.title, input.plan ?? ""].join("\\n"));
   for (let attempt = 0; attempt < MAX_GENERATION_ATTEMPTS; attempt += 1) {
@@ -2375,7 +2396,14 @@ export async function generateProduct(input: {
       const changedNow = changedSinceSnapshot(input.checkout, baseline);
       const emptyProblems = emptyDeliveryProblems(input.checkout);
       const contractProblems = [...siblingContractProblems(input.checkout), ...pathOwnershipProblems(input.checkout, undefined, input.team)];
-      const dependencies = dependencyCheck();
+      const checked = checkDependencies();
+      const dependencies = checked.dependencies;
+      if (checked.unowned !== undefined) {
+        recordDependencies(input.checkout, input.dataDir, dependencies);
+        lastError = [...emptyProblems, ...contractProblems, checked.unowned, ...dependencies.map((item) => item.message)].join("\n");
+        notes.push("Attempt " + String(n) + "/" + String(MAX_GENERATION_ATTEMPTS) + " failed: " + lastError);
+        break;
+      }
       if (dependencies.length > 0) {
         recordDependencies(input.checkout, input.dataDir, dependencies);
         lastError = [...emptyProblems, ...contractProblems, ...dependencies.map((item) => item.message)].join("\n");

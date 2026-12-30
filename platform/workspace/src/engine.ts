@@ -28,6 +28,7 @@ import {
   scopePlanOptions,
   scopePrompt,
   surfaceIncomingRequests,
+  UNOWNED_ROUTE_FAILURE,
 } from "./cross-team-dependency.ts";
 import { createHandoffIssue, featureRequirementTurns, isConversationalTurn, mergePullRequest, runEngineer, runQualityAssurance } from "./delivery.ts";
 import { buildCustomerFlowGraph, buildFlowGraph, customerFlowMermaid } from "./graph.ts";
@@ -1266,6 +1267,17 @@ async function deliverAndReport(
     issueUrl: engineered.issueUrl,
     pullUrl: engineered.pullUrl,
   });
+  const unownedErrors = new Set<string>();
+  for (const check of engineered.checks) {
+    if (check.name !== "generate" || check.ok) continue;
+    for (const line of check.detail.split("\n")) {
+      const start = line.indexOf("Fix: ");
+      if (start >= 0 && line.includes(UNOWNED_ROUTE_FAILURE)) unownedErrors.add(line.slice(start));
+    }
+  }
+  for (const error of unownedErrors) {
+    reply(ctx, "chief-of-staff", error, blocks({ kind: "status", payload: { state: "cross-team-request", taskId } }));
+  }
   reply(
     ctx,
     "engineer",

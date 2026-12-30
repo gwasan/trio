@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync,
 import { dirname, join, relative } from "node:path";
 
 import { loadConfiguredTeams, loadDefaultOwner, loadTargetRepos } from "./config.ts";
-import { backendCodeRoutes, backendContract, extractFrontendCalls, type Call, type Route } from "./contract-analysis.ts";
+import { backendCodeRoutes, backendContract, extractFrontendCalls, frontendOwnRoutes, type Call, type Route } from "./contract-analysis.ts";
 import { globMatches, PATH_OWNERSHIP_FILE, type PathOwnershipConfig, type SharedPathRule, type TeamPathOwner } from "./path-ownership.ts";
 import { discoverSiblingRoots, productSide, readOpenApi, readSiblingContractFile } from "./sibling-contracts.ts";
 
@@ -184,7 +184,7 @@ export function loadTeamScope(
   };
 }
 
-export function ownerOfPath(scope: TeamScope, filePath: string): string | undefined {
+function declaredOwnerOfPath(scope: TeamScope, filePath: string): string | undefined {
   const norm = normalizePath(filePath);
   for (const rule of scope.sharedPaths) {
     if (globMatches(rule.path, norm)) return rule.owner;
@@ -201,7 +201,11 @@ export function ownerOfPath(scope: TeamScope, filePath: string): string | undefi
     matches.sort((a, b) => b.specificity - a.specificity || (a.team === scope.team ? -1 : b.team === scope.team ? 1 : a.team.localeCompare(b.team)));
     return matches[0]!.team;
   }
-  return scope.defaultOwner;
+  return undefined;
+}
+
+export function ownerOfPath(scope: TeamScope, filePath: string): string | undefined {
+  return declaredOwnerOfPath(scope, filePath) ?? scope.defaultOwner;
 }
 
 function appNamesFromScope(scope: TeamScope, repoFiles: readonly string[]): string[] {
@@ -219,17 +223,19 @@ function appNamesFromScope(scope: TeamScope, repoFiles: readonly string[]): stri
   return [...names].sort();
 }
 
-export function routeOwner(
+type RouteOwnership = { readonly kind: "team"; readonly team: string } | { readonly kind: "self" } | { readonly kind: "none" };
+
+function routeOwnership(
   scope: TeamScope,
   routePath: string,
-  routes: readonly Route[] = [],
-  repoFiles: readonly string[] = [],
-): string | undefined {
+  routes: readonly Route[],
+  repoFiles: readonly string[],
+): RouteOwnership {
   for (const route of routes) {
     if (route.file !== undefined && pathMatches(route.path, routePath)) {
-      const owner = ownerOfPath(scope, route.file);
-      if (owner !== undefined && owner !== scope.team) return owner;
-      if (owner === scope.team) return undefined;
+      const owner = declaredOwnerOfPath(scope, route.file);
+      if (owner === scope.team) return { kind: "self" };
+      if (owner !== undefined) return { kind: "team", team: owner };
     }
   }
 
@@ -265,27 +271,36 @@ export function routeOwner(
       }
     }
   }
-  if (matched.length > 0) {
-    matched.sort((a, b) => b.specificity - a.specificity || a.team.localeCompare(b.team));
-    const best = matched[0]!;
-    return best.team === scope.team ? undefined : best.team;
-  }
+  if (matched.length === 0) return { kind: "none" };
+  matched.sort((a, b) => b.specificity - a.specificity || (a.team === scope.team ? -1 : b.team === scope.team ? 1 : a.team.localeCompare(b.team)));
+  const best = matched[0]!;
+  return best.team === scope.team ? { kind: "self" } : { kind: "team", team: best.team };
+}
 
+export function routeOwner(
+  scope: TeamScope,
+  routePath: string,
+  routes: readonly Route[] = [],
+  repoFiles: readonly string[] = [],
+): string | undefined {
+  const ownership = routeOwnership(scope, routePath, routes, repoFiles);
+  return ownership.kind === "team" ? ownership.team : undefined;
+}
+
+function isContractPath(path: string): boolean {
+  return /(?:^|\/)(?:api-contract|openapi)(?:\/|$|\.)/i.test(normalizePath(path));
+}
+
+export function contractOwner(scope: TeamScope): string | undefined {
+  const owners = new Set<string>();
   for (const rule of scope.sharedPaths) {
-    if (/(?:api-contract|openapi|contract)/i.test(rule.path) && rule.owner !== scope.team) {
-      return rule.owner;
-    }
+    if (isContractPath(rule.path)) owners.add(rule.owner);
   }
-
-  const otherBackendTeams = scope.backendTeams.filter((name) => name !== scope.team);
-  if (otherBackendTeams.length === 1 && !scope.backendTeams.includes(scope.team)) {
-    return otherBackendTeams[0];
+  for (const entry of scope.teams) {
+    if (entry.paths.some((pattern) => isContractPath(pattern))) owners.add(entry.team);
   }
-
-  if (scope.defaultOwner !== undefined && scope.defaultOwner !== scope.team) {
-    return scope.defaultOwner;
-  }
-  return undefined;
+  const others = [...owners].filter((team) => team !== scope.team).sort();
+  return others[0] ?? (owners.has(scope.team) ? scope.team : undefined);
 }
 
 function explicitPathsInText(text: string): string[] {
@@ -351,12 +366,8 @@ export function optionOutOfScopePaths(
     byOwner.get(owner)!.add(norm);
   };
 
-  if (option.paths !== undefined && option.paths.length > 0) {
+  if (option.paths !== undefined) {
     for (const path of option.paths) addPath(path);
-    return {
-      byOwner: new Map([...byOwner.entries()].map(([k, v]) => [k, [...v].sort()])),
-      uncovered: [...uncovered].sort(),
-    };
   }
 
   const text = option.label + " " + (option.detail ?? "");
@@ -623,6 +634,63 @@ function dependency(scope: TeamScope, owner: string, contract: string): CrossTea
   };
 }
 
+export const UNOWNED_ROUTE_FAILURE = "is missing and no team owns its route or the contract or openapi path";
+
+export class UnownedRouteError extends Error {
+  readonly dependencies: readonly CrossTeamDependency[];
+
+  constructor(message: string, dependencies: readonly CrossTeamDependency[]) {
+    super(message);
+    this.name = "UnownedRouteError";
+    this.dependencies = dependencies;
+  }
+}
+
+function workspacePackageNames(roots: readonly string[]): Set<string> {
+  const names = new Set<string>();
+  for (const root of roots) {
+    for (const rel of listScopeRepoFiles([root])) {
+      if (rel !== "package.json" && !rel.endsWith("/package.json")) continue;
+      try {
+        const parsed = JSON.parse(readFileSync(join(root, rel), "utf8")) as { name?: unknown };
+        if (typeof parsed.name === "string" && parsed.name !== "") names.add(parsed.name);
+      } catch {
+        continue;
+      }
+    }
+  }
+  return names;
+}
+
+function existingRoutePaths(roots: readonly string[], routes: readonly Route[]): string[] {
+  const paths = new Set<string>(routes.map((route) => route.path));
+  for (const root of roots) {
+    for (const route of frontendOwnRoutes(root)) paths.add(route.path);
+    for (const route of backendCodeRoutes(root)) paths.add(route.path);
+  }
+  return [...paths];
+}
+
+function contractDependency(scope: TeamScope, owner: string, contract: string): CrossTeamDependency {
+  return {
+    sourceTeam: scope.team,
+    ownerTeam: owner,
+    contract,
+    message:
+      "Cross-team dependency: " +
+      contract +
+      " is missing and no team owns its route. Team " +
+      owner +
+      " owns the contract path. Team " +
+      scope.team +
+      " stopped after this attempt instead of retrying or pointing the call at a different route. Ask team " +
+      owner +
+      " to define " +
+      contract +
+      " and give it an owner, then deliver again.",
+  };
+}
+
 export function crossTeamDependencies(input: {
   readonly checkout: string;
   readonly scope: TeamScope;
@@ -634,34 +702,73 @@ export function crossTeamDependencies(input: {
   if (scope.teams.length < 2) return [];
   const routes = backendRoutes(input.checkout, input.dataDir);
   if (routes.length === 0 && readSiblingContractFile(input.checkout) === undefined) return [];
-  const repoFiles = listScopeRepoFiles([input.checkout, ...siblingScopeRoots(input.checkout, input.dataDir)]);
+  const roots = [input.checkout, ...siblingScopeRoots(input.checkout, input.dataDir)];
+  const repoFiles = listScopeRepoFiles(roots);
   const found = new Map<string, CrossTeamDependency>();
+  const unowned = new Set<string>();
+  const contract = contractOwner(scope);
+  const consider = (method: string, path: string): void => {
+    const ownership = routeOwnership(scope, path, routes, repoFiles);
+    if (ownership.kind === "self") return;
+    const name = method + " " + path;
+    if (ownership.kind === "team") {
+      found.set(ownership.team + " " + name, dependency(scope, ownership.team, name));
+      return;
+    }
+    if (contract !== undefined) {
+      found.set(contract + " " + name, contractDependency(scope, contract, name));
+      return;
+    }
+    unowned.add(name);
+  };
   const current = extractFrontendCalls(input.checkout);
   const calls = [...current];
   for (const call of input.observedCalls ?? []) {
     if (!calls.some((item) => item.method === call.method && item.path === call.path)) calls.push(call);
   }
+  const ownRoutes = roots.flatMap((root) => frontendOwnRoutes(root));
   for (const call of calls) {
     if (served(routes, call)) continue;
-    const owner = routeOwner(scope, call.path, routes, repoFiles);
-    if (owner === undefined) continue;
-    const contract = call.method + " " + call.path;
-    found.set(owner + " " + contract, dependency(scope, owner, contract));
+    if (ownRoutes.some((route) => route.method === call.method && pathMatches(route.path, call.path))) continue;
+    consider(call.method, call.path);
   }
-  const requested = [...(input.requestText ?? "").matchAll(/(?:\b(GET|POST|PUT|PATCH|DELETE)\s+)?(\/[a-z0-9\-_/{}:.]+)/gi)];
-  for (const match of requested) {
+  const packages = workspacePackageNames(roots);
+  const existing = existingRoutePaths(roots, routes);
+  let text = input.requestText ?? "";
+  for (const name of [...packages].filter((item) => item.startsWith("@")).sort((a, b) => b.length - a.length)) {
+    let start = text.indexOf(name);
+    while (start >= 0) {
+      let end = start + name.length;
+      while (end < text.length && /[A-Za-z0-9_/-]/.test(text[end]!)) end += 1;
+      text = text.slice(0, start) + " ".repeat(end - start) + text.slice(end);
+      start = text.indexOf(name, end);
+    }
+  }
+  for (const match of text.matchAll(/(?:\b(GET|POST|PUT|PATCH|DELETE)\s+)?(\/[a-z0-9\-_/{}:.]+)/gi)) {
     const path = match[2]!.replace(/[.,;:]+$/, "");
     const method = (match[1] ?? "GET").toUpperCase();
+    const slash = (match.index ?? 0) + match[0].indexOf(path);
+    const before = slash > 0 ? text[slash - 1]! : "";
+    if (/[A-Za-z0-9_@.\/-]/.test(before)) continue;
+    if (existing.some((route) => pathMatches(route, path))) continue;
     if (served(routes, { method, path }) && match[1] !== undefined) continue;
     if (routes.some((route) => pathMatches(route.path, path))) continue;
     if (/\.[a-z0-9]+$/i.test(path) || path.startsWith("/apps/")) continue;
-    const owner = routeOwner(scope, path, routes, repoFiles);
-    if (owner === undefined) continue;
     if (calls.some((call) => pathMatches(path, call.path))) continue;
-    const contract = method + " " + path;
-    found.set(owner + " " + contract, dependency(scope, owner, contract));
+    consider(method, path);
   }
-  return [...found.values()];
+  const dependencies = [...found.values()];
+  if (unowned.size > 0) {
+    throw new UnownedRouteError(
+      "Fix: " +
+        [...unowned].sort().join(", ") +
+        " " +
+        UNOWNED_ROUTE_FAILURE +
+        ". Give the route an owner, or give packages/api-contract or the openapi path an owner, in path ownership, then deliver again.",
+      dependencies,
+    );
+  }
+  return dependencies;
 }
 
 function atomicWriteJson(targetPath: string, value: unknown): void {
