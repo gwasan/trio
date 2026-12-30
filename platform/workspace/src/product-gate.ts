@@ -627,7 +627,7 @@ export function productGateScript(stack = "node"): string {
     productGateScriptBody(stack)
       .replace("/*TRIO_CONTRACT_ANALYSIS*/", () => contractAnalysisSource())
       .replace("/*TRIO_TURBOREPO_LAYOUT*/", () => (stack === "nextjs" || stack === "nestjs" ? turborepoLayoutSource() : ""))
-      .replace("/*TRIO_PATH_OWNERSHIP*/", () => journeyLocationsSource() + "\n" + pathOwnershipSource()),
+      .replace("/*TRIO_PATH_OWNERSHIP*/", () => journeyLocationsSource() + "\n" + policySource() + "\n" + workflowSource() + "\n" + pathOwnershipSource()),
   );
 }
 
@@ -647,6 +647,28 @@ function turborepoLayoutSource(): string {
   const js = compiled ? source : ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, removeComments: true } }).outputText;
   const body = js.replace(/^export\s+/gm, "").replace(/^import\s[^;]*;\s*$/gm, "");
   return "const { TURBOREPO_LAYOUT, turborepoLayoutProblems } = (() => {\n" + body + "\nreturn { TURBOREPO_LAYOUT, turborepoLayoutProblems };\n})();";
+}
+
+function inlineModule(name: string): string {
+  const sourceUrl = new URL("./" + name + ".ts", import.meta.url);
+  const compiled = !existsSync(sourceUrl);
+  const source = readFileSync(compiled ? new URL("./" + name + ".js", import.meta.url) : sourceUrl, "utf8");
+  const js = compiled ? source : ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, removeComments: true } }).outputText;
+  return js.replace(/^export\s+/gm, "").replace(/^import\s[^;]*;\s*$/gm, "");
+}
+
+function policySource(): string {
+  return inlineModule("policy");
+}
+
+function workflowSource(): string {
+  const sourceUrl = new URL("./product-gate.ts", import.meta.url);
+  const compiled = !existsSync(sourceUrl);
+  const source = readFileSync(compiled ? new URL("./product-gate.js", import.meta.url) : sourceUrl, "utf8");
+  const js = compiled ? source : ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, removeComments: true } }).outputText;
+  const from = js.search(/^function qualitySteps\(/m);
+  const to = js.search(/^function writeIfDifferent\(/m);
+  return js.slice(from, to).replace(/^export /gm, "");
 }
 
 function pathOwnershipSource(): string {
@@ -1834,6 +1856,11 @@ jobs:
 ${extra === "" ? "" : `${extra}\n`}`;
 }
 
+function writeIfDifferent(path: string, content: string): void {
+  if (existsSync(path) && readFileSync(path, "utf8") === content) return;
+  writeFileSync(path, content);
+}
+
 export function attachProductGate(
   root: string,
   charterOrStack: readonly { type: string; title: string; content: string }[] | string = [],
@@ -1852,12 +1879,12 @@ export function attachProductGate(
   if (snapshot !== undefined) written.push(snapshot);
   const workflowPath = join(root, ".github/workflows/trio-product-gate.yml");
   mkdirSync(dirname(workflowPath), { recursive: true });
-  writeFileSync(workflowPath, workflowText(policy.qualityTools));
+  writeIfDifferent(workflowPath, workflowText(policy.qualityTools));
   written.push(".github/workflows/trio-product-gate.yml");
 
   const scriptPath = join(root, "scripts/trio-product-gate.mjs");
   mkdirSync(dirname(scriptPath), { recursive: true });
-  writeFileSync(scriptPath, productGateScript(adapter.id));
+  writeIfDifferent(scriptPath, productGateScript(adapter.id));
   written.push("scripts/trio-product-gate.mjs");
 
   const pkgPath = join(root, "package.json");
@@ -1867,7 +1894,7 @@ export function attachProductGate(
       const scripts = { ...(pkg.scripts ?? {}) };
       if (typeof scripts.test !== "string" || scripts.test.trim() === "") scripts.test = "node --test";
       scripts.gate = "npm test && node scripts/trio-product-gate.mjs";
-      writeFileSync(pkgPath, `${JSON.stringify({ ...pkg, scripts }, null, 2)}\n`);
+      writeIfDifferent(pkgPath, `${JSON.stringify({ ...pkg, scripts }, null, 2)}\n`);
       written.push("package.json");
     } catch {
       return written;
