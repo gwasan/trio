@@ -300,7 +300,7 @@ export function contractOwner(scope: TeamScope): string | undefined {
     if (entry.paths.some((pattern) => isContractPath(pattern))) owners.add(entry.team);
   }
   const others = [...owners].filter((team) => team !== scope.team).sort();
-  return others[0] ?? (owners.has(scope.team) ? scope.team : undefined);
+  return others[0];
 }
 
 function explicitPathsInText(text: string): string[] {
@@ -715,7 +715,7 @@ export function crossTeamDependencies(input: {
       found.set(ownership.team + " " + name, dependency(scope, ownership.team, name));
       return;
     }
-    if (contract !== undefined) {
+    if (contract !== undefined && contract !== scope.team) {
       found.set(contract + " " + name, contractDependency(scope, contract, name));
       return;
     }
@@ -805,13 +805,23 @@ function readRecordsStrict(path: string): SharedRecord[] {
   return parsed;
 }
 
+function assertNoSelfRequests(records: readonly CrossTeamDependency[]): void {
+  for (const item of records) {
+    if (item.sourceTeam === item.ownerTeam) {
+      throw new Error("Fix: team " + item.sourceTeam + " cannot raise a cross-team request to itself (" + item.contract + "). Give this work to another team, then deliver again.");
+    }
+  }
+}
+
 export function recordCrossTeamDependencies(checkout: string, dependencies: readonly CrossTeamDependency[]): string {
+  assertNoSelfRequests(dependencies);
   const path = join(checkout, CROSS_TEAM_DEPENDENCY_FILE);
   const previous = readRecordsStrict(path);
   const merged = [...previous];
   for (const item of dependencies) {
     if (!merged.some((entry) => entry.ownerTeam === item.ownerTeam && entry.contract === item.contract)) merged.push(item);
   }
+  assertNoSelfRequests(merged);
   atomicWriteJson(path, merged);
   return path;
 }
@@ -821,6 +831,7 @@ function readShared(dataDir: string): SharedRecord[] {
 }
 
 function writeShared(dataDir: string, records: readonly SharedRecord[]): void {
+  assertNoSelfRequests(records);
   atomicWriteJson(join(dataDir, SHARED_CROSS_TEAM_FILE), records);
 }
 
@@ -830,6 +841,7 @@ function sameRequest(a: CrossTeamDependency, b: CrossTeamDependency): boolean {
 
 export function recordDependencies(checkout: string, dataDir: string | undefined, dependencies: readonly CrossTeamDependency[]): void {
   if (dependencies.length === 0) return;
+  assertNoSelfRequests(dependencies);
   recordCrossTeamDependencies(checkout, dependencies);
   if (dataDir === undefined || dataDir === "") return;
   const records = readShared(dataDir);

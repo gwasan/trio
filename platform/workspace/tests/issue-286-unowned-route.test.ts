@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -10,6 +10,9 @@ import { openTeamStore } from "../../team-store/src/index.ts";
 import { loadTargetRepos } from "../src/config.ts";
 import {
   crossTeamDependencies,
+  CROSS_TEAM_DEPENDENCY_FILE,
+  recordCrossTeamDependencies,
+  recordDependencies,
   UnownedRouteError,
   listScopeRepoFiles,
   loadTeamScope,
@@ -143,16 +146,16 @@ const page = (path: string): string =>
   path +
   '");\n  const data = await response.json();\n  return <h1>{String(data.title ?? "")}</h1>;\n}\n';
 
-async function buildShipments(root: string, prompts: string[], firstPath = "/api/v1/shipments"): Promise<EngineContext> {
+async function buildShipments(root: string, prompts: string[], firstPath = "/api/v1/shipments", team = "alpha"): Promise<EngineContext> {
   const alpha = context(
     root,
-    "alpha",
+    team,
     builderProvider(
       { reply: "Plan.", options: [{ id: "page", label: "Alpha page with shipments data", detail: "Show shipments data from GET /api/v1/shipments." }] },
       [
-        [{ path: "apps/web/app/alpha/page.tsx", content: page(firstPath) }],
-        [{ path: "apps/web/app/alpha/page.tsx", content: page("/items") }],
-        [{ path: "apps/web/app/alpha/page.tsx", content: page("/api/v1/items") }],
+        [{ path: "apps/web/app/" + team + "/page.tsx", content: page(firstPath) }],
+        [{ path: "apps/web/app/" + team + "/page.tsx", content: page("/items") }],
+        [{ path: "apps/web/app/" + team + "/page.tsx", content: page("/api/v1/items") }],
       ],
       prompts,
     ),
@@ -284,5 +287,55 @@ test("#286 planner combines declared option paths with paths found in the option
     assert.deepEqual([...result.outOfScopeByOwner.keys()].sort(), ["alpha", "beta"]);
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("#286 contract owner delivering an unowned missing route fails closed without a request to itself", async () => {
+  for (const team of ["architect", "alpha"]) {
+    const root = workspace(team === "alpha" ? { contractOwner: false } : {});
+    try {
+      const repo = join(root, "products/web");
+      if (team === "architect") {
+        write(root, "config/teams/architect/team.yaml", teamYaml(["packages/api-contract/**", "apps/web/app/architect/**", "apps/web/tests/architect/**"]));
+      } else {
+        write(root, "config/teams/alpha/team.yaml", teamYaml(["apps/web/app/alpha/**", "apps/web/tests/alpha/**", "apps/api/src/alpha/**", "packages/api-contract/**"]));
+      }
+      const prompts: string[] = [];
+      const ctx = await buildShipments(root, prompts, "/api/v1/shipments", team);
+      assert.equal(attempts(prompts), 1, chatText(ctx));
+      const files = [join(repo, CROSS_TEAM_DEPENDENCY_FILE), join(root, "data", SHARED_CROSS_TEAM_FILE)];
+      const checkNoSelf = (path: string): void => {
+        if (!existsSync(path)) return;
+        const records = JSON.parse(readFileSync(path, "utf8")) as { sourceTeam: string; ownerTeam: string }[];
+        assert.deepEqual(records.filter((item) => item.sourceTeam === item.ownerTeam), [], path);
+      };
+      for (const path of files) checkNoSelf(path);
+      const walk = (dir: string): void => {
+        for (const entry of readdirSync(dir, { withFileTypes: true })) {
+          if (entry.name === ".git" || entry.name === "node_modules") continue;
+          const full = join(dir, entry.name);
+          if (entry.isDirectory()) walk(full);
+          else if (entry.name === "cross-team-dependencies.json" || entry.name === SHARED_CROSS_TEAM_FILE) checkNoSelf(full);
+        }
+      };
+      walk(root);
+      const message = "Fix: GET /api/v1/shipments is missing and no team owns its route or the contract or openapi path";
+      assert.equal(chatText(ctx).includes(message), true, chatText(ctx));
+      assert.equal(chatText(ctx).includes("Ask team " + team + " to define"), false, chatText(ctx));
+      const evidence = ctx.store.listTasks().map((task) => task.qaEvidence ?? "").join("\n");
+      assert.equal(evidence.includes(message), true, evidence);
+      assert.match(evidence, /Attempt 1\/3 failed/);
+      assert.doesNotMatch(evidence, /Attempt 2\//);
+
+      const valid = { sourceTeam: "beta", ownerTeam: "architect", contract: "GET /api/v1/shipments", message: "Request" };
+      const self = { ...valid, sourceTeam: "architect" };
+      recordDependencies(repo, join(root, "data"), [valid]);
+      const before = files.map((path) => readFileSync(path, "utf8"));
+      assert.throws(() => recordCrossTeamDependencies(repo, [valid, self]), /Fix: team architect cannot raise a cross-team request to itself/);
+      assert.throws(() => recordDependencies(repo, join(root, "data"), [valid, self]), /Fix: team architect cannot raise a cross-team request to itself/);
+      assert.deepEqual(files.map((path) => readFileSync(path, "utf8")), before);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   }
 });
