@@ -1,3 +1,4 @@
+import { frontendContextTestPaths } from "./journey-locations.ts";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
@@ -156,7 +157,7 @@ function contextTestPaths(paths: readonly string[]): string[] {
     const context = parts[3]!;
     if (!/^[a-z][a-z0-9-]*$/.test(context)) continue;
     if (parts[2] === 'app') {
-      extra.push('apps/' + app + '/tests/' + context + '/**', 'apps/' + app + '/e2e/' + context + '/**');
+      extra.push(...frontendContextTestPaths(app, context));
     } else if (parts[2] === 'src') {
       extra.push('apps/' + app + '/tests/' + context + '/**', 'apps/' + app + '/test/' + context + '/**');
     }

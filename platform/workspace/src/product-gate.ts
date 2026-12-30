@@ -7,6 +7,7 @@ import { dirname, join, relative } from "node:path";
 import { readCharterSnapshot, writeCharterSnapshot } from "./charter.ts";
 import ts from "typescript";
 import { resolveStackAdapter } from "./adapters/index.ts";
+import { journeyLocationsSource } from "./journey-locations.ts";
 import { turborepoCharterEntries } from "./turborepo-layout.ts";
 import { loadProductPolicyFile, type QualityTools } from "./policy.ts";
 
@@ -43,7 +44,7 @@ function isTestFile(root: string, path: string): boolean {
   const base = rel.split("/").at(-1) ?? rel;
   if (/\.(?:test|spec)\./i.test(base)) return true;
   if (/^test\.(?:js|mjs|cjs|ts)$/i.test(base)) return true;
-  return /(?:^|\/)tests?\//.test(rel);
+  return /(?:^|\/)(?:tests?|e2e)\//.test(rel);
 }
 
 function isNextjsDir(dir: string): boolean {
@@ -626,7 +627,7 @@ export function productGateScript(stack = "node"): string {
     productGateScriptBody(stack)
       .replace("/*TRIO_CONTRACT_ANALYSIS*/", () => contractAnalysisSource())
       .replace("/*TRIO_TURBOREPO_LAYOUT*/", () => (stack === "nextjs" || stack === "nestjs" ? turborepoLayoutSource() : ""))
-      .replace("/*TRIO_PATH_OWNERSHIP*/", () => pathOwnershipSource()),
+      .replace("/*TRIO_PATH_OWNERSHIP*/", () => journeyLocationsSource() + "\n" + pathOwnershipSource()),
   );
 }
 
@@ -829,7 +830,7 @@ function isGitRepo() {
 }
 
 function isTestPath(rel) {
-  return new RegExp("(?:^|/)tests?/").test(rel) || new RegExp("\\\\.(?:test|spec)\\\\.", "i").test(rel);
+  return new RegExp("(?:^|/)(?:tests?|e2e)/").test(rel) || new RegExp("\\\\.(?:test|spec)\\\\.", "i").test(rel);
 }
 
 function isGatePath(rel) {
@@ -1730,9 +1731,15 @@ try {
     }
   }
   if (existsSync(join(root, "pnpm-workspace.yaml")) && existsSync(join(root, "apps"))) {
+    const strayJourneySpecs = files
+      .map((file) => relative(root, file).replaceAll("\\\\", "/"))
+      .filter((rel) => trioIsAnyJourneySpecPath(rel) && !trioIsRunJourneySpecPath(rel, true));
+    if (strayJourneySpecs.length > 0) {
+      fail("Fix: journey spec outside the Playwright run locations (apps/<app>/{" + TRIO_JOURNEY_SPEC_DIRS.join(",") + "}/**/*.{spec,journey}.{ts,tsx,js,mjs}): " + strayJourneySpecs.join(", ") + ". Move it into a run location so the gate executes it.");
+    }
     const journeySpecs = files.filter((file) => {
       const rel = relative(root, file).replaceAll("\\\\", "/");
-      return /^apps\\/[^/]+\\/.*tests?\\/.*\\.(?:spec|journey)\\.(?:ts|tsx|js|mjs)$/.test(rel) && /@playwright\\/test/.test(readFileSync(file, "utf8"));
+      return trioIsRunJourneySpecPath(rel, true) && /@playwright\\/test/.test(readFileSync(file, "utf8"));
     });
     if (journeySpecs.length > 0) {
       const appDirs = [...new Set(journeySpecs.map((file) => relative(root, file).replaceAll("\\\\", "/").split("/").slice(0, 2).join("/")))];
@@ -1747,7 +1754,7 @@ try {
         mkdirSync(dirname(configPath), { recursive: true });
         const specs = journeySpecs.filter((file) => relative(root, file).replaceAll("\\\\", "/").startsWith(appRel + "/"));
         const configRequire = existsSync(join(appDir, "node_modules/@playwright/test")) ? join(appDir, "node_modules/@playwright/test") : join(root, "node_modules/@playwright/test");
-        writeFileSync(configPath, "const { defineConfig } = require(" + JSON.stringify(configRequire) + ");\\nmodule.exports = defineConfig({\\n  testDir: " + JSON.stringify(appDir) + ",\\n  testMatch: " + JSON.stringify(specs.map((file) => relative(appDir, file).replaceAll("\\\\", "/"))) + ",\\n  reporter: [[\\"list\\"]],\\n  outputDir: " + JSON.stringify(join(process.env.TMPDIR || "/tmp", "trio-playwright-results-" + process.pid)) + ",\\n  projects: [{ name: \\"mobile-390\\", use: { viewport: { width: 390, height: 844 } } }],\\n  use: { baseURL: \\"http://127.0.0.1:" + port + "\\" },\\n});\\n");
+        writeFileSync(configPath, "const { defineConfig } = require(" + JSON.stringify(configRequire) + ");\\nmodule.exports = defineConfig({\\n  testDir: " + JSON.stringify(appDir) + ",\\n  testMatch: " + JSON.stringify(trioJourneyTestMatchPatterns()) + ",\\n  reporter: [[\\"list\\"]],\\n  outputDir: " + JSON.stringify(join(process.env.TMPDIR || "/tmp", "trio-playwright-results-" + process.pid)) + ",\\n  projects: [{ name: \\"mobile-390\\", use: { viewport: { width: 390, height: 844 } } }],\\n  use: { baseURL: \\"http://127.0.0.1:" + port + "\\" },\\n});\\n");
         const ran = spawnSync(process.execPath, [cli, "test", "--config", configPath], { cwd: appDir, encoding: "utf8", timeout: 300000, env: { ...process.env, CI: "1" } });
         const output = String(ran.stdout || "") + String(ran.stderr || "");
         if (ran.status !== 0) {

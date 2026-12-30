@@ -1,3 +1,4 @@
+import { FRONTEND_JOURNEY_DIRS, journeyTestMatchPatterns } from "../journey-locations.ts";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -108,9 +109,17 @@ if (existsSync(nextPkgPath)) {
     }
   }
 }
+const journeyMonorepo = existsSync(join(root, "pnpm-workspace.yaml")) && existsSync(join(root, "apps"));
+const strayJourneySpecs = files
+  .map((file) => relative(root, file).replaceAll("\\", "/"))
+  .filter((rel) => trioIsAnyJourneySpecPath(rel) && !trioIsRunJourneySpecPath(rel, journeyMonorepo));
+if (strayJourneySpecs.length > 0) {
+  const prefix = journeyMonorepo ? "apps/<app>/" : "";
+  fail("Fix: journey spec outside the Playwright run locations (" + prefix + "{" + TRIO_JOURNEY_SPEC_DIRS.join(",") + "}/**/*.{spec,journey}.{ts,tsx,js,mjs}): " + strayJourneySpecs.join(", ") + ". Move it into a run location so the gate executes it.");
+}
 const journeyFiles = files.filter((file) => {
   const rel = relative(root, file).replaceAll("\\", "/");
-  return /(?:^|\/)tests?\/.*\.(?:spec|journey)\.(?:ts|tsx|js|mjs)$/.test(rel) || /\.spec\.(?:ts|tsx|js|mjs)$/.test(rel);
+  return trioIsRunJourneySpecPath(rel, journeyMonorepo);
 });
 const playwrightJourneyTexts = journeyFiles
   .map((file) => ({ rel: relative(root, file).replaceAll("\\", "/"), text: readFileSync(file, "utf8") }))
@@ -155,7 +164,7 @@ const internalLeak = /\b(?:scaffolded|starter template|demo fixture|mock data|ha
 const slugCopy = /\b[a-z]+_[a-z0-9_]+\b/;
 for (const file of files) {
   const rel = relative(root, file).replaceAll("\\", "/");
-  if (rel.startsWith("tests/") || rel.includes("/tests/")) continue;
+  if (/(?:^|\/)tests?\//.test(rel) || /(?:^|\/)e2e\//.test(rel)) continue;
   if (!/(?:^|\/)(?:app|components|src)\//.test(rel) || !/\.(?:ts|tsx|js|jsx|html|md)$/i.test(rel)) continue;
   const text = readFileSync(file, "utf8").replace(/\bplaceholder\s*=/gi, " ");
   const wording = placeholder.exec(text) ?? internalLeak.exec(text);
@@ -272,7 +281,7 @@ if (layout !== undefined) {
             {
               extends: TURBOREPO_LAYOUT.typescriptConfigPackage + "/nextjs.json",
               include: ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts"],
-              exclude: ["node_modules", "tests"],
+              exclude: ["node_modules", ...FRONTEND_JOURNEY_DIRS],
             },
             null,
             2,
@@ -281,6 +290,13 @@ if (layout !== undefined) {
       {
         path: appDir + "/eslint.config.mjs",
         content: 'import { nextJsConfig } from "' + TURBOREPO_LAYOUT.eslintConfigPackage + '/next-js";\nexport default nextJsConfig;\n',
+      },
+      {
+        path: appDir + "/playwright.config.mjs",
+        content:
+          'import { defineConfig } from "@playwright/test";\n\nexport default defineConfig({\n  testDir: ".",\n  testMatch: ' +
+          JSON.stringify(journeyTestMatchPatterns()) +
+          ',\n  projects: [{ name: "mobile-390", use: { viewport: { width: 390, height: 844 } } }],\n  use: { baseURL: process.env.PLAYWRIGHT_BASE_URL || "http://127.0.0.1:3000" },\n});\n',
       },
       {
         path: appDir + "/app/globals.css",
