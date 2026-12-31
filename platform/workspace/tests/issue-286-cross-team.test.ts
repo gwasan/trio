@@ -429,7 +429,8 @@ test("#286 malformed cross-team-requests.json fails closed without overwriting a
     ]);
     assert.equal(pendingIncomingRequests(dataDir, "alpha").length, 1);
     assert.equal(readdirSync(dataDir).some((name) => name.startsWith(".tmp-")), false);
-    assert.equal(readdirSync(join(repo, ".trio-delivery")).some((name) => name.startsWith(".tmp-")), false);
+    const deliveryDir = join(repo, ".trio-delivery");
+    assert.equal(existsSync(deliveryDir) && readdirSync(deliveryDir).some((name) => name.startsWith(".tmp-")), false);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
