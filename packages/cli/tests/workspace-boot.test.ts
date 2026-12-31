@@ -84,3 +84,26 @@ test("trio gate boots an external workspace locally and serves health and team p
     deleteTempDir(parent);
   }
 });
+
+
+test("trio gate boots a workspace that has one team", { timeout: 180_000 }, async () => {
+  const parent = createTempDir("trio-workspace-boot-one-");
+  const dir = join(parent, "workspace");
+  try {
+    assert.equal(await main(["init", dir, "--teams", "team-a", "--target-repo", "example-owner/example-app"]), 0);
+    const env = installApp(dir);
+    const gated = spawnSync(process.execPath, [join(trio, "packages/cli/bin/trio.js"), "gate", "--dir", dir], {
+      cwd: dir,
+      encoding: "utf8",
+      env,
+      timeout: 180_000,
+    });
+    const output = `${gated.stdout ?? ""}
+${gated.stderr ?? ""}`;
+    assert.equal(gated.status, 0, output);
+    assert.match(output, /scripted chat turn: not run, the app has one team/);
+    assert.match(output, /workspace boot: ok/);
+  } finally {
+    deleteTempDir(parent);
+  }
+});
