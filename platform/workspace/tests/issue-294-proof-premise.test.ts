@@ -9,6 +9,7 @@ import { classifyGateFailure, premiseReport, repeatedApproach } from "../src/pre
 import { createOpencodeDriver } from "../src/opencode-driver.ts";
 
 const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...Buffer.alloc(120, 1)]);
+const zip = Buffer.from([0x50, 0x4b, 0x03, 0x04, ...Buffer.alloc(120, 3)]);
 const webm = Buffer.from([0x1a, 0x45, 0xdf, 0xa3, ...Buffer.alloc(120, 2)]);
 
 function proofDir(): string {
@@ -35,6 +36,7 @@ test("merge proof is refused when the proof belongs to another commit", () => {
     writeFileSync(join(dir, "journey.webm"), webm);
     writeFileSync(join(dir, "ac1-desktop.png"), png);
     writeFileSync(join(dir, "ac1-390.png"), png);
+    writeFileSync(join(dir, "ac1-trace.zip"), zip);
     writeFileSync(
       join(dir, "manifest.json"),
       JSON.stringify({
@@ -42,7 +44,7 @@ test("merge proof is refused when the proof belongs to another commit", () => {
         commits: {},
         criteria: ["Home page shows the product"],
         recording: "journey.webm",
-        shots: [{ criterion: "Home page shows the product", path: "/", desktop: "ac1-desktop.png", mobile: "ac1-390.png" }],
+        shots: [{ criterion: "Home page shows the product", journey: "tests/home.spec.ts", passed: true, desktop: "ac1-desktop.png", mobile: "ac1-390.png", trace: "ac1-trace.zip" }],
         files: {},
       }),
     );
@@ -62,6 +64,7 @@ test("merge proof passes when the recording and both screenshots match the commi
     writeFileSync(join(dir, "journey.webm"), webm);
     writeFileSync(join(dir, "ac1-desktop.png"), png);
     writeFileSync(join(dir, "ac1-390.png"), png);
+    writeFileSync(join(dir, "ac1-trace.zip"), zip);
     writeFileSync(
       join(dir, "manifest.json"),
       JSON.stringify({
@@ -69,7 +72,7 @@ test("merge proof passes when the recording and both screenshots match the commi
         commits: {},
         criteria: ["Home page shows the product"],
         recording: "journey.webm",
-        shots: [{ criterion: "Home page shows the product", path: "/", desktop: "ac1-desktop.png", mobile: "ac1-390.png" }],
+        shots: [{ criterion: "Home page shows the product", journey: "tests/home.spec.ts", passed: true, desktop: "ac1-desktop.png", mobile: "ac1-390.png", trace: "ac1-trace.zip" }],
         files: {},
       }),
     );
@@ -96,7 +99,7 @@ test("merge proof is refused when the 390px screenshot is missing", () => {
         commits: {},
         criteria: ["Home page shows the product"],
         recording: "journey.webm",
-        shots: [{ criterion: "Home page shows the product", path: "/", desktop: "ac1-desktop.png", mobile: "ac1-390.png" }],
+        shots: [{ criterion: "Home page shows the product", journey: "tests/home.spec.ts", passed: true, desktop: "ac1-desktop.png", mobile: "ac1-390.png", trace: "ac1-trace.zip" }],
         files: {},
       }),
     );

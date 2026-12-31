@@ -203,12 +203,13 @@ test("merge without a deploy URL reports Merged to main, and with one reports li
       writeFileSync(join(proofDir, "journey.webm"), Buffer.from([0x1a, 0x45, 0xdf, 0xa3, ...Buffer.alloc(120, 2)]));
       writeFileSync(join(proofDir, "ac1-desktop.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...Buffer.alloc(120, 1)]));
       writeFileSync(join(proofDir, "ac1-390.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...Buffer.alloc(120, 1)]));
+      writeFileSync(join(proofDir, "ac1-trace.zip"), Buffer.from([0x50, 0x4b, 0x03, 0x04, ...Buffer.alloc(120, 3)]));
       writeFileSync(join(proofDir, "manifest.json"), JSON.stringify({
         commit,
         commits: {},
         criteria: [criterion],
         recording: "journey.webm",
-        shots: [{ criterion, path: "/", desktop: "ac1-desktop.png", mobile: "ac1-390.png" }],
+        shots: [{ criterion, journey: "tests/lookup.spec.ts", passed: true, desktop: "ac1-desktop.png", mobile: "ac1-390.png", trace: "ac1-trace.zip" }],
         files: {},
       }));
       writeFileSync(join(teamDir, "proof", "task-" + taskId + ".json"), JSON.stringify({ commit, criteria: [criterion] }));

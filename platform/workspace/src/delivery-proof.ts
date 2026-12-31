@@ -1,17 +1,23 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join, relative } from "node:path";
 
+import { evidenceBytesMatch } from "../../gate/src/check-named-evidence.ts";
+import { parseSpec } from "../../gate/src/spec-front.ts";
 import { checkoutPath } from "./config.ts";
+import { isRunJourneySpecPath } from "./journey-locations.ts";
 import { freePort } from "./product-gate.ts";
 import type { TargetRepo } from "./schema.ts";
 
 export type ProofShot = {
   readonly criterion: string;
-  readonly path: string;
+  readonly journey: string;
+  readonly passed: boolean;
   readonly desktop: string;
   readonly mobile: string;
+  readonly trace: string;
 };
 
 export type ProofManifest = {
@@ -46,15 +52,11 @@ function sha256(file: string): string {
 }
 
 function isPng(file: string): boolean {
-  if (!existsSync(file) || statSync(file).size < 100) return false;
-  const head = readFileSync(file).subarray(0, 8);
-  return head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47;
+  return existsSync(file) && statSync(file).size > 0 && evidenceBytesMatch("screenshot", readFileSync(file));
 }
 
-function isWebm(file: string): boolean {
-  if (!existsSync(file) || statSync(file).size < 100) return false;
-  const head = readFileSync(file).subarray(0, 4);
-  return head[0] === 0x1a && head[1] === 0x45 && head[2] === 0xdf && head[3] === 0xa3;
+function isZip(file: string): boolean {
+  return existsSync(file) && statSync(file).size > 0 && evidenceBytesMatch("trace", readFileSync(file));
 }
 
 function appRoot(checkout: string): string | undefined {
@@ -106,26 +108,210 @@ async function waitFor(url: string, ms: number): Promise<boolean> {
 
 function ensureDependencies(dir: string): void {
   if (existsSync(join(dir, "node_modules"))) return;
+  try {
+    const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as { dependencies?: object; devDependencies?: object };
+    if (Object.keys(pkg.dependencies ?? {}).length === 0 && Object.keys(pkg.devDependencies ?? {}).length === 0) return;
+  } catch {
+    return;
+  }
   const root = existsSync(join(dir, "../../package.json")) && dir.includes("/apps/") ? join(dir, "../..") : dir;
   if (existsSync(join(root, "node_modules"))) return;
   spawnSync("npm", ["install", "--no-audit", "--no-fund"], { cwd: root, encoding: "utf8", timeout: 300_000 });
 }
 
-function criterionPath(criterion: string, links: readonly string[]): string {
-  const explicit = /(?:^|\s)(\/[a-z0-9][a-z0-9/_-]*)/i.exec(criterion);
-  if (explicit?.[1] !== undefined) return explicit[1];
-  const words = criterion.toLowerCase().split(/[^a-z0-9]+/).filter((word) => word.length > 3);
-  let best = "/";
-  let score = 0;
-  for (const link of links) {
-    const hay = link.toLowerCase();
-    const hits = words.filter((word) => hay.includes(word)).length;
-    if (hits > score) {
-      score = hits;
-      best = link;
+function descendants(pid: number): Set<number> {
+  const found = new Set<number>([pid]);
+  const listing = spawnSync("ps", ["-eo", "pid=,ppid="], { encoding: "utf8" });
+  const rows = listing.stdout.split("\n").map((line) => line.trim().split(/\s+/).map(Number));
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const [child, parent] of rows) {
+      if (child !== undefined && parent !== undefined && found.has(parent) && !found.has(child)) {
+        found.add(child);
+        grew = true;
+      }
     }
   }
-  return best;
+  return found;
+}
+
+function portOwnerPids(port: number): number[] {
+  const result = spawnSync("ss", ["-ltnpH", "sport = :" + String(port)], { encoding: "utf8" });
+  const pids: number[] = [];
+  for (const match of (result.stdout ?? "").matchAll(/pid=(\d+)/g)) pids.push(Number(match[1]));
+  return pids;
+}
+
+export function doctorProblems(input: {
+  readonly label: string;
+  readonly child: ChildProcess;
+  readonly port: number;
+  readonly checkout: string;
+  readonly commit: string;
+  readonly url: string;
+  readonly status: number;
+}): string[] {
+  const problems: string[] = [];
+  if (input.child.exitCode !== null || input.child.pid === undefined) {
+    problems.push("Fix: the " + input.label + " started for proof is not running.");
+  }
+  if (input.status < 200 || input.status >= 400) {
+    problems.push("Fix: the " + input.label + " started for proof answered " + String(input.status) + ".");
+  }
+  const head = gitHead(input.checkout);
+  if (input.commit !== "" && head !== input.commit) {
+    problems.push("Fix: the " + input.label + " checkout is at " + head.slice(0, 12) + ", not the recorded commit " + input.commit.slice(0, 12) + ".");
+  }
+  const owners = portOwnerPids(input.port);
+  const mine = input.child.pid === undefined ? new Set<number>() : descendants(input.child.pid);
+  if (owners.length === 0 || !owners.some((pid) => mine.has(pid))) {
+    problems.push("Fix: port " + String(input.port) + " is not owned by the " + input.label + " started for proof.");
+  }
+  return problems;
+}
+
+async function statusOf(url: string): Promise<number> {
+  try {
+    const response = await fetch(url, { redirect: "manual" });
+    return response.status;
+  } catch {
+    return 0;
+  }
+}
+
+function walk(dir: string, out: string[]): void {
+  if (!existsSync(dir)) return;
+  for (const name of readdirSync(dir)) {
+    if (name === "node_modules" || name === ".git" || name === ".next") continue;
+    const full = join(dir, name);
+    if (statSync(full).isDirectory()) walk(full, out);
+    else out.push(full);
+  }
+}
+
+function frontMatterTests(checkout: string): { says: string; test: string }[] {
+  const files: string[] = [];
+  walk(checkout, files);
+  const found: { says: string; test: string }[] = [];
+  for (const file of files) {
+    if (!file.endsWith(".md")) continue;
+    const parsed = parseSpec(readFileSync(file, "utf8"), relative(checkout, file));
+    if (!parsed.ok) continue;
+    for (const check of parsed.checks) found.push({ says: check.says, test: check.test });
+  }
+  return found;
+}
+
+function journeyFiles(checkout: string): string[] {
+  const files: string[] = [];
+  walk(checkout, files);
+  return files
+    .map((file) => relative(checkout, file).replaceAll("\\", "/"))
+    .filter((rel) => isRunJourneySpecPath(rel, false))
+    .sort();
+}
+
+function testTitles(text: string): string[] {
+  const titles: string[] = [];
+  for (const match of text.matchAll(/\btest(?:\.only)?\(\s*(["'`])([\s\S]*?)\1/g)) {
+    if (match[2] !== undefined) titles.push(match[2]);
+  }
+  return titles;
+}
+
+function normal(text: string): string {
+  return text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+export function findJourney(checkout: string, criterion: string): { readonly file: string; readonly title: string } | undefined {
+  const wanted = normal(criterion);
+  for (const named of frontMatterTests(checkout)) {
+    if (normal(named.says) !== wanted) continue;
+    const file = join(checkout, named.test);
+    if (!existsSync(file) || !isRunJourneySpecPath(named.test, false)) continue;
+    const titles = testTitles(readFileSync(file, "utf8"));
+    return { file: named.test, title: titles[0] ?? "" };
+  }
+  for (const rel of journeyFiles(checkout)) {
+    const text = readFileSync(join(checkout, rel), "utf8");
+    const titles = testTitles(text);
+    for (const title of titles) {
+      const have = normal(title);
+      if (have === wanted || have.includes(wanted) || wanted.includes(have)) return { file: rel, title };
+    }
+    if (wanted !== "" && normal(text).includes(wanted) && titles.length > 0) return { file: rel, title: titles[0] ?? "" };
+  }
+  return undefined;
+}
+
+function linkPlaywright(checkout: string): string | undefined {
+  const target = join(checkout, "node_modules", "@playwright", "test");
+  if (existsSync(target)) return undefined;
+  const require = createRequire(import.meta.url);
+  const source = dirname(require.resolve("@playwright/test/package.json"));
+  const createdRoot = !existsSync(join(checkout, "node_modules"));
+  mkdirSync(join(checkout, "node_modules", "@playwright"), { recursive: true });
+  symlinkSync(source, target, "dir");
+  return createdRoot ? join(checkout, "node_modules") : target;
+}
+
+function playwrightEnv(): NodeJS.ProcessEnv {
+  const require = createRequire(import.meta.url);
+  const modules = dirname(dirname(require.resolve("@playwright/test/package.json")));
+  const existing = process.env.NODE_PATH;
+  return { ...process.env, NODE_PATH: existing === undefined || existing === "" ? modules : modules + ":" + existing };
+}
+
+function playwrightCli(): string {
+  const require = createRequire(import.meta.url);
+  return require.resolve("@playwright/test/cli");
+}
+
+function collectFiles(dir: string, suffix: string): string[] {
+  const files: string[] = [];
+  walk(dir, files);
+  return files.filter((file) => file.endsWith(suffix)).sort();
+}
+
+function writeConfig(dir: string, testDir: string, baseURL: string): string {
+  const config = join(dir, "playwright.proof.config.mjs");
+  const text = [
+    "export default {",
+    "  testDir: " + JSON.stringify(testDir) + ",",
+    "  outputDir: " + JSON.stringify(join(dir, "results")) + ",",
+    "  retries: 0,",
+    "  reporter: [['json', { outputFile: " + JSON.stringify(join(dir, "report.json")) + " }]],",
+    "  use: { baseURL: " + JSON.stringify(baseURL) + ", video: 'on', trace: 'on', screenshot: 'on' },",
+    "  projects: [",
+    "    { name: 'desktop', use: { viewport: { width: " + String(DESKTOP.width) + ", height: " + String(DESKTOP.height) + " } } },",
+    "    { name: 'mobile', use: { viewport: { width: " + String(MOBILE.width) + ", height: " + String(MOBILE.height) + " } } },",
+    "  ],",
+    "};",
+    "",
+  ].join("\n");
+  writeFileSync(config, text);
+  return config;
+}
+
+function reportPassed(reportPath: string, project: string): boolean {
+  if (!existsSync(reportPath)) return false;
+  const report = JSON.parse(readFileSync(reportPath, "utf8")) as { suites?: unknown[]; stats?: { unexpected?: number; expected?: number } };
+  const seen: { project: string; status: string }[] = [];
+  const visit = (suite: unknown): void => {
+    if (typeof suite !== "object" || suite === null) return;
+    const record = suite as { suites?: unknown[]; specs?: { tests?: { projectName?: string; status?: string; results?: { status?: string }[] }[] }[] };
+    for (const spec of record.specs ?? []) {
+      for (const test of spec.tests ?? []) {
+        const status = test.results?.at(-1)?.status ?? test.status ?? "";
+        seen.push({ project: test.projectName ?? "", status });
+      }
+    }
+    for (const child of record.suites ?? []) visit(child);
+  };
+  for (const suite of report.suites ?? []) visit(suite);
+  const mine = seen.filter((item) => item.project === project);
+  return mine.length > 0 && mine.every((item) => item.status === "passed" || item.status === "expected");
 }
 
 export function proofProblems(input: {
@@ -156,8 +342,9 @@ export function proofProblems(input: {
     }
   }
   const recording = join(dir, manifest.recording || "journey.webm");
-  if (!isWebm(recording)) problems.push("Fix: the journey recording for commit " + input.commit.slice(0, 12) + " is missing.");
-  else if (manifest.files?.[manifest.recording] !== undefined && manifest.files[manifest.recording] !== sha256(recording)) {
+  if (!existsSync(recording) || statSync(recording).size === 0) {
+    problems.push("Fix: the journey recording for commit " + input.commit.slice(0, 12) + " is missing.");
+  } else if (manifest.files?.[manifest.recording] !== undefined && manifest.files[manifest.recording] !== sha256(recording)) {
     problems.push("Fix: the journey recording does not match the proof manifest.");
   }
   const criteria = input.criteria.length > 0 ? input.criteria : manifest.criteria;
@@ -165,14 +352,15 @@ export function proofProblems(input: {
   for (const criterion of criteria) {
     const shot = manifest.shots?.find((item) => item.criterion === criterion);
     if (shot === undefined) {
-      problems.push("Fix: acceptance criterion has no desktop and 390px screenshots: " + criterion);
+      problems.push("Fix: acceptance criterion has no journey proof: " + criterion);
       continue;
     }
-    const desktop = join(dir, shot.desktop);
-    const mobile = join(dir, shot.mobile);
-    if (!isPng(desktop)) problems.push("Fix: desktop screenshot is missing for: " + criterion);
-    if (!isPng(mobile)) problems.push("Fix: 390px screenshot is missing for: " + criterion);
-    for (const name of [shot.desktop, shot.mobile]) {
+    if (shot.journey === undefined || shot.journey === "") problems.push("Fix: acceptance criterion has no journey: " + criterion);
+    if (shot.passed !== true) problems.push("Fix: the journey for this acceptance criterion did not pass: " + criterion);
+    if (!isPng(join(dir, shot.desktop))) problems.push("Fix: desktop screenshot is missing for: " + criterion);
+    if (!isPng(join(dir, shot.mobile))) problems.push("Fix: 390px screenshot is missing for: " + criterion);
+    if (!isZip(join(dir, shot.trace))) problems.push("Fix: the journey trace is missing for: " + criterion);
+    for (const name of [shot.desktop, shot.mobile, shot.trace]) {
       const file = join(dir, name);
       const expected = manifest.files?.[name];
       if (expected !== undefined && existsSync(file) && expected !== sha256(file)) {
@@ -195,11 +383,23 @@ export async function captureDeliveryProof(input: {
     .filter((item) => existsSync(item.dir));
   if (checkouts.length === 0) return { ok: false, detail: "Fix: no product checkout exists to run for proof." };
 
+  const commits: Record<string, string> = {};
+  for (const checkout of checkouts) commits[checkout.repo.repo] = gitHead(checkout.dir);
+
   const web = checkouts.find((item) => item.repo.role === "frontend" || item.repo.name === "web") ?? checkouts[0];
   const api = checkouts.find((item) => item !== web && (item.repo.role === "backend" || item.repo.name === "api"));
   const webRoot = web === undefined ? undefined : appRoot(web.dir);
-  if (webRoot === undefined) return { ok: false, detail: "Fix: the website checkout has no start script to run for proof." };
+  if (web === undefined || webRoot === undefined) return { ok: false, detail: "Fix: the website checkout has no start script to run for proof." };
   const apiRoot = api === undefined ? undefined : appRoot(api.dir);
+
+  const criteria = input.criteria.length > 0 ? [...input.criteria] : [];
+  if (criteria.length === 0) return { ok: false, detail: "Fix: the proof names no acceptance criterion." };
+  const journeys = criteria.map((criterion) => ({
+    criterion,
+    journey: findJourney(web.dir, criterion) ?? (api === undefined ? undefined : findJourney(api.dir, criterion)),
+  }));
+  const missing = journeys.filter((item) => item.journey === undefined).map((item) => "Fix: acceptance criterion has no journey: " + item.criterion);
+  if (missing.length > 0) return { ok: false, detail: missing.join("\n") };
 
   ensureDependencies(webRoot);
   if (apiRoot !== undefined) ensureDependencies(apiRoot);
@@ -213,72 +413,97 @@ export async function captureDeliveryProof(input: {
   const dir = proofDirectory(input.teamDir, input.commit);
   mkdirSync(dir, { recursive: true });
   try {
-    if (apiChild !== undefined && !(await waitFor(apiBase + "/health", 60_000))) {
-      return { ok: false, detail: "Fix: the data service from this commit did not start for proof." };
-    }
-    if (!(await waitFor(base + "/", 90_000))) {
-      return { ok: false, detail: "Fix: the website from this commit did not start for proof." };
-    }
-    const { chromium } = await import("playwright");
-    const browser = await chromium.launch();
-    const videoDir = join(dir, "video");
-    mkdirSync(videoDir, { recursive: true });
-    try {
-      const context = await browser.newContext({ viewport: DESKTOP, recordVideo: { dir: videoDir, size: DESKTOP } });
-      const page = await context.newPage();
-      await page.goto(base + "/", { waitUntil: "networkidle", timeout: 30_000 });
-      const links = await page.$$eval("a[href]", (anchors) =>
-        anchors
-          .map((anchor) => anchor.getAttribute("href") ?? "")
-          .filter((href) => href.startsWith("/") && !href.startsWith("//")),
-      );
-      const criteria = input.criteria.length > 0 ? [...input.criteria] : ["The delivered change is visible in the running app."];
-      const shots: ProofShot[] = [];
-      for (const [index, criterion] of criteria.entries()) {
-        const path = criterionPath(criterion, links);
-        await page.setViewportSize(DESKTOP);
-        await page.goto(base + path, { waitUntil: "networkidle", timeout: 30_000 });
-        const desktop = "ac" + String(index + 1) + "-desktop.png";
-        await page.screenshot({ path: join(dir, desktop), fullPage: true });
-        await page.setViewportSize(MOBILE);
-        await page.goto(base + path, { waitUntil: "networkidle", timeout: 30_000 });
-        const mobile = "ac" + String(index + 1) + "-390.png";
-        await page.screenshot({ path: join(dir, mobile), fullPage: true });
-        shots.push({ criterion, path, desktop, mobile });
-      }
-      const video = page.video();
-      await context.close();
-      const recorded = video === null ? "" : await video.path();
-      if (recorded === "" || !existsSync(recorded)) return { ok: false, detail: "Fix: the journey recording was not written." };
-      renameSync(recorded, join(dir, "journey.webm"));
-      const commits: Record<string, string> = {};
-      for (const checkout of checkouts) commits[checkout.repo.repo] = gitHead(checkout.dir);
-      const files: Record<string, string> = { "journey.webm": sha256(join(dir, "journey.webm")) };
-      for (const shot of shots) {
-        files[shot.desktop] = sha256(join(dir, shot.desktop));
-        files[shot.mobile] = sha256(join(dir, shot.mobile));
-      }
-      const manifest: ProofManifest = {
-        commit: input.commit,
-        commits,
-        criteria,
-        recording: "journey.webm",
-        shots,
-        files,
-      };
-      writeFileSync(join(dir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
-      const problems = proofProblems({
-        teamDir: input.teamDir,
-        commit: input.commit,
-        criteria,
-        checkouts: checkouts.map((item) => ({ repo: item.repo.repo, dir: item.dir })),
+    if (apiChild !== undefined && apiPort !== undefined && api !== undefined) {
+      await waitFor(apiBase + "/health", 60_000);
+      const doctor = doctorProblems({
+        label: "data service",
+        child: apiChild,
+        port: apiPort,
+        checkout: api.dir,
+        commit: commits[api.repo.repo] ?? "",
+        url: apiBase + "/health",
+        status: await statusOf(apiBase + "/health"),
       });
-      return problems.length === 0
-        ? { ok: true, detail: "Proof captured from the running app for commit " + input.commit.slice(0, 12) + ".", manifest }
-        : { ok: false, detail: problems.join("\n"), manifest };
-    } finally {
-      await browser.close();
+      if (doctor.length > 0) return { ok: false, detail: doctor.join("\n") };
     }
+    await waitFor(base + "/", 90_000);
+    const doctor = doctorProblems({
+      label: "website",
+      child: webChild,
+      port: webPort,
+      checkout: web.dir,
+      commit: commits[web.repo.repo] ?? "",
+      url: base + "/",
+      status: await statusOf(base + "/"),
+    });
+    if (doctor.length > 0) return { ok: false, detail: doctor.join("\n") };
+
+    const shots: ProofShot[] = [];
+    const files: Record<string, string> = {};
+    let recording = "";
+    for (const [index, item] of journeys.entries()) {
+      const journey = item.journey;
+      if (journey === undefined) continue;
+      const runDir = join(dir, "run-" + String(index + 1));
+      mkdirSync(runDir, { recursive: true });
+      const journeyCheckout = existsSync(join(web.dir, journey.file)) ? web.dir : (api?.dir ?? web.dir);
+      const linked = linkPlaywright(journeyCheckout);
+      const config = writeConfig(runDir, journeyCheckout, base);
+      const args = [playwrightCli(), "test", journey.file, "--config", config];
+      if (journey.title !== "") args.push("--grep", journey.title);
+      const ran = spawnSync(process.execPath, args, {
+        cwd: journeyCheckout,
+        encoding: "utf8",
+        timeout: 180_000,
+        env: playwrightEnv(),
+      });
+      writeFileSync(join(runDir, "run.log"), String(ran.status) + "\n" + (ran.stdout ?? "") + (ran.stderr ?? ""));
+      const report = join(runDir, "report.json");
+      const desktopPassed = ran.status === 0 && reportPassed(report, "desktop");
+      const mobilePassed = ran.status === 0 && reportPassed(report, "mobile");
+      const pngs = collectFiles(join(runDir, "results"), ".png");
+      const videos = collectFiles(join(runDir, "results"), ".webm");
+      const traces = collectFiles(join(runDir, "results"), ".zip");
+      const desktopSource = pngs.find((file) => file.includes("desktop")) ?? pngs[0];
+      const mobileSource = pngs.find((file) => file.includes("mobile")) ?? pngs[1];
+      const traceSource = traces[0];
+      const desktop = "ac" + String(index + 1) + "-desktop.png";
+      const mobile = "ac" + String(index + 1) + "-390.png";
+      const trace = "ac" + String(index + 1) + "-trace.zip";
+      if (desktopSource !== undefined) copyFileSync(desktopSource, join(dir, desktop));
+      if (mobileSource !== undefined) copyFileSync(mobileSource, join(dir, mobile));
+      if (traceSource !== undefined) copyFileSync(traceSource, join(dir, trace));
+      if (recording === "" && videos[0] !== undefined) {
+        copyFileSync(videos[0], join(dir, "journey.webm"));
+        recording = "journey.webm";
+      }
+      if (linked) rmSync(linked, { recursive: true, force: true });
+      shots.push({
+        criterion: item.criterion,
+        journey: journey.file,
+        passed: desktopPassed && mobilePassed,
+        desktop,
+        mobile,
+        trace,
+      });
+    }
+    if (recording !== "") files[recording] = sha256(join(dir, recording));
+    for (const shot of shots) {
+      for (const name of [shot.desktop, shot.mobile, shot.trace]) {
+        if (existsSync(join(dir, name))) files[name] = sha256(join(dir, name));
+      }
+    }
+    const manifest: ProofManifest = { commit: input.commit, commits, criteria, recording: recording || "journey.webm", shots, files };
+    writeFileSync(join(dir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
+    const problems = proofProblems({
+      teamDir: input.teamDir,
+      commit: input.commit,
+      criteria,
+      checkouts: checkouts.map((item) => ({ repo: item.repo.repo, dir: item.dir })),
+    });
+    return problems.length === 0
+      ? { ok: true, detail: "Proof captured from the running app for commit " + input.commit.slice(0, 12) + ".", manifest }
+      : { ok: false, detail: problems.join("\n"), manifest };
   } catch (error) {
     return { ok: false, detail: "Fix: proof capture failed. " + (error instanceof Error ? error.message : "unknown error") };
   } finally {
@@ -290,7 +515,7 @@ export async function captureDeliveryProof(input: {
 export function proofFiles(teamDir: string, commit: string): string[] {
   const dir = proofDirectory(teamDir, commit);
   if (!existsSync(dir)) return [];
-  return readdirSync(dir).filter((name) => name.endsWith(".png") || name.endsWith(".webm")).sort();
+  return readdirSync(dir).filter((name) => name.endsWith(".png") || name.endsWith(".webm") || name.endsWith(".zip")).sort();
 }
 
 export type ProofRecord = {
@@ -318,3 +543,4 @@ export function readProofRecord(teamDir: string, taskId: string): ProofRecord | 
     return undefined;
   }
 }
+
