@@ -926,6 +926,95 @@ function commentAllowed(raw) {
   return false;
 }
 
+var trioNetworkMonitor = function (context, origin, report) {
+  if (context.__trioNetworkMonitored) return context;
+  Object.defineProperty(context, "__trioNetworkMonitored", { value: true });
+  const inspect = (url, pageUrl) => {
+    if (url.startsWith("data:") || url.startsWith("blob:")) return;
+    let same = false;
+    try { same = new URL(url).origin === origin; } catch {}
+    if (!same) {
+      let route = pageUrl || "";
+      try { route = new URL(pageUrl).pathname; } catch {}
+      report("Fix: browser request to " + url + (route ? " from " + route : "") + " is not same-origin with the app under test. Call the API on the server or through a route of the web app itself.");
+    }
+  };
+  context.on("request", (request) => {
+    let pageUrl = "";
+    try { pageUrl = request.frame().url(); } catch {}
+    inspect(request.url(), pageUrl);
+  });
+  const watchSockets = (page) => page.on("websocket", (socket) => inspect(socket.url(), page.url()));
+  context.on("page", watchSockets);
+  for (const page of context.pages()) watchSockets(page);
+  return context;
+};
+
+function trioInstallJourneyNetworkMonitor() {
+  const fs = require("node:fs");
+  const Module = require("node:module");
+  const origin = process.env.TRIO_NETWORK_ORIGIN;
+  const log = process.env.TRIO_NETWORK_LOG;
+  const ready = process.env.TRIO_NETWORK_READY;
+  const record = (message) => fs.appendFileSync(log, message + String.fromCharCode(10));
+  const patched = new WeakSet();
+  const attach = (context) => {
+    monitor(context, origin, record);
+    fs.appendFileSync(ready, "context" + String.fromCharCode(10));
+    return context;
+  };
+  const patchBrowser = (browser) => {
+    const proto = Object.getPrototypeOf(browser);
+    if (patched.has(proto)) return;
+    patched.add(proto);
+    const create = proto._innerNewContext;
+    if (typeof create !== "function") throw new Error("Fix: Playwright network monitor could not attach to the browser context.");
+    proto._innerNewContext = async function (...args) {
+      return attach(await create.apply(this, args));
+    };
+  };
+  const patch = (loaded) => {
+    if (!loaded || !loaded.chromium) return;
+    for (const name of ["chromium", "firefox", "webkit"]) {
+      const type = loaded[name];
+      if (!type) continue;
+      const proto = Object.getPrototypeOf(type);
+      if (!proto || patched.has(proto)) continue;
+      patched.add(proto);
+      for (const method of ["launch", "connect", "connectOverCDP"]) {
+        if (typeof proto[method] !== "function") continue;
+        const original = proto[method];
+        proto[method] = async function (...args) {
+          const browser = await original.apply(this, args);
+          patchBrowser(browser);
+          return browser;
+        };
+      }
+      const persistent = proto.launchPersistentContext;
+      if (typeof persistent === "function") {
+        proto.launchPersistentContext = async function (...args) {
+          return attach(await persistent.apply(this, args));
+        };
+      }
+    }
+  };
+  if (process.env.TRIO_NETWORK_ACTIVE !== "1") return;
+  const wanted = process.env.TRIO_NETWORK_PLAYWRIGHT;
+  const originalLoad = Module._load;
+  Module._load = function (...args) {
+    const loaded = originalLoad.apply(this, args);
+    const name = String(args[0] || "");
+    if (name === wanted || name.includes("playwright")) patch(loaded);
+    return loaded;
+  };
+  try {
+    patch(require(wanted));
+  } catch (error) {
+    record("Fix: Playwright network monitor could not be loaded: " + String(error));
+    throw error;
+  }
+}
+
 function fail(message) {
   console.error(message);
   if (typeof trioVisualProblems !== "undefined" && trioVisualProblems.length > 0 && !trioVisualProblems.some((problem) => message.includes(problem))) {
@@ -1947,7 +2036,8 @@ try {
       fail("Fix: @axe-core/playwright failed to check " + route + ": " + String(error));
     }
     if (!result || !Array.isArray(result.violations)) fail("Fix: @axe-core/playwright returned no accessibility result for " + route + ".");
-    const serious = result.violations.filter((item) => item.impact === "serious" || item.impact === "critical" || item.id === "color-contrast");
+    const landmarkRules = ["landmark-no-duplicate-main", "landmark-main-is-top-level", "landmark-one-main"];
+    const serious = result.violations.filter((item) => item.impact === "serious" || item.impact === "critical" || item.id === "color-contrast" || landmarkRules.includes(item.id));
     for (const item of serious) {
       const details = (item.nodes || []).slice(0, 5).map((node) => (node.target || []).join(" ") + ": " + String(node.failureSummary || "").split(String.fromCharCode(10)).filter(Boolean).slice(-1).join(" ")).join(" | ");
       trioVisualProblems.push("Fix: axe-core found serious accessibility violations on " + route + ": " + item.id + "." + (details ? " " + details : ""));
@@ -1968,6 +2058,7 @@ try {
         const liveProblems = [];
         const liveFail = (message) => { liveProblems.push(message); };
         const mobile = await (await browser.newContext({ viewport: { width: 390, height: 844 } })).newPage();
+        trioNetworkMonitor(mobile.context(), "http://127.0.0.1:" + port, (message) => trioVisualProblems.push(message));
         for (const target of trioPageRoutes) {
           const response = await mobile.goto("http://127.0.0.1:" + port + target.route, { waitUntil: "networkidle" });
           if (response === null || response.status() !== 200) liveFail("Fix: GET " + target.route + " did not return HTTP 200.");
@@ -2013,6 +2104,7 @@ try {
       }
       for (const viewport of ${viewports}) {
         const page = await (await browser.newContext({ viewport })).newPage();
+        trioNetworkMonitor(page.context(), "http://127.0.0.1:" + port, (message) => trioVisualProblems.push(message));
         const problems = [];
         page.on("console", (msg) => {
           if (msg.type() === "error") problems.push(msg.text());
@@ -2055,7 +2147,7 @@ try {
           }
           await trioAccessibility(page, "/");
         }
-        if (problems.length > 0) fail("Fix: browser errors: " + problems.join("; "));
+        if (problems.length > 0) trioVisualProblems.push("Fix: browser errors: " + problems.join("; "));
         await page.context().close();
       }
 
@@ -2087,8 +2179,40 @@ try {
         const specs = journeySpecs.filter((file) => relative(root, file).replaceAll("\\\\", "/").startsWith(appRel + "/"));
         const configRequire = existsSync(join(appDir, "node_modules/@playwright/test")) ? join(appDir, "node_modules/@playwright/test") : join(root, "node_modules/@playwright/test");
         writeFileSync(configPath, "const { defineConfig } = require(" + JSON.stringify(configRequire) + ");\\nmodule.exports = defineConfig({\\n  testDir: " + JSON.stringify(appDir) + ",\\n  testMatch: " + JSON.stringify(trioJourneyTestMatchPatterns()) + ",\\n  reporter: [[\\"list\\"]],\\n  outputDir: " + JSON.stringify(join(process.env.TMPDIR || "/tmp", "trio-playwright-results-" + process.pid)) + ",\\n  projects: [{ name: \\"mobile-390\\", use: { viewport: { width: 390, height: 844 } } }],\\n  use: { baseURL: \\"http://127.0.0.1:" + port + "\\" },\\n});\\n");
-        const ran = spawnSync(process.execPath, [cli, "test", "--config", configPath], { cwd: appDir, encoding: "utf8", timeout: 300000, env: { ...process.env, CI: "1" } });
+        const networkFs = process.getBuiltinModule("node:fs");
+        const networkGuard = join(process.env.TMPDIR || "/tmp", "trio-network-guard-" + process.pid);
+        const networkLog = networkGuard + ".log";
+        const networkReady = networkGuard + ".ready";
+        const networkPreload = networkGuard + ".cjs";
+        writeFileSync(networkLog, "");
+        writeFileSync(networkReady, "");
+        writeFileSync(networkPreload, [
+          "(() => {",
+          "const monitor = " + trioNetworkMonitor.toString() + ";",
+          "(" + trioInstallJourneyNetworkMonitor.toString() + ")();",
+          "})();",
+        ].join(String.fromCharCode(10)));
+        const ran = spawnSync(process.execPath, [cli, "test", "--config", configPath], {
+          cwd: appDir,
+          encoding: "utf8",
+          timeout: 300000,
+          env: {
+            ...process.env,
+            CI: "1",
+            NODE_OPTIONS: [process.env.NODE_OPTIONS || "", "--require=" + JSON.stringify(networkPreload)].filter(Boolean).join(" "),
+            TRIO_NETWORK_ACTIVE: "1",
+            TRIO_NETWORK_ORIGIN: "http://127.0.0.1:" + port,
+            TRIO_NETWORK_PLAYWRIGHT: configRequire,
+            TRIO_NETWORK_LOG: networkLog,
+            TRIO_NETWORK_READY: networkReady,
+          },
+        });
         const output = String(ran.stdout || "") + String(ran.stderr || "");
+        const networkProblems = readFileSync(networkLog, "utf8").split(String.fromCharCode(10)).filter(Boolean);
+        const networkMonitored = readFileSync(networkReady, "utf8").length > 0;
+        for (const temporary of [networkLog, networkReady, networkPreload]) networkFs.rmSync(temporary, { force: true });
+        trioVisualProblems.push(...networkProblems);
+        if (ran.status === 0 && !networkMonitored) trioVisualProblems.push("Fix: Playwright network monitor did not observe any browser context during the journey tests for " + appRel + ".");
         if (ran.status !== 0) {
           if (/Executable doesn't exist|browserType\\.launch.*(?:install|executable)/i.test(output)) {
             fail("Fix: the Playwright Chromium browser is missing. Run pnpm --filter ./" + appRel + " exec playwright install chromium.\\n" + output);

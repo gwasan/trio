@@ -64,3 +64,5 @@ export function failures(out: string): string {
   const lines = out.split(String.fromCharCode(10)).filter((line) => line.includes("Fix:") || line.includes("Error"));
   return lines.length > 0 ? lines.join(String.fromCharCode(10)).slice(0, 6000) : out.slice(-4000);
 }
+
+export const dockerFixture = ["FROM node:22-alpine", "USER node", "HEALTHCHECK CMD node -e 0", 'CMD ["node", "server.mjs"]', ""].join(String.fromCharCode(10));
