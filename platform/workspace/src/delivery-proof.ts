@@ -292,3 +292,29 @@ export function proofFiles(teamDir: string, commit: string): string[] {
   if (!existsSync(dir)) return [];
   return readdirSync(dir).filter((name) => name.endsWith(".png") || name.endsWith(".webm")).sort();
 }
+
+export type ProofRecord = {
+  readonly commit: string;
+  readonly criteria: readonly string[];
+};
+
+function recordPath(teamDir: string, taskId: string): string {
+  return join(teamDir, "proof", "task-" + taskId + ".json");
+}
+
+export function writeProofRecord(teamDir: string, taskId: string, record: ProofRecord): void {
+  mkdirSync(join(teamDir, "proof"), { recursive: true });
+  writeFileSync(recordPath(teamDir, taskId), JSON.stringify(record) + "\n");
+}
+
+export function readProofRecord(teamDir: string, taskId: string): ProofRecord | undefined {
+  const file = recordPath(teamDir, taskId);
+  if (!existsSync(file)) return undefined;
+  try {
+    const parsed = JSON.parse(readFileSync(file, "utf8")) as ProofRecord;
+    if (typeof parsed.commit !== "string") return undefined;
+    return { commit: parsed.commit, criteria: Array.isArray(parsed.criteria) ? parsed.criteria : [] };
+  } catch {
+    return undefined;
+  }
+}

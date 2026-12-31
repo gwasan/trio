@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -344,6 +344,27 @@ export async function handleWorkspaceRequest(input: {
 
   if (rest === "/smoke-chat" && input.req.method === "POST") {
     await smokeChat({ req: input.req, res: input.res, team: input.team, root: input.root, dataDir: input.dataDir });
+    return true;
+  }
+
+  if (rest.startsWith("/proof/") && (input.req.method === "GET" || input.req.method === "HEAD")) {
+    const parts = rest.slice("/proof/".length).split("/");
+    const commit = parts[0] ?? "";
+    const name = parts[1] ?? "";
+    if (!/^[0-9a-f]{7,64}$/.test(commit) || !/^[a-z0-9.-]+$/.test(name) || name.includes("..")) {
+      send(input.res, 404, "text/plain; charset=utf-8", "Not found");
+      return true;
+    }
+    const proofCtx = contextFor(input.team, input.root, input.dataDir);
+    const file = join(dirname(proofCtx.store.file), "proof", commit, name);
+    proofCtx.store.close();
+    if (!existsSync(file)) {
+      send(input.res, 404, "text/plain; charset=utf-8", "Not found");
+      return true;
+    }
+    const type = name.endsWith(".webm") ? "video/webm" : name.endsWith(".png") ? "image/png" : "application/json; charset=utf-8";
+    input.res.writeHead(200, { "content-type": type, "cache-control": "no-store" });
+    input.res.end(readFileSync(file));
     return true;
   }
 

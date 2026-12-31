@@ -42,6 +42,36 @@ function renderBlocks(blocks) {
         card.append(planFiles);
       }
       wrap.append(card);
+    } else if (block.kind === "proof") {
+      const commit = String(payload.commit || "");
+      const base = location.pathname.replace(/\/$/, "");
+      const card = el("div", { class: "card proof-card" }, [
+        el("div", { class: "card-head" }, [
+          el("h3", { text: "Proof from the running app" }),
+          pill(payload.ok ? "Proof recorded" : "Proof missing", payload.ok ? "ok" : "bad"),
+        ]),
+        el("p", { class: "muted", text: "Commit " + commit.slice(0, 12) + ". " + String(payload.detail || "") }),
+      ]);
+      if (payload.recording) {
+        const video = document.createElement("video");
+        video.controls = true;
+        video.src = base + "/proof/" + commit + "/" + payload.recording;
+        video.style.maxWidth = "100%";
+        card.append(video);
+      }
+      for (const shot of payload.shots || []) {
+        card.append(el("p", { text: shot.criterion + " (" + shot.path + ")" }));
+        const row = el("div", { class: "proof-shots" });
+        for (const name of [shot.desktop, shot.mobile]) {
+          const img = document.createElement("img");
+          img.src = base + "/proof/" + commit + "/" + name;
+          img.alt = shot.criterion + " " + name;
+          img.style.maxWidth = "48%";
+          row.append(img);
+        }
+        card.append(row);
+      }
+      wrap.append(card);
     } else if (block.kind === "qa-evidence") {
       const card = el("div", { class: "card qa-card" }, [
         el("div", { class: "card-head" }, [

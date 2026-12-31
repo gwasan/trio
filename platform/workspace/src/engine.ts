@@ -12,6 +12,7 @@ import {
 } from "../../team-store/src/workspace-memory.ts";
 import { defaultBotsFor, knownBotIds, slugBotId } from "./bots.ts";
 import { checkoutPath, loadWorkspaceTargetRepos } from "./config.ts";
+import { captureDeliveryProof, proofProblems, readProofRecord, writeProofRecord } from "./delivery-proof.ts";
 import { loadProductPolicyFile } from "./policy.ts";
 import { customBotCard, deployCard, handoffCard, handoffTargetCard, planCard, steppedCard } from "./cards.ts";
 import { changedSinceSnapshot, checkoutFileSnapshot, extractJsonObject } from "./generate.ts";
@@ -1487,7 +1488,7 @@ async function deliverAndReport(
     reply(
       ctx,
       "chief-of-staff",
-      "Quality Assurance did not pass, so merge and deploy stay blocked.",
+      premiseFromChecks(engineered.checks) ?? "Quality Assurance did not pass, so merge and deploy stay blocked.",
       blocks({ kind: "status", payload: { state: "blocked", taskId } }),
     );
     return;
@@ -1500,6 +1501,46 @@ async function deliverAndReport(
     ...(ctx.targetRoot === undefined ? {} : { targetRoot: ctx.targetRoot }),
   });
   const mermaid = customerFlowMermaid({ team: ctx.team, title: humanGoal, repos: ctx.targetRepos });
+  const criteria = Array.isArray(plan?.context?.criteria)
+    ? plan.context.criteria.filter((item): item is string => typeof item === "string" && item.trim() !== "")
+    : [];
+  const teamDir = dirname(ctx.store.file);
+  const proof = await captureDeliveryProof({
+    teamDir,
+    commit: engineered.commit,
+    criteria,
+    repos: repos,
+  });
+  writeProofRecord(teamDir, taskId, { commit: engineered.commit, criteria });
+  const proofBlock: VisualBlock = {
+    kind: "proof",
+    payload: {
+      commit: engineered.commit,
+      ok: proof.ok,
+      detail: proof.detail,
+      criteria,
+      shots: proof.manifest?.shots ?? [],
+      recording: proof.manifest?.recording ?? "",
+    },
+};
+  if (!proof.ok) {
+    ctx.store.upsertTask({
+      id: taskId,
+      title: taskTitle.slice(0, 120),
+      status: "qa-failed",
+      issueUrl: engineered.issueUrl,
+      pullUrl: engineered.pullUrl,
+      qaVerdict: "fail",
+      qaEvidence: JSON.stringify(qa.evidence),
+    });
+    reply(
+      ctx,
+      "chief-of-staff",
+      "Proof from the running app is missing for this commit, so merge and deploy stay blocked. " + proof.detail,
+      blocks(proofBlock, { kind: "status", payload: { state: "blocked", taskId } }),
+    );
+    return;
+  }
   const card = deployCard(cardId("deploy"), taskId);
   reply(
     ctx,
@@ -1507,16 +1548,43 @@ async function deliverAndReport(
     `Quality Assurance passed. Choose whether to merge and deploy.\n\n\`\`\`mermaid\n${mermaid}\n\`\`\``,
     blocks(
       { kind: "qa-evidence", payload: { commit: engineered.commit, ...qa } },
+      proofBlock,
       { kind: "flow-preview", payload: graph },
       { kind: "option-card", payload: card },
     ),
   );
 }
 
+function premiseFromChecks(checks: readonly { readonly detail: string }[]): string | undefined {
+  for (const check of checks) {
+    const start = check.detail.indexOf("Stopped after two attempts");
+    if (start < 0) continue;
+    const rest = check.detail.slice(start);
+    const end = rest.indexOf("\n");
+    return end < 0 ? rest : rest.slice(0, end);
+  }
+  return undefined;
+}
+
 async function completeTask(ctx: EngineContext, taskId: string): Promise<void> {
   const task = ctx.store.listTasks().find((item) => item.id === taskId);
   if (task === undefined) throw new Error("Fix: the task is missing.");
   if (task.qaVerdict !== "pass") throw new Error("Fix: Quality Assurance has not passed this commit.");
+  const proofTeamDir = dirname(ctx.store.file);
+  const proofRecord = readProofRecord(proofTeamDir, taskId);
+  const proofMissing = proofRecord === undefined
+    ? ["Fix: no proof from the running app exists for this delivery."]
+    : proofProblems({ teamDir: proofTeamDir, commit: proofRecord.commit, criteria: proofRecord.criteria });
+  if (proofMissing.length > 0) {
+    reply(
+      ctx,
+      "chief-of-staff",
+      "Proof from the running app is missing for this commit, so merge and deploy stay blocked. " + proofMissing.join(" "),
+      blocks({ kind: "status", payload: { state: "blocked", taskId } }),
+    );
+    return;
+  }
+
   const live = ctx.targetRepos.find((repo) => repo.deployUrl !== undefined)?.deployUrl ?? `/${ctx.team}/`;
   const pullUrl = task.pullUrl ?? "";
   let mergeSha = "";
