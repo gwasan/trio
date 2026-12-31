@@ -84,6 +84,10 @@ jobs:
         timeout-minutes: 20
         run: bash scripts/container-proof.sh release
 
+      - name: Release gate on the packed release
+        timeout-minutes: 40
+        run: node --experimental-strip-types scripts/release-gate.ts release release
+
       - name: Publish the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -96,5 +100,7 @@ jobs:
             "release/trio-${version}.tgz" \
             "release/trio-runtime-${version}.tgz" \
             "release/trio-gate-${version}.tgz" \
+            "release/release-gate-evidence.json" \
+            "release/release-gate-evidence.txt" \
             --title "$GITHUB_REF_NAME" \
             --notes "Tarballs for trio, @trio/runtime, and @trio/gate. Install the CLI with the release asset URL or github:gwasan/trio#$GITHUB_REF_NAME. Install the agent runtime from trio-runtime-${version}.tgz. This workflow does not publish to npm."

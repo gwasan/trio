@@ -1,7 +1,10 @@
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { dirname } from "node:path";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 
-import { openTeamStore } from "../../team-store/src/index.ts";
+import { openTeamStore, teamStorePath } from "../../team-store/src/index.ts";
+import { workspaceMemoryPath } from "../../team-store/src/workspace-memory.ts";
 import {
   openWorkspaceMemory,
   type MemoryNodeType,
@@ -178,6 +181,116 @@ function memoryQuery(url: URL): {
   };
 }
 
+function copySqliteReadOnly(from: string, to: string): void {
+  if (!existsSync(from)) return;
+  mkdirSync(dirname(to), { recursive: true });
+  for (const suffix of ["", "-wal", "-shm"]) {
+    if (existsSync(from + suffix)) copyFileSync(from + suffix, to + suffix);
+  }
+}
+
+function copyTeamStateReadOnly(source: string, scratch: string, team: string): void {
+  copySqliteReadOnly(teamStorePath(source, team), teamStorePath(scratch, team));
+  copySqliteReadOnly(workspaceMemoryPath(source), workspaceMemoryPath(scratch));
+}
+
+const smokeChatHits = new Map<string, number[]>();
+const SMOKE_CHAT_LIMIT = 5;
+const SMOKE_CHAT_WINDOW_MS = 60_000;
+
+function smokeChatAllowed(team: string, now = Date.now()): boolean {
+  const recent = (smokeChatHits.get(team) ?? []).filter((at) => now - at < SMOKE_CHAT_WINDOW_MS);
+  if (recent.length >= SMOKE_CHAT_LIMIT) {
+    smokeChatHits.set(team, recent);
+    return false;
+  }
+  recent.push(now);
+  smokeChatHits.set(team, recent);
+  return true;
+}
+
+async function smokeChat(input: {
+  readonly req: IncomingMessage;
+  readonly res: ServerResponse;
+  readonly team: string;
+  readonly root: string;
+  readonly dataDir: string | undefined;
+}): Promise<void> {
+  if (!smokeChatAllowed(input.team)) {
+    send(input.res, 429, "application/json; charset=utf-8", JSON.stringify({ error: "Fix: too many dry-run chat checks for this team. Try again in a minute." }));
+    return;
+  }
+  let body: { bot?: unknown; message?: unknown; team?: unknown; scope?: unknown };
+  try {
+    body = JSON.parse(await readBody(input.req)) as typeof body;
+  } catch {
+    send(input.res, 400, "application/json; charset=utf-8", JSON.stringify({ error: "Fix: send a JSON body with a message." }));
+    return;
+  }
+  if ((body.team !== undefined && body.team !== input.team) || (body.scope !== undefined && body.scope !== input.team)) {
+    send(input.res, 403, "application/json; charset=utf-8", JSON.stringify({ error: "Fix: the dry-run chat only accepts this team's own scope." }));
+    return;
+  }
+  const message = typeof body.message === "string" ? body.message.trim() : "";
+  const bot = typeof body.bot === "string" && body.bot !== "" ? body.bot : "chief-of-staff";
+  if (message === "") {
+    send(input.res, 400, "application/json; charset=utf-8", JSON.stringify({ error: "Fix: the message is empty." }));
+    return;
+  }
+  const scratch = mkdtempSync(join(tmpdir(), "trio-smoke-chat-"));
+  let store: ReturnType<typeof openTeamStore> | undefined;
+  try {
+    const source = resolveDataDir(input.dataDir, input.root);
+    copyTeamStateReadOnly(source, scratch, input.team);
+    seedCharterPlaceholders(scratch, input.team);
+    const repos = loadTargetRepos(input.root, input.team);
+    store = openTeamStore({ team: input.team, dataDir: scratch });
+    const workspace = loadProductWorkspace(input.root);
+    const chatModel = roleModel(workspace, "chat") ?? roleModel(workspace, "chief_of_staff");
+    const provider = chatModel === undefined ? createWorkspaceProvider() : createWorkspaceProvider(chatModel);
+    const targetRoot = resolveTargetRoot(input.team, repos, input.root, dirname(store.file));
+    const ctx: EngineContext = {
+      team: input.team,
+      store,
+      targetRepos: repos,
+      teams: loadConfiguredTeams(input.root),
+      configRoot: input.root,
+      dataDir: scratch,
+      ...(targetRoot === undefined ? {} : { targetRoot }),
+      ...(provider === undefined ? {} : { provider }),
+      actor: input.team,
+    };
+    const result = await handleChat(ctx, bot, message);
+    const replies = result.messages.filter((item) => item.role === "assistant" && item.bot === "chief-of-staff");
+    const hasCard = (purpose: string): boolean => replies.some((item) => item.blocks.some((block) => block.kind === "option-card" && (block.payload as { purpose?: unknown }).purpose === purpose));
+    const failed = replies.some((item) => item.text.startsWith("Fix: ") || item.blocks.some((block) => block.kind === "status" && (block.payload as { state?: unknown }).state === "planning-failed"));
+    const plan = hasCard("plan") && !failed;
+    const charter = hasCard("charter");
+    send(input.res, 200, "application/json; charset=utf-8", JSON.stringify({
+      team: input.team,
+      dryRun: true,
+      replied: replies.length > 0,
+      plan,
+      charter,
+      failed,
+      reply: replies.at(-1)?.text ?? "",
+    }));
+  } catch {
+    send(input.res, 200, "application/json; charset=utf-8", JSON.stringify({
+      team: input.team,
+      dryRun: true,
+      replied: true,
+      plan: false,
+      charter: false,
+      failed: true,
+      reply: "Fix: the dry-run chat could not finish. Check that the team's data folder and configuration can be read.",
+    }));
+  } finally {
+    store?.close();
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
 export async function handleWorkspaceRequest(input: {
   readonly req: IncomingMessage;
   readonly res: ServerResponse;
@@ -225,6 +338,11 @@ export async function handleWorkspaceRequest(input: {
     input.req.on("close", () => {
       group.delete(input.res);
     });
+    return true;
+  }
+
+  if (rest === "/smoke-chat" && input.req.method === "POST") {
+    await smokeChat({ req: input.req, res: input.res, team: input.team, root: input.root, dataDir: input.dataDir });
     return true;
   }
 

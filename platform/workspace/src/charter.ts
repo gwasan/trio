@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { openWorkspaceMemory, type MemoryNode, type MemoryNodeType, type WorkspaceMemory } from "../../team-store/src/workspace-memory.ts";
@@ -257,6 +257,7 @@ export function writeCharterSnapshot(
   hints: readonly { type: string; title: string; content: string }[],
 ): string | undefined {
   if (hints.length === 0) return undefined;
+  if (!existsSync(root) || !statSync(root).isDirectory()) return undefined;
   const path = join(root, CHARTER_SNAPSHOT);
   mkdirSync(dirname(path), { recursive: true });
   const slots = hints.map((hint) => ({ ...hint, content: normalizedSlotContent("", hint.title, hint.content) }));

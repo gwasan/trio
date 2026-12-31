@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 
 import { loadConfiguredTeams, loadDefaultOwner, loadTargetRepos } from "./config.ts";
@@ -319,6 +319,22 @@ function routesInText(text: string): string[] {
     if (path !== "" && !/\.[a-z0-9]+$/i.test(path)) found.add(path);
   }
   return [...found].sort();
+}
+
+export function ownedPageNavCandidates(scope: TeamScope): string[] {
+  const files = new Set<string>();
+  for (const entry of scope.teams) {
+    for (const pattern of entry.paths) {
+      const norm = normalizePath(pattern);
+      if (isPageOrNavFile(norm)) {
+        files.add(norm);
+        continue;
+      }
+      const directory = norm.endsWith("/**") ? norm.slice(0, -3) : undefined;
+      if (directory !== undefined && /(^|\/)(app|pages)\//.test(directory + "/")) files.add(directory + "/page.tsx");
+    }
+  }
+  return [...files].sort();
 }
 
 function isPageOrNavFile(file: string): boolean {
@@ -839,10 +855,31 @@ function sameRequest(a: CrossTeamDependency, b: CrossTeamDependency): boolean {
   return a.sourceTeam === b.sourceTeam && a.ownerTeam === b.ownerTeam && a.contract === b.contract;
 }
 
+function isWritableCheckout(checkout: string): boolean {
+  if (checkout === "" || !existsSync(checkout)) return false;
+  try {
+    if (!statSync(checkout).isDirectory()) return false;
+    accessSync(checkout, constants.W_OK);
+    return existsSync(join(checkout, ".git"));
+  } catch {
+    return false;
+  }
+}
+
+export function recordSharedDependencies(dataDir: string | undefined, dependencies: readonly CrossTeamDependency[]): void {
+  if (dependencies.length === 0 || dataDir === undefined || dataDir === "") return;
+  assertNoSelfRequests(dependencies);
+  const records = readShared(dataDir);
+  for (const item of dependencies) {
+    if (!records.some((entry) => sameRequest(entry, item))) records.push(item);
+  }
+  writeShared(dataDir, records);
+}
+
 export function recordDependencies(checkout: string, dataDir: string | undefined, dependencies: readonly CrossTeamDependency[]): void {
   if (dependencies.length === 0) return;
   assertNoSelfRequests(dependencies);
-  recordCrossTeamDependencies(checkout, dependencies);
+  if (isWritableCheckout(checkout)) recordCrossTeamDependencies(checkout, dependencies);
   if (dataDir === undefined || dataDir === "") return;
   const records = readShared(dataDir);
   for (const item of dependencies) {

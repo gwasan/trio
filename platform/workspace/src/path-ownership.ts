@@ -1,7 +1,11 @@
 import { frontendContextTestPaths } from "./journey-locations.ts";
+import { loadProductPolicyFile, type QualityTools } from "./policy.ts";
+import { resolveStackAdapter } from "./adapters/index.ts";
+import { productGateScript, workflowText } from "./product-gate.ts";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
+
 
 export interface SharedPathRule {
   readonly path: string;
@@ -208,6 +212,7 @@ function removeExcludeEntry(root: string): void {
 }
 
 export function preparePathOwnership(root: string, ownership: PathOwnershipConfig | null): void {
+  if (!existsSync(root) || !statSync(root).isDirectory()) return;
   removeExcludeEntry(root);
   const target = join(root, PATH_OWNERSHIP_FILE);
   if (!ownership || (ownership.ownedPaths.length === 0 && ownership.sharedPaths.length === 0 && !(ownership.teamOwners ?? []).some((owner) => owner.paths.length > 0) && (ownership.defaultOwner === undefined || ownership.defaultOwner === ""))) {
@@ -368,6 +373,52 @@ function parseCommittedOwnership(text: string): CommittedPathOwnership | undefin
   return undefined;
 }
 
+function generatedPackageJson(base: string): string | undefined {
+  try {
+    const pkg = JSON.parse(base) as { scripts?: Record<string, string> };
+    const scripts = { ...(pkg.scripts ?? {}) };
+    if (typeof scripts.test !== "string" || scripts.test.trim() === "") scripts.test = "node --test";
+    scripts.gate = "npm test && node scripts/trio-product-gate.mjs";
+    return `${JSON.stringify({ ...pkg, scripts }, null, 2)}\n`;
+  } catch {
+    return undefined;
+  }
+}
+
+function generatedWorkflowTexts(root: string): string[] {
+  const policyFile = join(root, "trio.config.yaml");
+  const policy = loadProductPolicyFile(existsSync(policyFile) ? root : dirname(root));
+  const tools = policy.qualityTools;
+  const variants: QualityTools[] = [tools, { coverage: false, dependency_audit: false, container_scan: false, load_smoke: false, otel: false }];
+  return variants.map((variant) => workflowText(variant));
+}
+
+function baseFileText(root: string, defaultBranch: string, file: string): string | undefined {
+  for (const base of ownershipBaseRefs(defaultBranch)) {
+    const merge = spawnSync("git", ["merge-base", base, "HEAD"], { cwd: root, encoding: "utf8" });
+    if (merge.status !== 0) continue;
+    const shown = spawnSync("git", ["show", merge.stdout.trim() + ":" + file], { cwd: root, encoding: "utf8" });
+    return shown.status === 0 ? shown.stdout : undefined;
+  }
+  return undefined;
+}
+
+function isUnchangedGeneratedFile(root: string, defaultBranch: string, file: string): boolean {
+  const full = join(root, file);
+  if (!existsSync(full)) return false;
+  const current = readFileSync(full, "utf8");
+  if (file === "package.json") {
+    const base = baseFileText(root, defaultBranch, file);
+    if (base === undefined) return false;
+    return generatedPackageJson(base) === current;
+  }
+  if (file === "scripts/trio-product-gate.mjs") {
+    return productGateScript(resolveStackAdapter(undefined, root).id) === current;
+  }
+  if (file === ".github/workflows/trio-product-gate.yml") return generatedWorkflowTexts(root).includes(current);
+  return false;
+}
+
 export function pathOwnershipProblems(root: string, changedFiles?: readonly string[], team?: string): string[] {
   const file = join(root, PATH_OWNERSHIP_FILE);
   const missingMessage = "Fix: " + PATH_OWNERSHIP_FILE + " is missing. This repository uses committed path ownership; restore the committed file (trio generate writes it from the team configuration) before delivering.";
@@ -397,6 +448,7 @@ export function pathOwnershipProblems(root: string, changedFiles?: readonly stri
   const peerTeams = config.teams.filter((entry) => entry.team !== actor);
   const problems: string[] = [];
   for (const changed of files) {
+    if (isUnchangedGeneratedFile(root, config.defaultBranch ?? "main", changed)) continue;
     if (changed === PATH_OWNERSHIP_FILE) {
       const presentInBase = ownershipBaseRefs(config.defaultBranch ?? "main").some((base) => gitText(root, ["cat-file", "-e", base + ":" + PATH_OWNERSHIP_FILE]) !== undefined);
       const presentInHead = gitText(root, ["cat-file", "-e", "HEAD:" + PATH_OWNERSHIP_FILE]) !== undefined;

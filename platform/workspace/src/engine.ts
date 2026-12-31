@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import type { ModelProvider } from "../../model-provider/src/index.ts";
@@ -11,7 +11,7 @@ import {
   type WorkspaceMemory,
 } from "../../team-store/src/workspace-memory.ts";
 import { defaultBotsFor, knownBotIds, slugBotId } from "./bots.ts";
-import { loadWorkspaceTargetRepos } from "./config.ts";
+import { checkoutPath, loadWorkspaceTargetRepos } from "./config.ts";
 import { loadProductPolicyFile } from "./policy.ts";
 import { customBotCard, deployCard, handoffCard, handoffTargetCard, planCard, steppedCard } from "./cards.ts";
 import { changedSinceSnapshot, checkoutFileSnapshot, extractJsonObject } from "./generate.ts";
@@ -22,9 +22,10 @@ import {
   dependenciesFrom,
   incomingRequestText,
   loadTeamScope,
+  ownedPageNavCandidates,
   outgoingRequestText,
   planningDependencies,
-  recordDependencies,
+  recordSharedDependencies,
   scopePlanOptions,
   scopePrompt,
   surfaceIncomingRequests,
@@ -203,15 +204,30 @@ function configuredRepos(ctx: EngineContext): readonly TargetRepo[] {
   return loaded.length === 0 ? ctx.targetRepos : loaded;
 }
 
+function existingDirectory(path: string | undefined): path is string {
+  if (path === undefined || path === "") return false;
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 function productRoots(ctx: EngineContext): string[] {
   const roots: string[] = [];
-  if (ctx.targetRoot !== undefined) roots.push(ctx.targetRoot);
+  if (existingDirectory(ctx.targetRoot)) roots.push(ctx.targetRoot);
   const configRoot = ctx.configRoot ?? ctx.targetRoot;
   if (configRoot !== undefined) {
     const workspace = loadProductWorkspace(configRoot);
     for (const product of productsForTeam(workspace, ctx.team)) {
-      roots.push(productCheckoutPath(configRoot, product));
+      const local = productCheckoutPath(configRoot, product);
+      if (existingDirectory(local)) roots.push(local);
     }
+  }
+  const dataDir = memoryDataDir(ctx);
+  for (const repo of ctx.targetRepos) {
+    const checkout = checkoutPath(join(dataDir, "teams", ctx.team), repo);
+    if (existingDirectory(checkout)) roots.push(checkout);
   }
   return [...new Set(roots)];
 }
@@ -930,7 +946,7 @@ function deferCharterTurn(ctx: EngineContext, card: OptionCard): void {
 }
 
 function scopeRoots(ctx: EngineContext): string[] {
-  const roots = [ctx.configRoot, ctx.targetRoot, ...productRoots(ctx)].filter((root): root is string => root !== undefined && root !== "");
+  const roots = [ctx.configRoot, ctx.targetRoot, ...productRoots(ctx)].filter(existingDirectory);
   return [...new Set(roots)];
 }
 
@@ -939,11 +955,12 @@ function scopePlanCard(ctx: EngineContext, card: OptionCard, goal: string): { re
   const scope = loadTeamScope(ctx.team, roots);
   if (scope.teams.length < 2) return { card, notes: [] };
   const checkoutRoots = productRoots(ctx);
-  const repoFiles = listScopeRepoFiles(checkoutRoots.length > 0 ? checkoutRoots : [ctx.targetRoot]);
+  const listedFiles = listScopeRepoFiles(checkoutRoots.length > 0 ? checkoutRoots : [ctx.targetRoot]);
+  const repoFiles = [...new Set([...listedFiles, ...ownedPageNavCandidates(scope)])].sort();
   const filtered = scopePlanOptions(scope, card.options, repoFiles);
   const requests = planningDependencies(scope, goal, repoFiles, filtered.outOfScopeByOwner);
   if (requests.length > 0) {
-    recordDependencies(roots[roots.length - 1] ?? memoryDataDir(ctx), memoryDataDir(ctx), requests);
+    recordSharedDependencies(memoryDataDir(ctx), requests);
   }
   const notes = [...filtered.dependencies];
   for (const item of requests) {
@@ -999,7 +1016,100 @@ function reportOutgoing(ctx: EngineContext): void {
   reply(ctx, "chief-of-staff", outgoingRequestText(fresh), blocks({ kind: "status", payload: { state: "cross-team-request", dependencies: fresh } }));
 }
 
+function configRootProblem(ctx: EngineContext): string | undefined {
+  const root = ctx.configRoot;
+  if (root === undefined || root === "") return undefined;
+  let present = false;
+  try {
+    present = statSync(root).isDirectory();
+  } catch {
+    present = false;
+  }
+  if (!present) {
+    return "Fix: the configuration folder " + root + " is missing. Mount or restore the workspace configuration, which holds trio.config.yaml and config/teams/<team>/team.yaml, at that path, then send the message again.";
+  }
+  if (!existsSync(join(root, "trio.config.yaml")) && !existsSync(join(root, "config", "teams"))) {
+    return "Fix: the configuration folder " + root + " is empty: it has no trio.config.yaml and no config/teams folder. Restore the workspace configuration there, then send the message again.";
+  }
+  return undefined;
+}
+
 export async function handleChat(ctx: EngineContext, bot: string, message: string): Promise<TurnResult> {
+  const problem = configRootProblem(ctx);
+  if (problem !== undefined) {
+    try {
+      ctx.store.appendMessage({ bot, role: "user", text: message.trim(), blocks: [] });
+      reply(ctx, "chief-of-staff", problem, blocks({ kind: "status", payload: { state: "planning-failed" } }));
+    } catch {
+      return { messages: [], snapshot: minimalSnapshot(ctx, bot, problem) };
+    }
+    return turnOrMinimal(ctx, bot, problem);
+  }
+  const before = ctx.store.listMessages(bot).length;
+  try {
+    return await handleChatTurn(ctx, bot, message);
+  } catch (error) {
+    if (ctx.store.listMessages(bot).length <= before) throw error;
+    const detail = error instanceof Error ? error.message : "";
+    const code = typeof error === "object" && error !== null && "code" in error ? String((error as { code: unknown }).code) : "";
+    const filesystem = /^(E[A-Z]+)$/.test(code) || /\b(ENOENT|EACCES|EROFS|EPERM|ENOTDIR|EEXIST)\b/.test(detail);
+    const text = detail.startsWith("Fix:") && !filesystem
+      ? detail
+      : "Fix: the chief of staff could not finish planning this message because a workspace folder or file could not be read or written. Check that the team's data folder is writable and that its checkouts exist, then send the message again.";
+    try {
+      reply(ctx, "chief-of-staff", text, blocks({ kind: "status", payload: { state: "planning-failed" } }));
+    } catch {
+      return { messages: [], snapshot: minimalSnapshot(ctx, bot, text) };
+    }
+    return turnOrMinimal(ctx, bot, text);
+  }
+}
+
+function attempt<T>(read: () => T, fallback: T): T {
+  try {
+    return read();
+  } catch {
+    return fallback;
+  }
+}
+
+function minimalSnapshot(ctx: EngineContext, bot: string, text: string): WorkspaceSnapshot {
+  const messages = attempt(() => ctx.store.listMessages(bot), []);
+  const replyMessage = {
+    id: "planning-failed",
+    bot: "chief-of-staff",
+    role: "assistant" as const,
+    text,
+    blocks: [{ kind: "status", payload: { state: "planning-failed" } }],
+    createdAt: new Date().toISOString(),
+    archived: false,
+  };
+  return {
+    team: ctx.team,
+    bots: attempt(() => ctx.store.listBots(), []),
+    defaultBots: attempt(() => teamDefaultBots(ctx), []),
+    messages: messages.some((item) => item.role === "assistant" && item.text === text) ? messages : [...messages, replyMessage as (typeof messages)[number]],
+    tasks: attempt(() => ctx.store.listTasks(), []),
+    memory: attempt(() => ctx.store.listMemory(), []),
+    workspaceMemory: { nodes: [], total: 0 },
+    handoffs: attempt(() => ctx.store.listHandoffs(), []),
+    approvals: attempt(() => ctx.store.listApprovals(), []),
+    usage: { units: 0, turns: 0 },
+    graph: { nodes: [], edges: [] } as unknown as WorkspaceSnapshot["graph"],
+    graphState: { collapsed: [], hiddenConnections: [] },
+    targetRepos: ctx.targetRepos,
+  };
+}
+
+function turnOrMinimal(ctx: EngineContext, bot: string, text: string): TurnResult {
+  try {
+    return { messages: ctx.store.listMessages(bot), snapshot: snapshot(ctx, bot) };
+  } catch {
+    return { messages: minimalSnapshot(ctx, bot, text).messages, snapshot: minimalSnapshot(ctx, bot, text) };
+  }
+}
+
+async function handleChatTurn(ctx: EngineContext, bot: string, message: string): Promise<TurnResult> {
   assertBot(ctx, bot);
   const text = message.trim();
   if (text === "") throw new Error("Fix: the message is empty.");

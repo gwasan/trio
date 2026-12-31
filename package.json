@@ -1,6 +1,6 @@
 {
   "name": "trio",
-  "version": "0.5.8",
+  "version": "0.5.9",
   "private": false,
   "description": "Adoptable team-agent framework. Install from a GitHub release tarball or github:gwasan/trio.",
   "license": "MIT",
@@ -69,7 +69,9 @@
     "test:timers": "npm ci --prefix spikes/runtime && npm run timers --prefix spikes/runtime",
     "prepare": "node scripts/build-dist.js",
     "rehearsal": "node scripts/demo-rehearsal.mjs",
-    "gate": "node --experimental-strip-types packages/cli/src/check.ts"
+    "gate": "node --experimental-strip-types packages/cli/src/check.ts",
+    "release:gate": "node --experimental-strip-types scripts/release-gate.ts",
+    "release:publish": "node --experimental-strip-types scripts/publish-release.ts"
   },
   "dependencies": {
     "@a2ui/react": "0.17.1",

@@ -14,6 +14,7 @@ import {
   pendingIncomingRequests,
   planningDependencies,
   recordDependencies,
+  recordSharedDependencies,
   scopePlanOptions,
   SHARED_CROSS_TEAM_FILE,
   surfaceIncomingRequests,
@@ -421,6 +422,13 @@ test("#286 malformed cross-team-requests.json fails closed without overwriting a
         ]),
       /malformed JSON/,
     );
+    assert.throws(
+      () =>
+        recordSharedDependencies(dataDir, [
+          { sourceTeam: "platform", ownerTeam: "alpha", contract: "apps/web/app/alpha/nav.ts", message: "request" },
+        ]),
+      /malformed JSON/,
+    );
     assert.equal(readFileSync(sharedPath, "utf8"), "{malformed json");
 
     unlinkSync(sharedPath);
@@ -429,7 +437,8 @@ test("#286 malformed cross-team-requests.json fails closed without overwriting a
     ]);
     assert.equal(pendingIncomingRequests(dataDir, "alpha").length, 1);
     assert.equal(readdirSync(dataDir).some((name) => name.startsWith(".tmp-")), false);
-    assert.equal(readdirSync(join(repo, ".trio-delivery")).some((name) => name.startsWith(".tmp-")), false);
+    const deliveryDir = join(repo, ".trio-delivery");
+    assert.equal(existsSync(deliveryDir) && readdirSync(deliveryDir).some((name) => name.startsWith(".tmp-")), false);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -312,6 +312,7 @@ export function smokeChecklist(teams, appTeams = teams, passwords = {}) {
         ? `GET /team/${team}/workspace signed in for the ${team} workspace (HTTP 200)`
         : `GET /team/${team}/workspace signed out for the ${team} workspace gate (HTTP 401)`,
     );
+    if (Object.hasOwn(passwords, team)) lines.push(`POST /team/${team}/smoke-chat signed in for the ${team} dry-run chat plan (HTTP 200)`);
   }
   lines.push("POST /agent/round-trip for one Bedrock round trip through the instance role");
   return lines;
@@ -483,6 +484,33 @@ async function probeRoundTrip(url, fetchImpl, message, timeoutMs) {
   }
 }
 
+async function probeSmokeChat(url, team, password, fetchImpl, timeoutMs) {
+  const label = team + " dry-run chat plan";
+  try {
+    const response = await fetchImpl(url, {
+      ...requestOptions(timeoutMs, "manual"),
+      method: "POST",
+      headers: {
+        authorization: "Basic " + Buffer.from(team + ":" + password).toString("base64"),
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ bot: "chief-of-staff", message: "Plan the product shell and the pages for every team." }),
+    });
+    if (response.status !== 200) return { label, ok: false, detail: "HTTP " + String(response.status) + " (expected 200)" };
+    let parsed;
+    try {
+      parsed = JSON.parse(await response.text());
+    } catch {
+      return { label, ok: false, detail: "response was not JSON" };
+    }
+    if (parsed === null || typeof parsed !== "object" || parsed.failed === true) return { label, ok: false, detail: "chief-of-staff dry-run failed" };
+    if (parsed.plan !== true) return { label, ok: false, detail: "no chief-of-staff plan reply" };
+    return { label, ok: true, detail: "ok" };
+  } catch (error) {
+    return { label, ok: false, detail: requestFailure(error) };
+  }
+}
+
 export async function probeDeployment({
   baseUrl,
   teams,
@@ -512,6 +540,8 @@ export async function probeDeployment({
     for (const check of await probeLoginGate(`${base}/team/${team}`, team, fetchImpl, timeoutMs)) record(check);
     const password = Object.hasOwn(passwords, team) ? passwords[team] : undefined;
     record(await probeWorkspace(`${base}/team/${team}/workspace`, team, password, fetchImpl, timeoutMs));
+
+    if (password !== undefined) record(await probeSmokeChat(`${base}/team/${team}/smoke-chat`, team, password, fetchImpl, timeoutMs));
   }
   record(await probeRoundTrip(`${base}/agent/round-trip`, fetchImpl, message, timeoutMs));
   return checks;

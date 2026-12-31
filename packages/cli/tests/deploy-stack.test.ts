@@ -268,6 +268,31 @@ test("the external-repo portal serves each team workspace, and trio deploy smoke
     const modules = flow.graph.nodes.filter((node) => node.type !== "customer" && node.type !== "agent");
     assert.deepEqual(modules.map((node) => node.path), ["example-app"], "the graph shows the workspace folders");
 
+    for (const team of externalTeams.filter((name) => name !== "team-a")) {
+      const teamForm = await fetch(`${base}/team/${team}`, { method: "POST", body: new URLSearchParams({ password: `pw-${team}` }) });
+      const teamCookie = (teamForm.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+      await teamForm.arrayBuffer();
+      const teamTurn = await fetch(`${base}/team/${team}/chat`, {
+        method: "POST",
+        headers: { cookie: teamCookie, "content-type": "application/json" },
+        body: JSON.stringify({ bot: "chief-of-staff", message: "Add a CSV export button" }),
+      });
+      const teamAsked = await teamTurn.text();
+      assert.equal(teamTurn.status, 200, teamAsked);
+      const teamCharter = JSON.parse(teamAsked) as {
+        messages: Array<{ blocks: Array<{ kind: string; payload: { id?: string } }> }>;
+      };
+      const teamCard = teamCharter.messages.flatMap((message) => message.blocks).filter((block) => block.kind === "option-card").at(-1);
+      const teamPlanned = await fetch(`${base}/team/${team}/select`, {
+        method: "POST",
+        headers: { cookie: teamCookie, "content-type": "application/json" },
+        body: JSON.stringify({ bot: "chief-of-staff", cardId: teamCard?.payload.id, optionIds: ["skip-slot"] }),
+      });
+      const teamReply = await teamPlanned.text();
+      assert.equal(teamPlanned.status, 200, teamReply);
+      assert.match(teamReply, /approve-build/);
+    }
+
     const smoke = spawn(process.execPath, [
       join(trio, "deploy/aws/smoke-run.mjs"),
       "--config",
@@ -289,6 +314,7 @@ test("the external-repo portal serves each team workspace, and trio deploy smoke
       assert.match(output, new RegExp(`pass: ${team} login ok`));
       assert.match(output, new RegExp(`pass: ${team} login basic ok`));
       assert.match(output, new RegExp(`pass: ${team} workspace ok`));
+      assert.match(output, new RegExp(`pass: ${team} dry-run chat plan ok`));
     }
     assert.doesNotMatch(output, / api | web |\/api\/health/);
   } finally {
