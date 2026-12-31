@@ -319,7 +319,12 @@ test("#288 dry-run chat writes nothing to real team state, shared requests, or l
 
 type DryReply = { replied: boolean; plan: boolean; charter: boolean; failed: boolean; reply: string };
 
+let planningClockOffset = 0;
+
 async function withPlanningPortal(run: (base: string, dataDir: string) => Promise<void>): Promise<void> {
+  const originalNow = Date.now;
+  planningClockOffset += 61_000;
+  Date.now = () => originalNow() + planningClockOffset;
   const root = configRoot();
   const dataDir = mkdtempSync(join(tmpdir(), "trio-291-data-"));
   process.env.TRIO_DATA_DIR = dataDir;
@@ -331,6 +336,7 @@ async function withPlanningPortal(run: (base: string, dataDir: string) => Promis
     await run(app.base, dataDir);
   } finally {
     await app.close();
+    Date.now = originalNow;
     rmSync(root, { recursive: true, force: true });
     rmSync(dataDir, { recursive: true, force: true });
   }
