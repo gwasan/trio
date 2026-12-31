@@ -385,11 +385,62 @@ export function ensureNextStandalone(root: string): string[] {
   return written;
 }
 
+
+export function ensureBaselineJourney(root: string): string[] {
+  const written: string[] = [];
+  for (const app of deployableApps(root)) {
+    if (appKind(root, app.dir) !== "web") continue;
+    const testsDir = join(root, app.dir, "tests");
+    const existing: string[] = [];
+    walkSource(join(root, app.dir), existing);
+    const hasJourney = existing.some((file) => {
+      const rel = relative(root, file).replaceAll("\\", "/");
+      return /\/(?:tests|test|e2e)\/.*\.(?:spec|journey)\.(?:ts|tsx|js|mjs)$/.test(rel) && /@playwright\/test/.test(readFileSync(file, "utf8"));
+    });
+    if (!hasJourney) {
+      mkdirSync(testsDir, { recursive: true });
+      const spec = join(testsDir, "home.journey.ts");
+      writeFileSync(spec, [
+        'import { expect, test } from "@playwright/test";',
+        "",
+        'test("home page shows the main landmark without scrolling on mobile viewport", async ({ page }) => {',
+        "  await page.setViewportSize({ width: 390, height: 844 });",
+        '  await page.goto("/");',
+        '  const result = page.locator("main").first();',
+        "  await expect(result).toBeVisible();",
+        "  const box = await result.boundingBox();",
+        "  const viewport = page.viewportSize();",
+        "  expect(box).not.toBeNull();",
+        "  expect(viewport).not.toBeNull();",
+        "  if (box && viewport) {",
+        "    expect(box.y).toBeLessThan(viewport.height);",
+        "  }",
+        "});",
+        "",
+      ].join("\n"));
+      written.push(relative(root, spec).replaceAll("\\", "/"));
+    }
+    const pkgPath = join(root, app.dir, "package.json");
+    const pkg = readJson(pkgPath);
+    if (pkg !== undefined) {
+      const dev = (pkg.devDependencies && typeof pkg.devDependencies === "object" ? pkg.devDependencies : {}) as Record<string, unknown>;
+      if (dev["@playwright/test"] === undefined) {
+        dev["@playwright/test"] = "1.66.0";
+        pkg.devDependencies = dev;
+        writeJson(pkgPath, pkg);
+        written.push(app.dir + "/package.json");
+      }
+    }
+  }
+  return written;
+}
+
 export function prepareMonorepoBaseline(root: string): string[] {
   if (!isTurboAppsMonorepo(root)) return [];
   const written: string[] = [];
   written.push(...stripScaffoldComments(root));
   written.push(...ensureApiHealthEndpoint(root));
+  written.push(...ensureBaselineJourney(root));
   written.push(...ensureNextStandalone(root));
   written.push(...ensureMonorepoDockerfiles(root));
   written.push(...ensureLayoutCompliance(root));

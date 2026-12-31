@@ -82,7 +82,7 @@ export function gitBaseRef(root: string): string {
 }
 
 export function turboCanUseAffected(root: string): boolean {
-  return gitWorkTree(root) && gitBaseRef(root) !== "";
+  return gitWorkTree(root) && gitBaseRef(root) !== "" && changedProductPaths(root).length > 0;
 }
 
 export function changedProductPaths(root: string): string[] {

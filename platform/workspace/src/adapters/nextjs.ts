@@ -104,7 +104,8 @@ if (existsSync(nextPkgPath)) {
   const nextPkg = JSON.parse(readFileSync(nextPkgPath, "utf8"));
   const scripts = nextPkg.scripts || {};
   for (const name of ["typecheck", "lint", "build", "test"]) {
-    if (typeof scripts[name] !== "string" || scripts[name].trim() === "") {
+    const alias = name === "typecheck" && typeof scripts["check-types"] === "string" ? scripts["check-types"] : "";
+    if ((typeof scripts[name] !== "string" || scripts[name].trim() === "") && alias.trim() === "") {
       fail("Fix: Next.js products must define a real " + name + " script.");
     }
   }
@@ -112,7 +113,7 @@ if (existsSync(nextPkgPath)) {
 const journeyMonorepo = existsSync(join(root, "pnpm-workspace.yaml")) && existsSync(join(root, "apps"));
 const strayJourneySpecs = files
   .map((file) => relative(root, file).replaceAll("\\", "/"))
-  .filter((rel) => trioIsAnyJourneySpecPath(rel) && !trioIsRunJourneySpecPath(rel, journeyMonorepo));
+  .filter((rel) => trioIsAnyJourneySpecPath(rel) && !trioIsRunJourneySpecPath(rel, journeyMonorepo) && /@playwright\/test/.test(readFileSync(join(root, rel), "utf8")));
 if (strayJourneySpecs.length > 0) {
   const prefix = journeyMonorepo ? "apps/<app>/" : "";
   fail("Fix: journey spec outside the Playwright run locations (" + prefix + "{" + TRIO_JOURNEY_SPEC_DIRS.join(",") + "}/**/*.{spec,journey}.{ts,tsx,js,mjs}): " + strayJourneySpecs.join(", ") + ". Move it into a run location so the gate executes it.");
@@ -171,7 +172,8 @@ for (const file of files) {
   if (wording) {
     fail("Fix: " + rel + " contains placeholder or internal wording (\"" + wording[0] + "\").");
   }
-  if (/(?:^|\/)app\//.test(rel) && slugCopy.test(text) && /[_-]{1}[a-z]/.test(text) && /slug|debug/i.test(text)) {
+  const copyWithoutUrls = text.replace(/https?:\/\/[^\s"']+/g, " ");
+  if (/(?:^|\/)app\//.test(rel) && slugCopy.test(copyWithoutUrls) && /[_-]{1}[a-z]/.test(copyWithoutUrls) && /slug|debug/i.test(copyWithoutUrls)) {
     fail("Fix: " + rel + " contains raw internal slugs or debug text.");
   }
   const hasNativeReset = /<form[\s\S]*?type=["']reset["']/.test(text) || /\breset\s*\(\s*\)/.test(text);
