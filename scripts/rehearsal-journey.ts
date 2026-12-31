@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { docker, PASSWORDS, startRehearsal, TEAMS, type Rehearsal } from "./rehearse-release.ts";
+import { docker, DOCKER, PASSWORDS, startRehearsal, TEAMS, type Rehearsal } from "./rehearse-release.ts";
 
 export type JourneyResult = { readonly ok: boolean; readonly lines: string[] };
 
@@ -151,6 +151,29 @@ async function pastCharter(base: string, team: string, text: string): Promise<st
   return text;
 }
 
+function dryRunSnapshot(rehearsal: Rehearsal, team: string, message: string): Record<string, string> {
+  const files = ["teams/" + team + "/state.db", "workspace-memory.sqlite"].flatMap((file) => [file, file + "-wal", file + "-shm", file + "-journal"]);
+  files.push("cross-team-requests.json");
+  const code = [
+    'const fs = require("node:fs");',
+    'const { createHash } = require("node:crypto");',
+    "const files = " + JSON.stringify(files) + ";",
+    "const result = {};",
+    "for (const file of files) {",
+    '  const path = "/var/lib/trio/" + file;',
+    '  result[file] = fs.existsSync(path) ? createHash("sha256").update(fs.readFileSync(path)).digest("hex") : "absent";',
+    "}",
+    "process.stdout.write(JSON.stringify(result));",
+  ].join(";");
+  const result = spawnSync(DOCKER, ["exec", "--user", "0", rehearsal.container, "node", "-e", code], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+  if (result.status !== 0) throw new Error("Fix: could not snapshot the data folder for " + team + ": " + String(result.stderr ?? ""));
+  const snapshot = JSON.parse(String(result.stdout)) as Record<string, string>;
+  const logs = docker(["logs", rehearsal.container]);
+  if (!logs.ok) throw new Error("Fix: could not read the rehearsal container logs.");
+  snapshot["container log lines containing the dry-run message"] = String(logs.out.split(message).length - 1);
+  return snapshot;
+}
+
 export async function runJourney(rehearsal: Rehearsal): Promise<JourneyResult> {
   const lines: string[] = [];
   let ok = true;
@@ -171,8 +194,22 @@ export async function runJourney(rehearsal: Rehearsal): Promise<JourneyResult> {
     note(team + " shell goal HTTP " + String(first.status), first.status === 200);
     const planned = await pastCharter(rehearsal.base, team, first.text);
     note(team + " plan reply " + (hasPlan(planned) ? "present" : "missing"), hasPlan(planned));
+    const before = dryRunSnapshot(rehearsal, team, goal);
     const smoke = await post(rehearsal.base, "/team/" + team + "/smoke-chat", { bot: "chief-of-staff", message: goal }, team);
-    lines.push("INFO " + team + " dry-run chat HTTP " + String(smoke.status) + " " + smoke.text);
+    const after = dryRunSnapshot(rehearsal, team, goal);
+    let dry: { team?: string; dryRun?: boolean; replied?: boolean; plan?: boolean; failed?: boolean; reply?: string } = {};
+    try {
+      dry = JSON.parse(smoke.text) as typeof dry;
+    } catch {
+      dry = {};
+    }
+    const reply = typeof dry.reply === "string" ? dry.reply.trim() : "";
+    note(team + " dry-run chat HTTP " + String(smoke.status), smoke.status === 200);
+    note(team + " dry-run chat reply " + (reply !== "" ? "present" : "missing") + ": " + reply.slice(0, 200).replace(/\s+/g, " "), dry.team === team && dry.dryRun === true && dry.replied === true && dry.failed === false && reply !== "" && !reply.startsWith("Fix:"));
+    note(team + " dry-run chat plan " + (dry.plan === true ? "present" : "missing"), dry.plan === true);
+    const changed = Object.keys(before).filter((file) => before[file] !== after[file]);
+    const stateExists = before["teams/" + team + "/state.db"] !== undefined && before["teams/" + team + "/state.db"] !== "absent";
+    note(team + " dry-run chat wrote nothing to state.db, shared requests or workspace memory" + (changed.length > 0 ? "; changed: " + changed.join(", ") : ""), stateExists && changed.length === 0 && Object.keys(after).length === Object.keys(before).length);
   }
   const shared = join(rehearsal.data, "cross-team-requests.json");
   let records: { sourceTeam: string; ownerTeam: string; contract: string }[] = [];
@@ -210,7 +247,6 @@ export async function runJourney(rehearsal: Rehearsal): Promise<JourneyResult> {
   }
   if (owners.length === 0) note("platform raised requests that a receiving team could build", false);
   void existsSync;
-  void docker;
   return { ok, lines };
 }
 
