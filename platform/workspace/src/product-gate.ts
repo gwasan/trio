@@ -2309,7 +2309,7 @@ if (trioVisualProblems.length > 0) fail([...new Set(trioVisualProblems)].join("\
 
 const trioPassedHash = trioWorktreeHash();
 const trioPassedStamp = trioGateStampPath();
-if (trioBuilderSide && trioPassedStamp !== undefined && trioPassedHash !== "") writeFileSync(trioPassedStamp, trioPassedHash + "\n");
+if (trioBuilderSide && trioPassedStamp !== undefined && trioPassedHash !== "") writeFileSync(trioPassedStamp, trioPassedHash + String.fromCharCode(10));
 console.log("trio-product-gate: ok");
 `;
 }

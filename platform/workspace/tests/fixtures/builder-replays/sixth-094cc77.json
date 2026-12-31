@@ -1,0 +1,14 @@
+{
+  "source": "sixth builder run from 094cc77; rejected checkout and diagnosis-shell-6",
+  "recordedFailures": [
+    "Fix: automated tests failed.",
+    "tests/home.spec.ts:24:1 › home page shows API health status",
+    "Locator: locator('.statusIndicator')"
+  ],
+  "expectedFailures": [
+    "[desktop-1280] › tests/home.spec.ts:24:1",
+    "[mobile-390] › tests/home.spec.ts:24:1",
+    "Locator: locator('.statusIndicator')",
+    "element(s) not found"
+  ]
+}

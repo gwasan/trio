@@ -380,9 +380,10 @@ export function createOpencodeDriver(
       let started = false;
       let previousClass: { failureClass: GateFailureClass; signature: string } | undefined;
       let lastFeedback = false;
+      let feedbackCount = 0;
       for (let attempt = 1; attempt <= maxGateAttempts; attempt += 1) {
         const prompt =
-          attempt === 1 || !started
+          !started
             ? `${input.system}\n\n${input.brief}`
             : lastFeedback
               ? lastFailure
@@ -406,7 +407,12 @@ export function createOpencodeDriver(
         if (gate.stop === true) {
           return { ok: false, attempts: attempt, notes, lastFailure, toolTurns: attempt };
         }
-        if (lastFeedback) continue;
+        if (lastFeedback) {
+          feedbackCount += 1;
+          if (feedbackCount > 3) return { ok: false, attempts: attempt, notes, lastFailure, toolTurns: attempt };
+          attempt -= 1;
+          continue;
+        }
         const failureClass = classifyGateFailure(gate.output);
         const current = { failureClass, signature: failureSignature(gate.output) };
         if (repeatedApproach(previousClass, current)) {

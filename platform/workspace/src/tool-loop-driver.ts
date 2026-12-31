@@ -409,6 +409,7 @@ export const toolLoopDriver: BuilderDriver = {
     let lastFailure = "Fix: the builder did not run.";
     let toolTurns = 0;
     let previousClass: { failureClass: GateFailureClass; signature: string } | undefined;
+    let feedbackCount = 0;
     for (let attempt = 1; attempt <= maxGateAttempts; attempt += 1) {
       for (let turn = 1; turn <= maxToolTurns; turn += 1) {
         const response = await input.converse({
@@ -435,6 +436,14 @@ export const toolLoopDriver: BuilderDriver = {
         return { ok: true, attempts: attempt, notes, lastFailure: "", toolTurns };
       }
       lastFailure = gate.output;
+      if (gate.feedback === true) {
+        notes.push("Delivery refused before the gate: " + gate.output);
+        feedbackCount += 1;
+        if (gate.stop === true || feedbackCount > 3) return { ok: false, attempts: attempt, notes, lastFailure, toolTurns };
+        messages.push({ role: "user", text: gate.output });
+        attempt -= 1;
+        continue;
+      }
       notes.push(`Attempt ${attempt}/${maxGateAttempts} failed: ${gate.output.slice(0, 2500)}`);
       if (gate.stop === true) {
         return { ok: false, attempts: attempt, notes, lastFailure, toolTurns };

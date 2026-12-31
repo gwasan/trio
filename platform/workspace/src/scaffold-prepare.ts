@@ -337,17 +337,16 @@ export function ensurePlaywrightLintRules(root: string): string[] {
     'import playwright from "eslint-plugin-playwright";',
     "",
     "export const trioPlaywrightLint = {",
-    '  files: ["**/tests/**/*.ts", "**/*.spec.ts", "**/*.test.ts"],',
-    '  ...playwright.configs["flat/recommended"],',
+    '  plugins: { playwright },',
+    '  files: ["**/*.spec.ts", "**/*.spec.tsx", "**/*.spec.js", "**/*.spec.mjs", "**/tests/**/*.ts", "**/e2e/**/*.ts"],',
     "  rules: {",
-    '    ...playwright.configs["flat/recommended"].rules,',
     '    "playwright/no-raw-locators": "error",',
     '    "playwright/prefer-native-locators": "error",',
     "  },",
     "};",
     "",
   ].join("\n");
-  for (const name of ["next.js", "base.js"]) {
+  for (const name of existsSync(join(root, eslint.dir, "next.js")) ? ["next.js"] : ["base.js"]) {
     const file = join(root, eslint.dir, name);
     if (!existsSync(file)) continue;
     let text = readFileSync(file, "utf8");
@@ -476,6 +475,15 @@ export function ensureBaselineJourney(root: string): string[] {
       const rel = relative(root, file).replaceAll("\\", "/");
       return /\/(?:tests|test|e2e)\/.*\.spec\.(?:ts|tsx|js|mjs)$/.test(rel) && /@playwright\/test/.test(readFileSync(file, "utf8"));
     });
+    for (const file of existing) {
+      if (!file.endsWith(".spec.ts")) continue;
+      const text = readFileSync(file, "utf8");
+      const native = text.replace('const result = page.locator("main").first();', 'const result = page.getByRole("main").first();');
+      if (native !== text && text.includes("home page shows the main landmark without scrolling on mobile viewport")) {
+        writeFileSync(file, native);
+        written.push(relative(root, file).replaceAll("\\", "/"));
+      }
+    }
     if (!hasJourney) {
       writeFileSync(spec, [
         'import { expect, test } from "@playwright/test";',
@@ -483,7 +491,7 @@ export function ensureBaselineJourney(root: string): string[] {
         'test("home page shows the main landmark without scrolling on mobile viewport", async ({ page }) => {',
         "  await page.setViewportSize({ width: 390, height: 844 });",
         '  await page.goto("/");',
-        '  const result = page.locator("main").first();',
+        '  const result = page.getByRole("main").first();',
         "  await expect(result).toBeVisible();",
         "  const box = await result.boundingBox();",
         "  const viewport = page.viewportSize();",

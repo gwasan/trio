@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { bootProductHttp } from "../platform/workspace/src/product-gate.ts";
 import { preRunProductGate, prepareMonorepoBaseline } from "../platform/workspace/src/scaffold-prepare.ts";
 import { replayFourthBuilder } from "./replay-fourth-builder.ts";
+import { replaySixthBuilder } from "./replay-sixth-builder.ts";
 import { applyReplay, cloneBaseline, command, commitChanges, fixtureMetadata, removeClone, type ReplayName } from "./replay-builder.ts";
 
 function relevant(findings: string[]): string[] {
@@ -123,6 +124,9 @@ export async function rehearseBuilderReplays(baseline: string, output?: string) 
   evidence["fourth-8c914bb"] = replayFourthBuilder(baseline);
   save();
   console.log("fourth-8c914bb replay: ok");
+  evidence["sixth-094cc77"] = replaySixthBuilder(baseline);
+  save();
+  console.log("sixth-094cc77 replay: ok");
   return evidence;
 }
 
