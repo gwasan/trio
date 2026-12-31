@@ -209,7 +209,7 @@ test("#281 page discovery under apps/<name>/app enforces changed-page journey te
     assert.equal(probe.status, 0, String(probe.stderr));
     const parsed = JSON.parse(String(probe.stdout)) as { routes: string[]; problems: string[] };
     assert.deepEqual(parsed.routes, ["/", "/reports"]);
-    assert.equal(parsed.problems.some((line) => line.includes("does not link to these pages: /reports")), true, parsed.problems.join("\n"));
+    assert.equal(parsed.problems.some((line) => line.includes("does not link to these pages")), false, parsed.problems.join("\n"));
     assert.equal(parsed.problems.some((line) => line.includes("links to /missing which has no page")), true, parsed.problems.join("\n"));
   } finally {
     rmSync(root, { recursive: true, force: true });

@@ -1425,10 +1425,6 @@ if (trioNextAppDirs.length > 0) {
       navHrefs.add(raw.split(/[?#]/)[0].replace(/\\/$/, "") || "/");
     }
   }
-  if (trioPageRoutes.length > 1) {
-    const missing = trioPageRoutes.map((page) => page.route).filter((route) => !navHrefs.has(route));
-    if (missing.length > 0) visualFail("Fix: the shared <nav> does not link to these pages: " + missing.join(", ") + ". Add every page to the shared navigation in app/layout.tsx.");
-  }
   const layoutNavHrefs = extractSharedHrefs(layoutText);
   const coveredByDynamic = (route) => trioDynamicPrefixes.some((prefix) => route.startsWith(prefix));
   for (const href of layoutNavHrefs) {
@@ -1986,7 +1982,7 @@ try {
           if (look.overflow) liveFail("Fix: " + target.route + " overflows horizontally at 390px.");
           if (trioPageRoutes.length > 1) {
             const missing = trioPageRoutes.map((page) => page.route).filter((route) => !look.navLinks.includes(route));
-            if (missing.length > 0) liveFail("Fix: the shared <nav> on " + target.route + " does not link to: " + missing.join(", ") + ".");
+            if (missing.length > 0) liveFail("Fix: the shared <nav> on " + target.route + " does not link to these pages: " + missing.join(", ") + ". Link every page from the shared navigation rendered by app/layout.tsx.");
           }
         }
         await mobile.close();
