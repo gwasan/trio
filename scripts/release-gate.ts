@@ -24,7 +24,7 @@ function testProbe(id: string, name: string, file: string, pattern: string): voi
 }
 
 function genericNames(): void {
-  const words = ["true" + "contact", "trio-" + "demo", "real" + "check", "vib" + "ead", "common" + "wealth", "west" + "pac", "anz", "nab"];
+  const words = ["true" + "contact", "trio-" + "demo", "real" + "check", "vib" + "ead", "common" + "wealth", "west" + "pac", "a" + "nz", "n" + "ab"];
   const pattern = new RegExp("\\b(" + words.join("|") + ")\\b", "i");
   const hits: string[] = [];
   const files = run("git", ["ls-files"]).out.split("\n").filter((file) => file !== "" && file !== "docs/bug-ledger.md");
