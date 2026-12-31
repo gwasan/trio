@@ -560,43 +560,69 @@ export async function preRunProductGate(root: string): Promise<{ ok: boolean; fi
   if (!isTurboAppsMonorepo(root)) return { ok: true, findings: [] };
   const copy = copyCheckout(root);
   const findings: string[] = [];
+  const nl = String.fromCharCode(10);
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    COREPACK_ENABLE_DOWNLOAD_PROMPT: "0",
+    TURBO_CONCURRENCY: "2",
+    TURBO_UI: "false",
+    VITEST_MAX_WORKERS: "2",
+  };
+  delete env.NODE_ENV;
+  const run = (name: string, args: string[]): boolean => {
+    const result = spawnSync(name, args, { cwd: copy, encoding: "utf8", timeout: 600000, maxBuffer: 64 * 1024 * 1024, env });
+    if (result.status === 0) return true;
+    const output = (String(result.stdout ?? "") + nl + String(result.stderr ?? "") + (result.error ? nl + result.error.message : "")).trim();
+    const tail = output.length > 6000 ? output.slice(-6000) : output;
+    findings.push("Fix: pre-run command failed: " + [name, ...args].join(" ") + " (exit " + String(result.status) + ")." + nl + tail);
+    return false;
+  };
   try {
-    if (existsSync(join(root, "node_modules"))) {
-      spawnSync("ln", ["-s", join(root, "node_modules"), join(copy, "node_modules")], { encoding: "utf8" });
-    } else if (existsSync(join(copy, "pnpm-lock.yaml"))) {
-      const installed = spawnSync("pnpm", ["install", "--frozen-lockfile"], {
-        cwd: copy,
-        encoding: "utf8",
-        timeout: 300000,
-        env: { ...process.env, COREPACK_ENABLE_DOWNLOAD_PROMPT: "0" },
-      });
-      if (installed.status !== 0) findings.push("Fix: pnpm install failed before the pre-run product gate.\n" + String(installed.stdout ?? "") + String(installed.stderr ?? ""));
+    run("pnpm", ["install", "--frozen-lockfile"]);
+    const pkg = readJson(join(copy, "package.json"));
+    const scripts = (pkg?.scripts && typeof pkg.scripts === "object" ? pkg.scripts : {}) as Record<string, unknown>;
+    const typeScript = typeof scripts["check-types"] === "string" ? "check-types" : "typecheck";
+    for (const name of ["build", typeScript, "lint", "test"]) {
+      if (typeof scripts[name] !== "string" || String(scripts[name]).trim() === "") {
+        findings.push("Fix: root package.json has no " + name + " script for the builder to run.");
+        continue;
+      }
+      run("pnpm", ["run", name]);
     }
-    ensureTurborepoTestSetup(copy);
-    attachProductGate(copy, "nextjs");
-    const built = spawnSync("pnpm", ["exec", "turbo", "run", "build", "--concurrency=2"], {
-      cwd: copy,
-      encoding: "utf8",
-      timeout: 300000,
-      env: { ...process.env, TURBO_CONCURRENCY: "2" },
-    });
-    if (built.status !== 0) findings.push("Fix: baseline build failed.\n" + String(built.stdout ?? "") + String(built.stderr ?? ""));
+    if (typeof scripts["test:e2e"] === "string") run("pnpm", ["run", "test:e2e"]);
+    for (const app of deployableApps(copy)) {
+      if (appKind(copy, app.dir) !== "web") continue;
+      const appPkg = readJson(join(copy, app.dir, "package.json"));
+      const appScripts = (appPkg?.scripts && typeof appPkg.scripts === "object" ? appPkg.scripts : {}) as Record<string, unknown>;
+      const appTest = typeof appScripts.test === "string" ? appScripts.test : "";
+      if (!appTest.includes("playwright test")) {
+        findings.push("Fix: " + app.dir + "/package.json test script does not run Playwright, so the root test command does not run its browser journeys.");
+      }
+      const listed = spawnSync("pnpm", ["--filter", "./" + app.dir, "exec", "playwright", "test", "--list"], {
+        cwd: copy, encoding: "utf8", timeout: 120000, maxBuffer: 16 * 1024 * 1024, env,
+      });
+      const out = String(listed.stdout ?? "") + nl + String(listed.stderr ?? "");
+      if (listed.status !== 0 || /No tests found/.test(out) || !/Total: [1-9][0-9]* tests?/.test(out)) {
+        findings.push("Fix: Playwright does not discover journey tests in " + app.dir + "." + nl + out.trim().slice(-4000));
+      }
+    }
     const booted = await bootProductHttp(copy);
     if (!booted.ok) findings.push(booted.out);
     if (existsSync(join(copy, "scripts", "trio-product-gate.mjs"))) {
-      const gated = spawnSync(process.execPath, ["scripts/trio-product-gate.mjs"], {
-        cwd: copy,
-        encoding: "utf8",
-        timeout: 300000,
-        env: { ...process.env, TURBO_CONCURRENCY: "2" },
-      });
-      if (gated.status !== 0) {
-        const out = (String(gated.stdout ?? "") + String(gated.stderr ?? "")).trim();
-        if (out !== "" && !findings.includes(out)) findings.push(out);
-      }
+      const before = findings.length;
+      if (typeof scripts.gate === "string" && String(scripts.gate).trim() !== "") run("pnpm", ["run", "gate"]);
+      else run(process.execPath, ["scripts/trio-product-gate.mjs"]);
+      if (findings.length > before && !findings[findings.length - 1]?.includes("pre-run")) findings.push("Fix: pre-run product gate failed.");
+    } else {
+      findings.push("Fix: scripts/trio-product-gate.mjs is missing from the untouched baseline.");
+    }
+    const status = spawnSync("git", ["status", "--porcelain", "--untracked-files=all"], { cwd: copy, encoding: "utf8" });
+    if (status.status !== 0) findings.push("Fix: git status --porcelain failed after the pre-run commands." + nl + String(status.stderr ?? ""));
+    else if (String(status.stdout).trim() !== "") {
+      findings.push("Fix: the pre-run commands left the working tree changed or with untracked files:" + nl + String(status.stdout).trimEnd());
     }
   } finally {
     rmSync(copy, { recursive: true, force: true });
   }
-  return { ok: findings.length === 0, findings };
+  return { ok: findings.length === 0, findings: [...new Set(findings)] };
 }
