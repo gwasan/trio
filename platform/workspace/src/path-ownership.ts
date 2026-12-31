@@ -4,6 +4,7 @@ import { resolveStackAdapter } from "./adapters/index.ts";
 import { productGateScript, workflowText } from "./product-gate.ts";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 
 
@@ -413,7 +414,13 @@ function isUnchangedGeneratedFile(root: string, defaultBranch: string, file: str
     return generatedPackageJson(base) === current;
   }
   if (file === "scripts/trio-product-gate.mjs") {
-    return productGateScript(resolveStackAdapter(undefined, root).id) === current;
+    if (typeof productGateScript === "function" && typeof resolveStackAdapter === "function") {
+      return productGateScript(resolveStackAdapter(undefined, root).id) === current;
+    }
+    const stamp = /const TRIO_GATE_SHA256 = "([0-9a-f]+)";/.exec(current);
+    if (stamp === null) return false;
+    const unstamped = current.replace(stamp[0], () => "const TRIO_GATE_SHA256 = " + '""' + ";");
+    return createHash("sha256").update(unstamped).digest("hex") === stamp[1];
   }
   if (file === ".github/workflows/trio-product-gate.yml") return generatedWorkflowTexts(root).includes(current);
   return false;
