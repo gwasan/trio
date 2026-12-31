@@ -305,6 +305,18 @@ function regenerateLockfile(checkout: string): string | undefined {
   return writeProductLockfile(checkout);
 }
 
+export function preserveFastForwardHistory(checkout: string, branch: string): { readonly ok: boolean; readonly detail: string } {
+  const remoteRef = `origin/${branch}`;
+  const published = run("git", ["-C", checkout, "rev-parse", "--verify", "--quiet", remoteRef]);
+  if (!published.ok) return { ok: true, detail: "" };
+  const ancestor = run("git", ["-C", checkout, "merge-base", "--is-ancestor", remoteRef, "HEAD"]);
+  if (ancestor.ok) return { ok: true, detail: "" };
+  const reset = run("git", ["-C", checkout, "reset", "--soft", remoteRef]);
+  return reset.ok
+    ? { ok: true, detail: `Re-parented diverged ${branch} onto ${remoteRef} without force-push.` }
+    : { ok: false, detail: reset.out || `Fix: unable to re-parent ${branch} onto ${remoteRef}.` };
+}
+
 function stageDeliveryFiles(checkout: string): void {
   ensureNodeModulesIgnored(checkout);
   const strayLock = existsSync(join(checkout, "package-lock.json")) && !gitTracks(checkout, "package-lock.json");
@@ -715,6 +727,11 @@ async function deliverOnGitHub(input: {
     const lockProblem = regenerateLockfile(checkout);
     if (lockProblem !== undefined) {
       checks.push({ name: "lockfile", ok: false, detail: lockProblem });
+      return { mode: "github", issueUrl, pullUrl: "", commit: "", branch, checks };
+    }
+    const fastForward = preserveFastForwardHistory(checkout, branch);
+    if (!fastForward.ok) {
+      checks.push({ name: "github-push", ok: false, detail: fastForward.detail });
       return { mode: "github", issueUrl, pullUrl: "", commit: "", branch, checks };
     }
     stageDeliveryFiles(checkout);

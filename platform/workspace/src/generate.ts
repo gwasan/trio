@@ -2087,6 +2087,7 @@ async function generateProductWithToolLoop(input: {
     "Write ZERO code comments (no `//` or `/* */`) unless a comment contains an external `http://` or `https://` URL for an upstream bug.",
     "Write real runtime automated tests that exercise behaviour. Start the app or import its modules, send requests, and assert responses.",
     "Never overwrite scripts/trio-product-gate.mjs or .github/workflows/trio-gate.yml.",
+    "Never run git commit --amend, git rebase, or git reset on existing commits; leave edits in the working tree or create a new commit.",
     dependencyRule,
     ...(driverName === "opencode" ? OPENCODE_BUILDER_RULES : []),
     `Team: ${input.team}`,
