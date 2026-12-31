@@ -504,7 +504,7 @@ async function probeSmokeChat(url, team, password, fetchImpl, timeoutMs) {
       return { label, ok: false, detail: "response was not JSON" };
     }
     if (parsed === null || typeof parsed !== "object" || parsed.failed === true) return { label, ok: false, detail: "chief-of-staff dry-run failed" };
-    if (parsed.plan !== true && !(parsed.charter === true && parsed.replied === true)) return { label, ok: false, detail: "no chief-of-staff plan reply" };
+    if (parsed.plan !== true) return { label, ok: false, detail: "no chief-of-staff plan reply" };
     return { label, ok: true, detail: "ok" };
   } catch (error) {
     return { label, ok: false, detail: requestFailure(error) };

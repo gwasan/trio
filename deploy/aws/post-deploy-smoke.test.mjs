@@ -179,3 +179,46 @@ for (const failChat of [true, false]) {
     }
   });
 }
+
+test("post-deploy smoke fails and restores the backup when a dry-run chat returns only a charter card", async () => {
+  const root = workspace();
+  const backup = backupDir(root);
+  const page = "<!doctype html><html><body><main>" + "workspace ".repeat(20) + "</main></body></html>";
+  const { server, base } = await serve((req, res) => {
+    const url = req.url ?? "";
+    if (url.endsWith("/smoke-chat")) {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ dryRun: true, replied: true, plan: false, charter: true, failed: false }));
+      return;
+    }
+    if (url === "/agent/round-trip") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ status: "ok", reply: "ready" }));
+      return;
+    }
+    if (/^\/team\/[a-z]+$/.test(url)) {
+      res.writeHead(req.headers.authorization !== undefined ? 401 : 200, { "content-type": "text/html" });
+      res.end(page.replace("</main>", "<form><input type=password name=password></form></main>"));
+      return;
+    }
+    const team = /^\/team\/([a-z]+)\/workspace$/.exec(url)?.[1];
+    if (team) {
+      res.writeHead(req.headers.authorization !== undefined ? 200 : 401, { "content-type": "application/json" });
+      res.end(JSON.stringify(req.headers.authorization !== undefined ? { team, bots: [] } : {}));
+      return;
+    }
+    res.writeHead(200, { "content-type": url.includes("health") ? "application/json" : "text/html" });
+    res.end(url.includes("health") ? JSON.stringify({ status: "ok" }) : page);
+  });
+  try {
+    const run = await runScript([script, "--config", join(root, "trio.config.yaml"), "--base-url", base, "--backup", backup], { ...process.env, TRIO_TEAM_PASSWORDS_FILE: join(root, "passwords.json") });
+    const out = run.stdout + run.stderr;
+    assert.notEqual(run.status, 0, out);
+    assert.match(out, /no chief-of-staff plan reply/);
+    assert.equal(existsSync(join(backup, "restored.log")), true, out);
+    assert.match(out, /Restored the pre-deploy backup/);
+  } finally {
+    server.closeAllConnections(); server.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
