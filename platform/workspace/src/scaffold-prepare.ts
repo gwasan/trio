@@ -546,6 +546,33 @@ export function ensurePlaywrightIgnored(root: string): string[] {
   return [".gitignore"];
 }
 
+export const TURBO_TOOLCHAIN_PASS_THROUGH_ENV = [
+  "PLAYWRIGHT_BROWSERS_PATH",
+  "PLAYWRIGHT_*",
+  "CI",
+  "HOME",
+  "XDG_CACHE_HOME",
+  "COREPACK_HOME",
+  "PNPM_HOME",
+  "npm_config_*",
+  "pnpm_config_*",
+  "npm_config_store_dir",
+  "npm_config_cache",
+] as const;
+
+export function ensureTurboPassThroughEnv(root: string): string[] {
+  const turboPath = join(root, "turbo.json");
+  const turbo = readJson(turboPath);
+  if (turbo === undefined) return [];
+  const existing = Array.isArray(turbo.globalPassThroughEnv) ? turbo.globalPassThroughEnv.filter((item): item is string => typeof item === "string") : [];
+  const merged = [...existing];
+  for (const name of TURBO_TOOLCHAIN_PASS_THROUGH_ENV) if (!merged.includes(name)) merged.push(name);
+  if (JSON.stringify(turbo.globalPassThroughEnv) === JSON.stringify(merged)) return [];
+  turbo.globalPassThroughEnv = merged;
+  writeJson(turboPath, turbo);
+  return ["turbo.json"];
+}
+
 export function prepareMonorepoBaseline(root: string): string[] {
   if (!isTurboAppsMonorepo(root)) return [];
   const written: string[] = [];
@@ -558,6 +585,7 @@ export function prepareMonorepoBaseline(root: string): string[] {
   written.push(...ensureMonorepoDockerfiles(root));
   written.push(...ensureLayoutCompliance(root));
   written.push(...ensureTurborepoTestSetup(root));
+  written.push(...ensureTurboPassThroughEnv(root));
   written.push(...attachProductGate(root, "nextjs"));
   return [...new Set(written)];
 }
