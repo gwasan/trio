@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { createTempDir } from "../src/temp-dir.ts";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 
@@ -59,7 +59,7 @@ test("every recorded gate failure class is listed", () => {
 });
 
 test("recorded ownership failure is rejected by the ownership check", () => {
-  const root = mkdtempSync(join(tmpdir(), "trio-class-owner-"));
+  const root = createTempDir("trio-class-owner-");
   try {
     write(root, "trio.config.yaml", "teams:\n  - payments\n  - orders\n");
     write(
@@ -90,7 +90,7 @@ test("recorded ownership failure is rejected by the ownership check", () => {
 });
 
 test("recorded missing proof blocks merge for that commit", () => {
-  const teamDir = mkdtempSync(join(tmpdir(), "trio-class-proof-"));
+  const teamDir = createTempDir("trio-class-proof-");
   try {
     const problems = proofProblems({ teamDir, commit: "a".repeat(40), criteria: ["The home page is shown"] });
     assert.equal(problems.some((line) => line.includes("no proof from the running app")), true, problems.join("\n"));
@@ -115,7 +115,7 @@ test("recorded plan wording is classified as a product goal", () => {
 
 test("recorded unsurfaced cross-team request is delivered to the owning team", async () => {
   const { surfaceIncomingRequests } = await import("../../workspace/src/cross-team-dependency.ts");
-  const dataDir = mkdtempSync(join(tmpdir(), "trio-class-request-"));
+  const dataDir = createTempDir("trio-class-request-");
   try {
     writeFileSync(
       join(dataDir, "cross-team-requests.json"),

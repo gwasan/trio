@@ -69,6 +69,13 @@ export function premiseReport(failureClass: GateFailureClass, failure: string): 
   );
 }
 
-export function repeatedApproach(previous: GateFailureClass | undefined, current: GateFailureClass): boolean {
-  return previous !== undefined && previous === current;
+export function failureSignature(output: string): string {
+  return output.replace(/\s+/g, " ").trim().slice(0, 400);
+}
+
+export function repeatedApproach(
+  previous: { readonly failureClass: GateFailureClass; readonly signature: string } | undefined,
+  current: { readonly failureClass: GateFailureClass; readonly signature: string },
+): boolean {
+  return previous !== undefined && previous.failureClass === current.failureClass && previous.signature === current.signature;
 }

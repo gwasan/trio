@@ -161,7 +161,7 @@ test("a different gate failure on the second attempt does not stop the premise c
 test("recorded gate failures are classified", () => {
   assert.equal(classifyGateFailure("Fix: apps/web/app/orders/nav.ts is outside team payments's owned paths (owned by orders)."), "path-ownership");
   assert.equal(classifyGateFailure("Fix: automated tests failed."), "automated-tests");
-  assert.equal(repeatedApproach("path-ownership", "path-ownership"), true);
-  assert.equal(repeatedApproach("path-ownership", "automated-tests"), false);
+  assert.equal(repeatedApproach({ failureClass: "path-ownership", signature: "same" }, { failureClass: "path-ownership", signature: "same" }), true);
+  assert.equal(repeatedApproach({ failureClass: "path-ownership", signature: "same" }, { failureClass: "automated-tests", signature: "other" }), false);
   assert.match(premiseReport("path-ownership", "outside owned paths"), /Premise:/);
 });

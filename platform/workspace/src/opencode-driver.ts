@@ -1,4 +1,4 @@
-import { classifyGateFailure, premiseReport, repeatedApproach, type GateFailureClass } from "./premise.ts";
+import { classifyGateFailure, failureSignature, premiseReport, repeatedApproach, type GateFailureClass } from "./premise.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
@@ -371,7 +371,7 @@ export function createOpencodeDriver(
       const notes: string[] = ["Builder driver: opencode"];
       let lastFailure = "Fix: the builder did not run.";
       let started = false;
-      let previousClass: GateFailureClass | undefined;
+      let previousClass: { failureClass: GateFailureClass; signature: string } | undefined;
       for (let attempt = 1; attempt <= maxGateAttempts; attempt += 1) {
         const prompt =
           attempt === 1 || !started
@@ -396,12 +396,13 @@ export function createOpencodeDriver(
           return { ok: false, attempts: attempt, notes, lastFailure, toolTurns: attempt };
         }
         const failureClass = classifyGateFailure(gate.output);
-        if (repeatedApproach(previousClass, failureClass)) {
+        const current = { failureClass, signature: failureSignature(gate.output) };
+        if (repeatedApproach(previousClass, current)) {
           const report = premiseReport(failureClass, gate.output);
           notes.push(report);
           return { ok: false, attempts: attempt, notes, lastFailure: report + "\n" + lastFailure, toolTurns: attempt };
         }
-        previousClass = failureClass;
+        previousClass = current;
       }
       return { ok: false, attempts: maxGateAttempts, notes, lastFailure, toolTurns: maxGateAttempts };
     },

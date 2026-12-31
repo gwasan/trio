@@ -1,4 +1,4 @@
-import { classifyGateFailure, premiseReport, repeatedApproach, type GateFailureClass } from "./premise.ts";
+import { classifyGateFailure, failureSignature, premiseReport, repeatedApproach, type GateFailureClass } from "./premise.ts";
 import { spawn } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -408,7 +408,7 @@ export const toolLoopDriver: BuilderDriver = {
     const notes: string[] = ["Builder driver: tool-loop"];
     let lastFailure = "Fix: the builder did not run.";
     let toolTurns = 0;
-    let previousClass: GateFailureClass | undefined;
+    let previousClass: { failureClass: GateFailureClass; signature: string } | undefined;
     for (let attempt = 1; attempt <= maxGateAttempts; attempt += 1) {
       for (let turn = 1; turn <= maxToolTurns; turn += 1) {
         const response = await input.converse({
@@ -440,12 +440,13 @@ export const toolLoopDriver: BuilderDriver = {
         return { ok: false, attempts: attempt, notes, lastFailure, toolTurns };
       }
       const failureClass = classifyGateFailure(gate.output);
-      if (repeatedApproach(previousClass, failureClass)) {
+        const current = { failureClass, signature: failureSignature(gate.output) };
+      if (repeatedApproach(previousClass, current)) {
         const report = premiseReport(failureClass, gate.output);
         notes.push(report);
         return { ok: false, attempts: attempt, notes, lastFailure: report + "\n" + lastFailure, toolTurns };
       }
-      previousClass = failureClass;
+      previousClass = current;
       if (attempt < maxGateAttempts) {
         messages.push({
           role: "user",
