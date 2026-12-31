@@ -28,6 +28,7 @@ export function deployableApps(root: string): DeployableApp[] {
       continue;
     }
   }
+  if (apps.length === 1 && existsSync(join(root, "Dockerfile"))) return [];
   return apps;
 }
 
