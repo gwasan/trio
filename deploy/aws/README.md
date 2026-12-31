@@ -57,3 +57,13 @@ For remote state, copy `backend.s3.tf.example` to `backend.s3.tf` and follow the
 ## Checks
 
 `bash deploy/aws/check.sh` installs pinned OpenTofu 1.13.11 and tflint 0.66.0 (checksums in `versions.env`), then runs the config tests, `tofu fmt -check`, `tofu init -backend=false`, `tofu validate`, tflint with the AWS ruleset 0.50.0, and `tofu test` using a mocked AWS provider. It unsets AWS credentials before the plan so the test cannot apply against an account.
+
+## Upgrade the portal with automatic rollback
+
+Run this on the host after placing the new release files in the workspace:
+
+```sh
+node deploy/aws/post-deploy-smoke.mjs --upgrade --compose /opt/trio/deploy/stack.compose.yaml --config /opt/trio/trio.config.yaml --base-url https://portal.example.com
+```
+
+The command backs up the current portal image and configuration, builds and starts the new portal, and checks portal health, every team's signed-in workspace, and one no-write dry-run chat per team. If any check fails, it restores the backup and exits with an error. Backups are kept outside the workspace, or in the folder given by --backup-dir.
