@@ -1951,7 +1951,7 @@ try {
   if (existsSync(join(root, "pnpm-workspace.yaml")) && existsSync(join(root, "apps"))) {
     const strayJourneySpecs = files
       .map((file) => relative(root, file).replaceAll("\\\\", "/"))
-      .filter((rel) => trioIsAnyJourneySpecPath(rel) && !trioIsRunJourneySpecPath(rel, true));
+      .filter((rel) => trioIsAnyJourneySpecPath(rel) && !trioIsRunJourneySpecPath(rel, true) && /@playwright\\/test/.test(readFileSync(join(root, rel), "utf8")));
     if (strayJourneySpecs.length > 0) {
       fail("Fix: journey spec outside the Playwright run locations (apps/<app>/{" + TRIO_JOURNEY_SPEC_DIRS.join(",") + "}/**/*.{spec,journey}.{ts,tsx,js,mjs}): " + strayJourneySpecs.join(", ") + ". Move it into a run location so the gate executes it.");
     }

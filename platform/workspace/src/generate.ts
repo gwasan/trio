@@ -8,6 +8,7 @@ import { z } from "zod";
 import type { ModelProvider } from "../../model-provider/src/index.ts";
 import { resolveStackAdapter } from "./adapters/index.ts";
 import { deployableApps, ensureTurborepoTestSetup, monorepoDockerfileProblems } from "./monorepo-apps.ts";
+import { preRunProductGate } from "./scaffold-prepare.ts";
 import { loadProductPolicyFile } from "./policy.ts";
 import {
   attachProductGate,
@@ -1983,6 +1984,8 @@ async function generateProductWithToolLoop(input: {
   readonly contracts?: string;
   readonly pathOwnership?: PathOwnershipConfig | null;
 }, driverName: "tool-loop" | "opencode" = "tool-loop"): Promise<GenerateResult> {
+  const preRun = await refuseFailedBaseline(input.checkout);
+  if (preRun !== undefined) return preRun;
   const converse = input.provider.converseTools;
   if (converse === undefined && driverName !== "opencode") {
     throw new Error("Fix: the configured model provider does not support native tool calling.");
@@ -2233,6 +2236,19 @@ async function generateProductWithToolLoop(input: {
       testOutput: lastError,
     });
   }
+}
+
+
+async function refuseFailedBaseline(checkout: string): Promise<GenerateResult | undefined> {
+  const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: checkout, encoding: "utf8" });
+  const base = spawnSync("git", ["rev-parse", "origin/main"], { cwd: checkout, encoding: "utf8" });
+  const status = spawnSync("git", ["status", "--porcelain"], { cwd: checkout, encoding: "utf8" });
+  const untouched = head.status === 0 && base.status === 0 && String(head.stdout).trim() === String(base.stdout).trim() && String(status.stdout ?? "").trim() === "";
+  if (!untouched) return undefined;
+  const checked = await preRunProductGate(checkout);
+  if (checked.ok) return undefined;
+  const detail = "Fix: the untouched target repository failed the product gate before any builder turn.\n" + checked.findings.join("\n");
+  return { ok: false, unavailable: false, detail, summary: "", files: [], testOutput: detail };
 }
 
 export async function generateProduct(input: {

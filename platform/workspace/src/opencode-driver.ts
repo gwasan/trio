@@ -261,6 +261,13 @@ async function credentialsFromInstanceMetadata(env: NodeJS.ProcessEnv): Promise<
 export async function opencodeChildEnv(env: NodeJS.ProcessEnv): Promise<NodeJS.ProcessEnv> {
   const childEnv: NodeJS.ProcessEnv = { ...env };
   delete childEnv.PORT;
+  childEnv.TURBO_CONCURRENCY = childEnv.TURBO_CONCURRENCY || "2";
+  childEnv.VITEST_MAX_WORKERS = childEnv.VITEST_MAX_WORKERS || "2";
+  childEnv.VITEST_MIN_WORKERS = childEnv.VITEST_MIN_WORKERS || "1";
+  const nodeOptions = childEnv.NODE_OPTIONS ?? "";
+  if (!nodeOptions.includes("max-old-space-size")) {
+    childEnv.NODE_OPTIONS = (nodeOptions + " --max-old-space-size=1536").trim();
+  }
   if (!opencodeNeedsRoleCredentials(childEnv)) return childEnv;
   const credentials = (await credentialsFromContainerEndpoint(childEnv)) ?? (await credentialsFromInstanceMetadata(childEnv));
   if (credentials === undefined) return childEnv;

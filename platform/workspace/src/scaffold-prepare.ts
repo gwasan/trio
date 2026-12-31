@@ -159,40 +159,56 @@ function appKind(root: string, dir: string): "web" | "api" {
 function dockerfileText(root: string, dir: string, packageName: string): string {
   const kind = appKind(root, dir);
   const pm = packageManager(root);
+  const slim = kind === "web"
+    ? "node:24.21.0-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20"
+    : "node:24.22.1-slim@sha256:be8204d4bd327363357f532187b752ff62759c31bedf98e9e18fc08c9cbd605c";
+  const alpine = kind === "web"
+    ? "node:24.21.0-alpine@sha256:ebfe2f90462722a7a4de65e91990e97fe0d401c70e0e762c5b53302f905ec1c1"
+    : "node:24.22.1-alpine@sha256:06d7adf3e0ef61a13f1d28682726366f97a15aa1888c934d3ecec86c33918b53";
   const healthPath = kind === "web" ? "/" : "/health";
-  const start =
-    kind === "web"
-      ? 'CMD ["pnpm", "--filter", "' + packageName + '", "start"]'
-      : 'CMD ["node", "' + dir + '/dist/main.js"]';
-  return [
-    "FROM node:22-alpine AS base",
-    'ENV PNPM_HOME="/pnpm"',
-    'ENV PATH="$PNPM_HOME:$PATH"',
-    "RUN corepack enable && corepack prepare " + pm + " --activate",
-    "",
-    "FROM base AS pruner",
+  const lines = [
+    "FROM " + slim + " AS base",
     "WORKDIR /app",
+    "",
+    "FROM base AS prepare",
+    "RUN corepack enable && corepack prepare " + pm + " --activate",
     "COPY . .",
     "RUN pnpm dlx turbo prune " + packageName + " --docker",
     "",
     "FROM base AS builder",
     "WORKDIR /app",
-    "COPY --from=pruner /app/out/json/ .",
+    "RUN corepack enable && corepack prepare " + pm + " --activate",
+    "COPY --from=prepare /app/out/json/ .",
     "RUN pnpm install --frozen-lockfile",
-    "COPY --from=pruner /app/out/full/ .",
-    "RUN pnpm turbo run build --filter=" + packageName + (kind === "api" ? "..." : ""),
+    "COPY --from=prepare /app/out/full/ .",
+    "RUN pnpm turbo build",
     "",
-    "FROM base AS runner",
+    "FROM " + alpine + " AS runner",
     "WORKDIR /app",
-    "ENV NODE_ENV=production",
-    "ENV PORT=3000",
-    "COPY --from=builder --chown=node:node /app .",
-    "USER node",
-    "EXPOSE 3000",
-    'HEALTHCHECK --interval=30s --timeout=3s CMD node -e "fetch(\'http://127.0.0.1:\' + (process.env.PORT || 3000) + \'' + healthPath + '\').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"',
-    start,
-    "",
-  ].join("\n");
+    "RUN addgroup --system --gid 1001 nodejs",
+    "RUN adduser --system --uid 1001 appuser",
+    "USER appuser",
+  ];
+  if (kind === "web") {
+    lines.push(
+      "COPY --from=builder --chown=appuser:nodejs /app/" + dir + "/.next/standalone ./",
+      "COPY --from=builder --chown=appuser:nodejs /app/" + dir + "/.next/static ./" + dir + "/.next/static",
+      "COPY --from=builder --chown=appuser:nodejs /app/" + dir + "/public ./" + dir + "/public",
+      "ENV PORT=3000",
+      "ENV HOSTNAME=0.0.0.0",
+      'HEALTHCHECK --interval=30s --timeout=3s CMD node -e "fetch(\'http://127.0.0.1:\' + (process.env.PORT || 3000) + \'/\').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"',
+      "CMD [\"node\", \"" + dir + "/server.js\"]",
+    );
+  } else {
+    lines.push(
+      "COPY --from=builder --chown=appuser:nodejs /app .",
+      "ENV PORT=3000",
+      'HEALTHCHECK --interval=30s --timeout=3s CMD node -e "fetch(\'http://127.0.0.1:\' + (process.env.PORT || 3000) + \'' + healthPath + '\').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"',
+      "CMD [\"node\", \"" + dir + "/dist/main.js\"]",
+    );
+  }
+  lines.push("");
+  return lines.join("\n");
 }
 
 export function ensureMonorepoDockerfiles(root: string): string[] {
@@ -245,12 +261,138 @@ export function ensureApiHealthEndpoint(root: string): string[] {
   return written;
 }
 
+
+type JsonObject = Record<string, unknown>;
+
+function readJson(path: string): JsonObject | undefined {
+  if (!existsSync(path)) return undefined;
+  try {
+    const parsed = JSON.parse(readFileSync(path, "utf8")) as unknown;
+    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as JsonObject : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function writeJson(path: string, value: unknown): void {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify(value, null, 2) + "\n");
+}
+
+function subDirs(dir: string): string[] {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory() && !entry.name.startsWith(".")).map((entry) => entry.name).sort();
+}
+
+function sharedConfig(root: string, role: "typescript-config" | "eslint-config"): { dir: string; name: string } | undefined {
+  const packages = join(root, "packages");
+  const dirs = subDirs(packages);
+  const preferred = dirs.find((name) => name === role);
+  const named = preferred ?? dirs.find((name) => name.endsWith(role) || name.includes(role));
+  if (named === undefined) return undefined;
+  const pkg = readJson(join(packages, named, "package.json"));
+  const name = typeof pkg?.name === "string" && pkg.name !== "" ? pkg.name : named;
+  return { dir: "packages/" + named, name };
+}
+
+function workspaceDirs(root: string, skip: ReadonlySet<string>): string[] {
+  const found: string[] = [];
+  for (const area of ["apps", "packages"]) {
+    for (const name of subDirs(join(root, area))) {
+      const rel = area + "/" + name;
+      if (skip.has(rel)) continue;
+      if (existsSync(join(root, rel, "package.json"))) found.push(rel);
+    }
+  }
+  return found;
+}
+
+function addWorkspaceDependency(pkg: JsonObject, name: string): boolean {
+  const dev = (pkg.devDependencies && typeof pkg.devDependencies === "object" ? pkg.devDependencies : {}) as Record<string, unknown>;
+  const deps = (pkg.dependencies && typeof pkg.dependencies === "object" ? pkg.dependencies : {}) as Record<string, unknown>;
+  if (dev[name] !== undefined || deps[name] !== undefined) return false;
+  dev[name] = "workspace:*";
+  pkg.devDependencies = dev;
+  return true;
+}
+
+export function ensureLayoutCompliance(root: string): string[] {
+  if (!isTurboAppsMonorepo(root)) return [];
+  const written: string[] = [];
+  const ts = sharedConfig(root, "typescript-config");
+  const eslint = sharedConfig(root, "eslint-config");
+  const skip = new Set<string>();
+  if (ts !== undefined) skip.add(ts.dir);
+  if (eslint !== undefined) skip.add(eslint.dir);
+  for (const rel of workspaceDirs(root, skip)) {
+    const pkgPath = join(root, rel, "package.json");
+    const pkg = readJson(pkgPath);
+    if (pkg === undefined) continue;
+    let pkgChanged = false;
+    if (ts !== undefined && addWorkspaceDependency(pkg, ts.name)) pkgChanged = true;
+    if (eslint !== undefined && addWorkspaceDependency(pkg, eslint.name)) pkgChanged = true;
+    if (pkgChanged) {
+      writeJson(pkgPath, pkg);
+      written.push(rel + "/package.json");
+    }
+    if (ts !== undefined) {
+      const tsconfigPath = join(root, rel, "tsconfig.json");
+      const tsconfig = readJson(tsconfigPath) ?? {};
+      const ext = typeof tsconfig.extends === "string" ? tsconfig.extends : "";
+      if (!ext.startsWith(ts.name + "/")) {
+        const folder = rel.split("/").pop() ?? rel;
+        const preset = folder === "web" || folder.endsWith("-web") || existsSync(join(root, rel, "next.config.js"))
+          ? "nextjs.json"
+          : existsSync(join(root, ts.dir, "base.json")) ? "base.json" : "base.json";
+        tsconfig.extends = ts.name + "/" + preset;
+        writeJson(tsconfigPath, tsconfig);
+        written.push(rel + "/tsconfig.json");
+      }
+    }
+    if (eslint !== undefined) {
+      const eslintFile = ["eslint.config.mjs", "eslint.config.js", "eslint.config.cjs"].map((name) => join(root, rel, name)).find((path) => existsSync(path));
+      if (eslintFile === undefined || !readFileSync(eslintFile, "utf8").includes(eslint.name)) {
+        const target = eslintFile ?? join(root, rel, "eslint.config.js");
+        const exportName = existsSync(join(root, eslint.dir, "base.js")) ? "/base" : "";
+        writeFileSync(target, "import { config } from \"" + eslint.name + exportName + "\";\n\nexport default config;\n");
+        written.push(relative(root, target).replaceAll("\\", "/"));
+      }
+    }
+  }
+  return written;
+}
+
+
+export function ensureNextStandalone(root: string): string[] {
+  const written: string[] = [];
+  for (const app of deployableApps(root)) {
+    if (appKind(root, app.dir) !== "web") continue;
+    const config = ["next.config.js", "next.config.mjs", "next.config.ts"].map((name) => join(root, app.dir, name)).find((path) => existsSync(path));
+    if (config === undefined) continue;
+    let text = readFileSync(config, "utf8");
+    if (/output\s*:\s*['"]standalone['"]/.test(text)) continue;
+    if (!/const nextConfig = \{/.test(text)) continue;
+    if (!text.includes("fileURLToPath")) {
+      text = 'import path from "node:path";\nimport { fileURLToPath } from "node:url";\n\n' + text;
+    }
+    text = text.replace(
+      "const nextConfig = {",
+      'const nextConfig = {\n  output: "standalone",\n  outputFileTracingRoot: path.join(path.dirname(fileURLToPath(import.meta.url)), "../../"),',
+    );
+    writeFileSync(config, text);
+    written.push(relative(root, config).replaceAll("\\", "/"));
+  }
+  return written;
+}
+
 export function prepareMonorepoBaseline(root: string): string[] {
   if (!isTurboAppsMonorepo(root)) return [];
   const written: string[] = [];
   written.push(...stripScaffoldComments(root));
   written.push(...ensureApiHealthEndpoint(root));
+  written.push(...ensureNextStandalone(root));
   written.push(...ensureMonorepoDockerfiles(root));
+  written.push(...ensureLayoutCompliance(root));
   written.push(...ensureTurborepoTestSetup(root));
   written.push(...attachProductGate(root, "nextjs"));
   return [...new Set(written)];
