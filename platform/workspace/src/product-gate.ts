@@ -1346,7 +1346,11 @@ const checkEnv = { ...process.env };
 delete checkEnv.NODE_ENV;
 for (const name of ["typecheck", "lint", "build"]) {
   if (typeof scripts[name] === "string" && scripts[name].trim() !== "") {
-    const ran = spawnSync("npm", ["run", name], { cwd: root, encoding: "utf8", env: checkEnv, timeout: 180000 });
+    const turboTask = existsSync(join(root, "turbo.json")) && /\\bturbo\\b/.test(scripts[name]) && existsSync(join(root, "node_modules", ".bin", "turbo"));
+    const ran = turboTask
+      ? spawnSync(join(root, "node_modules", ".bin", "turbo"), ["run", name, "--affected"], { cwd: root, encoding: "utf8", env: checkEnv, timeout: 180000 })
+      : spawnSync("npm", ["run", name], { cwd: root, encoding: "utf8", env: checkEnv, timeout: 180000 });
+    if (turboTask) console.log("trio-product-gate: turbo run " + name + " --affected");
     if (ran.status !== 0) fail("Fix: npm run " + name + " failed.\\n" + String(ran.stdout || "") + String(ran.stderr || ""));
   }
 }
@@ -1848,7 +1852,7 @@ jobs:
       - name: install
         run: if [ -f pnpm-lock.yaml ]; then corepack enable && pnpm install --frozen-lockfile && pnpm -r exec playwright install --with-deps chromium; npm install --no-save axe-core; else npm install --no-audit --no-fund && npm install --no-save playwright axe-core && npx playwright install --with-deps chromium; fi
       - name: tests
-        run: npm test
+        run: if [ -f turbo.json ] && grep -q '"test": "turbo' package.json && [ -x node_modules/.bin/turbo ]; then node_modules/.bin/turbo run test --affected; else npm test; fi
       - name: product-gate
         run: npm run gate
       - name: health

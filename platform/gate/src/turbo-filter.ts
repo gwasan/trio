@@ -22,10 +22,27 @@ export function teamFromChangedPath(file: string): string | undefined {
   return match?.[1] ?? match?.[2] ?? match?.[3];
 }
 
+function readFlatPackages(root: string, nested: readonly WorkspacePackage[]): WorkspacePackage[] {
+  const found: WorkspacePackage[] = [];
+  const nestedDirs = new Set(nested.map((pkg) => pkg.dir.split("/")[1]));
+  for (const area of ["apps", "packages"] as const) {
+    const base = join(root, area);
+    if (!existsSync(base)) continue;
+    for (const name of readdirSync(base).sort()) {
+      if (area === "apps" && nestedDirs.has(name)) continue;
+      const pkgPath = join(base, name, "package.json");
+      if (!existsSync(pkgPath) || !statSync(join(base, name)).isDirectory()) continue;
+      const pkg = readPackage(name.endsWith("-api") ? "api" : "web", name, pkgPath, `${area}/${name}`);
+      found.push({ ...pkg, dir: `${area}/${name}` });
+    }
+  }
+  return found;
+}
+
 export function readWorkspacePackages(root: string): WorkspacePackage[] {
   const found: WorkspacePackage[] = [];
   const apps = join(root, "apps");
-  if (!existsSync(apps)) return found;
+  if (existsSync(apps)) {
   for (const team of readdirSync(apps)) {
     if (!TEAM_NAME.test(team)) continue;
     for (const area of ["api", "web"] as const) {
@@ -34,6 +51,8 @@ export function readWorkspacePackages(root: string): WorkspacePackage[] {
       found.push(readPackage(area, team, pkgPath));
     }
   }
+  }
+  found.push(...readFlatPackages(root, found));
   const edges = importEdges(root, found);
   const withImports = found.map((pkg) => ({
     ...pkg,
@@ -51,6 +70,20 @@ export function affectedPackages(changed: readonly string[], packages: readonly 
   const selected = new Set<string>();
   for (const pkg of packages) {
     if (teams.has(pkg.team)) selected.add(pkg.name);
+  }
+  const flat = packages.filter((pkg) => !/^apps\/[^/]+\/(?:api|web)$/.test(pkg.dir));
+  if (flat.length > 0) {
+    let shared = false;
+    for (const file of changed) {
+      const relative = file.replaceAll("\\", "/").replace(/^\.\//, "");
+      const owner = [...packages].sort((left, right) => right.dir.length - left.dir.length).find((pkg) => relative === pkg.dir || relative.startsWith(`${pkg.dir}/`));
+      if (owner === undefined) {
+        if (!relative.startsWith("specs/") && !relative.startsWith("config/teams/")) shared = true;
+        continue;
+      }
+      selected.add(owner.name);
+    }
+    if (shared) for (const pkg of packages) selected.add(pkg.name);
   }
   const queue = [...selected];
   for (let index = 0; index < queue.length; index += 1) {
@@ -74,8 +107,8 @@ export function packageTaskFilters(root: string, env: NodeJS.ProcessEnv): readon
   return affectedPackages(changed, readWorkspacePackages(root));
 }
 
-function readPackage(area: "api" | "web", team: string, pkgPath: string): WorkspacePackage {
-  const display = `apps/${team}/${area}/package.json`;
+function readPackage(area: "api" | "web", team: string, pkgPath: string, dir = `apps/${team}/${area}`): WorkspacePackage {
+  const display = `${dir}/package.json`;
   let parsed: unknown;
   try {
     parsed = JSON.parse(readFileSync(pkgPath, "utf8"));

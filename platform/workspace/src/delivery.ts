@@ -7,7 +7,7 @@ import type { ModelProvider } from "../../model-provider/src/index.ts";
 import { apiContractPrompt, recordApiContracts } from "./api-contract.ts";
 import { checkoutPath, resolveDeliveryPathOwnership } from "./config.ts";
 import { ownershipOverlapProblems, pathOwnershipProblems, type PathOwnershipConfig } from "./path-ownership.ts";
-import { productCheckoutPath } from "./generate-products.ts";
+import { productCheckoutPath, writeProductLockfile } from "./generate-products.ts";
 import { checkoutHasAutomatedTests, ensureNodeModulesIgnored, generateProduct } from "./generate.ts";
 import { refreshRepoMemory } from "./memory-refresh.ts";
 import { committedBuildArtefactProblems, productDockerfileProblems, productGateIntegrityProblems } from "./product-gate.ts";
@@ -297,6 +297,11 @@ export function githubIssueBody(input: {
 
 function gitTracks(checkout: string, file: string): boolean {
   return run("git", ["-C", checkout, "ls-files", "--error-unmatch", file]).ok;
+}
+
+function regenerateLockfile(checkout: string): string | undefined {
+  if (!existsSync(join(checkout, "pnpm-lock.yaml")) || !existsSync(join(checkout, "pnpm-workspace.yaml"))) return undefined;
+  return writeProductLockfile(checkout);
 }
 
 function stageDeliveryFiles(checkout: string): void {
@@ -705,6 +710,11 @@ async function deliverOnGitHub(input: {
         checks.push({ name: "path-ownership", ok: false, detail: problems.join("\n") });
         return { mode: "github", issueUrl, pullUrl: "", commit: "", branch, checks };
       }
+    }
+    const lockProblem = regenerateLockfile(checkout);
+    if (lockProblem !== undefined) {
+      checks.push({ name: "lockfile", ok: false, detail: lockProblem });
+      return { mode: "github", issueUrl, pullUrl: "", commit: "", branch, checks };
     }
     stageDeliveryFiles(checkout);
     const integrity = [...productGateIntegrityProblems(checkout), ...committedBuildArtefactProblems(checkout)];

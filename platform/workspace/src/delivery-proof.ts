@@ -59,9 +59,32 @@ function isZip(file: string): boolean {
   return existsSync(file) && statSync(file).size > 0 && evidenceBytesMatch("trace", readFileSync(file));
 }
 
+function appDirectories(checkout: string): string[] {
+  const apps = join(checkout, "apps");
+  if (!existsSync(apps)) return [];
+  return readdirSync(apps)
+    .sort()
+    .map((name) => join(apps, name))
+    .filter((dir) => statSync(dir).isDirectory());
+}
+
+function siblingApp(checkout: string, suffix: string, exclude: string | undefined): string | undefined {
+  for (const dir of appDirectories(checkout)) {
+    if (dir === exclude || !dir.endsWith(suffix)) continue;
+    if (!existsSync(join(dir, "package.json"))) continue;
+    try {
+      const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as { scripts?: { start?: unknown } };
+      if (typeof pkg.scripts?.start === "string" && pkg.scripts.start.trim() !== "") return dir;
+    } catch {
+      continue;
+    }
+  }
+  return undefined;
+}
+
 function appRoot(checkout: string): string | undefined {
   if (!existsSync(checkout)) return undefined;
-  const candidates = [checkout, join(checkout, "apps/web"), join(checkout, "apps/api")];
+  const candidates = [checkout, join(checkout, "apps/web"), join(checkout, "apps/api"), ...appDirectories(checkout).filter((dir) => dir.endsWith("-web")), ...appDirectories(checkout).filter((dir) => !dir.endsWith("-web"))];
   for (const dir of candidates) {
     if (!existsSync(join(dir, "package.json"))) continue;
     try {
@@ -422,9 +445,14 @@ export async function captureDeliveryProof(input: {
 
   const web = checkouts.find((item) => item.repo.role === "frontend" || item.repo.name === "web") ?? checkouts[0];
   const api = checkouts.find((item) => item !== web && (item.repo.role === "backend" || item.repo.name === "api"));
-  const webRoot = web === undefined ? undefined : appRoot(web.dir);
+  let webRoot = web === undefined ? undefined : appRoot(web.dir);
+  if (web !== undefined && webRoot === web.dir) {
+    webRoot = siblingApp(web.dir, "-web", undefined) ?? webRoot;
+  }
   if (web === undefined || webRoot === undefined) return { ok: false, detail: "Fix: the website checkout has no start script to run for proof." };
-  const apiRoot = api === undefined ? undefined : appRoot(api.dir);
+  let apiRoot = api === undefined ? undefined : appRoot(api.dir);
+  if (api === undefined && webRoot !== web.dir) apiRoot = siblingApp(web.dir, "-api", webRoot);
+  const apiCheckout = api ?? (apiRoot === undefined ? undefined : web);
 
   const criteria = input.criteria.length > 0 ? [...input.criteria] : [];
   if (criteria.length === 0) return { ok: false, detail: "Fix: the proof names no acceptance criterion." };
@@ -453,14 +481,14 @@ export async function captureDeliveryProof(input: {
   const dir = proofDirectory(input.teamDir, input.commit);
   mkdirSync(dir, { recursive: true });
   try {
-    if (apiChild !== undefined && apiPort !== undefined && api !== undefined) {
+    if (apiChild !== undefined && apiPort !== undefined && apiCheckout !== undefined) {
       await waitFor(apiBase + "/health", 60_000);
       const doctor = doctorProblems({
         label: "data service",
         child: apiChild,
         port: apiPort,
-        checkout: api.dir,
-        commit: commits[api.repo.repo] ?? "",
+        checkout: apiCheckout.dir,
+        commit: commits[apiCheckout.repo.repo] ?? "",
         url: apiBase + "/health",
         status: await statusOf(apiBase + "/health"),
       });
