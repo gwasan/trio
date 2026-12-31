@@ -5,12 +5,67 @@ import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { pathToFileURL } from "node:url";
 
 import { checkoutPath } from "../platform/workspace/src/config.ts";
 import { mergePullRequest, runEngineer, runQualityAssurance } from "../platform/workspace/src/delivery.ts";
 import type { ModelProvider } from "../platform/model-provider/src/index.ts";
 import { command, fixtureDir } from "./replay-builder.ts";
+
+const releaseRun = "/workspace/trio-v052-work/e2e-single/final-run";
+
+function releaseImage(): string {
+  if (process.env.TRIO_RELEASE_IMAGE) return process.env.TRIO_RELEASE_IMAGE;
+  const current = "/workspace/trio-v052-work/e2e-single/rehearsal-scratch/trio-rehearsal-current-image.txt";
+  if (existsSync(current)) return readFileSync(current, "utf8").trim();
+  throw new Error("Fix: set TRIO_RELEASE_IMAGE to the release image the real run uses.");
+}
+
+function runInsideReleaseImage(): never {
+  const baseline = resolve(process.argv[2] ?? process.env.TRIO_REPLAY_BASELINE ?? "");
+  if (!process.argv[2] && !process.env.TRIO_REPLAY_BASELINE) throw new Error("Usage: rehearse-scripted-builder.ts <prepared-baseline> [evidence-directory]");
+  const evidence = resolve(process.argv[3] ?? process.env.TRIO_SCRIPTED_EVIDENCE ?? mkdtempSync(join(process.env.TMPDIR || tmpdir(), "trio-scripted-evidence-")));
+  mkdirSync(evidence, { recursive: true });
+  const data = mkdtempSync(join(process.env.TMPDIR || tmpdir(), "trio-scripted-data-"));
+  const trio = resolve(fileURLToPath(new URL("..", import.meta.url)));
+  const dockerBin = process.env.TRIO_DOCKER ?? "/workspace/trio-v052-work/bin/docker";
+  const image = releaseImage();
+  const token = spawnSync("/usr/local/bin/gh", ["auth", "token"], { encoding: "utf8" });
+  const githubToken = token.status === 0 && token.stdout.trim() !== "" ? token.stdout.trim() : "rehearsal-throwaway";
+  const env: Record<string, string> = {
+    TRIO_APP_ROOT: "/opt/trio", TRIO_DATA_DIR: "/var/lib/trio", TRIO_DELIVERY_MODE: "github",
+    TRIO_TEAM_PASSWORDS_FILE: "/opt/trio/passwords.json", TRIO_TEAMS: "truecontact",
+    TRIO_PROVIDER: "bedrock", TRIO_MODEL: "qwen.qwen3-coder-480b-a35b-v1:0", TRIO_BUILDER_DRIVER: "opencode",
+    AWS_REGION: "ap-southeast-2", AWS_DEFAULT_REGION: "ap-southeast-2", AWS_PROFILE: "gday",
+    AWS_EC2_METADATA_DISABLED: "true", HOME: "/tmp", NODE_OPTIONS: "--max-old-space-size=1536",
+    VITEST_MAX_WORKERS: "2", VITEST_MAX_THREADS: "2", VITEST_MAX_FORKS: "2", UV_THREADPOOL_SIZE: "2",
+    npm_config_workspace_concurrency: "2", COREPACK_ENABLE_DOWNLOAD_PROMPT: "0", TURBO_CONCURRENCY: "2",
+    GIT_TERMINAL_PROMPT: "0",
+    GITHUB_TOKEN: githubToken, GH_TOKEN: githubToken,
+    TRIO_INSIDE_RELEASE_IMAGE: "1",
+    TRIO_RELEASE_IMAGE: image,
+    TMPDIR: "/tmp",
+  };
+  const args = [
+    "run", "--rm", "--memory", "3g", "--cpuset-cpus", "0-1",
+    "-v", releaseRun + "/config:/opt/trio:ro",
+    "-v", data + ":/var/lib/trio",
+    "-v", "/home/box/.aws:/tmp/.aws:ro",
+    "-v", "/usr/local/bin/gh:/usr/local/bin/gh:ro",
+    "-v", trio + ":" + trio + ":ro",
+    "-v", baseline + ":" + baseline + ":ro",
+    "-v", evidence + ":" + evidence,
+  ];
+  for (const [key, value] of Object.entries(env)) args.push("-e", key + "=" + value);
+  args.push("--entrypoint", "node", image, "--experimental-strip-types", join(trio, "scripts/rehearse-scripted-builder.ts"), baseline, evidence);
+  console.log("Running the scripted builder rehearsal inside " + image);
+  const result = spawnSync(dockerBin, args, { stdio: "inherit" });
+  rmSync(data, { recursive: true, force: true });
+  process.exit(result.status ?? 1);
+}
+
+if (process.env.TRIO_INSIDE_RELEASE_IMAGE !== "1" || !existsSync("/.dockerenv")) runInsideReleaseImage();
 
 const baselineArg = process.argv[2] ?? process.env.TRIO_REPLAY_BASELINE;
 if (!baselineArg) throw new Error("Usage: rehearse-scripted-builder.ts <prepared-baseline> [evidence-directory]");
