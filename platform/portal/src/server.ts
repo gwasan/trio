@@ -1,6 +1,6 @@
 import { createHmac, createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 
@@ -255,6 +255,7 @@ function startWithTeamPasswords(port: number, passwords: TeamPasswords): Server 
   const external = new Set(envList("TRIO_EXTERNAL_TEAMS"));
   const appRoot = process.env.TRIO_APP_ROOT ?? "";
   const root = appRoot === "" ? demoRoot() : resolve(appRoot);
+  assertDataDirWritable(resolveDataDir(undefined, root));
   seedCharterPlaceholders(resolveDataDir(undefined, root), teams[0] ?? "workspace");
   recoverInterruptedBuilds(resolveDataDir(undefined, root));
   const site: PasswordSite = {
@@ -367,6 +368,21 @@ async function handlePasswords(req: IncomingMessage, res: ServerResponse, site: 
   send(res, 200, "text/html; charset=utf-8", renderWorkspace({ team, teams, screenHtml: main, ...(appHref === undefined ? {} : { appHref }) }), extra);
 }
 
+function assertDataDirWritable(dataDir: string): void {
+  const fix = "Fix: the data folder " + dataDir + " must be writable. Give the portal write access to that folder, or point TRIO_DATA_DIR at a writable folder, then start the portal again.";
+  try {
+    mkdirSync(dataDir, { recursive: true });
+  } catch {
+    throw new Error(fix);
+  }
+  try {
+    if (!statSync(dataDir).isDirectory()) throw new Error(fix);
+    accessSync(dataDir, constants.W_OK | constants.X_OK);
+  } catch {
+    throw new Error(fix);
+  }
+}
+
 function isTeamPasswords(value: PortalOptions | TeamPasswords): value is TeamPasswords {
   return asPortalOptions(value) === undefined;
 }
@@ -376,6 +392,7 @@ export function start(port = 8080, options: PortalOptions | TeamPasswords | null
   if (isTeamPasswords(given)) return startWithTeamPasswords(port, given);
   const portal = given;
   const root = resolveRoot(portal.root);
+  assertDataDirWritable(resolveDataDir(portal.dataDir, root));
   seedCharterPlaceholders(resolveDataDir(portal.dataDir, root), loadConfiguredTeams(root)[0] ?? "workspace");
   recoverInterruptedBuilds(resolveDataDir(portal.dataDir, root));
   const secretsFile = portal.secretsFile ?? (process.env.TRIO_SECRETS_FILE === "" ? undefined : process.env.TRIO_SECRETS_FILE);

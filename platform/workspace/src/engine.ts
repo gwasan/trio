@@ -1016,7 +1016,35 @@ function reportOutgoing(ctx: EngineContext): void {
   reply(ctx, "chief-of-staff", outgoingRequestText(fresh), blocks({ kind: "status", payload: { state: "cross-team-request", dependencies: fresh } }));
 }
 
+function configRootProblem(ctx: EngineContext): string | undefined {
+  const root = ctx.configRoot;
+  if (root === undefined || root === "") return undefined;
+  let present = false;
+  try {
+    present = statSync(root).isDirectory();
+  } catch {
+    present = false;
+  }
+  if (!present) {
+    return "Fix: the configuration folder " + root + " is missing. Mount or restore the workspace configuration, which holds trio.config.yaml and config/teams/<team>/team.yaml, at that path, then send the message again.";
+  }
+  if (!existsSync(join(root, "trio.config.yaml")) && !existsSync(join(root, "config", "teams"))) {
+    return "Fix: the configuration folder " + root + " is empty: it has no trio.config.yaml and no config/teams folder. Restore the workspace configuration there, then send the message again.";
+  }
+  return undefined;
+}
+
 export async function handleChat(ctx: EngineContext, bot: string, message: string): Promise<TurnResult> {
+  const problem = configRootProblem(ctx);
+  if (problem !== undefined) {
+    try {
+      ctx.store.appendMessage({ bot, role: "user", text: message.trim(), blocks: [] });
+      reply(ctx, "chief-of-staff", problem, blocks({ kind: "status", payload: { state: "planning-failed" } }));
+    } catch {
+      return { messages: [], snapshot: minimalSnapshot(ctx, bot, problem) };
+    }
+    return turnOrMinimal(ctx, bot, problem);
+  }
   const before = ctx.store.listMessages(bot).length;
   try {
     return await handleChatTurn(ctx, bot, message);
