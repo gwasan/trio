@@ -36,7 +36,7 @@ function product(options: { heading: string; existingPasses: boolean; journeyPas
   writeFileSync(join(checkout, "playwright.config.mjs"), "export default {}\n");
   writeFileSync(join(checkout, "tests", "existing.spec.ts"), [
     "import { expect, test } from '@playwright/test';",
-    "test('existing page keeps its saved status', { tag: '@AC1' }, async ({ page }) => {",
+    "test('existing page keeps its saved status', async ({ page }) => {",
     "  await page.goto('/');",
     "  await expect(page.locator('#status')).toHaveText('" + (options.existingPasses ? "Saved" : "Missing") + "');",
     "});",

@@ -289,7 +289,7 @@ function criterionId(text: string): string | undefined {
 }
 
 export { findJourneyById } from "./journey-match.ts";
-import { findJourneyById, NO_BROWSER_APP_REASON, recordedBrowserApps } from "./journey-match.ts";
+import { findJourneyById, listPlaywrightJourneys, NO_BROWSER_APP_REASON, recordedBrowserApps } from "./journey-match.ts";
 
 export function findJourney(checkout: string, criterion: string): { readonly file: string; readonly title: string } | undefined {
   const id = criterionId(criterion);
@@ -697,10 +697,13 @@ async function captureDeliveryProofInner(input: {
       const linked = linkPlaywright(item.dir);
       if (linked !== undefined) linkedForMatching.push(linked);
     }
-    journeys = acceptance.userFacing.map((item) => ({
-      criterion: item.id,
-      journey: findJourneyById(web.dir, item.id) ?? (api === undefined ? undefined : findJourneyById(api.dir, item.id)),
-    }));
+    journeys = criteria.flatMap((id) => {
+      const listed = listPlaywrightJourneys(web.dir).filter((journey) => journey.tags.some((tag) => tag.replace(/^@/, "") === id));
+      const fromApi = listed.length > 0 || api === undefined ? [] : listPlaywrightJourneys(api.dir).filter((journey) => journey.tags.some((tag) => tag.replace(/^@/, "") === id));
+      const matches = listed.length > 0 ? listed : fromApi;
+      if (matches.length === 0) return [{ criterion: id, journey: undefined }];
+      return matches.map((journey) => ({ criterion: id, journey: { file: journey.file, title: journey.title } }));
+    });
   } catch (error) {
     return { ok: false, detail: "Fix: proof capture failed. " + (error instanceof Error ? error.message : "unknown error") };
   } finally {
