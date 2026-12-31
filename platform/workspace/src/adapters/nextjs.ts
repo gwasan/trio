@@ -264,6 +264,7 @@ if (layout !== undefined) {
                 "@types/react": "19.1.2",
                 "@types/react-dom": "19.1.2",
                 "@playwright/test": "1.66.0",
+                "@axe-core/playwright": "4.14.1",
                 eslint: "9.25.0",
                 typescript: "5.8.3",
               },

@@ -485,6 +485,7 @@ export function ensureBaselineJourney(root: string): string[] {
       const before = JSON.stringify(pkg);
       const dev = (pkg.devDependencies && typeof pkg.devDependencies === "object" ? pkg.devDependencies : {}) as Record<string, unknown>;
       if (dev["@playwright/test"] === undefined) dev["@playwright/test"] = "1.66.0";
+      dev["@axe-core/playwright"] = "4.14.1";
       pkg.devDependencies = dev;
       const scripts = (pkg.scripts && typeof pkg.scripts === "object" ? pkg.scripts : {}) as Record<string, unknown>;
       if (typeof scripts["test:e2e"] !== "string" || scripts["test:e2e"] === "") scripts["test:e2e"] = "playwright test";

@@ -1,7 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, globSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { z } from "zod";
 
@@ -737,15 +736,7 @@ function packageJsonNeedsInstall(root: string): boolean {
 function childEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = productCheckEnv({ ...process.env });
   delete env.NODE_ENV;
-  let dir = dirname(fileURLToPath(import.meta.url));
-  while (dir !== dirname(dir)) {
-    const modules = join(dir, "node_modules");
-    if (existsSync(join(modules, "playwright")) && existsSync(join(modules, "axe-core"))) {
-      env.NODE_PATH = env.NODE_PATH === undefined || env.NODE_PATH === "" ? modules : env.NODE_PATH + ":" + modules;
-      break;
-    }
-    dir = dirname(dir);
-  }
+  delete env.NODE_PATH;
   return env;
 }
 

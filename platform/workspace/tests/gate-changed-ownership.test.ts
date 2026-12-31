@@ -23,7 +23,6 @@ test("generated gate reports ownership without crashing when the gate file diffe
     assert.notEqual(readFileSync(path, "utf8"), readFileSync(join(baseline, "scripts/trio-product-gate.mjs"), "utf8"));
     const generated = readFileSync(path, "utf8");
     const start = generated.indexOf("const { pathOwnershipProblems } = (() => {");
-    const end = generated.indexOf("return { pathOwnershipProblems };\n})();", start);
     assert.ok(start >= 0);
     const end2 = generated.indexOf("})();", generated.indexOf("return { pathOwnershipProblems };", start));
     assert.ok(end2 > start);

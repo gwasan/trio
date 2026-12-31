@@ -935,6 +935,7 @@ function fail(message) {
   process.exit(1);
 }
 
+delete process.env.NODE_PATH;
 const root = process.cwd();
 const files = [];
 walk(root, files);
@@ -1454,16 +1455,8 @@ function stubScript(script) {
   return /process\\.exit\\(\\s*0\\s*\\)/.test(script) || /process\\.exit\\(\\s*0\\s*,/.test(script);
 }
 
-function nodePathDirs() {
-  return String(process.env.NODE_PATH || "").split(":").filter((dir) => dir !== "");
-}
-
 function resolveTsc() {
   const candidates = [join(root, "node_modules/typescript/bin/tsc")];
-  for (const dir of nodePathDirs()) {
-    candidates.push(join(dir, "typescript/bin/tsc"));
-    candidates.push(join(dir, ".bin/tsc"));
-  }
   return candidates.find((path) => existsSync(path));
 }
 
@@ -1897,55 +1890,84 @@ try {
       }
     }
   }
-  const requireBrowser = process.env.CI === "true" || process.env.CI === "1" || process.argv.includes("--require-browser");
-  let playwright;
-  const playwrightHrefs = ["playwright"];
-  for (const dir of [join(root, "node_modules"), ...(process.env.NODE_PATH ?? "").split(":")]) {
-    if (dir === "") continue;
-    playwrightHrefs.push(pathToFileURL(join(dir, "playwright/index.mjs")).href);
-    playwrightHrefs.push(pathToFileURL(join(dir, "playwright/index.js")).href);
-  }
-  const playwrightRoots = [root];
-  if (existsSync(join(root, "apps"))) {
-    for (const app of readdirSync(join(root, "apps"), { withFileTypes: true })) {
-      if (app.isDirectory()) playwrightRoots.push(join(root, "apps", app.name));
-    }
-  }
   const { createRequire: createPlaywrightRequire } = process.getBuiltinModule("node:module");
+  const playwrightRoots = [...new Set([liveRoot, ...(typeof trioNextAppDirs !== "undefined" ? trioNextAppDirs : []), root])];
+  const checkerEntry = (dir, name) => {
+    const packageDir = join(dir, "node_modules", name);
+    if (!existsSync(join(packageDir, "package.json"))) return undefined;
+    const metadata = JSON.parse(readFileSync(join(packageDir, "package.json"), "utf8"));
+    const { realpathSync } = process.getBuiltinModule("node:fs");
+    const real = realpathSync(packageDir);
+    try {
+      const requirePackage = createPlaywrightRequire(join(real, "package.json"));
+      return pathToFileURL(requirePackage.resolve(metadata.name)).href;
+    } catch {
+      return pathToFileURL(join(real, metadata.main ?? "index.js")).href;
+    }
+  };
+  let playwright;
   for (const appRoot of playwrightRoots) {
-    const requireApp = createPlaywrightRequire(join(appRoot, "package.json"));
-    for (const name of ["playwright", "@playwright/test"]) {
+    for (const name of ["@playwright/test", "playwright"]) {
+      const href = checkerEntry(appRoot, name);
+      if (href === undefined) continue;
       try {
-        playwrightHrefs.push(pathToFileURL(requireApp.resolve(name)).href);
+        const loaded = await import(href);
+        const candidate = loaded.chromium ? loaded : loaded.default;
+        if (candidate && candidate.chromium) {
+          playwright = candidate;
+          break;
+        }
       } catch {}
     }
+    if (playwright !== undefined) break;
   }
-  for (const href of playwrightHrefs) {
-    try {
-      const loaded = await import(href);
-      const candidate = loaded.chromium ? loaded : loaded.default;
-      if (candidate && candidate.chromium) {
-        playwright = candidate;
-        break;
+  if (playwright === undefined) fail("Fix: Playwright could not be loaded from the application. Add @playwright/test and run pnpm install; the browser checks cannot be skipped.");
+  let TrioAxeBuilder;
+  const axeRoots = typeof trioNextAppDirs !== "undefined" && trioNextAppDirs.length > 0 ? trioNextAppDirs : [liveRoot];
+  if (htmlHome || (typeof trioPageRoutes !== "undefined" && trioPageRoutes.length > 0)) {
+    for (const appRoot of axeRoots) {
+      try {
+        const href = checkerEntry(appRoot, "@axe-core/playwright");
+        if (href === undefined) throw new Error("package is not installed");
+        const loaded = await import(href);
+        const candidate = typeof loaded.AxeBuilder === "function" ? loaded.AxeBuilder : (typeof loaded.default === "function" ? loaded.default : loaded.default?.default);
+        if (typeof candidate !== "function") throw new Error("AxeBuilder export is missing");
+        TrioAxeBuilder = candidate;
+      } catch (error) {
+        fail("Fix: @axe-core/playwright could not be loaded from " + (relative(root, appRoot) || ".") + ": " + String(error) + ". Add the pinned devDependency @axe-core/playwright and run pnpm install; the accessibility checks cannot be skipped.");
       }
-    } catch {
-      playwright = undefined;
     }
   }
-  if (playwright === undefined && requireBrowser) fail("Fix: Playwright is required for the browser check.");
+  const trioAccessibility = async (page, route) => {
+    if (typeof TrioAxeBuilder !== "function") fail("Fix: @axe-core/playwright could not be loaded; the accessibility checks cannot be skipped.");
+    let result;
+    try {
+      result = await new TrioAxeBuilder({ page }).analyze();
+    } catch (error) {
+      fail("Fix: @axe-core/playwright failed to check " + route + ": " + String(error));
+    }
+    if (!result || !Array.isArray(result.violations)) fail("Fix: @axe-core/playwright returned no accessibility result for " + route + ".");
+    const serious = result.violations.filter((item) => item.impact === "serious" || item.impact === "critical" || item.id === "color-contrast");
+    for (const item of serious) {
+      const details = (item.nodes || []).slice(0, 5).map((node) => (node.target || []).join(" ") + ": " + String(node.failureSummary || "").split(String.fromCharCode(10)).filter(Boolean).slice(-1).join(" ")).join(" | ");
+      trioVisualProblems.push("Fix: axe-core found serious accessibility violations on " + route + ": " + item.id + "." + (details ? " " + details : ""));
+    }
+  };
   if (playwright !== undefined) {
     let browser;
+    let launchError = "";
     try {
       browser = await playwright.chromium.launch({ headless: true });
-    } catch {
+    } catch (error) {
       browser = undefined;
+      launchError = String(error);
     }
-    if (browser === undefined && requireBrowser) fail("Fix: Chromium is required for the browser check.");
+    if (browser === undefined) fail("Fix: Chromium could not be launched for the browser checks. " + launchError);
     if (browser !== undefined) {
       if (typeof trioPageRoutes !== "undefined" && trioPageRoutes.length > 0) {
         const liveProblems = [];
         const liveFail = (message) => { liveProblems.push(message); };
-        const mobile = await browser.newPage({ viewport: { width: 390, height: 844 } });
+        const mobile = await (await browser.newContext({ viewport: { width: 390, height: 844 } })).newPage();
         for (const target of trioPageRoutes) {
           const response = await mobile.goto("http://127.0.0.1:" + port + target.route, { waitUntil: "networkidle" });
           if (response === null || response.status() !== 200) liveFail("Fix: GET " + target.route + " did not return HTTP 200.");
@@ -1980,16 +2002,17 @@ try {
           if (/times new roman/i.test(look.font)) liveFail("Fix: " + target.route + " renders in the browser default font Times New Roman. Load app/globals.css with system-ui, -apple-system, sans-serif.");
           if (look.small.length > 0) liveFail("Fix: " + target.route + " has controls shorter than 44px at 390px mobile width: " + look.small.join(", ") + ".");
           if (look.overflow) liveFail("Fix: " + target.route + " overflows horizontally at 390px.");
+          await trioAccessibility(mobile, target.route);
           if (trioPageRoutes.length > 1) {
             const missing = trioPageRoutes.map((page) => page.route).filter((route) => !look.navLinks.includes(route));
             if (missing.length > 0) liveFail("Fix: the shared <nav> on " + target.route + " does not link to these pages: " + missing.join(", ") + ". Link every page from the shared navigation rendered by app/layout.tsx.");
           }
         }
-        await mobile.close();
+        await mobile.context().close();
         trioVisualProblems.push(...liveProblems);
       }
       for (const viewport of ${viewports}) {
-        const page = await browser.newPage({ viewport });
+        const page = await (await browser.newContext({ viewport })).newPage();
         const problems = [];
         page.on("console", (msg) => {
           if (msg.type() === "error") problems.push(msg.text());
@@ -2030,34 +2053,10 @@ try {
             const focused = await page.evaluate(() => document.activeElement && document.activeElement !== document.body);
             if (!focused) fail("Fix: primary controls must be keyboard focusable.");
           }
-          let axe;
-          const axeHrefs = ["axe-core"];
-          for (const dir of [join(root, "node_modules"), ...(process.env.NODE_PATH ?? "").split(":")]) {
-            if (dir === "") continue;
-            axeHrefs.push(pathToFileURL(join(dir, "axe-core/axe.js")).href);
-          }
-          for (const href of axeHrefs) {
-            try {
-              axe = await import(href);
-              break;
-            } catch {
-              axe = undefined;
-            }
-          }
-          if (axe === undefined && requireBrowser) fail("Fix: axe-core is required for the accessibility check.");
-          if (axe !== undefined) {
-            const source = axe.source ?? axe.default?.source;
-            if ((source === undefined || source === "") && requireBrowser) fail("Fix: axe-core is required for the accessibility check.");
-            if (source !== undefined && source !== "") {
-              await page.addScriptTag({ content: source });
-              const axeResult = await page.evaluate(async () => await window.axe.run());
-              const serious = (axeResult.violations || []).filter((item) => item.impact === "serious" || item.impact === "critical");
-              if (serious.length > 0) fail("Fix: axe-core found serious accessibility violations: " + serious.map((item) => item.id).join(", ") + ".");
-            }
-          }
+          await trioAccessibility(page, "/");
         }
         if (problems.length > 0) fail("Fix: browser errors: " + problems.join("; "));
-        await page.close();
+        await page.context().close();
       }
 
       await browser.close();
@@ -2191,7 +2190,7 @@ jobs:
         with:
           node-version: 22
       - name: install
-        run: if [ -f pnpm-lock.yaml ]; then corepack enable && pnpm install --frozen-lockfile && pnpm -r exec playwright install --with-deps chromium; npm install --no-save axe-core; else npm install --no-audit --no-fund && npm install --no-save playwright axe-core && npx playwright install --with-deps chromium; fi
+        run: if [ -f pnpm-lock.yaml ]; then corepack enable && pnpm install --frozen-lockfile && pnpm -r exec playwright install --with-deps chromium; else npm install --no-audit --no-fund && npx playwright install --with-deps chromium; fi
       - name: tests
         run: if [ -f turbo.json ] && grep -q '"test": "turbo' package.json && [ -x node_modules/.bin/turbo ]; then if git rev-parse --is-inside-work-tree >/dev/null 2>&1 && { git rev-parse --verify origin/main >/dev/null 2>&1 || git rev-parse --verify main >/dev/null 2>&1; }; then node_modules/.bin/turbo run test --affected; else node_modules/.bin/turbo run test; fi; else npm test; fi
       - name: product-gate
