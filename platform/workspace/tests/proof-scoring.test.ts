@@ -1,0 +1,100 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { captureDeliveryProof } from "../src/delivery-proof.ts";
+import type { TargetRepo } from "../src/schema.ts";
+
+const repo: TargetRepo = { name: "web", repo: "example/web", defaultBranch: "main", role: "frontend" };
+
+function git(dir: string, args: string[]): string {
+  const result = spawnSync("git", ["-C", dir, ...args], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  return String(result.stdout ?? "").trim();
+}
+
+function writeApp(checkout: string, heading: string): void {
+  writeFileSync(join(checkout, "package.json"), JSON.stringify({ name: "web", private: true, type: "module", scripts: { start: "node server.mjs" } }));
+  writeFileSync(join(checkout, "server.mjs"), [
+    "import { createServer } from 'node:http';",
+    "createServer((_req, res) => {",
+    "  res.writeHead(200, { 'content-type': 'text/html' });",
+    "  res.end('<!doctype html><html><body><h1>" + heading + "</h1><p id=\"status\">Saved</p></body></html>');",
+    "}).listen(Number(process.env.PORT ?? 3000), '127.0.0.1');",
+    "",
+  ].join("\n"));
+}
+
+function product(options: { heading: string; existingPasses: boolean; journeyPasses: boolean }): { teamDir: string; commit: string } {
+  const teamDir = mkdtempSync(join(tmpdir(), "trio-scoring-"));
+  const checkout = join(teamDir, "checkout", "example__web");
+  mkdirSync(join(checkout, "tests"), { recursive: true });
+  writeApp(checkout, "Ready");
+  writeFileSync(join(checkout, "playwright.config.mjs"), "export default {}\n");
+  writeFileSync(join(checkout, "tests", "existing.spec.ts"), [
+    "import { expect, test } from '@playwright/test';",
+    "test('existing page keeps its saved status', { tag: '@AC1' }, async ({ page }) => {",
+    "  await page.goto('/');",
+    "  await expect(page.locator('#status')).toHaveText('" + (options.existingPasses ? "Saved" : "Missing") + "');",
+    "});",
+    "",
+  ].join("\n"));
+  git(checkout, ["init", "-q", "-b", "main"]);
+  git(checkout, ["config", "user.email", "proof@example.com"]);
+  git(checkout, ["config", "user.name", "Proof"]);
+  git(checkout, ["add", "."]);
+  git(checkout, ["commit", "-q", "-m", "base"]);
+  writeApp(checkout, options.heading);
+  writeFileSync(join(checkout, "tests", "journey.spec.ts"), [
+    "import { expect, test } from '@playwright/test';",
+    "test('home page shows Ready', { tag: '@AC1' }, async ({ page }) => {",
+    "  await page.goto('/');",
+    "  await expect(page.getByRole('heading', { name: '" + (options.journeyPasses ? "Ready" : "Broken") + "' })).toBeVisible();",
+    "});",
+    "",
+  ].join("\n"));
+  git(checkout, ["add", "."]);
+  git(checkout, ["commit", "-q", "-m", "delivery"]);
+  return { teamDir, commit: git(checkout, ["rev-parse", "HEAD"]) };
+}
+
+test("proof fails when the new acceptance journey fails even if existing tests pass", async () => {
+  const built = product({ heading: "Ready", existingPasses: true, journeyPasses: false });
+  try {
+    const result = await captureDeliveryProof({ teamDir: built.teamDir, commit: built.commit, criteria: ["AC1"], repos: [repo] });
+    assert.equal(result.ok, false, result.detail);
+    assert.equal(result.manifest?.scoring?.failToPass.ok, false, JSON.stringify(result.manifest?.scoring));
+    assert.equal(result.manifest?.scoring?.passToPass.ok, true, JSON.stringify(result.manifest?.scoring));
+    assert.match(result.detail, /did not pass/);
+  } finally {
+    rmSync(built.teamDir, { recursive: true, force: true });
+  }
+});
+
+test("proof fails when an existing test fails even if the new acceptance journey passes", async () => {
+  const built = product({ heading: "Ready", existingPasses: false, journeyPasses: true });
+  try {
+    const result = await captureDeliveryProof({ teamDir: built.teamDir, commit: built.commit, criteria: ["AC1"], repos: [repo] });
+    assert.equal(result.ok, false, result.detail);
+    assert.equal(result.manifest?.scoring?.failToPass.ok, true, JSON.stringify(result.manifest?.scoring));
+    assert.equal(result.manifest?.scoring?.passToPass.ok, false, JSON.stringify(result.manifest?.scoring));
+    assert.match(result.detail, /pass-to-pass: an existing test did not pass/);
+  } finally {
+    rmSync(built.teamDir, { recursive: true, force: true });
+  }
+});
+
+test("proof passes when the new acceptance journey and the existing tests both pass", async () => {
+  const built = product({ heading: "Ready", existingPasses: true, journeyPasses: true });
+  try {
+    const result = await captureDeliveryProof({ teamDir: built.teamDir, commit: built.commit, criteria: ["AC1"], repos: [repo] });
+    assert.equal(result.ok, true, result.detail);
+    assert.equal(result.manifest?.scoring?.failToPass.ok, true);
+    assert.equal(result.manifest?.scoring?.passToPass.ok, true);
+  } finally {
+    rmSync(built.teamDir, { recursive: true, force: true });
+  }
+});

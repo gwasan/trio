@@ -65,7 +65,7 @@ export function formatAcceptanceForBuilder(plan: AcceptancePlan): string {
   const lines = [
     "User-facing acceptance criteria:",
     ...plan.userFacing.map((item) => "- " + item.id + ": " + item.text),
-    "Every journey for ACn carries @ACn on its test or its describe. Put each id on the Playwright journey that acts and asserts that criterion, either as a title prefix such as \"AC1 ...\" or as { tag: \"@AC1\" }.",
+    "Every journey for ACn carries @ACn on its test or its describe. Put each id on the Playwright journey that acts and asserts that criterion, as { tag: \"@ACn\" }. A title prefix such as \"AC1 ...\" is not accepted.",
     "Proof pairs a journey to a criterion only by that id.",
   ];
   if (plan.excluded.length > 0) {

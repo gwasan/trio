@@ -5,6 +5,7 @@ import { dirname, join, relative } from "node:path";
 
 import { deployableApps, ensureTurborepoTestSetup, isTurboAppsMonorepo } from "./monorepo-apps.ts";
 import { attachProductGate, bootProductHttp } from "./product-gate.ts";
+import { readRecordedCriterionIds } from "./journey-match.ts";
 
 type CommentSpan = { readonly start: number; readonly end: number; readonly raw: string };
 
@@ -317,15 +318,23 @@ function addWorkspaceDependency(pkg: JsonObject, name: string): boolean {
 }
 
 
-const trioAcceptanceTagRules = [
-  '    "playwright/require-tags": "error",',
-  '    "playwright/valid-test-tags": ["error", { "allowedTags": [/^@AC[1-9][0-9]*$/] }],',
-];
+function acceptanceTagRules(root: string): string[] {
+  const git = spawnSync("git", ["-C", root, "rev-parse", "--absolute-git-dir"], { encoding: "utf8" });
+  const ids = git.status === 0 ? readRecordedCriterionIds(git.stdout.trim()) : [];
+  const allowed = ids.length > 0
+    ? JSON.stringify(ids.map((id) => "@" + id))
+    : "[/^@AC[1-9][0-9]*$/]";
+  return [
+    '    "playwright/require-tags": "error",',
+    '    "playwright/valid-test-tags": ["error", { "allowedTags": ' + allowed + ' }],',
+  ];
+}
 
 export function ensurePlaywrightLintRules(root: string): string[] {
   const eslint = sharedConfig(root, "eslint-config");
   if (eslint === undefined) return [];
   const written: string[] = [];
+  const trioAcceptanceTagRules = acceptanceTagRules(root);
   const pkgPath = join(root, eslint.dir, "package.json");
   const pkg = readJson(pkgPath);
   if (pkg !== undefined) {
@@ -358,10 +367,19 @@ export function ensurePlaywrightLintRules(root: string): string[] {
     let text = readFileSync(file, "utf8");
     if (text.includes("eslint-plugin-playwright")) {
       const anchor = '    "playwright/prefer-native-locators": "error",';
-      if (text.includes("export const trioPlaywrightLint = {") && text.includes(anchor) && !text.includes('"playwright/require-tags"')) {
-        text = text.replace(anchor, [anchor, ...trioAcceptanceTagRules].join(String.fromCharCode(10)));
-        writeFileSync(file, text);
-        written.push(relative(root, file));
+      if (text.includes("export const trioPlaywrightLint = {") && text.includes(anchor)) {
+        const start = text.indexOf("export const trioPlaywrightLint = {");
+        const end = text.indexOf(String.fromCharCode(10) + "};", start);
+        if (end > start) {
+          const lines = text.slice(start, end).split(String.fromCharCode(10)).filter((line) =>
+            !line.includes('"playwright/require-tags"') && !line.includes('"playwright/valid-test-tags"'));
+          const updatedBlock = lines.join(String.fromCharCode(10)).replace(anchor, [anchor, ...trioAcceptanceTagRules].join(String.fromCharCode(10)));
+          const updated = text.slice(0, start) + updatedBlock + text.slice(end);
+          if (updated !== text) {
+            writeFileSync(file, updated);
+            written.push(relative(root, file));
+          }
+        }
       }
       continue;
     }

@@ -15,6 +15,7 @@ import { checkoutPath, loadWorkspaceTargetRepos } from "./config.ts";
 import { acceptancePlanFromStoredPlan } from "./acceptance-ids.ts";
 import { markDeliveryMerged, normalizeGoal, overlappingDeliveryProblem, readDeliveryGoals, recordOpenDelivery } from "./delivery-overlap.ts";
 import { captureDeliveryProof, proofProblems, readProofRecord, writeProofRecord } from "./delivery-proof.ts";
+import { recordLoopHealthProof } from "./loop-health.ts";
 import { loadProductPolicyFile } from "./policy.ts";
 import { customBotCard, deployCard, handoffCard, handoffTargetCard, planCard, steppedCard } from "./cards.ts";
 import { changedSinceSnapshot, checkoutFileSnapshot, extractJsonObject } from "./generate.ts";
@@ -1567,6 +1568,7 @@ async function deliverAndReport(
     excluded: [...acceptance.excluded, ...browserExcluded.map((item) => ({ text: item.criterion + ": " + item.text, reason: item.reason }))],
   };
   writeProofRecord(teamDir, taskId, { commit: engineered.commit, criteria: acceptance.userFacing.map((item) => item.id), acceptance: reportedAcceptance });
+  recordLoopHealthProof(teamDir, proof.ok);
   const proofBlock: VisualBlock = {
     kind: "proof",
     payload: {

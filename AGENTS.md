@@ -16,3 +16,5 @@ Use the principles. Do not restate them as a substitute for the check.
 - Land changes through a pull request. Do not push to `main`.
 - No secrets in the repository. A password or a key stays outside, named with a `secret://` reference.
 - No employer names in code, configuration, tests, or docs.
+
+Decision records live in docs/decisions/. Every record has these sections: Status, Date, Context, Decision, Evidence, Consequences, Supersedes.

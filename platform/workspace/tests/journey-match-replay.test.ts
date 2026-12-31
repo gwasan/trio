@@ -26,14 +26,13 @@ function linkModules(checkout: string): void {
   }
 }
 
-test("PR 6 replay maps the describe-titled AC1 journey", () => {
+test("PR 6 replay as-is does not map a describe title prefix to AC1", () => {
   const root = extract("pr6-c5c71d0.tar.gz");
   try {
     const checkout = join(root, "pr6-c5c71d0");
     linkModules(checkout);
     const found = findJourneyById(checkout, "AC1");
-    assert.notEqual(found, undefined);
-    assert.equal(found?.file, "apps/truecontact-web/tests/home.spec.ts");
+    assert.equal(found, undefined);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

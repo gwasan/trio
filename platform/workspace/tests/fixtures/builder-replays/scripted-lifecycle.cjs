@@ -27,7 +27,7 @@ function changeHome() {
   const spec = [
     'import { expect, test } from "@playwright/test";',
     '',
-    'test("home page shows the updated TrueContact text on desktop and mobile", { tag: "@AC1" }, async ({ page }, info) => {',
+    'test("home page shows the updated TrueContact text on desktop and mobile", { tag: ' + tagLiteral() + ' }, async ({ page }, info) => {',
     '  await page.goto("/");',
     '  const text = page.getByText("TrueContact plumbing check is visible.", { exact: true });',
     '  await expect(text).toBeVisible();',
@@ -41,6 +41,18 @@ function changeHome() {
   fs.mkdirSync(path.join(root, "apps/truecontact-web/tests"), { recursive: true });
   fs.writeFileSync(path.join(root, "apps/truecontact-web/tests/plumbing.spec.ts"), spec);
 }
+
+function recordedIds() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(path.join(root, ".git", "trio-acceptance.json"), "utf8"));
+    if (Array.isArray(parsed.ids) && parsed.ids.length > 0) return parsed.ids;
+  } catch {}
+  return ["AC1"];
+}
+function tagLiteral() {
+  const ids = recordedIds().map((id) => JSON.stringify("@" + id));
+  return ids.length === 1 ? ids[0] : "[" + ids.join(", ") + "]";
+}
 function tagExistingJourneys() {
   const file = path.join(root, "apps/truecontact-web/tests/home.spec.ts");
   if (!fs.existsSync(file)) return;
@@ -50,7 +62,7 @@ function tagExistingJourneys() {
   const at = text.indexOf(marker);
   if (at < 0) throw new Error("Playwright import missing from existing journey");
   const end = at + marker.length;
-  fs.writeFileSync(file, text.slice(0, end) + "\n\ntest.describe(\"Existing home page\", { tag: \"@AC1\" }, () => {" + text.slice(end) + "\n});\n");
+  fs.writeFileSync(file, text.slice(0, end) + "\n\ntest.describe(\"Existing home page\", { tag: " + tagLiteral() + " }, () => {" + text.slice(end) + "\n});\n");
 }
 
 function gateCommands() {

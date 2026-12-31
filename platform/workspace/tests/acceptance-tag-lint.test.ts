@@ -57,7 +57,7 @@ test("PR 8 replay fails the acceptance tag lint and coverage checks, and a descr
     const parserPath = modules("@babel/eslint-parser");
     const presetPath = modules("@babel/preset-typescript");
     const canLint = eslintPath !== undefined && pluginPath !== undefined && parserPath !== undefined && presetPath !== undefined;
-    if (process.env.TRIO_LINT_MODULES !== undefined) assert.equal(canLint, true, "Configured lint modules are missing.");
+    assert.equal(canLint, true, "ESLint and eslint-plugin-playwright must be available so the tag lint actually runs.");
 
     let lint: ((code: string) => LintMessage[]) | undefined;
     if (canLint) {
@@ -140,6 +140,43 @@ test("PR 8 replay fails the acceptance tag lint and coverage checks, and a descr
     assert.notEqual(gate.status, 0, output);
     assert.equal(output.includes("Fix: acceptance criterion has no journey: AC1"), true, output);
     assert.equal(output.includes("Fix: Playwright test has no acceptance criterion tag:"), true, output);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("PR 6 replay as-is fails lint, coverage, and the builder gate with untagged and title-prefix messages", async () => {
+  const root = mkdtempSync(join(tmpdir(), "trio-pr6-lint-"));
+  try {
+    const extracted = spawnSync("tar", ["-xzf", join(import.meta.dirname, "fixtures/pr6-c5c71d0.tar.gz"), "-C", root], { encoding: "utf8" });
+    assert.equal(extracted.status, 0, extracted.stderr);
+    const checkout = join(root, "pr6-c5c71d0");
+    const web = join(checkout, "apps/truecontact-web");
+    link(join(web, "node_modules"), join(import.meta.dirname, "../../../node_modules"));
+    assert.equal(spawnSync("git", ["init", "-q", "-b", "main"], { cwd: checkout }).status, 0);
+    const gitDir = join(checkout, ".git");
+    writeFileSync(join(gitDir, "trio-acceptance.json"), JSON.stringify({ ids: ["AC1"], browserRequired: true }) + "\n");
+    ensurePlaywrightLintRules(checkout);
+    const coverage = acceptanceCoverageProblems(checkout, gitDir);
+    const tags = journeyTagProblems(checkout, gitDir);
+    assert.deepEqual(coverage, ["Fix: acceptance criterion has no journey: AC1"]);
+    assert.equal(tags.some((line) => line.startsWith("Fix: title prefix is not accepted as an acceptance criterion tag:")), true, tags.join("\n"));
+    assert.equal(tags.some((line) => line.startsWith("Fix: Playwright test has no acceptance criterion tag:")), true, tags.join("\n"));
+    const evidence = process.env.TRIO_TAG_EVIDENCE_DIR;
+    if (evidence !== undefined) {
+      mkdirSync(evidence, { recursive: true });
+      writeFileSync(join(evidence, "pr6-as-is.txt"), ["PR 6 replay c5c71d0 as-is", "Coverage: FAIL", ...coverage.map((line) => "  " + line), "Journey tags: FAIL", ...tags.map((line) => "  " + line), ""].join("\n"));
+    }
+    attachProductGate(checkout, "turborepo");
+    const env = { ...process.env };
+    delete env.NODE_TEST_CONTEXT;
+    delete env.TRIO_EVALUATOR;
+    const gate = spawnSync(process.execPath, ["scripts/trio-product-gate.mjs"], { cwd: checkout, encoding: "utf8", env, timeout: 300000 });
+    const output = String(gate.stdout ?? "") + String(gate.stderr ?? "");
+    assert.notEqual(gate.status, 0, output);
+    assert.equal(output.includes("Fix: title prefix is not accepted as an acceptance criterion tag:"), true, output);
+    assert.equal(output.includes("Fix: Playwright test has no acceptance criterion tag:"), true, output);
+    assert.equal(output.includes("Fix: acceptance criterion has no journey: AC1"), true, output);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

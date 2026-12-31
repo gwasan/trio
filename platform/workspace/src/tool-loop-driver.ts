@@ -1,5 +1,6 @@
 import { classifyGateFailure, failureSignature, premiseReport, repeatedApproach, type GateFailureClass } from "./premise.ts";
 import { COST_CAP_MESSAGE, costCapReached, setCostPhase } from "./cost-control.ts";
+import { loopHealthTeamDir, recordLoopHealthAttempt } from "./loop-health.ts";
 import { spawn } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -436,6 +437,8 @@ export const toolLoopDriver: BuilderDriver = {
       }
       setCostPhase("evaluating", input.worktree);
       const gate = await input.evaluateGates(attempt);
+      const healthDir = loopHealthTeamDir(input.worktree, process.env.TRIO_TEAM_DIR);
+      if (healthDir !== undefined) recordLoopHealthAttempt({ teamDir: healthDir, attempt, gateOk: gate.ok, output: gate.output });
       if (gate.ok) {
         notes.push(`Attempt ${attempt}/${maxGateAttempts} succeeded.`);
         return { ok: true, attempts: attempt, notes, lastFailure: "", toolTurns };

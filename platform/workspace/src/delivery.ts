@@ -9,7 +9,7 @@ import { checkoutPath, resolveDeliveryPathOwnership } from "./config.ts";
 import { ownershipOverlapProblems, pathOwnershipProblems, type PathOwnershipConfig } from "./path-ownership.ts";
 import { productCheckoutPath, writeProductLockfile } from "./generate-products.ts";
 import { checkoutHasAutomatedTests, ensureNodeModulesIgnored, generateProduct } from "./generate.ts";
-import { acceptancePlanFromGoal } from "./acceptance-ids.ts";
+import { typedCriteriaFromGoal, typedCriterionProblems } from "./typed-acceptance.ts";
 import { browserAppsInScope, type BrowserScope } from "./journey-match.ts";
 import { closeDeliveryWithReason, markDeliveryMerged, overlappingDeliveryProblem, readDeliveryGoals, recordOpenDelivery } from "./delivery-overlap.ts";
 import { refreshRepoMemory } from "./memory-refresh.ts";
@@ -716,9 +716,14 @@ async function deliverOnGitHub(input: {
   if (prepared.ok) {
     const gitDirRaw = run("git", ["-C", checkout, "rev-parse", "--absolute-git-dir"]);
     if (gitDirRaw.ok) {
-      const ids = acceptancePlanFromGoal(input.humanGoal, []).userFacing.map((item) => item.id);
+      const criteria = typedCriteriaFromGoal(input.humanGoal);
+      const criteriaProblems = typedCriterionProblems({ criteria });
+      if (criteriaProblems.length > 0) {
+        return { mode: "github", issueUrl: "", pullUrl: "", commit: "", branch, checks: [{ name: "acceptance-schema", ok: false, detail: criteriaProblems.join("\n") }] };
+      }
+      const ids = criteria.map((item) => item.id);
       const scope = deliveryBrowserScope(input.pathOwnership ?? null);
-      writeFileSync(join(gitDirRaw.out.trim(), "trio-acceptance.json"), JSON.stringify({ ids, scope, browserRequired: browserAppsInScope(checkout, scope).length > 0 }) + "\n");
+      writeFileSync(join(gitDirRaw.out.trim(), "trio-acceptance.json"), JSON.stringify({ ids, criteria, scope, browserRequired: browserAppsInScope(checkout, scope).length > 0 }) + "\n");
     }
   }
   if (prepared.ok && input.provider !== undefined) {
@@ -733,6 +738,7 @@ async function deliverOnGitHub(input: {
       provider: input.provider,
       issues: openHandoffIssues(repo),
       ...(input.dataDir === undefined ? {} : { dataDir: input.dataDir }),
+      ...(input.teamDir === undefined ? {} : { teamDir: input.teamDir }),
       ...(repo.stack === undefined ? {} : { stack: repo.stack }),
       contracts: contractContext(input.dataDir),
       ...(input.pathOwnership === undefined || input.pathOwnership === null ? {} : { pathOwnership: input.pathOwnership }),

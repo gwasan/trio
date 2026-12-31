@@ -29,6 +29,12 @@ export type ProofManifest = {
   readonly files: Readonly<Record<string, string>>;
   readonly waived?: readonly { readonly rule: string; readonly reason: string }[];
   readonly excluded?: readonly { readonly criterion: string; readonly text: string; readonly reason: string }[];
+  readonly scoring?: ProofScoring;
+};
+
+export type ProofScoring = {
+  readonly failToPass: { readonly ok: boolean; readonly journeys: readonly { readonly criterion: string; readonly journey: string; readonly passed: boolean }[] };
+  readonly passToPass: { readonly ok: boolean; readonly base: string; readonly tests: readonly { readonly file: string; readonly title: string; readonly passed: boolean }[]; readonly removed: readonly string[] };
 };
 
 export type ProofResult = {
@@ -455,6 +461,22 @@ export function proofProblems(input: {
     }
     if (shot.journey === undefined || shot.journey === "") problems.push("Fix: acceptance criterion has no journey: " + criterion);
     if (shot.passed !== true) problems.push("Fix: the journey for this acceptance criterion did not pass: " + criterion);
+  }
+  if (manifest.scoring !== undefined) {
+    if (manifest.scoring.failToPass.ok !== true) problems.push("Fix: fail-to-pass: an acceptance journey did not pass.");
+    if (manifest.scoring.passToPass.ok !== true) {
+      for (const file of manifest.scoring.passToPass.removed) problems.push("Fix: pass-to-pass: an existing test was removed: " + file);
+      for (const test of manifest.scoring.passToPass.tests) {
+        if (!test.passed) problems.push("Fix: pass-to-pass: an existing test did not pass: " + test.file + ": " + test.title);
+      }
+      if (manifest.scoring.passToPass.removed.length === 0 && manifest.scoring.passToPass.tests.every((test) => test.passed)) {
+        problems.push("Fix: pass-to-pass: the existing tests did not pass.");
+      }
+    }
+  }
+  for (const criterion of criteria) {
+    const shot = manifest.shots?.find((item) => item.criterion === criterion);
+    if (shot === undefined) continue;
     if (!isPng(join(dir, shot.desktop))) problems.push("Fix: desktop screenshot is missing for: " + criterion);
     if (!isPng(join(dir, shot.mobile))) problems.push("Fix: 390px screenshot is missing for: " + criterion);
     if (!isZip(join(dir, shot.trace))) problems.push("Fix: the journey trace is missing for: " + criterion);
@@ -518,6 +540,98 @@ function withRefactorWaiver(teamDir: string, repos: readonly TargetRepo[], commi
   return { ...result, detail: result.detail + "\n" + REFACTOR_WAIVER, ...(manifest === undefined ? {} : { manifest }) };
 }
 
+
+function gitText(dir: string, args: string[]): string {
+  const result = spawnSync("git", ["-C", dir, ...args], { encoding: "utf8" });
+  return result.status === 0 ? String(result.stdout ?? "").trim() : "";
+}
+
+function proofBaseCommit(checkout: string, commit: string, defaultBranch: string): string {
+  for (const ref of ["origin/" + defaultBranch, defaultBranch]) {
+    const base = gitText(checkout, ["merge-base", ref, commit]);
+    if (base !== "" && base !== commit) return base;
+  }
+  const parent = gitText(checkout, ["rev-parse", commit + "^"]);
+  return parent;
+}
+
+function baseJourneyFiles(checkout: string, base: string): string[] {
+  if (base === "") return [];
+  const listed = gitText(checkout, ["ls-tree", "-r", "--name-only", base]);
+  if (listed === "") return [];
+  return listed.split("\n").map((file) => file.replaceAll("\\", "/")).filter((rel) =>
+    /^(?:apps\/[^/]+\/)?(?:tests|e2e|test)\/.*\.(?:spec|journey)\.(?:ts|tsx|js|mjs)$/.test(rel)
+    || /^apps\/[^/]+\/(?:tests|e2e|test)\/.*\.(?:spec|journey)\.(?:ts|tsx|js|mjs)$/.test(rel));
+}
+
+type SuiteResult = { file: string; title: string; passed: boolean };
+
+function suiteResults(reportPath: string): SuiteResult[] {
+  if (!existsSync(reportPath)) return [];
+  const report = JSON.parse(readFileSync(reportPath, "utf8")) as { suites?: unknown[] };
+  const out: SuiteResult[] = [];
+  const visit = (suite: unknown, fileHint: string): void => {
+    if (typeof suite !== "object" || suite === null) return;
+    const record = suite as { file?: unknown; suites?: unknown[]; specs?: { title?: unknown; file?: unknown; tests?: { projectName?: string; status?: string; results?: { status?: string }[] }[] }[] };
+    const file = typeof record.file === "string" && record.file !== "" ? record.file : fileHint;
+    for (const spec of record.specs ?? []) {
+      const specFile = typeof spec.file === "string" && spec.file !== "" ? spec.file : file;
+      const title = typeof spec.title === "string" ? spec.title : "";
+      const tests = spec.tests ?? [];
+      const passed = tests.length > 0 && tests.every((test) => {
+        const status = test.results?.at(-1)?.status ?? test.status ?? "";
+        return status === "passed" || status === "expected";
+      });
+      out.push({ file: specFile.replaceAll("\\", "/"), title, passed });
+    }
+    for (const child of record.suites ?? []) visit(child, file);
+  };
+  for (const suite of report.suites ?? []) visit(suite, "");
+  return out;
+}
+
+function scoreExistingTests(input: {
+  checkout: string;
+  commit: string;
+  defaultBranch: string;
+  baseUrl: string;
+  runDir: string;
+}): { scoring: ProofScoring["passToPass"]; problems: string[] } {
+  const base = proofBaseCommit(input.checkout, input.commit, input.defaultBranch);
+  const existing = baseJourneyFiles(input.checkout, base);
+  const removed = existing.filter((file) => !existsSync(join(input.checkout, file)));
+  const problems: string[] = [];
+  for (const file of removed) problems.push("Fix: pass-to-pass: an existing test was removed: " + file);
+  const present = existing.filter((file) => existsSync(join(input.checkout, file)));
+  const tests: { file: string; title: string; passed: boolean }[] = [];
+  if (present.length > 0) {
+    mkdirSync(input.runDir, { recursive: true });
+    const linked = linkPlaywright(input.checkout);
+    const config = writeConfig(input.runDir, input.checkout, input.baseUrl);
+    const cli = checkoutPlaywrightCli(input.checkout, present[0] ?? "");
+    const ran = spawnSync(process.execPath, [cli, "test", ...present, "--config", config], {
+      cwd: input.checkout,
+      encoding: "utf8",
+      timeout: 300_000,
+      env: playwrightEnv(),
+    });
+    writeFileSync(join(input.runDir, "run.log"), String(ran.status) + "\n" + (ran.stdout ?? "") + (ran.stderr ?? ""));
+    const results = suiteResults(join(input.runDir, "report.json"));
+    if (linked) rmSync(linked, { recursive: true, force: true });
+    if (results.length === 0) {
+      problems.push("Fix: pass-to-pass: the existing tests could not be run.");
+    }
+    for (const result of results) {
+      const file = result.file.replaceAll("\\", "/");
+      const owned = present.some((item) => file === item || file.endsWith("/" + item) || item.endsWith("/" + file));
+      if (!owned && present.length > 0) continue;
+      tests.push({ file, title: result.title, passed: result.passed });
+      if (!result.passed) problems.push("Fix: pass-to-pass: an existing test did not pass: " + file + ": " + result.title);
+    }
+  }
+  return { scoring: { ok: problems.length === 0, base, tests, removed }, problems };
+}
+
 async function captureDeliveryProofInner(input: {
   readonly teamDir: string;
   readonly commit: string;
@@ -535,7 +649,17 @@ async function captureDeliveryProofInner(input: {
   for (const checkout of checkouts) commits[checkout.repo.repo] = gitHead(checkout.dir);
 
   const acceptance = input.acceptance ?? acceptanceFromCriteria(input.criteria);
-  const criteria = acceptance.userFacing.map((item) => item.id);
+  const recordedIds = checkouts.flatMap((item) => {
+    const gitDir = spawnSync("git", ["-C", item.dir, "rev-parse", "--absolute-git-dir"], { encoding: "utf8" });
+    if (gitDir.status !== 0) return [];
+    try {
+      const parsed = JSON.parse(readFileSync(join(gitDir.stdout.trim(), "trio-acceptance.json"), "utf8")) as { ids?: unknown };
+      return Array.isArray(parsed.ids) ? parsed.ids.filter((id): id is string => typeof id === "string" && /^AC\d+$/.test(id)) : [];
+    } catch {
+      return [];
+    }
+  });
+  const criteria = recordedIds.length > 0 ? [...new Set(recordedIds)] : acceptance.userFacing.map((item) => item.id);
   const excluded = excludedReport(acceptance);
   if (criteria.length === 0) {
     const detail = "Fix: the proof names no user-facing acceptance criterion.";
@@ -686,7 +810,19 @@ async function captureDeliveryProofInner(input: {
         if (existsSync(join(dir, name))) files[name] = sha256(join(dir, name));
       }
     }
-    const manifest: ProofManifest = { commit: input.commit, commits, criteria, recording: recording || "journey.webm", shots, files };
+    const existing = scoreExistingTests({
+      checkout: web.dir,
+      commit: input.commit,
+      defaultBranch: web.repo.defaultBranch,
+      baseUrl: base,
+      runDir: join(dir, "existing-tests"),
+    });
+    const failToPass = {
+      ok: shots.length > 0 && shots.every((shot) => shot.passed),
+      journeys: shots.map((shot) => ({ criterion: shot.criterion, journey: shot.journey, passed: shot.passed })),
+    };
+    const scoring: ProofScoring = { failToPass, passToPass: existing.scoring };
+    const manifest: ProofManifest = { commit: input.commit, commits, criteria, recording: recording || "journey.webm", shots, files, scoring };
     writeFileSync(join(dir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
     const problems = proofProblems({
       teamDir: input.teamDir,
@@ -694,9 +830,13 @@ async function captureDeliveryProofInner(input: {
       criteria,
       checkouts: checkouts.map((item) => ({ repo: item.repo.repo, dir: item.dir })),
     });
-    return problems.length === 0
+    const scored = [...problems, ...existing.problems];
+    if (!failToPass.ok && !scored.some((problem) => problem.includes("did not pass"))) {
+      scored.push("Fix: fail-to-pass: an acceptance journey did not pass.");
+    }
+    return scored.length === 0
       ? { ok: true, detail: "Proof captured from the running app for commit " + input.commit.slice(0, 12) + ".", manifest }
-      : { ok: false, detail: problems.join("\n"), manifest };
+      : { ok: false, detail: scored.join("\n"), manifest };
   } catch (error) {
     return { ok: false, detail: "Fix: proof capture failed. " + (error instanceof Error ? error.message : "unknown error") };
   } finally {

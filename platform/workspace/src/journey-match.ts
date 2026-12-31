@@ -45,9 +45,9 @@ function playwrightCli(checkout: string, journeyFile: string): string | undefine
   return existsSync(root) ? root : undefined;
 }
 
-function segmentHasId(segment: string, id: string): boolean {
+function titlePrefixId(segment: string): string | undefined {
   const match = /^\s*(AC\d+)\b/.exec(segment);
-  return match !== null && match[1] === id;
+  return match === null ? undefined : match[1];
 }
 
 function tagHasId(tags: readonly string[], id: string): boolean {
@@ -103,11 +103,24 @@ function listJourneys(checkout: string): ListedJourney[] {
 
 export function findJourneyById(checkout: string, id: string): JourneyMatch | undefined {
   for (const journey of listJourneys(checkout)) {
-    const titled = journey.titlePath.some((segment) => segmentHasId(segment, id));
-    if (!titled && !tagHasId(journey.tags, id)) continue;
+    if (!tagHasId(journey.tags, id)) continue;
     return { file: journey.file.replaceAll("\\", "/"), title: journey.title };
   }
   return undefined;
+}
+
+export type ListedPlaywrightJourney = {
+  readonly file: string;
+  readonly title: string;
+  readonly tags: readonly string[];
+};
+
+export function listPlaywrightJourneys(checkout: string): ListedPlaywrightJourney[] {
+  return listJourneys(checkout).map((journey) => ({
+    file: journey.file.replaceAll("\\", "/"),
+    title: journey.title,
+    tags: journey.tags,
+  }));
 }
 
 export function unmappedCriterionProblems(checkout: string, ids: readonly string[]): string[] {
@@ -231,8 +244,11 @@ export function journeyTagProblems(checkout: string, gitDir: string): string[] {
     const app = /^apps\/[^/]+(?=\/)/.exec(file)?.[0] ?? ".";
     if (configApps.length > 0 && !configApps.includes(app) && !configApps.includes(".")) continue;
     if (!apps.includes(app) && !apps.includes(".")) continue;
-    if (journey.tags.some((tag) => /^@?AC[1-9][0-9]*$/.test(tag))) continue;
-    const problem = "Fix: Playwright test has no acceptance criterion tag: " + file + ": " + journey.title;
+    if (journey.tags.some((tag) => recorded.ids.includes(tag.replace(/^@/, "")))) continue;
+    const prefix = journey.titlePath.map((segment) => titlePrefixId(segment)).find((id) => id !== undefined && recorded.ids.includes(id));
+    const problem = prefix === undefined
+      ? "Fix: Playwright test has no acceptance criterion tag: " + file + ": " + journey.title
+      : "Fix: title prefix is not accepted as an acceptance criterion tag: " + file + ": " + journey.title + ". Put @" + prefix + " on the test or an enclosing describe.";
     if (!problems.includes(problem)) problems.push(problem);
   }
   return problems;

@@ -1993,6 +1993,7 @@ async function generateProductWithToolLoop(input: {
   readonly provider: ModelProvider;
   readonly issues?: string;
   readonly dataDir?: string;
+  readonly teamDir?: string;
   readonly stack?: string;
   readonly contracts?: string;
   readonly pathOwnership?: PathOwnershipConfig | null;
@@ -2238,7 +2239,9 @@ async function generateProductWithToolLoop(input: {
     return { ok: true, output: `${tested.out}\n${verified.out}` };
   };
   const driver = selectBuilderDriver(driverName);
+  const previousTeamDir = process.env.TRIO_TEAM_DIR;
   try {
+    if (input.teamDir !== undefined && input.teamDir !== "") process.env.TRIO_TEAM_DIR = input.teamDir;
     const result = await driver.run({
       worktree: input.checkout,
       system:
@@ -2253,6 +2256,8 @@ async function generateProductWithToolLoop(input: {
       },
       evaluateGates,
     });
+    if (previousTeamDir === undefined) delete process.env.TRIO_TEAM_DIR;
+    else process.env.TRIO_TEAM_DIR = previousTeamDir;
     if (result.ok) {
       setCostPhase("delivering", input.checkout);
       const files = [...written].sort();
@@ -2274,6 +2279,8 @@ async function generateProductWithToolLoop(input: {
       testOutput: result.lastFailure,
     });
   } catch (error) {
+    if (previousTeamDir === undefined) delete process.env.TRIO_TEAM_DIR;
+    else process.env.TRIO_TEAM_DIR = previousTeamDir;
     const lastError = error instanceof Error ? error.message : "Fix: code generation failed.";
     if (credentialsUnavailable(error)) {
       return failGeneration({ ok: false, unavailable: true, detail: lastError, summary: "", files: [], testOutput: lastError });
@@ -2323,6 +2330,7 @@ async function generateProductInner(input: {
   readonly provider: ModelProvider;
   readonly issues?: string;
   readonly dataDir?: string;
+  readonly teamDir?: string;
   readonly stack?: string;
   readonly contracts?: string;
   readonly pathOwnership?: PathOwnershipConfig | null;
