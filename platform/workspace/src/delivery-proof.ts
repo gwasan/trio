@@ -1,13 +1,13 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { evidenceBytesMatch } from "../../gate/src/check-named-evidence.ts";
 import { acceptancePlanFromGoal, excludedReport, type AcceptancePlan } from "./acceptance-ids.ts";
 import { checkoutPath } from "./config.ts";
-import { isRunJourneySpecPath } from "./journey-locations.ts";
+
 import { freePort } from "./product-gate.ts";
 import type { TargetRepo } from "./schema.ts";
 
@@ -28,6 +28,7 @@ export type ProofManifest = {
   readonly shots: readonly ProofShot[];
   readonly files: Readonly<Record<string, string>>;
   readonly waived?: readonly { readonly rule: string; readonly reason: string }[];
+  readonly excluded?: readonly { readonly criterion: string; readonly text: string; readonly reason: string }[];
 };
 
 export type ProofResult = {
@@ -276,51 +277,13 @@ function walk(dir: string, out: string[]): void {
   }
 }
 
-function journeyFiles(checkout: string): string[] {
-  const files: string[] = [];
-  walk(checkout, files);
-  return files
-    .map((file) => relative(checkout, file).replaceAll("\\", "/"))
-    .filter((rel) => isRunJourneySpecPath(rel, false))
-    .sort();
-}
-
 function criterionId(text: string): string | undefined {
   const match = /\bAC(\d+)\b/.exec(text);
   return match === null ? undefined : "AC" + match[1];
 }
 
-function testBlocks(text: string): string[] {
-  const blocks: string[] = [];
-  const pattern = /\btest(?:\.only)?\(/g;
-  let match: RegExpExecArray | null;
-  while ((match = pattern.exec(text)) !== null) {
-    blocks.push(text.slice(match.index, match.index + 500));
-  }
-  return blocks;
-}
-
-function blockHasId(block: string, id: string): boolean {
-  const title = /^test(?:\.only)?\(\s*(["'`])([\s\S]*?)\1/.exec(block);
-  if (title !== null && title[2] !== undefined) {
-    const prefix = /^\s*(AC\d+)\b/.exec(title[2]);
-    if (prefix !== null && prefix[1] === id) return true;
-  }
-  const tag = new RegExp("tag:\\s*(?:\\[[^\\]]*?)?[\"']@" + id + "\\b");
-  return tag.test(block);
-}
-
-export function findJourneyById(checkout: string, id: string): { readonly file: string; readonly title: string } | undefined {
-  for (const rel of journeyFiles(checkout)) {
-    const text = readFileSync(join(checkout, rel), "utf8");
-    for (const block of testBlocks(text)) {
-      if (!blockHasId(block, id)) continue;
-      const title = /^test(?:\.only)?\(\s*(["'`])([\s\S]*?)\1/.exec(block);
-      return { file: rel, title: title?.[2] ?? "" };
-    }
-  }
-  return undefined;
-}
+export { findJourneyById } from "./journey-match.ts";
+import { findJourneyById, NO_BROWSER_APP_REASON, recordedBrowserApps } from "./journey-match.ts";
 
 export function findJourney(checkout: string, criterion: string): { readonly file: string; readonly title: string } | undefined {
   const id = criterionId(criterion);
@@ -460,6 +423,22 @@ export function proofProblems(input: {
       problems.push("Fix: the proof was captured from product commits that do not include the commit " + input.commit.slice(0, 12) + " being merged.");
     }
   }
+  const browserExcluded = manifest.excluded ?? [];
+  const noBrowser = browserExcluded.length > 0 && browserExcluded.every((item) => item.reason === NO_BROWSER_APP_REASON);
+  if (noBrowser) {
+    for (const checkout of input.checkouts ?? []) {
+      if (manifest.commits !== undefined && manifest.commits[checkout.repo] === undefined) continue;
+      const gitDir = spawnSync("git", ["-C", checkout.dir, "rev-parse", "--absolute-git-dir"], { encoding: "utf8" });
+      const browserApps = recordedBrowserApps(checkout.dir, gitDir.status === 0 ? gitDir.stdout.trim() : undefined);
+      if (browserApps.length > 0) problems.push("Fix: the delivery scope includes a browser app, so a browser journey is required.");
+    }
+    const excludedCriteria = new Set(browserExcluded.map((item) => item.criterion));
+    const required = input.criteria.length > 0 ? input.criteria : browserExcluded.map((item) => item.criterion);
+    for (const criterion of required) {
+      if (!excludedCriteria.has(criterion)) problems.push("Fix: acceptance criterion has no journey proof: " + criterion);
+    }
+    return problems;
+  }
   const recording = join(dir, manifest.recording || "journey.webm");
   if (!existsSync(recording) || statSync(recording).size === 0) {
     problems.push("Fix: the journey recording for commit " + input.commit.slice(0, 12) + " is missing.");
@@ -555,6 +534,27 @@ async function captureDeliveryProofInner(input: {
   const commits: Record<string, string> = {};
   for (const checkout of checkouts) commits[checkout.repo.repo] = gitHead(checkout.dir);
 
+  const acceptance = input.acceptance ?? acceptanceFromCriteria(input.criteria);
+  const criteria = acceptance.userFacing.map((item) => item.id);
+  const excluded = excludedReport(acceptance);
+  if (criteria.length === 0) {
+    const detail = "Fix: the proof names no user-facing acceptance criterion.";
+    return { ok: false, detail: excluded === "" ? detail : detail + String.fromCharCode(10) + excluded };
+  }
+  const browserRequired = checkouts.some((item) => {
+    const gitDir = spawnSync("git", ["-C", item.dir, "rev-parse", "--absolute-git-dir"], { encoding: "utf8" });
+    return recordedBrowserApps(item.dir, gitDir.status === 0 ? gitDir.stdout.trim() : undefined).length > 0;
+  });
+  if (!browserRequired) {
+    const browserExcluded = acceptance.userFacing.map((item) => ({ criterion: item.id, text: item.text, reason: NO_BROWSER_APP_REASON }));
+    const dir = proofDirectory(input.teamDir, input.commit);
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(dir, { recursive: true });
+    const manifest: ProofManifest = { commit: input.commit, commits, criteria: [], recording: "", shots: [], files: {}, excluded: browserExcluded };
+    writeFileSync(join(dir, "manifest.json"), JSON.stringify(manifest, null, 2) + String.fromCharCode(10));
+    const detail = browserExcluded.map((item) => "Excluded from journey proof: " + item.criterion + " " + item.text + ". Reason: " + item.reason).join(String.fromCharCode(10));
+    return { ok: true, detail: [detail, excluded].filter((part) => part !== "").join(String.fromCharCode(10)), manifest };
+  }
   const web = checkouts.find((item) => item.repo.role === "frontend" || item.repo.name === "web") ?? checkouts[0];
   const api = checkouts.find((item) => item !== web && (item.repo.role === "backend" || item.repo.name === "api"));
   let webRoot = web === undefined ? undefined : appRoot(web.dir);
@@ -566,17 +566,22 @@ async function captureDeliveryProofInner(input: {
   if (api === undefined && webRoot !== web.dir) apiRoot = siblingApp(web.dir, "-api", webRoot);
   const apiCheckout = api ?? (apiRoot === undefined ? undefined : web);
 
-  const acceptance = input.acceptance ?? acceptanceFromCriteria(input.criteria);
-  const criteria = acceptance.userFacing.map((item) => item.id);
-  const excluded = excludedReport(acceptance);
-  if (criteria.length === 0) {
-    const detail = "Fix: the proof names no user-facing acceptance criterion.";
-    return { ok: false, detail: excluded === "" ? detail : detail + "\n" + excluded };
+  const linkedForMatching: string[] = [];
+  let journeys: { criterion: string; journey: ReturnType<typeof findJourneyById> }[];
+  try {
+    for (const item of [web, ...(api === undefined ? [] : [api])]) {
+      const linked = linkPlaywright(item.dir);
+      if (linked !== undefined) linkedForMatching.push(linked);
+    }
+    journeys = acceptance.userFacing.map((item) => ({
+      criterion: item.id,
+      journey: findJourneyById(web.dir, item.id) ?? (api === undefined ? undefined : findJourneyById(api.dir, item.id)),
+    }));
+  } catch (error) {
+    return { ok: false, detail: "Fix: proof capture failed. " + (error instanceof Error ? error.message : "unknown error") };
+  } finally {
+    for (const linked of linkedForMatching) rmSync(linked, { recursive: true, force: true });
   }
-  const journeys = acceptance.userFacing.map((item) => ({
-    criterion: item.id,
-    journey: findJourneyById(web.dir, item.id) ?? (api === undefined ? undefined : findJourneyById(api.dir, item.id)),
-  }));
   const missing = journeys.filter((item) => item.journey === undefined).map((item) => "Fix: acceptance criterion has no journey: " + item.criterion);
   if (missing.length > 0) {
     const detail = missing.join("\n");

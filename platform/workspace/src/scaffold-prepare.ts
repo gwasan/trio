@@ -317,6 +317,11 @@ function addWorkspaceDependency(pkg: JsonObject, name: string): boolean {
 }
 
 
+const trioAcceptanceTagRules = [
+  '    "playwright/require-tags": "error",',
+  '    "playwright/valid-test-tags": ["error", { "allowedTags": [/^@AC[1-9][0-9]*$/] }],',
+];
+
 export function ensurePlaywrightLintRules(root: string): string[] {
   const eslint = sharedConfig(root, "eslint-config");
   if (eslint === undefined) return [];
@@ -342,6 +347,7 @@ export function ensurePlaywrightLintRules(root: string): string[] {
     "  rules: {",
     '    "playwright/no-raw-locators": "error",',
     '    "playwright/prefer-native-locators": "error",',
+    ...trioAcceptanceTagRules,
     "  },",
     "};",
     "",
@@ -350,7 +356,15 @@ export function ensurePlaywrightLintRules(root: string): string[] {
     const file = join(root, eslint.dir, name);
     if (!existsSync(file)) continue;
     let text = readFileSync(file, "utf8");
-    if (text.includes("eslint-plugin-playwright")) continue;
+    if (text.includes("eslint-plugin-playwright")) {
+      const anchor = '    "playwright/prefer-native-locators": "error",';
+      if (text.includes("export const trioPlaywrightLint = {") && text.includes(anchor) && !text.includes('"playwright/require-tags"')) {
+        text = text.replace(anchor, [anchor, ...trioAcceptanceTagRules].join(String.fromCharCode(10)));
+        writeFileSync(file, text);
+        written.push(relative(root, file));
+      }
+      continue;
+    }
     if (name === "next.js" && text.includes("export const nextJsConfig = [")) {
       text = text.split("export const nextJsConfig = [").join(block + "\nexport const nextJsConfig = [");
       text = text.split("pluginReactHooks.configs.flat.recommended,\n];").join("pluginReactHooks.configs.flat.recommended,\n  trioPlaywrightLint,\n];");

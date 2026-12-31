@@ -747,7 +747,7 @@ export function productGateScript(stack = "node"): string {
       .replace("/*TRIO_MONOREPO_APPS*/", () => monorepoAppsSource())
       .replace("/*TRIO_CONTRACT_ANALYSIS*/", () => contractAnalysisSource())
       .replace("/*TRIO_TURBOREPO_LAYOUT*/", () => (stack === "nextjs" || stack === "nestjs" ? turborepoLayoutSource() : ""))
-      .replace("/*TRIO_PATH_OWNERSHIP*/", () => journeyLocationsSource() + "\n" + policySource() + "\n" + workflowSource() + "\n" + pathOwnershipSource()),
+      .replace("/*TRIO_PATH_OWNERSHIP*/", () => journeyLocationsSource() + "\n" + policySource() + "\n" + workflowSource() + "\n" + pathOwnershipSource() + "\n" + journeyMatchSource()),
   );
 }
 
@@ -793,6 +793,15 @@ function workflowSource(): string {
   const from = js.search(/^function qualitySteps\(/m);
   const to = js.search(/^function writeIfDifferent\(/m);
   return js.slice(from, to).replace(/^export /gm, "");
+}
+
+function journeyMatchSource(): string {
+  const sourceUrl = new URL("./journey-match.ts", import.meta.url);
+  const compiled = !existsSync(sourceUrl);
+  const source = readFileSync(compiled ? new URL("./journey-match.js", import.meta.url) : sourceUrl, "utf8");
+  const js = compiled ? source : ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, removeComments: true } }).outputText;
+  const body = js.replace(/^export\s+/gm, "").replace(/^import\s[^;]*;\s*$/gm, "");
+  return "const { recordedMappingProblems, recordedBrowserApps, readRecordedCriterionIds } = (() => {\n" + body + "\nreturn { recordedMappingProblems, recordedBrowserApps, readRecordedCriterionIds };\n})();";
 }
 
 function pathOwnershipSource(): string {
@@ -1127,6 +1136,20 @@ function trioGateStampPath() {
 const trioBuilderSide = process.env.TRIO_EVALUATOR !== "1";
 const trioStampAtStart = trioGateStampPath();
 if (trioBuilderSide && trioStampAtStart !== undefined) rmSync(trioStampAtStart, { force: true });
+
+const trioAcceptanceDir = trioGitDirectory();
+if (trioAcceptanceDir !== undefined) {
+  const trioCriterionIds = readRecordedCriterionIds(trioAcceptanceDir);
+  if (trioCriterionIds.length > 0) {
+    const trioMappingProblems = recordedMappingProblems(root, trioAcceptanceDir);
+    if (trioMappingProblems.length === 0 && recordedBrowserApps(root, trioAcceptanceDir).length === 0) {
+      for (const trioCriterionId of trioCriterionIds) console.log("Excluded from journey proof: " + trioCriterionId + ". Reason: no browser app in delivery scope");
+    }
+    if (trioMappingProblems.length > 0) fail(trioMappingProblems.join("\\n"));
+  }
+}
+
+
 
 {
   const earlyPkgPath = join(root, "package.json");
@@ -2425,6 +2448,14 @@ try {
 
 trioGateMark("browser", "pass");
 if (trioVisualProblems.length > 0) fail([...new Set(trioVisualProblems)].join("\\n"));
+
+{
+  const trioFinalAcceptanceDir = trioGitDirectory();
+  if (trioFinalAcceptanceDir !== undefined) {
+    const trioFinalMappingProblems = recordedMappingProblems(root, trioFinalAcceptanceDir);
+    if (trioFinalMappingProblems.length > 0) fail(trioFinalMappingProblems.join(String.fromCharCode(10)));
+  }
+}
 
 const trioPassedHash = trioWorktreeHash();
 const trioPassedStamp = trioGateStampPath();

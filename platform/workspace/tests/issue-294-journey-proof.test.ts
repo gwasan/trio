@@ -50,6 +50,7 @@ function product(text: string, journey: boolean): { teamDir: string; checkout: s
       ].join("\n"),
     );
   }
+  writeFileSync(join(checkout, "playwright.config.mjs"), "export default {}\n");
   git(checkout, ["init", "-q"]);
   git(checkout, ["config", "user.email", "proof@example.com"]);
   git(checkout, ["config", "user.name", "Proof"]);
@@ -120,6 +121,7 @@ test("a monorepo proves its website against its own data service", async () => {
       writeFileSync(join(checkout, rel), content);
     };
     put("turbo.json", JSON.stringify({ tasks: {} }));
+    put("apps/alpha-web/playwright.config.mjs", "export default {}\n");
     put("package.json", JSON.stringify({ name: "monorepo", private: true }));
     for (const name of ["alpha-api", "alpha-web"]) {
       put("apps/" + name + "/package.json", JSON.stringify({ name, private: true, type: "module", scripts: { start: "node server.mjs" } }));

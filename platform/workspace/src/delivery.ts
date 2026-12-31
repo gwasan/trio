@@ -9,6 +9,9 @@ import { checkoutPath, resolveDeliveryPathOwnership } from "./config.ts";
 import { ownershipOverlapProblems, pathOwnershipProblems, type PathOwnershipConfig } from "./path-ownership.ts";
 import { productCheckoutPath, writeProductLockfile } from "./generate-products.ts";
 import { checkoutHasAutomatedTests, ensureNodeModulesIgnored, generateProduct } from "./generate.ts";
+import { acceptancePlanFromGoal } from "./acceptance-ids.ts";
+import { browserAppsInScope, type BrowserScope } from "./journey-match.ts";
+import { closeDeliveryWithReason, markDeliveryMerged, overlappingDeliveryProblem, readDeliveryGoals, recordOpenDelivery } from "./delivery-overlap.ts";
 import { refreshRepoMemory } from "./memory-refresh.ts";
 import { committedBuildArtefactProblems, productDockerfileProblems, productGateIntegrityProblems } from "./product-gate.ts";
 import { deployableApps, monorepoDockerfileProblems } from "./monorepo-apps.ts";
@@ -409,6 +412,7 @@ function githubErrorMessage(status: number, text: string): string {
 export async function mergePullRequest(input: {
   readonly pullUrl: string;
   readonly title?: string;
+  readonly teamDir?: string;
 }): Promise<MergePullRequestResult> {
   const parsed = parsePullRequestUrl(input.pullUrl);
   if (parsed === undefined) return { ok: false, error: "Fix: the pull request URL is missing." };
@@ -445,6 +449,7 @@ export async function mergePullRequest(input: {
     if (!isGitSha(sha)) {
       return { ok: false, error: text.trim() === "" ? "GitHub merge did not return a commit SHA." : text.trim() };
     }
+    if (input.teamDir !== undefined) markDeliveryMerged(input.teamDir, input.pullUrl);
     return { ok: true, sha };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "GitHub merge request failed." };
@@ -682,6 +687,7 @@ async function deliverOnGitHub(input: {
   readonly repo: TargetRepo;
   readonly repos: readonly TargetRepo[];
   readonly checkout: string;
+  readonly teamDir?: string;
   readonly id: string;
   readonly branch: string;
   readonly provider?: ModelProvider;
@@ -707,6 +713,14 @@ async function deliverOnGitHub(input: {
       }
     | undefined;
   let generationUnavailable = false;
+  if (prepared.ok) {
+    const gitDirRaw = run("git", ["-C", checkout, "rev-parse", "--absolute-git-dir"]);
+    if (gitDirRaw.ok) {
+      const ids = acceptancePlanFromGoal(input.humanGoal, []).userFacing.map((item) => item.id);
+      const scope = deliveryBrowserScope(input.pathOwnership ?? null);
+      writeFileSync(join(gitDirRaw.out.trim(), "trio-acceptance.json"), JSON.stringify({ ids, scope, browserRequired: browserAppsInScope(checkout, scope).length > 0 }) + "\n");
+    }
+  }
   if (prepared.ok && input.provider !== undefined) {
     const built = await generateProduct({
       checkout,
@@ -857,6 +871,7 @@ async function deliverOnGitHub(input: {
       if (isPullRequestUrl(created)) pullUrl = created;
       else if (isPullRequestUrl(open)) pullUrl = open;
       const ok = pullUrl !== "";
+      if (ok && input.teamDir !== undefined) recordOpenDelivery(input.teamDir, input.humanGoal, pullUrl);
       checks.push({ name: "github-pr", ok, detail: ok ? pullUrl : pull.out || "Fix: GitHub pull request was not created." });
       if (ok && branch !== input.branch) {
         const superseded = closeSupersededPullRequests(repo, input.branch, branch, pullUrl);
@@ -873,6 +888,48 @@ async function deliverOnGitHub(input: {
     commit: pullUrl === "" ? "" : recordedCommit,
     checks,
   };
+}
+
+
+function deliveryBrowserScope(ownership: PathOwnershipConfig | null): BrowserScope {
+  if (ownership === null) return {};
+  const owned = [
+    ...ownership.ownedPaths,
+    ...ownership.sharedPaths.filter((item) => item.owner === ownership.team).map((item) => item.path),
+  ];
+  if (owned.length === 0 && ownership.teamOwners.some((owner) => owner.team !== ownership.team)) {
+    return { ownedPaths: [], includeOtherApps: ownership.defaultOwner === ownership.team };
+  }
+  return { ownedPaths: owned };
+}
+
+export function closeDeliveryWithRecordedReason(input: { teamDir: string; pullUrl: string; reason: string; goal?: string }): { ok: boolean; detail: string } {
+  const reason = input.reason.trim();
+  if (reason === "") return { ok: false, detail: "Fix: closing a delivery needs a recorded reason." };
+  const match = /github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(input.pullUrl);
+  if (match === null) return { ok: false, detail: "Fix: the pull request URL is not a GitHub pull request." };
+  const records = readDeliveryGoals(input.teamDir);
+  const found = records.find((item) => item.state === "open" && item.pullUrl === input.pullUrl);
+  const goal = found?.goal ?? input.goal ?? input.pullUrl;
+  const closedPull = run("gh", ["pr", "close", match[2] ?? "", "--repo", match[1] ?? "", "--comment", "Closed with recorded reason: " + reason]);
+  if (!closedPull.ok) return { ok: false, detail: closedPull.out || "Fix: the pull request could not be closed." };
+  const closed = closeDeliveryWithReason(input.teamDir, goal, reason, input.pullUrl);
+  if (closed === undefined) return { ok: false, detail: "Fix: the closing reason could not be recorded." };
+  return { ok: true, detail: "Closed " + input.pullUrl + " with recorded reason: " + reason };
+}
+
+export function legacyPullRequestState(pullUrl: string): "open" | "closed" | "merged" | "unknown" {
+  const match = /github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(pullUrl);
+  if (match === null) return "unknown";
+  const viewed = run("gh", ["pr", "view", match[2] ?? "", "--repo", match[1] ?? "", "--json", "state"]);
+  if (!viewed.ok) return "unknown";
+  try {
+    const parsed = JSON.parse(viewed.out) as { state?: unknown };
+    const state = typeof parsed.state === "string" ? parsed.state.toLowerCase() : "";
+    return state === "open" || state === "closed" || state === "merged" ? state : "unknown";
+  } catch {
+    return "unknown";
+  }
 }
 
 export async function runEngineer(input: {
@@ -892,6 +949,10 @@ export async function runEngineer(input: {
   const repo = input.repos[0];
   const humanGoal = input.humanGoal ?? input.title;
   const plan = input.plan ?? input.title;
+  const overlap = overlappingDeliveryProblem(input.teamDir, humanGoal);
+  if (overlap !== undefined) {
+    return { mode: "github", issueUrl: "", pullUrl: "", commit: "", branch: "", checks: [{ name: "overlapping-delivery", ok: false, detail: overlap }] };
+  }
   const id = localId(input.team, humanGoal);
   const branch = `trio/${input.team}/${id}`;
   const commit = createHash("sha256").update(`${branch}:${input.title}`).digest("hex");
@@ -927,6 +988,7 @@ export async function runEngineer(input: {
           repo: target,
           repos: input.repos,
           checkout,
+          teamDir: input.teamDir,
           id,
           branch,
           pathOwnership: resolveDeliveryPathOwnership(input.team, target, input.configRoot),

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
 
-import { runEngineer } from "../src/delivery.ts";
+import { closeDeliveryWithRecordedReason, runEngineer } from "../src/delivery.ts";
 import "./fixture-browser-checkers.ts";
 
 process.env.TRIO_BUILDER_DRIVER = "tool-loop";
@@ -84,6 +84,11 @@ test("GitHub delivery pushes to the target repository from its own checkout, nev
     assert.equal(git(remote, "rev-parse", first.branch), first.commit);
     assert.equal(git(remote, "rev-parse", `${first.branch}~1`), git(remote, "rev-parse", "main"));
 
+    const refused = await runEngineer(input);
+    assert.equal(refused.checks.some((check) => check.name === "overlapping-delivery" && !check.ok), true);
+    const closed = closeDeliveryWithRecordedReason({ teamDir: input.teamDir, pullUrl: first.pullUrl, reason: "replaced by a new delivery", goal: input.title });
+    assert.equal(closed.ok, true, closed.detail);
+
     const retried = await runEngineer(input);
     assert.deepEqual(retried.checks.filter((check) => !check.ok), []);
     assert.equal(retried.pullUrl, "https://github.com/example/shop/pull/2");
@@ -92,6 +97,9 @@ test("GitHub delivery pushes to the target repository from its own checkout, nev
     assert.equal(git(workspace, "rev-parse", "--abbrev-ref", "HEAD"), "main");
     assert.equal(git(workspace, "rev-parse", "HEAD"), workspaceHead);
     assert.equal(existsSync(join(workspace, ".trio-delivery")), false);
+
+    const closedRetry = closeDeliveryWithRecordedReason({ teamDir: input.teamDir, pullUrl: retried.pullUrl, reason: "test delivery finished", goal: input.title });
+    assert.equal(closedRetry.ok, true, closedRetry.detail);
 
     const missing = await runEngineer({ ...input, repos: [{ name: "gone", repo: "example/gone", defaultBranch: "main" }] });
     assert.equal(missing.checks.some((check) => check.name === "github-branch" && !check.ok), true);

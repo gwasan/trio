@@ -13,6 +13,7 @@ import {
 import { defaultBotsFor, knownBotIds, slugBotId } from "./bots.ts";
 import { checkoutPath, loadWorkspaceTargetRepos } from "./config.ts";
 import { acceptancePlanFromStoredPlan } from "./acceptance-ids.ts";
+import { markDeliveryMerged, normalizeGoal, overlappingDeliveryProblem, readDeliveryGoals, recordOpenDelivery } from "./delivery-overlap.ts";
 import { captureDeliveryProof, proofProblems, readProofRecord, writeProofRecord } from "./delivery-proof.ts";
 import { loadProductPolicyFile } from "./policy.ts";
 import { customBotCard, deployCard, handoffCard, handoffTargetCard, planCard, steppedCard } from "./cards.ts";
@@ -33,7 +34,7 @@ import {
   surfaceIncomingRequests,
   UNOWNED_ROUTE_FAILURE,
 } from "./cross-team-dependency.ts";
-import { createHandoffIssue, featureRequirementTurns, isConversationalTurn, mergePullRequest, runEngineer, runQualityAssurance } from "./delivery.ts";
+import { createHandoffIssue, featureRequirementTurns, isConversationalTurn, mergePullRequest, runEngineer, runQualityAssurance, closeDeliveryWithRecordedReason, legacyPullRequestState } from "./delivery.ts";
 import { buildCustomerFlowGraph, buildFlowGraph, customerFlowMermaid } from "./graph.ts";
 import { acceptanceCriteria, classifyIntent, proposeCustomBot, type IntentPrior } from "./intent.ts";
 import {
@@ -1117,6 +1118,28 @@ async function handleChatTurn(ctx: EngineContext, bot: string, message: string):
   if (text === "") throw new Error("Fix: the message is empty.");
   ctx.store.appendMessage({ bot, role: "user", text, blocks: [] });
 
+  const closeMatch = /^Close delivery pull request (\d+) with reason:\s*(.+)$/i.exec(text);
+  if (closeMatch !== null && bot === "chief-of-staff") {
+    const number = closeMatch[1] ?? "";
+    const reason = (closeMatch[2] ?? "").trim();
+    const teamDir = dirname(ctx.store.file);
+    const matching = ctx.store.listTasks().filter((item) => (item.pullUrl ?? "").endsWith("/pull/" + number));
+    const task = matching[0];
+    const recorded = readDeliveryGoals(teamDir).find((item) => item.state === "open" && (item.pullUrl ?? "").endsWith("/pull/" + number));
+    const pullUrl = task?.pullUrl ?? recorded?.pullUrl;
+    const goal = task === undefined ? recorded?.goal : storedTaskGoal(teamDir, task);
+    const result = pullUrl === undefined || pullUrl === ""
+      ? { ok: false, detail: "Fix: no delivery matches pull request " + number + "." }
+      : closeDeliveryWithRecordedReason({ teamDir, pullUrl, reason, ...(goal === undefined ? {} : { goal }) });
+    if (result.ok) {
+      for (const item of matching) {
+        if (item.pullUrl === pullUrl) ctx.store.upsertTask({ ...item, status: "closed" });
+      }
+    }
+    reply(ctx, bot, result.detail, blocks({ kind: "status", payload: { state: result.ok ? "closed" : "blocked" } }));
+    return { messages: ctx.store.listMessages(bot), snapshot: snapshot(ctx, bot) };
+  }
+
   if (bot === "compliance-sre") {
     const event = /\b(gate[- ]fail|release|deploy|alert|incident)\b/i.test(text);
     if (!event) {
@@ -1319,6 +1342,13 @@ async function runDelivery(
   }
 }
 
+function storedTaskGoal(teamDir: string, task: { readonly id: string; readonly title: string }): string {
+  const proof = readProofRecord(teamDir, task.id);
+  const goal = proof?.acceptance?.userFacing[0]?.text;
+  if (goal !== undefined && normalizeGoal(goal) === normalizeGoal(task.title)) return goal;
+  return task.title;
+}
+
 async function deliverAndReport(
   ctx: EngineContext,
   request: string,
@@ -1326,6 +1356,22 @@ async function deliverAndReport(
   taskTitle = humanGoal,
   plan?: OptionCard,
 ): Promise<void> {
+  const earlierDir = dirname(ctx.store.file);
+  for (const earlier of ctx.store.listTasks()) {
+    const url = earlier.pullUrl ?? "";
+    if (!/^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+$/.test(url)) continue;
+    if (earlier.status === "closed" || earlier.status === "deployed") continue;
+    if (normalizeGoal(storedTaskGoal(earlierDir, earlier)) !== normalizeGoal(humanGoal)) continue;
+    if (readDeliveryGoals(earlierDir).some((item) => item.pullUrl === url)) continue;
+    const state = legacyPullRequestState(url);
+    if (state === "closed" || state === "merged") continue;
+    recordOpenDelivery(earlierDir, humanGoal, url);
+  }
+  const earlierOverlap = overlappingDeliveryProblem(earlierDir, humanGoal);
+  if (earlierOverlap !== undefined) {
+    reply(ctx, "chief-of-staff", earlierOverlap, blocks({ kind: "status", payload: { state: "blocked" } }));
+    return;
+  }
   const taskId = `task-${randomUUID().slice(0, 8)}`;
   const repos = persistedDeliveryRepos(ctx, plan, humanGoal);
   const root = planningRoot(ctx, repos);
@@ -1515,7 +1561,12 @@ async function deliverAndReport(
     acceptance,
     repos: repos,
   });
-  writeProofRecord(teamDir, taskId, { commit: engineered.commit, criteria: acceptance.userFacing.map((item) => item.id), acceptance });
+  const browserExcluded = proof.manifest?.excluded ?? [];
+  const reportedAcceptance = browserExcluded.length === 0 ? acceptance : {
+    userFacing: acceptance.userFacing.filter((item) => !browserExcluded.some((entry) => entry.criterion === item.id)),
+    excluded: [...acceptance.excluded, ...browserExcluded.map((item) => ({ text: item.criterion + ": " + item.text, reason: item.reason }))],
+  };
+  writeProofRecord(teamDir, taskId, { commit: engineered.commit, criteria: acceptance.userFacing.map((item) => item.id), acceptance: reportedAcceptance });
   const proofBlock: VisualBlock = {
     kind: "proof",
     payload: {
@@ -1525,6 +1576,7 @@ async function deliverAndReport(
       criteria,
       shots: proof.manifest?.shots ?? [],
       recording: proof.manifest?.recording ?? "",
+      ...(browserExcluded.length === 0 ? {} : { excluded: browserExcluded }),
     },
 };
   if (!proof.ok) {
@@ -1614,7 +1666,7 @@ async function completeTask(ctx: EngineContext, taskId: string): Promise<void> {
   const pullUrl = task.pullUrl ?? "";
   let mergeSha = "";
   if (process.env.TRIO_DELIVERY_MODE === "github") {
-    const merged = await mergePullRequest({ pullUrl, title: task.title });
+    const merged = await mergePullRequest({ pullUrl, title: task.title, teamDir: proofTeamDir });
     if (!merged.ok) {
       reply(
         ctx,
@@ -1626,6 +1678,7 @@ async function completeTask(ctx: EngineContext, taskId: string): Promise<void> {
     }
     mergeSha = merged.sha;
   }
+  markDeliveryMerged(proofTeamDir, pullUrl);
   ctx.store.upsertTask({ ...task, status: "deployed" });
   withWorkspaceMemory(ctx, (memory) => {
     refreshRepoMemory(memory, {

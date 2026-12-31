@@ -6,8 +6,9 @@ import { z } from "zod";
 
 import type { ModelProvider } from "../../model-provider/src/index.ts";
 import { resolveStackAdapter } from "./adapters/index.ts";
-import { deployableApps, ensureTurborepoTestSetup, monorepoDockerfileProblems } from "./monorepo-apps.ts";
-import { preRunProductGate } from "./scaffold-prepare.ts";
+import { deployableApps, ensureTurborepoTestSetup, isTurboAppsMonorepo, monorepoDockerfileProblems } from "./monorepo-apps.ts";
+import { ensurePlaywrightLintRules, preRunProductGate } from "./scaffold-prepare.ts";
+import { browserAppsInScope } from "./journey-match.ts";
 import { loadProductPolicyFile } from "./policy.ts";
 import {
   attachProductGate,
@@ -2087,6 +2088,19 @@ async function generateProductWithToolLoop(input: {
       }
     }
   }
+  if (isTurboAppsMonorepo(input.checkout) && browserAppsInScope(input.checkout).length > 0) {
+    const lintDirs = existsSync(join(input.checkout, "packages")) ? readdirSync(join(input.checkout, "packages")) : [];
+    for (const name of lintDirs) {
+      for (const file of ["package.json", "base.js", "next.js"]) {
+        const path = "packages/" + name + "/" + file;
+        if (name.includes("eslint-config")) rememberOriginal(input.checkout, path, originals);
+      }
+    }
+    for (const path of ensurePlaywrightLintRules(input.checkout)) {
+      baseline.set(path, readFileSync(join(input.checkout, path)));
+    }
+  }
+
   const brief = [
     "You are the Trio Engineer. Implement the feature brief by editing files directly in the repository worktree with the provided tools. Do not reply with file contents or delimited file blocks.",
     driverName === "opencode"

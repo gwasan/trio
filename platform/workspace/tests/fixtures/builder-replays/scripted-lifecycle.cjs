@@ -18,6 +18,7 @@ function run(name, argv) {
   return result;
 }
 function changeHome() {
+  tagExistingJourneys();
   const page = path.join(root, "apps/truecontact-web/app/page.tsx");
   const before = fs.readFileSync(page, "utf8");
   const original = "Save and see your changes instantly.";
@@ -40,6 +41,18 @@ function changeHome() {
   fs.mkdirSync(path.join(root, "apps/truecontact-web/tests"), { recursive: true });
   fs.writeFileSync(path.join(root, "apps/truecontact-web/tests/plumbing.spec.ts"), spec);
 }
+function tagExistingJourneys() {
+  const file = path.join(root, "apps/truecontact-web/tests/home.spec.ts");
+  if (!fs.existsSync(file)) return;
+  const text = fs.readFileSync(file, "utf8");
+  if (text.includes("@AC1")) return;
+  const marker = 'import { expect, test } from "@playwright/test";';
+  const at = text.indexOf(marker);
+  if (at < 0) throw new Error("Playwright import missing from existing journey");
+  const end = at + marker.length;
+  fs.writeFileSync(file, text.slice(0, end) + "\n\ntest.describe(\"Existing home page\", { tag: \"@AC1\" }, () => {" + text.slice(end) + "\n});\n");
+}
+
 function gateCommands() {
   for (const command of [["install", "--frozen-lockfile"], ["run", "build"], ["run", "check-types"], ["run", "lint"], ["run", "test"], ["run", "test:e2e"], ["run", "gate"]]) {
     const result = run("pnpm", command);
@@ -67,6 +80,7 @@ if (continuation) {
   process.exit(1);
 }
 if (scenario === "refactor" || scenario === "refactor-marked") {
+  if (scenario === "refactor-marked") tagExistingJourneys();
   const page = path.join(root, "apps/truecontact-web/app/page.tsx");
   const before = fs.readFileSync(page, "utf8");
   if (!before.includes("ThemeImage")) { console.error("Expected ThemeImage was not found."); process.exit(1); }

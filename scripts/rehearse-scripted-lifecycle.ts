@@ -9,7 +9,8 @@ import { checkoutPath } from "../platform/workspace/src/config.ts";
 import { captureDeliveryProof } from "../platform/workspace/src/delivery-proof.ts";
 import { draftEngineeringBrief } from "../platform/workspace/src/planning.ts";
 import { indexRepository } from "../platform/workspace/src/repo-index.ts";
-import { mergePullRequest, runEngineer, runQualityAssurance } from "../platform/workspace/src/delivery.ts";
+import { closeDeliveryWithRecordedReason, mergePullRequest, runEngineer, runQualityAssurance } from "../platform/workspace/src/delivery.ts";
+import { overlappingDeliveryProblem, readDeliveryGoals } from "../platform/workspace/src/delivery-overlap.ts";
 import type { ModelProvider } from "../platform/model-provider/src/index.ts";
 import { command, fixtureDir } from "./replay-builder.ts";
 import { DELIVERY_STAMP_REFUSAL } from "../platform/workspace/src/gate-stamp.ts";
@@ -312,7 +313,7 @@ async function runScenario(name: string, scenario: string): Promise<Record<strin
       assert.equal(gate?.status, 0);
       const changed = git(checkout, "diff", "--name-only", revision, delivered.commit).split(nl).filter(Boolean);
       assert.equal(changed.includes("apps/truecontact-web/app/page.tsx"), true, changed.join(","));
-      assert.equal(changed.some((file) => file.includes("/tests/") || file.includes(".spec.")), false, changed.join(","));
+      assert.deepEqual(changed.filter((file) => file.includes("/tests/") || file.includes(".spec.")), ["apps/truecontact-web/tests/home.spec.ts"], changed.join(","));
       return { scenario: name, ok: true, modelCalls, pullUrl: delivered.pullUrl, branch: delivered.branch, commit: delivered.commit, proofDetail: proof.detail, changed };
     }
     if (scenario === "cost-cap") {
@@ -342,7 +343,8 @@ async function runScenario(name: string, scenario: string): Promise<Record<strin
       writeFileSync(join(dir, "proof.json"), JSON.stringify(proof, null, 2) + nl);
       assert.equal(proof.ok, true, proof.detail);
       proofOk = proof.ok;
-      const merged = await mergePullRequest({ pullUrl: delivered.pullUrl, title });
+      const merged = await mergePullRequest({ pullUrl: delivered.pullUrl, title, teamDir });
+      assert.equal(readDeliveryGoals(teamDir).find((item) => item.pullUrl === delivered.pullUrl)?.state, "merged");
       assert.equal(merged.ok, true, JSON.stringify(merged));
       assert.equal(git(remote, "rev-parse", "main"), mergedSha);
       assert.equal(git(remote, "show", "main:apps/truecontact-web/app/page.tsx"), git(checkout, "show", delivered.commit + ":apps/truecontact-web/app/page.tsx"));
@@ -351,6 +353,35 @@ async function runScenario(name: string, scenario: string): Promise<Record<strin
       assert.equal(mergedPulls.pulls.find((pull) => pull.url === delivered.pullUrl)?.state, "merged");
       assert.notEqual(mergedSha, revision);
       mergedCommit = mergedSha;
+    }
+    if (scenario === "overlap") {
+      const again = await runEngineer({
+        team,
+        title,
+        plan: "Change one sentence on the home page and add a browser journey for it.",
+        repos: [repo] as Parameters<typeof runEngineer>[0]["repos"],
+        teamDir,
+        provider,
+        dataDir,
+      });
+      const refusal = again.checks.find((check) => check.name === "overlapping-delivery");
+      assert.equal(refusal?.ok, false, JSON.stringify(again.checks));
+      assert.equal(String(refusal?.detail ?? "").includes("still open or unresolved"), true, String(refusal?.detail ?? ""));
+      assert.deepEqual(readDeliveryGoals(teamDir).filter((item) => item.state === "open").map((item) => item.pullUrl), [delivered.pullUrl]);
+      const turnsAfter = readFileSync(join(dir, "builder.jsonl"), "utf8").trim().split(nl).filter(Boolean).length;
+      assert.equal(turnsAfter, turns.length);
+      const reason = "superseded: journeys not mapped to AC ids; builder gate now enforces mapping";
+      const closing = closeDeliveryWithRecordedReason({ teamDir, pullUrl: delivered.pullUrl, reason, goal: title });
+      assert.equal(closing.ok, true, closing.detail);
+      const closed = readDeliveryGoals(teamDir).find((item) => item.pullUrl === delivered.pullUrl);
+      assert.equal(closed?.state, "closed");
+      assert.equal(closed?.reason, reason);
+      assert.equal(overlappingDeliveryProblem(teamDir, title), undefined);
+      const afterPulls = JSON.parse(readFileSync(pullsPath, "utf8")) as { pulls: Pull[] };
+      assert.equal(afterPulls.pulls.length, pulls.pulls.length);
+      assert.equal(afterPulls.pulls.find((pull) => pull.url === delivered.pullUrl)?.state, "closed");
+      writeFileSync(join(dir, "overlap.json"), JSON.stringify({ refusal: refusal?.detail, closed, pulls: afterPulls.pulls }, null, 2) + nl);
+      return { scenario: name, ok: true, modelCalls, pullUrl: delivered.pullUrl, refusal: refusal?.detail, closed };
     }
     return { scenario: name, ok: true, modelCalls, pullUrl: delivered.pullUrl, branch: delivered.branch, commit: delivered.commit, base, revision, proofOk, mergedCommit };
   } finally {
@@ -369,6 +400,7 @@ const scenarios: [string, string][] = [
   ["e2-refactor-unmarked", "refactor"],
   ["f-merge", "merge"],
   ["g-cost-cap", "cost-cap"],
+  ["h-overlap", "overlap"],
 ];
 const results: Record<string, unknown>[] = [];
 let failed = false;
