@@ -1369,6 +1369,7 @@ async function deliverAndReport(
     dataDir: memoryDataDir(ctx),
     ...(root === undefined ? {} : { targetRoot: root }),
     ...(engineerProvider === undefined ? {} : { provider: engineerProvider }),
+    ...(plan?.context?.refactorOnly === true ? { refactorOnly: true } : {}),
     ...(ctx.dataDir === undefined ? {} : { dataDir: ctx.dataDir }),
     ...(ctx.configRoot === undefined ? {} : { configRoot: ctx.configRoot }),
   });

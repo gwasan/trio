@@ -47,6 +47,8 @@ function runInsideReleaseImage(): never {
     GIT_TERMINAL_PROMPT: "0",
     GITHUB_TOKEN: githubToken, GH_TOKEN: githubToken,
     TRIO_INSIDE_RELEASE_IMAGE: "1",
+    ...(process.env.TRIO_SCRIPTED_LIFECYCLE ? { TRIO_SCRIPTED_LIFECYCLE: process.env.TRIO_SCRIPTED_LIFECYCLE } : {}),
+    ...(process.env.TRIO_SCRIPTED_SCENARIOS ? { TRIO_SCRIPTED_SCENARIOS: process.env.TRIO_SCRIPTED_SCENARIOS } : {}),
     TRIO_RELEASE_IMAGE: image,
     TMPDIR: "/tmp",
   };
@@ -69,6 +71,16 @@ function runInsideReleaseImage(): never {
 }
 
 if (process.env.TRIO_INSIDE_RELEASE_IMAGE !== "1" || !existsSync("/.dockerenv")) runInsideReleaseImage();
+
+if (process.argv.includes("--lifecycle") || process.env.TRIO_SCRIPTED_LIFECYCLE === "1") {
+  const { spawnSync } = await import("node:child_process");
+  const positional = process.argv.slice(2).filter((arg) => arg !== "--lifecycle");
+  const baseline = positional[0] ?? process.env.TRIO_REPLAY_BASELINE ?? "";
+  const evidence = positional[1] ?? "";
+  const script = new URL("./rehearse-scripted-lifecycle.ts", import.meta.url);
+  const result = spawnSync(process.execPath, ["--experimental-strip-types", script.pathname, baseline, evidence], { stdio: "inherit", env: process.env });
+  process.exit(result.status ?? 1);
+}
 
 const baselineArg = process.argv[2] ?? process.env.TRIO_REPLAY_BASELINE;
 if (!baselineArg) throw new Error("Usage: rehearse-scripted-builder.ts <prepared-baseline> [evidence-directory]");

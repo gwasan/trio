@@ -1351,7 +1351,15 @@ if (isGitRepo()) {
     const testChanged = productDiff.some((rel) => isTestPath(rel));
     const ownershipProblems = pathOwnershipProblems(root);
     if (ownershipProblems.length > 0) fail(ownershipProblems.join("\\n"));
-    if (sourceChanged && !testChanged) {
+    const recordedRefactor = [...changed].some((rel) => {
+      if (!rel.startsWith(".trio-delivery/") || !rel.endsWith(".json")) return false;
+      try {
+        return JSON.parse(readFileSync(join(root, rel), "utf8")).refactorOnly === true;
+      } catch {
+        return false;
+      }
+    });
+    if (process.env.TRIO_REFACTOR_ONLY !== "1" && !recordedRefactor && sourceChanged && !testChanged) {
       fail("Fix: product source changed without adding or updating an automated test under tests/.");
     }
   }

@@ -27,6 +27,7 @@ export type ProofManifest = {
   readonly recording: string;
   readonly shots: readonly ProofShot[];
   readonly files: Readonly<Record<string, string>>;
+  readonly waived?: readonly { readonly rule: string; readonly reason: string }[];
 };
 
 export type ProofResult = {
@@ -500,7 +501,45 @@ function acceptanceFromCriteria(criteria: readonly string[]): AcceptancePlan {
   return acceptancePlanFromGoal(criteria[0] ?? "", criteria.slice(1));
 }
 
-export async function captureDeliveryProof(input: {
+const REFACTOR_WAIVER = "Waived test-change rule: the task is marked refactor-only, so a product source change without a test path change is allowed when the existing gate passes.";
+
+function refactorOnlyMarked(teamDir: string, repos: readonly TargetRepo[], commit: string): boolean {
+  if (commit === "") return false;
+  for (const repo of repos) {
+    const checkout = checkoutPath(teamDir, repo);
+    const git = (args: string[]) => spawnSync("git", ["-C", checkout, ...args], { encoding: "utf8" });
+    const base = git(["merge-base", "origin/" + repo.defaultBranch, commit]);
+    if (base.status !== 0) continue;
+    let from = base.stdout.trim();
+    if (from === commit) from = commit + "^";
+    const changed = git(["diff", "--name-only", from, commit, "--", ".trio-delivery"]);
+    if (changed.status !== 0) continue;
+    for (const name of changed.stdout.split("\n").filter((file) => file.endsWith(".json"))) {
+      const shown = git(["show", commit + ":" + name]);
+      if (shown.status !== 0) continue;
+      try {
+        const parsed = JSON.parse(shown.stdout) as { refactorOnly?: unknown };
+        if (parsed.refactorOnly === true) return true;
+      } catch {
+        continue;
+      }
+    }
+  }
+  return false;
+}
+
+function withRefactorWaiver(teamDir: string, repos: readonly TargetRepo[], commit: string, result: ProofResult): ProofResult {
+  if (!refactorOnlyMarked(teamDir, repos, commit)) return result;
+  const waived = [{ rule: "test-change", reason: REFACTOR_WAIVER }];
+  let manifest = result.manifest;
+  if (manifest !== undefined) {
+    manifest = { ...manifest, waived };
+    writeFileSync(join(proofDirectory(teamDir, commit), "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
+  }
+  return { ...result, detail: result.detail + "\n" + REFACTOR_WAIVER, ...(manifest === undefined ? {} : { manifest }) };
+}
+
+async function captureDeliveryProofInner(input: {
   readonly teamDir: string;
   readonly commit: string;
   readonly criteria: readonly string[];
@@ -694,3 +733,7 @@ export function readProofRecord(teamDir: string, taskId: string): ProofRecord | 
   }
 }
 
+
+export async function captureDeliveryProof(input: Parameters<typeof captureDeliveryProofInner>[0]): Promise<ProofResult> {
+  return withRefactorWaiver(input.teamDir, input.repos, input.commit, await captureDeliveryProofInner(input));
+}

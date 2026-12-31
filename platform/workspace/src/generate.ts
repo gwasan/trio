@@ -1994,6 +1994,7 @@ async function generateProductWithToolLoop(input: {
   readonly stack?: string;
   readonly contracts?: string;
   readonly pathOwnership?: PathOwnershipConfig | null;
+  readonly refactorOnly?: boolean;
 }, driverName: "tool-loop" | "opencode" = "tool-loop"): Promise<GenerateResult> {
   const preRun = await refuseFailedBaseline(input.checkout);
   if (preRun !== undefined) return preRun;
@@ -2071,6 +2072,20 @@ async function generateProductWithToolLoop(input: {
 
   const requestedPaths = requestedFilePaths([input.title, input.plan ?? ""].join("\n"));
   const adapter = resolveStackAdapter(input.stack, input.checkout);
+  if (existsSync(join(input.checkout, "scripts/trio-product-gate.mjs"))) {
+    const currentGate: [string, string][] = [
+      ["scripts/trio-product-gate.mjs", productGateScript(adapter.id)],
+      [".github/workflows/trio-product-gate.yml", workflowText(loadProductPolicyFile(input.checkout).qualityTools)],
+    ];
+    for (const [path, content] of currentGate) {
+      const target = join(input.checkout, path);
+      if (existsSync(target) && readFileSync(target, "utf8") !== content) {
+        rememberOriginal(input.checkout, path, originals);
+        writeFileSync(target, content);
+        baseline.set(path, readFileSync(target));
+      }
+    }
+  }
   const brief = [
     "You are the Trio Engineer. Implement the feature brief by editing files directly in the repository worktree with the provided tools. Do not reply with file contents or delimited file blocks.",
     driverName === "opencode"
@@ -2158,7 +2173,7 @@ async function generateProductWithToolLoop(input: {
     if (!checkoutHasAutomatedTests(input.checkout, writtenNow)) {
       problems.push("Fix: add automated tests for the product.");
     }
-    if (changedNow.some((path) => isProductSourcePath(path)) && !changedNow.some((path) => isAutomatedTestPath(path))) {
+    if (process.env.TRIO_REFACTOR_ONLY !== "1" && changedNow.some((path) => isProductSourcePath(path)) && !changedNow.some((path) => isAutomatedTestPath(path))) {
       problems.push(
         "Fix: product source changed without adding or updating an automated test under tests/. Add or update a runtime automated test that covers the changed behaviour.",
       );
@@ -2268,7 +2283,19 @@ async function refuseFailedBaseline(checkout: string): Promise<GenerateResult | 
   return { ok: false, unavailable: false, detail, summary: "", files: [], testOutput: detail };
 }
 
-export async function generateProduct(input: {
+export async function generateProduct(input: Parameters<typeof generateProductInner>[0]): Promise<GenerateResult> {
+  const previous = process.env.TRIO_REFACTOR_ONLY;
+  if (input.refactorOnly === true) process.env.TRIO_REFACTOR_ONLY = "1";
+  else delete process.env.TRIO_REFACTOR_ONLY;
+  try {
+    return await generateProductInner(input);
+  } finally {
+    if (previous === undefined) delete process.env.TRIO_REFACTOR_ONLY;
+    else process.env.TRIO_REFACTOR_ONLY = previous;
+  }
+}
+
+async function generateProductInner(input: {
   readonly checkout: string;
   readonly team: string;
   readonly title: string;
@@ -2280,6 +2307,7 @@ export async function generateProduct(input: {
   readonly stack?: string;
   readonly contracts?: string;
   readonly pathOwnership?: PathOwnershipConfig | null;
+  readonly refactorOnly?: boolean;
 }): Promise<GenerateResult> {
   const driverName = resolveBuilderDriver({ roots: [input.checkout, input.dataDir] });
   if (driverName === "opencode" || (supportsToolCalling(input.provider) && driverName === "tool-loop")) {
@@ -2469,7 +2497,7 @@ export async function generateProduct(input: {
         repair = otherRepairPrompt(lastError, writtenFiles());
         continue;
       }
-      if (changedNow.some((path) => isProductSourcePath(path)) && !changedNow.some((path) => isAutomatedTestPath(path))) {
+      if (process.env.TRIO_REFACTOR_ONLY !== "1" && changedNow.some((path) => isProductSourcePath(path)) && !changedNow.some((path) => isAutomatedTestPath(path))) {
         lastError =
           "Fix: product source changed without adding or updating an automated test under tests/. Add or update a runtime automated test that covers the changed behaviour.";
         notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} failed: ${capTestFailure(lastError, TEST_FAILURE_CAP)}`);

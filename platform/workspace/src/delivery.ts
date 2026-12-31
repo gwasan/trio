@@ -569,7 +569,63 @@ function savedPartialWork(dir: string, branch: string): boolean {
   return [...names].some((rel) => !isDeliveryMetadataPath(rel.replaceAll("\\", "/")));
 }
 
-function prepareCheckout(repo: TargetRepo, dir: string, branch: string): { ok: boolean; out: string } {
+function remoteBranchExists(dir: string, branch: string): boolean {
+  return run("git", ["-C", dir, "rev-parse", "--verify", "--quiet", "origin/" + branch]).ok;
+}
+
+function localBranchExists(dir: string, branch: string): boolean {
+  return run("git", ["-C", dir, "rev-parse", "--verify", "--quiet", "refs/heads/" + branch]).ok;
+}
+
+function unusedReplacementBranch(dir: string, branch: string): string {
+  run("git", ["-C", dir, "fetch", "--prune", "origin", "+refs/heads/" + branch + "*:refs/remotes/origin/" + branch + "*"], 120_000);
+  let n = 2;
+  while (remoteBranchExists(dir, branch + "-" + String(n)) || localBranchExists(dir, branch + "-" + String(n))) n += 1;
+  return branch + "-" + String(n);
+}
+
+function sameTaskBranch(original: string, candidate: string): boolean {
+  if (candidate === original) return true;
+  const prefix = original + "-";
+  if (!candidate.startsWith(prefix)) return false;
+  return /^[0-9]+$/.test(candidate.slice(prefix.length));
+}
+
+function publishedDeliveryIsClean(dir: string, branch: string): boolean {
+  if (!remoteBranchExists(dir, branch) || !localBranchExists(dir, branch)) return false;
+  const local = run("git", ["-C", dir, "rev-parse", "refs/heads/" + branch]).out.trim();
+  const remote = run("git", ["-C", dir, "rev-parse", "origin/" + branch]).out.trim();
+  if (local === "" || local !== remote) return false;
+  const dirty = run("git", ["-C", dir, "status", "--porcelain", "--untracked-files=all"]).out.split("\n").map((line) => line.trim()).filter((line) => line !== "");
+  return dirty.every((line) => isDeliveryMetadataPath(line.slice(3).replaceAll("\\", "/")));
+}
+
+function closeSupersededPullRequests(repo: TargetRepo, originalBranch: string, replacementBranch: string, replacementUrl: string): { ok: boolean; detail: string } {
+  const listed = run("gh", ["pr", "list", "--repo", repo.repo, "--state", "open", "--limit", "100", "--json", "number,url,headRefName"]);
+  if (!listed.ok) return { ok: false, detail: listed.out || "Fix: open pull requests could not be listed." };
+  let pulls: { number?: unknown; url?: unknown; headRefName?: unknown }[] = [];
+  try {
+    const parsed = JSON.parse(listed.out) as unknown;
+    if (Array.isArray(parsed)) pulls = parsed as { number?: unknown; url?: unknown; headRefName?: unknown }[];
+  } catch {
+    return { ok: false, detail: "Fix: open pull requests could not be read." };
+  }
+  const closed: string[] = [];
+  for (const pull of pulls) {
+    const head = typeof pull.headRefName === "string" ? pull.headRefName : "";
+    const number = typeof pull.number === "number" ? String(pull.number) : "";
+    const url = typeof pull.url === "string" ? pull.url : "";
+    if (number === "" || head === replacementBranch || !sameTaskBranch(originalBranch, head)) continue;
+    if (url !== "" && url === replacementUrl) continue;
+    const comment = "Superseded by " + replacementUrl + ".";
+    const closedPull = run("gh", ["pr", "close", number, "--repo", repo.repo, "--comment", comment]);
+    if (!closedPull.ok) return { ok: false, detail: closedPull.out || "Fix: superseded pull request " + number + " could not be closed." };
+    closed.push(url === "" ? number : url);
+  }
+  return { ok: true, detail: closed.length === 0 ? "No superseded open pull request." : "Closed superseded pull requests: " + closed.join(", ") };
+}
+
+function prepareCheckout(repo: TargetRepo, dir: string, branch: string): { ok: boolean; out: string; branch: string } {
   const url = `https://github.com/${repo.repo}.git`;
   mkdirSync(dirname(dir), { recursive: true });
   if (existsSync(join(dir, ".git"))) {
@@ -579,34 +635,33 @@ function prepareCheckout(repo: TargetRepo, dir: string, branch: string): { ok: b
   const synced = existsSync(join(dir, ".git"))
     ? run("git", ["-C", dir, "fetch", "--prune", "origin", repo.defaultBranch], 120_000)
     : run("git", ["clone", "--no-single-branch", "-c", CREDENTIAL, url, dir], 120_000);
-  if (!synced.ok) return synced;
-  const resume = savedPartialWork(dir, branch);
+  if (!synced.ok) return { ...synced, branch };
+  run("git", ["-C", dir, "fetch", "--prune", "origin", branch], 120_000);
+  const published = run("git", ["-C", dir, "rev-parse", "--verify", "--quiet", `origin/${branch}`]);
+  const resume = savedPartialWork(dir, branch) && !publishedDeliveryIsClean(dir, branch);
   if (!resume) {
     const cleaned = run("git", ["-C", dir, "reset", "--hard"]);
-    if (!cleaned.ok) return cleaned;
+    if (!cleaned.ok) return { ...cleaned, branch };
     const swept = run("git", ["-C", dir, "clean", "-fd"]);
-    if (!swept.ok) return swept;
+    if (!swept.ok) return { ...swept, branch };
   }
   const latest = run("git", ["-C", dir, "rev-parse", "--verify", "--quiet", `origin/${repo.defaultBranch}`]);
   if (!latest.ok) {
     const pulled = run("git", ["-C", dir, "pull", "--ff-only", "origin", repo.defaultBranch], 120_000);
-    if (!pulled.ok) return pulled;
+    if (!pulled.ok) return { ...pulled, branch };
   }
-  run("git", ["-C", dir, "fetch", "--prune", "origin", branch], 120_000);
-  const published = run("git", ["-C", dir, "rev-parse", "--verify", "--quiet", `origin/${branch}`]);
-  const base = published.ok ? `origin/${branch}` : `origin/${repo.defaultBranch}`;
   if (resume) {
     const kept = run("git", ["-C", dir, "checkout", "--force", branch]);
-    if (!kept.ok) return kept;
-    return { ok: true, out: "Resumed saved partial builder work on " + branch + "." };
+    if (!kept.ok) return { ...kept, branch };
+    return { ok: true, out: "Resumed saved partial builder work on " + branch + ".", branch };
   }
-  const checked = run("git", ["-C", dir, "checkout", "--force", "-B", branch, base]);
-  if (!checked.ok) return checked;
-  if (!published.ok) {
-    const reset = run("git", ["-C", dir, "reset", "--hard", `origin/${repo.defaultBranch}`]);
-    if (!reset.ok) return reset;
-  }
-  return checked;
+  const deliveryBranch = published.ok ? unusedReplacementBranch(dir, branch) : branch;
+  const base = `origin/${repo.defaultBranch}`;
+  const checked = run("git", ["-C", dir, "checkout", "--force", "-B", deliveryBranch, base]);
+  if (!checked.ok) return { ...checked, branch: deliveryBranch };
+  const reset = run("git", ["-C", dir, "reset", "--hard", base]);
+  if (!reset.ok) return { ...reset, branch: deliveryBranch };
+  return { ...checked, branch: deliveryBranch };
 }
 
 function openHandoffIssues(repo: TargetRepo): string {
@@ -632,10 +687,13 @@ async function deliverOnGitHub(input: {
   readonly provider?: ModelProvider;
   readonly dataDir?: string;
   readonly pathOwnership?: PathOwnershipConfig | null;
+  readonly refactorOnly?: boolean;
 }): Promise<EngineerResult> {
-  const { repo, checkout, id, branch } = input;
+  const { repo, checkout, id } = input;
+  let branch = input.branch;
   const checks: { name: string; ok: boolean; detail: string }[] = [];
   const prepared = prepareCheckout(repo, checkout, branch);
+  branch = prepared.branch;
   checks.push({
     name: "github-branch",
     ok: prepared.ok,
@@ -664,6 +722,7 @@ async function deliverOnGitHub(input: {
       ...(repo.stack === undefined ? {} : { stack: repo.stack }),
       contracts: contractContext(input.dataDir),
       ...(input.pathOwnership === undefined || input.pathOwnership === null ? {} : { pathOwnership: input.pathOwnership }),
+      ...(input.refactorOnly === true ? { refactorOnly: true } : {}),
     });
     if (built.unavailable) {
       generationUnavailable = true;
@@ -715,7 +774,7 @@ async function deliverOnGitHub(input: {
     mkdirSync(deliveryDir, { recursive: true });
     writeFileSync(
       join(deliveryDir, `${id}.json`),
-      `${JSON.stringify({ team: input.team, title: input.title, branch, issueUrl }, null, 2)}\n`,
+      `${JSON.stringify({ team: input.team, title: input.title, branch, issueUrl, ...(input.refactorOnly === true ? { refactorOnly: true } : {}) }, null, 2)}\n`,
     );
     if (input.pathOwnership) {
       const problems = pathOwnershipProblems(checkout, undefined, input.team);
@@ -799,6 +858,10 @@ async function deliverOnGitHub(input: {
       else if (isPullRequestUrl(open)) pullUrl = open;
       const ok = pullUrl !== "";
       checks.push({ name: "github-pr", ok, detail: ok ? pullUrl : pull.out || "Fix: GitHub pull request was not created." });
+      if (ok && branch !== input.branch) {
+        const superseded = closeSupersededPullRequests(repo, input.branch, branch, pullUrl);
+        checks.push({ name: "github-superseded-pr", ok: superseded.ok, detail: superseded.detail });
+      }
     }
   }
 
@@ -824,6 +887,7 @@ export async function runEngineer(input: {
   readonly provider?: ModelProvider;
   readonly dataDir?: string;
   readonly configRoot?: string;
+  readonly refactorOnly?: boolean;
 }): Promise<EngineerResult> {
   const repo = input.repos[0];
   const humanGoal = input.humanGoal ?? input.title;
@@ -868,6 +932,7 @@ export async function runEngineer(input: {
           pathOwnership: resolveDeliveryPathOwnership(input.team, target, input.configRoot),
           ...(input.provider === undefined ? {} : { provider: input.provider }),
           ...(input.dataDir === undefined ? {} : { dataDir: input.dataDir }),
+          ...(input.refactorOnly === true ? { refactorOnly: true } : {}),
         }),
       );
     }

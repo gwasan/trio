@@ -26,6 +26,8 @@ function repository(dir: string, files: Record<string, string>): void {
 // The second `pr create` answers the way gh does when the branch already has a pull request.
 const forge = `#!/bin/sh
 if [ "$1 $2" = "issue create" ]; then echo https://github.com/example/shop/issues/1; exit 0; fi
+if [ "$1 $2" = "pr list" ]; then echo '[]'; exit 0; fi
+if [ "$1 $2" = "pr close" ]; then exit 0; fi
 if [ -f "$0.opened" ]; then
   echo 'a pull request for branch "x" into branch "main" already exists:' >&2
   echo https://github.com/example/shop/pull/2 >&2
