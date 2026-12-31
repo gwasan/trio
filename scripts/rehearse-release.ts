@@ -4,6 +4,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { generateWorkspaceProducts } from "../platform/workspace/src/generate-products.ts";
+import { installRehearsalExitCleanup, keptRehearsalImages, listRehearsalImages, refuseIfRootFull, rememberReplacedImages, trackThrowawayContainer, writeCurrentImage } from "./rehearsal-cleanup.ts";
 
 export const DOCKER = process.env.TRIO_DOCKER ?? "/workspace/trio-v052-work/bin/docker";
 export const TEAMS = ["platform", "alpha", "beta", "architect", "delta"] as const;
@@ -33,7 +34,11 @@ export function rehearsalKey(root: string, packDir: string): string {
 export function ensureRehearsalImage(root: string, packDir: string, scratch: string): { image: string; reused: boolean; key: string } {
   const key = rehearsalKey(root, packDir);
   const image = "trio-release-rehearsal:" + key;
-  if (docker(["image", "inspect", image]).ok) return { image, reused: true, key };
+  if (docker(["image", "inspect", image]).ok) {
+    writeCurrentImage(scratch, image);
+    return { image, reused: true, key };
+  }
+  refuseIfRootFull();
   const context = join(scratch, "image-" + key);
   rmSync(context, { recursive: true, force: true });
   mkdirSync(join(context, "tgz"), { recursive: true });
@@ -59,6 +64,9 @@ export function ensureRehearsalImage(root: string, packDir: string, scratch: str
   const built = docker(["build", "--memory", "3g", "-t", image, context]);
   if (!built.ok) throw new Error("Fix: the rehearsal image did not build.\n" + built.out);
   rmSync(context, { recursive: true, force: true });
+  const keep = keptRehearsalImages();
+  rememberReplacedImages(listRehearsalImages(DOCKER).filter((name) => name !== image), image, keep);
+  writeCurrentImage(scratch, image);
   return { image, reused: false, key };
 }
 
@@ -177,6 +185,8 @@ function chmodRecursiveWritable(dir: string): void {
 }
 
 export async function startRehearsal(root: string, packDir: string, options: { readonly scratch?: string } = {}): Promise<Rehearsal> {
+  installRehearsalExitCleanup(DOCKER);
+  refuseIfRootFull();
   const scratch = options.scratch ?? "/workspace/trio-v052-work/tmp";
   mkdirSync(scratch, { recursive: true });
   const work = mkdtempSync(join(scratch, "rehearsal-"));
@@ -225,6 +235,7 @@ export async function startRehearsal(root: string, packDir: string, options: { r
     "node", "/app/node_modules/trio/dist/platform/portal/src/server.js",
   ]);
   if (!run.ok) throw new Error("Fix: the rehearsal container did not start.\n" + run.out);
+  trackThrowawayContainer(container);
   const port = docker(["port", container, "8080/tcp"]).out.trim().split(":").at(-1) ?? "";
   const base = "http://127.0.0.1:" + port;
   for (let i = 0; i < 60; i += 1) {
