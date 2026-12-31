@@ -30,7 +30,7 @@ function linkTree(checkout: string, modules: string): void {
     const target = join(checkout, rel);
     if (!existsSync(source) || existsSync(target)) continue;
     mkdirSync(dirname(target), { recursive: true });
-    symlinkSync(source, target, "dir");
+    cpSync(source, target, { recursive: true });
   }
 }
 
@@ -64,7 +64,7 @@ test("a PR 6 fixture with @AC1 on every describe passes lint, the builder gate, 
     const env = { ...process.env };
     delete env.NODE_TEST_CONTEXT;
     delete env.TRIO_EVALUATOR;
-    const gate = spawnSync("pnpm", ["run", "gate"], { cwd: checkout, encoding: "utf8", env, timeout: 300000 });
+    const gate = spawnSync("pnpm", ["run", "gate"], { cwd: checkout, encoding: "utf8", env: { ...env, CI: "true" }, timeout: 300000 });
     const gateOutput = String(gate.stdout ?? "") + String(gate.stderr ?? "");
     assert.equal(gate.status, 0, gateOutput.slice(-3000));
 
