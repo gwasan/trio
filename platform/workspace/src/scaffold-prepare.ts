@@ -316,6 +316,57 @@ function addWorkspaceDependency(pkg: JsonObject, name: string): boolean {
   return true;
 }
 
+
+export function ensurePlaywrightLintRules(root: string): string[] {
+  const eslint = sharedConfig(root, "eslint-config");
+  if (eslint === undefined) return [];
+  const written: string[] = [];
+  const pkgPath = join(root, eslint.dir, "package.json");
+  const pkg = readJson(pkgPath);
+  if (pkg !== undefined) {
+    const dev = (pkg.devDependencies && typeof pkg.devDependencies === "object" ? pkg.devDependencies : {}) as Record<string, unknown>;
+    if (dev["eslint-plugin-playwright"] !== "2.12.3") {
+      dev["eslint-plugin-playwright"] = "2.12.3";
+      pkg.devDependencies = dev;
+      writeJson(pkgPath, pkg);
+      written.push(eslint.dir + "/package.json");
+    }
+  }
+  const block = [
+    "",
+    'import playwright from "eslint-plugin-playwright";',
+    "",
+    "export const trioPlaywrightLint = {",
+    '  files: ["**/tests/**/*.ts", "**/*.spec.ts", "**/*.test.ts"],',
+    '  ...playwright.configs["flat/recommended"],',
+    "  rules: {",
+    '    ...playwright.configs["flat/recommended"].rules,',
+    '    "playwright/no-raw-locators": "error",',
+    '    "playwright/prefer-native-locators": "error",',
+    "  },",
+    "};",
+    "",
+  ].join("\n");
+  for (const name of ["next.js", "base.js"]) {
+    const file = join(root, eslint.dir, name);
+    if (!existsSync(file)) continue;
+    let text = readFileSync(file, "utf8");
+    if (text.includes("eslint-plugin-playwright")) continue;
+    if (name === "next.js" && text.includes("export const nextJsConfig = [")) {
+      text = text.split("export const nextJsConfig = [").join(block + "\nexport const nextJsConfig = [");
+      text = text.split("pluginReactHooks.configs.flat.recommended,\n];").join("pluginReactHooks.configs.flat.recommended,\n  trioPlaywrightLint,\n];");
+    } else if (name === "base.js" && text.includes("export const config = [")) {
+      text = text.split("export const config = [").join(block + "\nexport const config = [");
+      text = text.replace(/\n\];\s*$/, "\n  trioPlaywrightLint,\n];\n");
+    } else {
+      continue;
+    }
+    writeFileSync(file, text);
+    written.push(eslint.dir + "/" + name);
+  }
+  return written;
+}
+
 export function ensureLayoutCompliance(root: string): string[] {
   if (!isTurboAppsMonorepo(root)) return [];
   const written: string[] = [];
@@ -585,6 +636,7 @@ export function prepareMonorepoBaseline(root: string): string[] {
   written.push(...ensureWebDefaultFont(root));
   written.push(...ensureMonorepoDockerfiles(root));
   written.push(...ensureLayoutCompliance(root));
+  written.push(...ensurePlaywrightLintRules(root));
   written.push(...ensureTurborepoTestSetup(root));
   written.push(...ensureTurboPassThroughEnv(root));
   written.push(...attachProductGate(root, "nextjs"));

@@ -22,6 +22,7 @@ import {
 } from "./product-gate.ts";
 import { formatCharterContext, loadResolvedCharter, writeCharterSnapshot } from "./charter.ts";
 import { supportsToolCalling, type GateEvaluation } from "./builder-driver.ts";
+import { deliveryStampProblem } from "./gate-stamp.ts";
 import { resolveBuilderDriver, selectBuilderDriver } from "./opencode-driver.ts";
 import { emptyDeliveryProblems, extractFrontendCalls, isDeliveryMetadataPath, prepareSiblingContracts, siblingContractProblems } from "./sibling-contracts.ts";
 import { crossTeamDependencies, loadTeamScope, UnownedRouteError, ownershipDependencies, recordDependencies, siblingScopeRoots, type CrossTeamDependency } from "./cross-team-dependency.ts";
@@ -1903,7 +1904,7 @@ ${suite.out}` };
       input.root,
       "npm run gate",
       undefined,
-      input.team === undefined || input.team === "" ? undefined : { TRIO_TEAM: input.team },
+      { TRIO_EVALUATOR: "1", ...(input.team === undefined || input.team === "" ? {} : { TRIO_TEAM: input.team }) },
     );
     if (!gated.ok) return { ok: false, out: gated.out };
   }
@@ -2082,6 +2083,7 @@ async function generateProductWithToolLoop(input: {
       ? "Verify your work with your shell tools inside the repository worktree, for example npm run build, npm test, or a targeted typecheck or test command, and fix any failure it reports."
       : "Verify your work with run_command, for example npm run build, npm test, or a targeted typecheck or test command, and fix any failure it reports.",
     "When the implementation is complete and verified, stop calling tools and reply with a short summary.",
+    "Delivery requires a passing pnpm run gate on the exact tree you finish with. Run pnpm run gate before you stop. If it fails, fix the reported cause and run pnpm run gate again. Trio refuses to open a delivery unless that passing run stamped this exact tree.",
     "Write ZERO code comments (no `//` or `/* */`) unless a comment contains an external `http://` or `https://` URL for an upstream bug.",
     "Write real runtime automated tests that exercise behaviour. Start the app or import its modules, send requests, and assert responses.",
     "Never overwrite scripts/trio-product-gate.mjs or .github/workflows/trio-gate.yml.",
@@ -2104,6 +2106,8 @@ async function generateProductWithToolLoop(input: {
     .filter((line) => line !== "")
     .join("\n\n");
   const evaluateGates = async (): Promise<GateEvaluation> => {
+    const earlyStamp = deliveryStampProblem(input.checkout);
+    if (earlyStamp !== undefined) return { ok: false, feedback: true, output: earlyStamp };
     ensureTurborepoTestSetup(input.checkout);
     const changedNow = changedSinceSnapshot(input.checkout, baseline);
     const emptyProblems = emptyDeliveryProblems(input.checkout);
@@ -2196,6 +2200,8 @@ async function generateProductWithToolLoop(input: {
       team: input.team,
     });
     if (!verified.ok) return { ok: false, output: verified.out };
+    const stampProblem = deliveryStampProblem(input.checkout);
+    if (stampProblem !== undefined) return { ok: false, feedback: true, output: stampProblem };
     return { ok: true, output: `${tested.out}\n${verified.out}` };
   };
   const driver = selectBuilderDriver(driverName);

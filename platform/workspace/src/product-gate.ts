@@ -819,7 +819,7 @@ function productGateScriptBody(stack = "node"): string {
   const skipUnused = adapter.id === "nextjs" || adapter.id === "nestjs";
   return `import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -1026,6 +1026,39 @@ function fail(message) {
 
 delete process.env.NODE_PATH;
 const root = process.cwd();
+function trioGitDirectory() {
+  const marker = join(root, ".git");
+  if (!existsSync(marker)) return undefined;
+  if (statSync(marker).isDirectory()) return marker;
+  const text = readFileSync(marker, "utf8").trim();
+  const match = /^gitdir:\s*(.+)$/.exec(text);
+  if (match === null) return undefined;
+  const target = match[1];
+  return target.startsWith("/") ? target : join(root, target);
+}
+function trioWorktreeHash() {
+  const gitDir = trioGitDirectory();
+  if (gitDir === undefined) return "";
+  const index = join(gitDir, "trio-gate-index");
+  rmSync(index, { force: true });
+  const env = { ...process.env, GIT_INDEX_FILE: index };
+  const added = spawnSync("git", ["add", "-A", "--", "."], { cwd: root, env, encoding: "utf8" });
+  if (added.status !== 0) {
+    rmSync(index, { force: true });
+    return "";
+  }
+  const tree = spawnSync("git", ["write-tree"], { cwd: root, env, encoding: "utf8" });
+  rmSync(index, { force: true });
+  return tree.status === 0 ? String(tree.stdout || "").trim() : "";
+}
+function trioGateStampPath() {
+  const gitDir = trioGitDirectory();
+  return gitDir === undefined ? undefined : join(gitDir, "trio-gate-pass");
+}
+const trioBuilderSide = process.env.TRIO_EVALUATOR !== "1";
+const trioStampAtStart = trioGateStampPath();
+if (trioBuilderSide && trioStampAtStart !== undefined) rmSync(trioStampAtStart, { force: true });
+
 const files = [];
 walk(root, files);
 {
@@ -2274,6 +2307,9 @@ try {
 
 if (trioVisualProblems.length > 0) fail([...new Set(trioVisualProblems)].join("\\n"));
 
+const trioPassedHash = trioWorktreeHash();
+const trioPassedStamp = trioGateStampPath();
+if (trioBuilderSide && trioPassedStamp !== undefined && trioPassedHash !== "") writeFileSync(trioPassedStamp, trioPassedHash + "\n");
 console.log("trio-product-gate: ok");
 `;
 }

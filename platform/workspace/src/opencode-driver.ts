@@ -379,11 +379,14 @@ export function createOpencodeDriver(
       let lastFailure = "Fix: the builder did not run.";
       let started = false;
       let previousClass: { failureClass: GateFailureClass; signature: string } | undefined;
+      let lastFeedback = false;
       for (let attempt = 1; attempt <= maxGateAttempts; attempt += 1) {
         const prompt =
           attempt === 1 || !started
             ? `${input.system}\n\n${input.brief}`
-            : `The deterministic gates failed. Read the raw failure output below, inspect the relevant files, and fix the cause.\n\n${lastFailure}`;
+            : lastFeedback
+              ? lastFailure
+              : `The deterministic gates failed. Read the raw failure output below, inspect the relevant files, and fix the cause.\n\n${lastFailure}`;
         const result = await runner({
           binary: executable,
           worktree: input.worktree,
@@ -398,10 +401,12 @@ export function createOpencodeDriver(
           return { ok: true, attempts: attempt, notes, lastFailure: "", toolTurns: attempt };
         }
         lastFailure = gate.output;
-        notes.push(`Attempt ${attempt}/${maxGateAttempts} failed: ${gate.output.slice(0, 2500)}`);
+        lastFeedback = gate.feedback === true;
+        notes.push(lastFeedback ? `Attempt ${attempt}/${maxGateAttempts} was refused before delivery: ${gate.output.slice(0, 2500)}` : `Attempt ${attempt}/${maxGateAttempts} failed: ${gate.output.slice(0, 2500)}`);
         if (gate.stop === true) {
           return { ok: false, attempts: attempt, notes, lastFailure, toolTurns: attempt };
         }
+        if (lastFeedback) continue;
         const failureClass = classifyGateFailure(gate.output);
         const current = { failureClass, signature: failureSignature(gate.output) };
         if (repeatedApproach(previousClass, current)) {
