@@ -195,6 +195,23 @@ test("merge without a deploy URL reports Merged to main, and with one reports li
         text: "Quality Assurance passed.",
         blocks: [{ kind: "option-card", payload: card }],
       });
+      const commit = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2";
+      const teamDir = join(dataDir, "teams", "team-a");
+      const proofDir = join(teamDir, "proof", commit);
+      mkdirSync(proofDir, { recursive: true });
+      const criterion = "The lookup page shows the result";
+      writeFileSync(join(proofDir, "journey.webm"), Buffer.from([0x1a, 0x45, 0xdf, 0xa3, ...Buffer.alloc(120, 2)]));
+      writeFileSync(join(proofDir, "ac1-desktop.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...Buffer.alloc(120, 1)]));
+      writeFileSync(join(proofDir, "ac1-390.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...Buffer.alloc(120, 1)]));
+      writeFileSync(join(proofDir, "manifest.json"), JSON.stringify({
+        commit,
+        commits: {},
+        criteria: [criterion],
+        recording: "journey.webm",
+        shots: [{ criterion, path: "/", desktop: "ac1-desktop.png", mobile: "ac1-390.png" }],
+        files: {},
+      }));
+      writeFileSync(join(teamDir, "proof", "task-" + taskId + ".json"), JSON.stringify({ commit, criteria: [criterion] }));
       const repo = deployed
         ? { name: "shop", repo: "example/shop", defaultBranch: "main", deployUrl: "https://shop.example.com" }
         : { name: "shop", repo: "example/shop", defaultBranch: "main" };
