@@ -516,12 +516,24 @@ export function ensureBaselineJourney(root: string): string[] {
   return written;
 }
 
+export function ensurePlaywrightIgnored(root: string): string[] {
+  const path = join(root, ".gitignore");
+  const before = existsSync(path) ? readFileSync(path, "utf8") : "";
+  const newline = String.fromCharCode(10);
+  const lines = new Set(before.split(newline).map((line) => line.trim()));
+  const missing = ["playwright-report/", "test-results/", "blob-report/", "playwright/.cache/"].filter((entry) => !lines.has(entry));
+  if (missing.length === 0) return [];
+  writeFileSync(path, before + (before !== "" && !before.endsWith(newline) ? newline : "") + missing.join(newline) + newline);
+  return [".gitignore"];
+}
+
 export function prepareMonorepoBaseline(root: string): string[] {
   if (!isTurboAppsMonorepo(root)) return [];
   const written: string[] = [];
   written.push(...stripScaffoldComments(root));
   written.push(...ensureApiHealthEndpoint(root));
   written.push(...ensureBaselineJourney(root));
+  written.push(...ensurePlaywrightIgnored(root));
   written.push(...ensureNextStandalone(root));
   written.push(...ensureMonorepoDockerfiles(root));
   written.push(...ensureLayoutCompliance(root));

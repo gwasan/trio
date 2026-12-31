@@ -345,6 +345,12 @@ function generatedTestChanged(root: string, rel: string): boolean {
 export function generatedTestProblems(root: string): string[] {
   const files: string[] = [];
   walkFiles(root, files);
+  const listed = spawnSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "-z"], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  if (listed.status === 0) {
+    const visible = new Set(String(listed.stdout).split(String.fromCharCode(0)).filter(Boolean));
+    const kept = files.filter((file) => visible.has(relative(root, file).split(String.fromCharCode(92)).join("/")));
+    files.splice(0, files.length, ...kept);
+  }
   const problems: string[] = [];
   const moduleType = packageUsesModuleType(root);
   const nextjs = isNextjsRepo(root);
@@ -932,6 +938,14 @@ function fail(message) {
 const root = process.cwd();
 const files = [];
 walk(root, files);
+{
+  const listed = spawnSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "-z"], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  if (listed.status === 0) {
+    const visible = new Set(String(listed.stdout).split(String.fromCharCode(0)).filter(Boolean));
+    const kept = files.filter((file) => visible.has(relative(root, file).replaceAll(String.fromCharCode(92), "/")));
+    files.splice(0, files.length, ...kept);
+  }
+}
 
 for (const file of files) {
   if (!/\\.(?:js|mjs|cjs)$/i.test(file)) continue;
