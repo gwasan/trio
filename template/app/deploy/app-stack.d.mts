@@ -1,3 +1,4 @@
+export const SMOKE_CHAT_MESSAGE: string;
 export function nextConfigSource(team: string, basePath: string): string;
 export function localAppTeams(root: string, teams: readonly string[]): string[];
 export function renderStack(input: {
@@ -10,6 +11,7 @@ export function renderStack(input: {
 }): { compose: string; caddyfile: string };
 export function smokeChecklist(teams: readonly string[], appTeams?: readonly string[]): string[];
 export function probeDeployment(input: {
+  passwords?: Record<string, string>;
   baseUrl: string;
   teams: readonly string[];
   appTeams?: readonly string[];

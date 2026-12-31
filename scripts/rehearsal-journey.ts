@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { SMOKE_CHAT_MESSAGE } from "../template/app/deploy/app-stack.mjs";
 import { docker, DOCKER, PASSWORDS, startRehearsal, TEAMS, type Rehearsal } from "./rehearse-release.ts";
 
 export type JourneyResult = { readonly ok: boolean; readonly lines: string[] };
@@ -184,7 +185,7 @@ export async function runJourney(rehearsal: Rehearsal): Promise<JourneyResult> {
   for (const team of TEAMS) {
     const login = await fetch(rehearsal.base + "/team/" + team + "/workspace", { headers: { authorization: auth(team) } });
     note(team + " login HTTP " + String(login.status), login.status === 200);
-    const goal = "Build the product shell and the pages for every team.";
+    const goal = SMOKE_CHAT_MESSAGE;
     const hello = await post(rehearsal.base, "/team/" + team + "/chat", { bot: "chief-of-staff", message: "Hello." }, team);
     note(team + " first chat HTTP " + String(hello.status), hello.status === 200);
     const charterDone = await pastCharter(rehearsal.base, team, hello.text);
@@ -258,7 +259,7 @@ export async function runBeforeCase(packDir: string): Promise<JourneyResult> {
     for (const team of TEAMS) {
       const hello = await post(rehearsal.base, "/team/" + team + "/chat", { bot: "chief-of-staff", message: "Hello." }, team);
       await pastCharter(rehearsal.base, team, hello.text);
-      const goal = await post(rehearsal.base, "/team/" + team + "/chat", { bot: "chief-of-staff", message: "Build the product shell and the pages for every team." }, team);
+      const goal = await post(rehearsal.base, "/team/" + team + "/chat", { bot: "chief-of-staff", message: SMOKE_CHAT_MESSAGE }, team);
       const reproduced = goal.status === 400 && goal.text.includes("ENOENT") && goal.text.includes(".trio-delivery");
       lines.push((reproduced ? "PASS " : "FAIL ") + "before case " + team + " shell goal after charter HTTP " + String(goal.status) + " " + goal.text.slice(0, 160).replace(/\s+/g, " "));
       if (!reproduced) ok = false;

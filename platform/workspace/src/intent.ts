@@ -9,6 +9,7 @@ export type Intent =
 const FEATURE = /\b(add|build|create|implement|fix|change|ship|feature|update)\b/i;
 const DELIVERY =
   /\b(?:open|file|log|raise|create)\b[\s\S]{0,48}\b(?:github\s+)?issues?\b|\b(?:grounded|engineering)\s+plan\b|\b(?:put together|draft|make|write)\b[\s\S]{0,40}\bplan\b|\bstart the first issue\b|\bkick off\b|\blet'?s go ahead\b|\bproceed with\b/i;
+const PLAN_REQUEST = /^(?:please\s+)?(?:plan|design)\s+\S/i;
 const START_WORK = /\blet'?s start with\b/i;
 const DESIGN_ASK =
   /\b(?:what .{0,80}(?:suggest|recommend)|would you suggest|how should|what do you think|which .{0,40}(?:model|endpoint|approach))\b/i;
@@ -69,7 +70,7 @@ export function classifyIntent(message: string, teams: readonly string[] = [], p
   if (REMEMBER.test(text)) return { kind: "remember", text: text.replace(REMEMBER, "").trim() || text };
   if (STATUS.test(text) && text.length < 80) return { kind: "status" };
   if (DESIGN_ASK.test(text) && !DELIVERY.test(text) && !FEATURE.test(text)) return { kind: "chat", request: text };
-  if (FEATURE.test(text) || DELIVERY.test(text) || START_WORK.test(text) || agreedAfterDesign(text, prior)) {
+  if (FEATURE.test(text) || PLAN_REQUEST.test(text) || DELIVERY.test(text) || START_WORK.test(text) || agreedAfterDesign(text, prior)) {
     return { kind: "feature", request: text };
   }
   return { kind: "chat", request: text };

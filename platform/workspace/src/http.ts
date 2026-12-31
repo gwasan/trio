@@ -260,8 +260,9 @@ async function smokeChat(input: {
       ...(provider === undefined ? {} : { provider }),
       actor: input.team,
     };
+    const previous = new Set(store.listMessages().map((item) => item.id));
     const result = await handleChat(ctx, bot, message);
-    const replies = result.messages.filter((item) => item.role === "assistant" && item.bot === "chief-of-staff");
+    const replies = result.messages.filter((item) => !previous.has(item.id) && item.role === "assistant" && item.bot === "chief-of-staff");
     const hasCard = (purpose: string): boolean => replies.some((item) => item.blocks.some((block) => block.kind === "option-card" && (block.payload as { purpose?: unknown }).purpose === purpose));
     const failed = replies.some((item) => item.text.startsWith("Fix: ") || item.blocks.some((block) => block.kind === "status" && (block.payload as { state?: unknown }).state === "planning-failed"));
     const plan = hasCard("plan") && !failed;
