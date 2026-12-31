@@ -1,8 +1,8 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { evidenceBytesMatch } from "../../gate/src/check-named-evidence.ts";
 import { parseSpec } from "../../gate/src/spec-front.ts";
@@ -184,7 +184,44 @@ function descendants(pid: number): Set<number> {
   return found;
 }
 
+function procPortOwnerPids(port: number): number[] | undefined {
+  if (process.platform !== "linux" || !existsSync("/proc/net/tcp")) return undefined;
+  const sockets = new Set<string>();
+  for (const table of ["/proc/net/tcp", "/proc/net/tcp6"]) {
+    if (!existsSync(table)) continue;
+    for (const line of readFileSync(table, "utf8").split("\n").slice(1)) {
+      const fields = line.trim().split(/\s+/);
+      const local = fields[1];
+      if (local === undefined || fields[3] !== "0A" || fields[9] === undefined) continue;
+      const localPort = Number.parseInt(local.split(":").at(-1) ?? "", 16);
+      if (localPort === port) sockets.add("socket:[" + fields[9] + "]");
+    }
+  }
+  const pids: number[] = [];
+  if (sockets.size === 0) return pids;
+  for (const entry of readdirSync("/proc")) {
+    if (!/^\d+$/.test(entry)) continue;
+    try {
+      for (const fd of readdirSync("/proc/" + entry + "/fd")) {
+        try {
+          if (sockets.has(readlinkSync("/proc/" + entry + "/fd/" + fd))) {
+            pids.push(Number(entry));
+            break;
+          }
+        } catch {
+          continue;
+        }
+      }
+    } catch {
+      continue;
+    }
+  }
+  return pids;
+}
+
 function portOwnerPids(port: number): number[] {
+  const proc = procPortOwnerPids(port);
+  if (proc !== undefined) return proc;
   const result = spawnSync("ss", ["-ltnpH", "sport = :" + String(port)], { encoding: "utf8" });
   const pids: number[] = [];
   for (const match of (result.stdout ?? "").matchAll(/pid=(\d+)/g)) pids.push(Number(match[1]));
@@ -293,11 +330,27 @@ export function findJourney(checkout: string, criterion: string): { readonly fil
   return undefined;
 }
 
+function playwrightDirectory(): string {
+  const here = dirname(fileURLToPath(import.meta.url));
+  let dir = here;
+  const candidates: string[] = [];
+  while (true) {
+    candidates.push(join(dir, "node_modules", "@playwright", "test"));
+    if (dirname(dir) === dir) break;
+    dir = dirname(dir);
+  }
+  for (const base of (process.env.NODE_PATH ?? "").split(":")) {
+    if (base !== "") candidates.push(join(base, "@playwright", "test"));
+  }
+  const found = candidates.find((candidate) => existsSync(join(candidate, "package.json")));
+  if (found === undefined) throw new Error("Fix: @playwright/test is not installed for proof capture.");
+  return realpathSync(found);
+}
+
 function linkPlaywright(checkout: string): string | undefined {
   const target = join(checkout, "node_modules", "@playwright", "test");
   if (existsSync(target)) return undefined;
-  const require = createRequire(import.meta.url);
-  const source = dirname(require.resolve("@playwright/test/package.json"));
+  const source = playwrightDirectory();
   const createdRoot = !existsSync(join(checkout, "node_modules"));
   mkdirSync(join(checkout, "node_modules", "@playwright"), { recursive: true });
   symlinkSync(source, target, "dir");
@@ -305,15 +358,13 @@ function linkPlaywright(checkout: string): string | undefined {
 }
 
 function playwrightEnv(): NodeJS.ProcessEnv {
-  const require = createRequire(import.meta.url);
-  const modules = dirname(dirname(require.resolve("@playwright/test/package.json")));
+  const modules = dirname(dirname(playwrightDirectory()));
   const existing = process.env.NODE_PATH;
-  return { ...process.env, NODE_PATH: existing === undefined || existing === "" ? modules : modules + ":" + existing };
+  return { ...process.env, NODE_PATH: existing === undefined || existing === "" ? modules : existing + ":" + modules };
 }
 
 function playwrightCli(): string {
-  const require = createRequire(import.meta.url);
-  return require.resolve("@playwright/test/cli");
+  return join(playwrightDirectory(), "cli.js");
 }
 
 function collectFiles(dir: string, suffix: string): string[] {
@@ -467,7 +518,7 @@ export async function captureDeliveryProof(input: {
   if (apiRoot !== undefined) ensureDependencies(apiRoot);
   const webBuild = buildProblem(webRoot, "website");
   if (webBuild !== undefined) return { ok: false, detail: webBuild };
-  if (apiRoot !== undefined) {
+  if (apiRoot !== undefined && packageRoot(apiRoot) !== packageRoot(webRoot)) {
     const apiBuild = buildProblem(apiRoot, "data service");
     if (apiBuild !== undefined) return { ok: false, detail: apiBuild };
   }

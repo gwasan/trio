@@ -7,6 +7,7 @@ import { test } from "node:test";
 
 import { captureDeliveryProof, proofProblems } from "../src/delivery-proof.ts";
 import type { TargetRepo } from "../src/schema.ts";
+import { bootProductHttp } from "../src/product-gate.ts";
 
 const criterion = "The home page shows Ready";
 const repo: TargetRepo = { name: "web", repo: "example/web", defaultBranch: "main", role: "frontend" };
@@ -107,5 +108,60 @@ test("a journey that asserts the right result passes proof at desktop and 390px"
     assert.deepEqual(proofProblems({ teamDir: built.teamDir, commit: built.commit, criteria: [criterion] }), []);
   } finally {
     rmSync(built.teamDir, { recursive: true, force: true });
+  }
+});
+
+test("a monorepo proves its website against its own data service", async () => {
+  const teamDir = mkdtempSync(join(tmpdir(), "trio-proof-monorepo-"));
+  const checkout = join(teamDir, "checkout", "example__web");
+  try {
+    const put = (rel: string, content: string) => {
+      mkdirSync(join(checkout, rel, ".."), { recursive: true });
+      writeFileSync(join(checkout, rel), content);
+    };
+    put("turbo.json", JSON.stringify({ tasks: {} }));
+    put("package.json", JSON.stringify({ name: "monorepo", private: true }));
+    for (const name of ["alpha-api", "alpha-web"]) {
+      put("apps/" + name + "/package.json", JSON.stringify({ name, private: true, type: "module", scripts: { start: "node server.mjs" } }));
+    }
+    put("apps/alpha-api/server.mjs", [
+      "import { createServer } from 'node:http';",
+      "createServer((_req, res) => {",
+      "  res.writeHead(200, { 'content-type': 'application/json' });",
+      "  res.end(JSON.stringify({ status: 'Ready' }));",
+      "}).listen(Number(process.env.PORT), '127.0.0.1');",
+    ].join("\n"));
+    put("apps/alpha-web/server.mjs", [
+      "import { createServer } from 'node:http';",
+      "createServer(async (req, res) => {",
+      "  const data = await (await fetch(process.env.API_URL ? process.env.API_URL + '/health' : 'data:application/json,' + encodeURIComponent(JSON.stringify({status:'Ready'})))).json();",
+      "  if (req.url === '/health') {",
+      "    res.writeHead(200, { 'content-type': 'application/json' });",
+      "    res.end(JSON.stringify(data));",
+      "    return;",
+      "  }",
+      "  res.writeHead(200, { 'content-type': 'text/html' });",
+      "  res.end('<html><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"></head><body><h1>' + data.status + '</h1></body></html>');",
+      "}).listen(Number(process.env.PORT), '127.0.0.1');",
+    ].join("\n"));
+    put("apps/alpha-web/tests/home.spec.ts", [
+      "import { expect, test } from '@playwright/test';",
+      "test('" + criterion + "', async ({ page }) => {",
+      "  await page.goto('/');",
+      "  await expect(page.getByRole('heading', { name: 'Ready' })).toBeVisible();",
+      "});",
+    ].join("\n"));
+    git(checkout, ["init", "-q"]);
+    git(checkout, ["config", "user.email", "proof@example.com"]);
+    git(checkout, ["config", "user.name", "Proof"]);
+    git(checkout, ["add", "."]);
+    git(checkout, ["commit", "-q", "-m", "product"]);
+    const commit = spawnSync("git", ["-C", checkout, "rev-parse", "HEAD"], { encoding: "utf8" }).stdout.trim();
+    const result = await captureDeliveryProof({ teamDir, commit, criteria: [criterion], repos: [{ name: "app", repo: "example/web", defaultBranch: "main", role: "fullstack" }] });
+    assert.equal(result.ok, true, result.detail);
+    const booted = await bootProductHttp(checkout);
+    assert.equal(booted.ok, true, booted.out);
+  } finally {
+    rmSync(teamDir, { recursive: true, force: true });
   }
 });

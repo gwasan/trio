@@ -524,6 +524,21 @@ function startCommand(root: string): { bin: string; args: string[] } | undefined
   for (const file of ["server.js", "src/server.js", "index.js", "src/index.js"]) {
     if (existsSync(join(root, file))) return { bin: "node", args: [file] };
   }
+  const apps = join(root, "apps");
+  if (existsSync(join(root, "turbo.json")) && existsSync(apps)) {
+    const names = readdirSync(apps).sort();
+    const ordered = [...names.filter((name) => name === "web" || name.endsWith("-web")), ...names.filter((name) => name !== "web" && !name.endsWith("-web"))];
+    for (const name of ordered) {
+      const appPkg = join(apps, name, "package.json");
+      if (!existsSync(appPkg)) continue;
+      try {
+        const pkg = JSON.parse(readFileSync(appPkg, "utf8")) as { scripts?: { start?: unknown } };
+        if (typeof pkg.scripts?.start === "string" && pkg.scripts.start.trim() !== "") return { bin: "npm", args: ["--prefix", join(apps, name), "start"] };
+      } catch {
+        continue;
+      }
+    }
+  }
   return undefined;
 }
 
@@ -1392,8 +1407,27 @@ async function waitFor(url) {
 }
 
 const port = await freePort();
+let liveRoot = root;
+try {
+  const rootPkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  if (!rootPkg.scripts || typeof rootPkg.scripts.start !== "string" || rootPkg.scripts.start.trim() === "") {
+    if (existsSync(join(root, "turbo.json")) && existsSync(join(root, "apps"))) {
+      const names = readdirSync(join(root, "apps")).sort();
+      const ordered = [...names.filter((name) => name === "web" || name.endsWith("-web")), ...names.filter((name) => name !== "web" && !name.endsWith("-web"))];
+      for (const name of ordered) {
+        const appPkg = join(root, "apps", name, "package.json");
+        if (!existsSync(appPkg)) continue;
+        const app = JSON.parse(readFileSync(appPkg, "utf8"));
+        if (app.scripts && typeof app.scripts.start === "string" && app.scripts.start.trim() !== "") {
+          liveRoot = join(root, "apps", name);
+          break;
+        }
+      }
+    }
+  }
+} catch {}
 const child = spawn("npm", ["start"], {
-  cwd: root,
+  cwd: liveRoot,
   env: { ...process.env, PORT: String(port) },
   stdio: "ignore",
   detached: true,

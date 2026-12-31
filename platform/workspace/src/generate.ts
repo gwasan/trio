@@ -1867,6 +1867,17 @@ export async function verifyGeneratedProduct(input: {
   readonly issues?: string;
   readonly team?: string;
 }): Promise<{ ok: boolean; out: string }> {
+  if (existsSync(join(input.root, "pnpm-lock.yaml")) && existsSync(join(input.root, "pnpm-workspace.yaml"))) {
+    const locked = spawnSync("pnpm", ["install", "--lockfile-only", "--ignore-scripts"], {
+      cwd: input.root,
+      encoding: "utf8",
+      timeout: 300_000,
+      env: { ...process.env, COREPACK_ENABLE_DOWNLOAD_PROMPT: "0" },
+    });
+    if (locked.status !== 0) {
+      return { ok: false, out: "Fix: could not write pnpm-lock.yaml with pnpm install --lockfile-only. " + String(locked.stdout ?? "") + String(locked.stderr ?? "") + (locked.error ? locked.error.message : "") };
+    }
+  }
   const booted = await bootProductHttp(input.root);
   if (!booted.ok) return booted;
   const missing = missingRequestedHexColours(input.root, input.title);
