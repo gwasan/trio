@@ -2,7 +2,7 @@
   "repository": "cursor/plugins",
   "path": "pstack",
   "branch": "main",
-  "commit": "6806285baa693aa11896f68bdb1b9d12d54ff779",
+  "commit": "bf0c7cd80abdbf7fe47b634978a7d1b4071f71a7",
   "skills": [
     "create-verification-skill",
     "maintain-verification-skill",
@@ -51,19 +51,19 @@
     {
       "path": ".opencode/skills/no-comments/SKILL.md",
       "source": "pstack/skills/no-comments/SKILL.md",
-      "sha256": "054a46f2662c725add02d9e0440d8dcb4351f3bd0afcf797acc22a501b527b54",
+      "sha256": "9cc934e7541c4db609deeb5fd4e5882c1a4d3956975b5ae1ee693ed340527b9b",
       "mode": "100644"
     },
     {
       "path": ".opencode/skills/principle-attack-the-premise/SKILL.md",
       "source": "pstack/skills/principle-attack-the-premise/SKILL.md",
-      "sha256": "831e916c540f4b6b720b7472aeea6e6ef93996655e36cc2517221f6f2081b480",
+      "sha256": "6a932884daad4aa189e9b5d1665226bbc75621d4d2a398fd4003bebd382f4599",
       "mode": "100644"
     },
     {
       "path": ".opencode/skills/principle-prove-it-works/SKILL.md",
       "source": "pstack/skills/principle-prove-it-works/SKILL.md",
-      "sha256": "3d6c482e341974cfcb8d19ebf66fb1d4274d8673af35e36d3c231a6aa9e03f25",
+      "sha256": "ec79a15025bac8d33d62011c54f3b612733fd2a024e623b531b3637aa75070e2",
       "mode": "100644"
     },
     {
