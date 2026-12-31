@@ -102,7 +102,7 @@ test("recorded missing proof blocks merge for that commit", () => {
 test("recorded repeated gate failure is the same class and produces a premise report", () => {
   const first = classifyGateFailure("Fix: apps/web/app/orders/nav.ts is outside team payments's owned paths (owned by orders).");
   const second = classifyGateFailure("Fix: apps/web/app/orders/page.tsx is outside team payments's owned paths (owned by orders).");
-  assert.equal(repeatedApproach(first, second), true);
+  assert.equal(repeatedApproach({ failureClass: first, signature: "nav" }, { failureClass: second, signature: "page" }), true);
   const report = premiseReport(first, recordedFailureClasses[0].recorded);
   assert.match(report, /Premise:/);
   assert.match(report, /Alternatives:/);

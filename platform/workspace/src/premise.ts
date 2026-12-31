@@ -77,5 +77,7 @@ export function repeatedApproach(
   previous: { readonly failureClass: GateFailureClass; readonly signature: string } | undefined,
   current: { readonly failureClass: GateFailureClass; readonly signature: string },
 ): boolean {
-  return previous !== undefined && previous.failureClass === current.failureClass && previous.signature === current.signature;
+  if (previous === undefined || previous.failureClass !== current.failureClass) return false;
+  if (current.failureClass === "other") return previous.signature === current.signature;
+  return true;
 }

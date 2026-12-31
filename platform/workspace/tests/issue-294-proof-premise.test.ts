@@ -121,7 +121,7 @@ test("two attempts that fail the same gate stop and report the premise", async (
     worktree: tmpdir(),
     system: "build",
     brief: "build",
-    converse: async () => ({ text: "", toolCalls: [] }),
+    converse: async () => ({ text: "", toolCalls: [], stopReason: "" }),
     evaluateGates: async () => ({ ok: false, output: failure }),
   });
   assert.equal(result.ok, false);
@@ -150,7 +150,7 @@ test("a different gate failure on the second attempt does not stop the premise c
     worktree: tmpdir(),
     system: "build",
     brief: "build",
-    converse: async () => ({ text: "", toolCalls: [] }),
+    converse: async () => ({ text: "", toolCalls: [], stopReason: "" }),
     evaluateGates: async (attempt) => ({ ok: false, output: failures[attempt - 1] ?? failures[2] ?? "" }),
   });
   assert.equal(result.attempts, 3);
