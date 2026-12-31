@@ -1,0 +1,17 @@
+{
+  "source": "fourth builder run from 8c914bb; rejected checkout and diagnosis-shell-4",
+  "recordedFailures": [
+    "Fix: axe-core found serious accessibility violations: color-contrast.",
+    "Fix: the shared <nav> does not link to these pages: /, /check-contact, /scam-alerts, /verify-message. Add every page to the shared navigation in app/layout.tsx."
+  ],
+  "expectedFailures": [
+    "color-contrast",
+    "landmark-no-duplicate-main",
+    "landmark-main-is-top-level",
+    "browser request to http://localhost:3001/health"
+  ],
+  "mustNotReport": [
+    "does not link to these pages",
+    "does not link to:"
+  ]
+}

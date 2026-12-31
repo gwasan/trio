@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import { bootProductHttp } from "../platform/workspace/src/product-gate.ts";
 import { preRunProductGate, prepareMonorepoBaseline } from "../platform/workspace/src/scaffold-prepare.ts";
+import { replayFourthBuilder } from "./replay-fourth-builder.ts";
 import { applyReplay, cloneBaseline, command, commitChanges, fixtureMetadata, removeClone, type ReplayName } from "./replay-builder.ts";
 
 function relevant(findings: string[]): string[] {
@@ -119,6 +120,9 @@ export async function rehearseBuilderReplays(baseline: string, output?: string) 
       removeClone(dir);
     }
   }
+  evidence["fourth-8c914bb"] = replayFourthBuilder(baseline);
+  save();
+  console.log("fourth-8c914bb replay: ok");
   return evidence;
 }
 

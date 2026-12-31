@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const fixtureDir = join(dirname(fileURLToPath(import.meta.url)), "../platform/workspace/tests/fixtures/builder-replays");
-export type ReplayName = "first-f44f177" | "second-8f14ba2";
+export type ReplayName = "first-f44f177" | "second-8f14ba2" | "fourth-8c914bb";
 
 export function command(cwd: string, name: string, args: string[], allowFailure = false): { status: number; out: string } {
   const result = spawnSync(name, args, { cwd, encoding: "utf8", timeout: 600000, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, TURBO_CONCURRENCY: "2", TURBO_UI: "false", COREPACK_ENABLE_DOWNLOAD_PROMPT: "0" } });
