@@ -471,3 +471,13 @@ These are not open-source libraries, and this repository does not call them:
 - The gate downloads gitleaks 8.30.1 (MIT) as a pinned linux x64 archive, checks its SHA-256, and scans the pull request diff. It is a check tool, not a runtime dependency.
 - Amazon Bedrock is named in configuration as the later model host. It is a hosted service. The model ids are data. The generated app signs one `Converse` request with Node's `node:crypto` (the Node.js licence). That signer is in this repository. It adds no package. The gate does not call Bedrock.
 - AWS Systems Manager Parameter Store (standard-tier `SecureString`) is the deploy-time store for a team's portal password. Helm and Compose record a secret id. The released runtime package declares `@aws-sdk/client-bedrock-runtime` for the agent runtime. The instance agent does not use that package. The gate does not call Parameter Store.
+
+## Releasing without GitHub Actions
+
+Pack the release into a folder, then run the local release gate:
+
+```sh
+pnpm release:gate <pack-folder> <evidence-folder> <previous-release-pack-folder>
+```
+
+To tag and publish after the release commit is merged, run pnpm release:publish <pack-folder> <previous-release-pack-folder>. It runs the same gate first and creates no tag and publishes nothing if the gate fails. On success it pushes the tag and creates the GitHub Release with the tarballs and both evidence files attached.
