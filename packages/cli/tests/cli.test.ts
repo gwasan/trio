@@ -533,7 +533,7 @@ test("upgrade moves apis and screens into apps and bumps the pin", async () => {
     assert.equal(dockerfile.includes("ignore-scripts"), false);
     assert.equal(readFileSync(join(dir, "CODEOWNERS"), "utf8"), "/apps/payments/api/ @gwasan\n/apps/payments/web/ @gwasan\n");
     assert.match(readFileSync(config, "utf8"), /trio: "0\.1\.0"/);
-    assert.match(readFileSync(workflow, "utf8"), /@v0\.1\.0/);
+    assert.match(readFileSync(workflow, "utf8"), /^    uses: gwasan\/trio\/\.github\/workflows\/gate-reusable\.yml@[0-9a-f]{40} \# v0\.1\.0$/m);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

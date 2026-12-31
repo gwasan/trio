@@ -1,7 +1,8 @@
 import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
-import { basename, dirname, join, posix } from "node:path";
+import { tmpdir } from "node:os";
+import { basename, dirname, isAbsolute, join, posix, resolve, sep } from "node:path";
 
-import { parse } from "yaml";
+import { parse, parseAllDocuments } from "yaml";
 
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
@@ -35,12 +36,25 @@ export function exactDependency(value: unknown, file: string, name?: string): bo
   if (EXACT.test(value) || value === "workspace:*") return true;
   if (value.startsWith("workspace:") && EXACT.test(value.slice(10))) return true;
   if ((value.startsWith("file:") || value.startsWith("link:")) && value.slice(5).length > 0) return true;
+  if (localTarball(value)) return true;
   if (/^github:[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#(?:[0-9a-f]{40}|v?\d+\.\d+\.\d+)$/.test(value)) return true;
   if (/^(?:git\+)?https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\.git)?#[0-9a-f]{40}$/.test(value)) return true;
   if (/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/releases\/download\/v\d+\.\d+\.\d+\/[A-Za-z0-9_.-]+\.tgz$/.test(value)) return true;
   return file === "template/app/package.json" && name === "trio" && value === "github:gwasan/trio#v__TRIO_VERSION__";
 }
 
+
+function localTarball(value: string): boolean {
+  if (/^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?\/[^\s?#]+\.tgz$/.test(value)) return true;
+  const path = value.startsWith("file:") ? value.slice(5) : value;
+  if (!isAbsolute(path) || !path.endsWith(".tgz")) return false;
+  const target = resolve(path);
+  return [tmpdir(), "/tmp", "/var/tmp"].some((base) => target.startsWith(resolve(base) + sep));
+}
+
+function prefix0(base: string): string {
+  return base === "" ? "" : base + "/";
+}
 
 function dockerProblems(file: string, text: string, embedded: boolean): string[] {
   const problems: string[] = [];
@@ -202,7 +216,7 @@ export function pinningProblems(root: string): string[] {
   }
 
   for (const base of ["", "template/app"]) {
-    if (base !== "" && !present.has(base + "/package.json")) continue;
+    if (!present.has(prefix0(base) + "package.json")) continue;
     const prefix = base === "" ? "" : base + "/";
     const npmrc = prefix + ".npmrc";
     const entries = present.has(npmrc)
@@ -261,7 +275,8 @@ export function pinningProblems(root: string): string[] {
     const tracked = workflowFile(file);
     if (name === "pnpm-lock.yaml") {
       try {
-        const lock: unknown = parse(readFileSync(join(root, file), "utf8"));
+        const documents = parseAllDocuments(readFileSync(join(root, file), "utf8")).map((document) => document.toJS() as unknown);
+        const lock = documents.find((document) => record(document) && record(document.importers));
         if (!record(lock) || !record(lock.importers)) {
           problems.push("Fix: " + file + " must contain pnpm workspace importers.");
           continue;

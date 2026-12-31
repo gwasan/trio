@@ -1,18 +1,18 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 
 import { parse, stringify } from "yaml";
 
 import { allowedSyncPath, isStale } from "../src/pstack.ts";
+import { createTempDir, deleteTempDir } from "../src/temp-dir.ts";
 import { repoRoot } from "../src/repo-root.ts";
 import { sharedMonorepoProblems } from "../src/shared-monorepo.ts";
 
 const trio = repoRoot(import.meta.url);
-const fixture = mkdtempSync(join(tmpdir(), "trio-operating-"));
+const fixture = createTempDir("trio-operating-");
 const tracked = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { cwd: trio, encoding: "utf8" })
   .split("\0")
   .filter(Boolean);
@@ -25,7 +25,7 @@ for (const file of new Set(tracked)) {
 }
 symlinkSync(join(trio, "node_modules"), join(fixture, "node_modules"), "dir");
 
-after(() => rmSync(fixture, { recursive: true, force: true }));
+after(() => deleteTempDir(fixture));
 
 function run(script: string): { status: number | null; output: string } {
   const args = ["--experimental-strip-types", join(fixture, "platform/gate/src", script)];
@@ -162,7 +162,7 @@ test("sync automation can change only vendored skills and detects stale pins aft
 });
 
 test("shared monorepo restriction is optional and rejects teams targeting other repositories", () => {
-  const root = mkdtempSync(join(tmpdir(), "trio-monorepo-"));
+  const root = createTempDir("trio-monorepo-");
   const put = (file: string, value: unknown): void => {
     mkdirSync(dirname(join(root, file)), { recursive: true });
     writeFileSync(join(root, file), stringify(value));
@@ -186,7 +186,7 @@ test("shared monorepo restriction is optional and rejects teams targeting other 
     put("trio.config.yaml", { teams: ["alpha"], sharedMonorepo: 3 });
     assert.match(sharedMonorepoProblems(root).join("\n"), /sharedMonorepo must be/);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    deleteTempDir(root);
   }
 });
 

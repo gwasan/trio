@@ -115,6 +115,32 @@ function installedTrioCommit(root: string): string | undefined {
   return envSha !== undefined && COMMIT.test(envSha) ? envSha : undefined;
 }
 
+function syncLockfileSpecifiers(dir: string, dependencies: Record<string, string> | undefined): void {
+  const file = join(dir, "pnpm-lock.yaml");
+  if (dependencies === undefined || !existsSync(file)) return;
+  const lines = readFileSync(file, "utf8").split("\n");
+  let inRoot = false;
+  let group = "";
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index] ?? "";
+    if (/^  \S/.test(line)) inRoot = line === "  .:";
+    if (!inRoot) continue;
+    const groupMatch = /^    (dependencies|devDependencies|optionalDependencies):$/.exec(line);
+    if (groupMatch !== null) {
+      group = groupMatch[1] ?? "";
+      continue;
+    }
+    if (/^    \S/.test(line)) group = "";
+    const nameMatch = /^      ['"]?([^'"]+)['"]?:$/.exec(line);
+    if (group === "" || nameMatch === null) continue;
+    const spec = dependencies[nameMatch[1] ?? ""];
+    const next = lines[index + 1];
+    if (spec === undefined || next === undefined || !/^        specifier: /.test(next)) continue;
+    lines[index + 1] = "        specifier: " + spec;
+  }
+  writeFileSync(file, lines.join("\n"));
+}
+
 function retargetLockfile(dir: string, commit: string): void {
   const file = join(dir, "pnpm-lock.yaml");
   if (!existsSync(file)) return;
@@ -331,6 +357,7 @@ export function createApp(
   } else {
     const commit = installedTrioCommit(trio);
     if (commit !== undefined) retargetLockfile(dir, commit);
+    syncLockfileSpecifiers(dir, pkg.dependencies);
   }
   console.log(`created ${dir} on trio ${version}`);
   return 0;

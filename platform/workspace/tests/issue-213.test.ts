@@ -431,9 +431,9 @@ ${JSON.stringify({ openapi: "3.0.3", paths: { "/health": { get: { responses: { "
   }
 });
 
-test("@a2a-js/sdk stays pinned at ^0.3.14", () => {
+test("@a2a-js/sdk stays pinned at 0.3.14", () => {
   const manifest = JSON.parse(
     readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../agent-runtime/package.json"), "utf8"),
   ) as { dependencies?: Record<string, string> };
-  assert.equal(manifest.dependencies?.["@a2a-js/sdk"], "^0.3.14");
+  assert.equal(manifest.dependencies?.["@a2a-js/sdk"], "0.3.14");
 });

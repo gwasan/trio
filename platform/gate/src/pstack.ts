@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+
+import { createTempDir, deleteTempDir } from "./temp-dir.ts";
 
 export const LOCK_PATH = ".opencode/pstack.lock.json";
 export const SKILLS_PATH = ".opencode/skills";
@@ -165,7 +166,7 @@ export class Upstream {
   private readonly dir: string;
 
   constructor(url = "https://github.com/" + UPSTREAM_REPO + ".git") {
-    this.dir = mkdtempSync(join(tmpdir(), "trio-pstack-"));
+    this.dir = createTempDir("trio-pstack-");
     this.run(["init", "--quiet"]);
     this.run(["remote", "add", "origin", url]);
   }
@@ -226,7 +227,7 @@ export class Upstream {
   }
 
   close(): void {
-    rmSync(this.dir, { recursive: true, force: true });
+    deleteTempDir(this.dir);
   }
 }
 
