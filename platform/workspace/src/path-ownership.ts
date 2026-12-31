@@ -440,12 +440,16 @@ export function pathOwnershipProblems(root: string, changedFiles?: readonly stri
   if (actor === undefined) {
     return ["Fix: " + PATH_OWNERSHIP_FILE + " declares path ownership, but the delivering team is unknown. Deliver on a trio/<team>/<id> branch or set TRIO_TEAM."];
   }
-  const known = config.teams.some((entry) => entry.team === actor) || config.sharedPaths.some((rule) => rule.owner === actor) || config.defaultOwner === actor;
+  const configuredTeams = (process.env.TRIO_TEAMS ?? "").split(",").map((part) => part.trim()).filter((part) => part !== "");
+  const staleOwner = (owner: string): boolean => configuredTeams.length > 0 && !configuredTeams.includes(owner);
+  const soleConfiguredActor = configuredTeams.length === 1 && configuredTeams[0] === actor;
+  const known = config.teams.some((entry) => entry.team === actor) || config.sharedPaths.some((rule) => rule.owner === actor) || config.defaultOwner === actor || configuredTeams.includes(actor);
   if (!known) {
     return ["Fix: team " + actor + " has no entry in " + PATH_OWNERSHIP_FILE + ". Add the team to the committed path ownership before delivering."];
   }
   const ownedPaths = config.teams.find((entry) => entry.team === actor)?.paths ?? [];
-  const peerTeams = config.teams.filter((entry) => entry.team !== actor);
+  const peerTeams = config.teams.filter((entry) => entry.team !== actor && !staleOwner(entry.team));
+  const staleDefault = config.defaultOwner !== undefined && staleOwner(config.defaultOwner);
   const problems: string[] = [];
   for (const changed of files) {
     if (isUnchangedGeneratedFile(root, config.defaultBranch ?? "main", changed)) continue;
@@ -456,10 +460,11 @@ export function pathOwnershipProblems(root: string, changedFiles?: readonly stri
       const owner = config.sharedPaths.find((rule) => globMatches(rule.path, changed))?.owner;
       if (owner !== undefined && owner === actor) continue;
       if (ownedPaths.some((pattern) => globMatches(pattern, changed))) continue;
+      if (soleConfiguredActor && (owner === undefined || staleOwner(owner))) continue;
       problems.push("Fix: " + changed + " is the committed path ownership configuration and team " + actor + " does not own it. Submit a cross-team request to change path ownership.");
       continue;
     }
-    const shared = config.sharedPaths.find((rule) => globMatches(rule.path, changed));
+    const shared = config.sharedPaths.find((rule) => globMatches(rule.path, changed) && !staleOwner(rule.owner));
     if (shared && shared.owner !== actor) {
       problems.push(
         "Fix: " +
@@ -492,7 +497,9 @@ export function pathOwnershipProblems(root: string, changedFiles?: readonly stri
       );
     } else if (config.defaultOwner !== undefined && config.defaultOwner === actor) {
       continue;
-    } else if (config.defaultOwner !== undefined) {
+    } else if (soleConfiguredActor && (config.defaultOwner === undefined || staleDefault)) {
+      continue;
+    } else if (config.defaultOwner !== undefined && !staleDefault) {
       problems.push(
         "Fix: " +
           changed +

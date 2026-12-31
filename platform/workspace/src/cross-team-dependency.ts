@@ -153,12 +153,20 @@ export function loadTeamScope(
     if (ownership.defaultOwner !== undefined && ownership.defaultOwner !== "") defaultOwner = ownership.defaultOwner;
   }
 
+  const configured = new Set<string>();
+  for (const root of roots) {
+    if (root === undefined || root === "" || !isDir(root)) continue;
+    if (!existsSync(join(root, "config/teams")) && !existsSync(join(root, "trio.config.yaml"))) continue;
+    for (const name of loadConfiguredTeams(root)) configured.add(name);
+  }
+  const configuredOwner = (name: string): boolean => configured.size === 0 || configured.has(name);
+
   for (const root of roots) {
     if (root === undefined || root === "" || !isDir(root)) continue;
     const committed = readCommittedOwnership(root);
-    for (const owner of committed.teams) add(owner.team, owner.paths);
-    for (const rule of committed.sharedPaths) shared.set(rule.path, rule);
-    if (defaultOwner === undefined && committed.defaultOwner !== undefined) defaultOwner = committed.defaultOwner;
+    for (const owner of committed.teams) if (configuredOwner(owner.team)) add(owner.team, owner.paths);
+    for (const rule of committed.sharedPaths) if (configuredOwner(rule.owner)) shared.set(rule.path, rule);
+    if (defaultOwner === undefined && committed.defaultOwner !== undefined && configuredOwner(committed.defaultOwner)) defaultOwner = committed.defaultOwner;
     if (existsSync(join(root, "config/teams"))) {
       for (const name of loadConfiguredTeams(root)) {
         for (const repo of loadTargetRepos(root, name)) {
