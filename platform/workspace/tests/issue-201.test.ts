@@ -8,6 +8,9 @@ import { test } from "node:test";
 import type { ModelProvider } from "../../model-provider/src/index.ts";
 import { githubIssueBody, githubIssueTitle, runEngineer } from "../src/delivery.ts";
 import { generateProduct, runTests } from "../src/generate.ts";
+import "./fixture-browser-checkers.ts";
+
+process.env.TRIO_BUILDER_DRIVER = "tool-loop";
 
 function git(cwd: string, ...args: string[]): string {
   const identity = ["-c", "user.name=seed", "-c", "user.email=seed@localhost"];

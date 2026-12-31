@@ -7,6 +7,9 @@ import { delimiter, join } from "node:path";
 import { test } from "node:test";
 
 import { runEngineer } from "../src/delivery.ts";
+import "./fixture-browser-checkers.ts";
+
+process.env.TRIO_BUILDER_DRIVER = "tool-loop";
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", ["-c", "user.name=seed", "-c", "user.email=seed@localhost", ...args], { cwd, encoding: "utf8" }).trim();

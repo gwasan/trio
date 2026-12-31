@@ -225,8 +225,8 @@ function trioOnlyGitignoreChange(root: string): boolean {
       break;
     }
   }
-  const beforeLines = new Set(before.split("\\n").map((line) => line.trim()));
-  const currentLines = new Set(current.split("\\n").map((line) => line.trim()));
+  const beforeLines = new Set(before.split("\n").map((line) => line.trim()));
+  const currentLines = new Set(current.split("\n").map((line) => line.trim()));
   for (const line of beforeLines) if (line !== "" && !currentLines.has(line)) return false;
   for (const line of currentLines) {
     if (line === "" || beforeLines.has(line)) continue;

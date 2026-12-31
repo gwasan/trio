@@ -18,6 +18,9 @@ import { checkoutAllowsContractWrites, refreshRepoMemory } from "../src/memory-r
 import { draftEngineeringBrief } from "../src/planning.ts";
 import { indexRepository } from "../src/repo-index.ts";
 import { optionCardSchema } from "../src/schema.ts";
+import "./fixture-browser-checkers.ts";
+
+process.env.TRIO_BUILDER_DRIVER = "tool-loop";
 
 process.env.TRIO_DELIVERY_MODE = "local";
 

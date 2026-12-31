@@ -19,6 +19,7 @@ import {
   preparePathOwnership,
 } from "../src/path-ownership.ts";
 import { attachProductGate } from "../src/product-gate.ts";
+import "./fixture-browser-checkers.ts";
 
 const git = (cwd: string, ...args: string[]): string =>
   execFileSync("git", ["-c", "user.name=seed", "-c", "user.email=seed@localhost", ...args], { cwd, encoding: "utf8" }).trim();

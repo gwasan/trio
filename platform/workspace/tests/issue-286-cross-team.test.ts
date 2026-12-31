@@ -23,6 +23,8 @@ import { handleChat, handleSelect, type EngineContext } from "../src/engine.ts";
 import { changedSinceSnapshot, checkoutFileSnapshot, restoreBaseline } from "../src/generate.ts";
 import { generateWorkspaceProducts } from "../src/generate-products.ts";
 import { optionCardSchema, type OptionCard } from "../src/schema.ts";
+import "./fixture-browser-checkers.ts";
+import { readGateStamp, worktreeTreeHash, writeGateStamp } from "../src/gate-stamp.ts";
 
 process.env.TRIO_DELIVERY_MODE = "local";
 process.env.TRIO_BUILDER_DRIVER = "tool-loop";
@@ -75,7 +77,7 @@ function workspace(): string {
 
 type Write = { readonly path: string; readonly content: string };
 
-function builderProvider(plan: unknown, writes: readonly (readonly Write[])[], prompts: string[]): ModelProvider {
+function builderProvider(plan: unknown, writes: readonly (readonly Write[])[], prompts: string[], stampRoot?: string): ModelProvider {
   let turn = 0;
   let attempt = 0;
   return {
@@ -90,8 +92,14 @@ function builderProvider(plan: unknown, writes: readonly (readonly Write[])[], p
         return {
           text: "",
           stopReason: "tool_use",
-          toolCalls: files.map((file, index) => ({ id: "w" + String(index), name: "write_file", input: { path: file.path, content: file.content } })),
+          toolCalls: files.map((file, index) => ({ id: "w" + String(index), name: "write_file", input: { path: file.path, content: file.content } })), 
         };
+      }
+      if (stampRoot !== undefined) {
+        const tree = worktreeTreeHash(stampRoot);
+        writeGateStamp(stampRoot, tree);
+        assert.notEqual(tree, "");
+        assert.equal(readGateStamp(stampRoot), tree);
       }
       attempt += 1;
       return { text: "done", toolCalls: [], stopReason: "end_turn" };
@@ -199,7 +207,7 @@ test("#286 platform shell plan stays in scope and each context team receives and
               },
             ],
           ],
-          prompts,
+          prompts, repo,
         ),
       );
       await handleChat(ctx, "chief-of-staff", "What is next for my team?");
@@ -364,7 +372,7 @@ test("#286 unrelated delivery does not close pending incoming cross-team request
             },
           ],
         ],
-        unrelatedPrompts,
+        unrelatedPrompts, repo,
       ),
     );
     await handleChat(alphaUnrelated, "chief-of-staff", "Add an alpha unit test");
@@ -390,7 +398,7 @@ test("#286 unrelated delivery does not close pending incoming cross-team request
             },
           ],
         ],
-        fulfillingPrompts,
+        fulfillingPrompts, repo,
       ),
     );
     await handleChat(alphaFulfil, "chief-of-staff", "Build the alpha nav entry and page");

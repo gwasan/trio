@@ -2122,9 +2122,6 @@ async function generateProductWithToolLoop(input: {
     .filter((line) => line !== "")
     .join("\n\n");
   const evaluateGates = async (): Promise<GateEvaluation> => {
-    const earlyStamp = deliveryStampProblem(input.checkout);
-    if (earlyStamp !== undefined) return { ok: false, feedback: true, output: earlyStamp };
-    ensureTurborepoTestSetup(input.checkout);
     const changedNow = changedSinceSnapshot(input.checkout, baseline);
     const emptyProblems = emptyDeliveryProblems(input.checkout);
     const contractProblems = [...siblingContractProblems(input.checkout), ...pathOwnershipProblems(input.checkout, undefined, input.team)];
@@ -2141,6 +2138,9 @@ async function generateProductWithToolLoop(input: {
     if (emptyProblems.length > 0 || contractProblems.length > 0) {
       return { ok: false, output: [...emptyProblems, ...contractProblems].join("\n") };
     }
+    const stampProblem = deliveryStampProblem(input.checkout);
+    if (stampProblem !== undefined) return { ok: false, feedback: true, output: stampProblem };
+    ensureTurborepoTestSetup(input.checkout);
     for (const path of changedNow) written.add(path);
     const changedFiles = changedNow
       .filter((path) => existsSync(join(input.checkout, path)))
@@ -2216,8 +2216,6 @@ async function generateProductWithToolLoop(input: {
       team: input.team,
     });
     if (!verified.ok) return { ok: false, output: verified.out };
-    const stampProblem = deliveryStampProblem(input.checkout);
-    if (stampProblem !== undefined) return { ok: false, feedback: true, output: stampProblem };
     return { ok: true, output: `${tested.out}\n${verified.out}` };
   };
   const driver = selectBuilderDriver(driverName);
