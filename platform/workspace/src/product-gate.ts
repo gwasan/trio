@@ -1043,6 +1043,7 @@ for (const file of files) {
   if (checked.status !== 0) fail("Fix: " + relative(root, file) + " failed node --check.");
 }
 
+const commentProblems = [];
 for (const file of files) {
   if (!/\\.(?:js|mjs|cjs|ts|tsx)$/i.test(file)) continue;
   const rel = relative(root, file).replaceAll("\\\\", "/");
@@ -1050,10 +1051,18 @@ for (const file of files) {
   if (SECRET.test(text)) fail("Fix: " + rel + " contains a hardcoded secret.");
   if (rel === "next-env.d.ts" || rel.endsWith("/next-env.d.ts")) continue;
   const comments = commentsIn(text);
+  let searchFrom = 0;
   for (const raw of comments) {
-    if (!commentAllowed(raw)) fail("Fix: " + rel + " has a comment. Only an external http:// or https:// URL may stay.");
+    const at = text.indexOf(raw, searchFrom);
+    if (at >= 0) searchFrom = at + raw.length;
+    if (!commentAllowed(raw)) {
+      const line = at < 0 ? 1 : text.slice(0, at).split(String.fromCharCode(10)).length;
+      const snippet = raw.replace(/\\s+/g, " ").trim().slice(0, 120);
+      commentProblems.push("Fix: " + rel + ":" + line + " has a comment: " + snippet + ". Remove this comment. Only an external http:// or https:// URL may stay.");
+    }
   }
 }
+if (commentProblems.length > 0) fail(commentProblems.join(String.fromCharCode(10)));
 
 function checkDockerfileText(rel, text) {
   if (!/^\\s*FROM\\s+\\S+/m.test(text) || !/^\\s*(?:CMD|ENTRYPOINT)\\s+/m.test(text)) {
