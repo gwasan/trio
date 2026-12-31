@@ -108,6 +108,7 @@ genericNames();
 testProbe("b", "a missing route not named after any team stops after 1 attempt", "platform/workspace/tests/issue-286-cross-team.test.ts", "missing backend routes not named after teams");
 testProbe("d", "a docs-only team gets no page or nav requests", "platform/workspace/tests/issue-286-cross-team.test.ts", "non-page team");
 testProbe("h", "a hand edit to the generated gate script with a recomputed stamp is stopped", "platform/workspace/tests/issue-289-generated-gate-files.test.ts", "recomputed stamp");
+testProbe("i", "a gate script generated for a different stack is stopped", "platform/workspace/tests/issue-289-generated-gate-files.test.ts", "different stack");
 testProbe("e", "malformed shared state fails closed", "platform/workspace/tests/issue-286-cross-team.test.ts", "malformed cross-team-requests.json fails closed");
 packageModes();
 journey();

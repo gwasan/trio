@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 
 import { pathOwnershipProblems, preparePathOwnership } from "../src/path-ownership.ts";
-import { attachProductGate } from "../src/product-gate.ts";
+import { attachProductGate, productGateScript } from "../src/product-gate.ts";
 
 const git = (cwd: string, ...args: string[]): string =>
   execFileSync("git", ["-c", "user.name=seed", "-c", "user.email=seed@localhost", ...args], { cwd, encoding: "utf8" }).trim();
@@ -89,6 +89,23 @@ test("#289 a hand edit to the gate script with a recomputed stamp is still stopp
     writeFileSync(path, forged);
     const problems = pathOwnershipProblems(repo, undefined, "alpha");
     assert.equal(problems.some((line) => line.includes("scripts/trio-product-gate.mjs") && line.includes("delta")), true, problems.join("\n"));
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("#289 a gate script generated for a different stack is stopped", () => {
+  const repo = seededRepo();
+  try {
+    attachProductGate(repo, "node");
+    write(repo, "scripts/trio-product-gate.mjs", productGateScript("nextjs"));
+    const problems = pathOwnershipProblems(repo, undefined, "alpha");
+    assert.equal(problems.some((line) => line.includes("scripts/trio-product-gate.mjs") && line.includes("delta")), true, problems.join("\n"));
+    write(repo, "scripts/trio-product-gate.mjs", productGateScript("nestjs"));
+    const nest = pathOwnershipProblems(repo, undefined, "alpha");
+    assert.equal(nest.some((line) => line.includes("scripts/trio-product-gate.mjs") && line.includes("delta")), true, nest.join("\n"));
+    write(repo, "scripts/trio-product-gate.mjs", productGateScript("node"));
+    assert.deepEqual(pathOwnershipProblems(repo, undefined, "alpha"), []);
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }

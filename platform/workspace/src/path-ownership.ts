@@ -1,5 +1,6 @@
 import { frontendContextTestPaths } from "./journey-locations.ts";
 import { loadProductPolicyFile, type QualityTools } from "./policy.ts";
+import { resolveStackAdapter } from "./adapters/index.ts";
 import { productGateScript, workflowText } from "./product-gate.ts";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
@@ -412,7 +413,7 @@ function isUnchangedGeneratedFile(root: string, defaultBranch: string, file: str
     return generatedPackageJson(base) === current;
   }
   if (file === "scripts/trio-product-gate.mjs") {
-    return ["node", "nextjs", "nestjs"].some((stack) => productGateScript(stack) === current);
+    return productGateScript(resolveStackAdapter(undefined, root).id) === current;
   }
   if (file === ".github/workflows/trio-product-gate.yml") return generatedWorkflowTexts(root).includes(current);
   return false;
