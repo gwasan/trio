@@ -10,7 +10,7 @@ import { resolveStackAdapter } from "./adapters/index.ts";
 import { journeyLocationsSource } from "./journey-locations.ts";
 import { turborepoCharterEntries } from "./turborepo-layout.ts";
 import { loadProductPolicyFile, type QualityTools } from "./policy.ts";
-import { isTurboAppsMonorepo } from "./monorepo-apps.ts";
+import { affectedDeployableApps, isTurboAppsMonorepo } from "./monorepo-apps.ts";
 
 const HARDCODED_PORT = /(?:listen\s*\(\s*(?:3000|8080)\b)|(?::(?:3000|8080)\b)|(?:PORT\s*(?:\|\||\?\?|=)\s*(?:3000|8080)\b)/;
 const HARDCODED_PORT_3002 = /(?:listen\s*\(\s*3002\b)|(?::3002\b)|(?:PORT\s*(?:\|\||\?\?|=)\s*['"]?3002\b)|(?:['"]-p['"]\s*,\s*['"]?3002\b)|(?:-p\s+3002\b)/;
@@ -559,7 +559,100 @@ async function waitForHttp(url: string, timeoutMs: number, stopped: () => boolea
   return last;
 }
 
+
+async function healthJsonOk(port: number): Promise<boolean> {
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/health`, { redirect: "manual" });
+    if (response.status !== 200) return false;
+    const body = (await response.json()) as { status?: unknown };
+    return typeof body.status === "string" && body.status !== "";
+  } catch {
+    return false;
+  }
+}
+
+async function bootOneProduct(root: string, label: string): Promise<{ ok: boolean; out: string }> {
+  const command = startCommand(root);
+  if (command === undefined) return { ok: false, out: `Fix: ${label} has no start script or server module to boot.` };
+  const port = await freePort();
+  const bootEnv: NodeJS.ProcessEnv = { ...childEnv(), PORT: String(port) };
+  delete bootEnv.NODE_ENV;
+  const child = spawn(command.bin, command.args, {
+    cwd: root,
+    env: bootEnv,
+    stdio: ["ignore", "pipe", "pipe"],
+    detached: process.platform !== "win32",
+  });
+  const spawnState: { message?: string } = {};
+  child.on("error", (error) => {
+    spawnState.message = error.message;
+  });
+  const stop = (): void => {
+    if (child.pid === undefined) return;
+    try {
+      process.kill(-child.pid, "SIGTERM");
+    } catch {
+      try {
+        child.kill("SIGTERM");
+      } catch {
+        return;
+      }
+    }
+  };
+  try {
+    const home = await waitForHttp(`http://127.0.0.1:${port}/`, 30_000, () => spawnState.message !== undefined);
+    if (spawnState.message !== undefined) {
+      return { ok: false, out: `Fix: failed to start ${label}: ${spawnState.message}` };
+    }
+    const health = await waitForHttp(`http://127.0.0.1:${port}/health`, 5_000, () => spawnState.message !== undefined);
+    const homeResponse = home === 0 ? undefined : await fetch(`http://127.0.0.1:${port}/`, { redirect: "manual" });
+    const homeType = homeResponse?.headers.get("content-type") ?? "";
+    const homeBody = homeResponse === undefined ? "" : await homeResponse.text();
+    const htmlHome = home === 200 && (/text\/html/i.test(homeType) || /<!doctype html|<html[\s>]/i.test(homeBody));
+    const jsonHealth = await healthJsonOk(port);
+    if (!jsonHealth && !htmlHome) {
+      return { ok: false, out: `Fix: ${label} live boot expected GET /health JSON with a status string, or HTTP 200 HTML on GET / for a web app. Got GET / ${home} and GET /health ${health}.` };
+    }
+    if (htmlHome) {
+      const icon = await fetch(`http://127.0.0.1:${port}/favicon.ico`, { redirect: "manual" });
+      if (icon.status >= 400) {
+        return { ok: false, out: "Fix: Serve HTTP 204 for GET /favicon.ico" };
+      }
+      if (!/<meta\s+name=["']viewport["']\s+content=["']width=device-width,\s*initial-scale=1["']/i.test(homeBody)) {
+        return { ok: false, out: 'Fix: HTML products must include <meta name="viewport" content="width=device-width, initial-scale=1">.' };
+      }
+    }
+    if (jsonHealth) return { ok: true, out: `${label}: GET /health HTTP 200 JSON` };
+    return { ok: true, out: `${label}: GET / HTTP 200 HTML` };
+  } finally {
+    stop();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    if (child.pid !== undefined) {
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch {
+        try {
+          child.kill("SIGKILL");
+        } catch {
+        }
+      }
+    }
+  }
+}
+
 export async function bootProductHttp(root: string): Promise<{ ok: boolean; out: string }> {
+  const apps = affectedDeployableApps(root);
+  if (apps.length > 0) {
+    const outputs: string[] = [
+      "Health rule: GET /health must return HTTP 200 JSON with a status string. A web app whose GET / returns HTTP 200 HTML may use that page when /health is missing. An API app must expose GET /health.",
+    ];
+    for (const app of apps) {
+      const booted = await bootOneProduct(join(root, app.dir), app.dir);
+      if (!booted.ok) return booted;
+      outputs.push(booted.out);
+    }
+    return { ok: true, out: outputs.join("\n") };
+  }
   const command = startCommand(root);
   if (command === undefined) return { ok: false, out: "Fix: no start script or server module is available to boot." };
   const port = await freePort();
@@ -855,12 +948,12 @@ for (const file of files) {
 }
 
 function checkDockerfileText(rel, text) {
-  if (!/^\s*FROM\s+\S+/m.test(text) || !/^\s*(?:CMD|ENTRYPOINT)\s+/m.test(text)) {
+  if (!/^\\s*FROM\\s+\\S+/m.test(text) || !/^\\s*(?:CMD|ENTRYPOINT)\\s+/m.test(text)) {
     fail("Fix: " + rel + " must contain FROM and CMD or ENTRYPOINT.");
   }
-  const dockerUser = /^\s*USER\s+(\S+)/im.exec(text)?.[1] ?? "";
+  const dockerUser = /^\\s*USER\\s+(\\S+)/im.exec(text)?.[1] ?? "";
   if (dockerUser === "" || /^(?:root|0)$/i.test(dockerUser)) fail("Fix: " + rel + " must switch to a non-root USER.");
-  if (!/^\s*HEALTHCHECK\s+/im.test(text)) fail("Fix: " + rel + " must contain HEALTHCHECK.");
+  if (!/^\\s*HEALTHCHECK\\s+/im.test(text)) fail("Fix: " + rel + " must contain HEALTHCHECK.");
 }
 
 const monorepoDeployables = deployableApps(root);
@@ -870,7 +963,7 @@ if (monorepoDeployables.length > 0) {
     if (!existsSync(appDocker)) fail("Fix: " + app.dockerfile + " is missing. This repository is a Turborepo with apps/*. Put a Dockerfile in each deployable app, using turbo prune " + app.packageName + " --docker, and build it from the repository root with docker build -f " + app.dockerfile + " . Do not add a root Dockerfile.");
     const appDockerText = readFileSync(appDocker, "utf8");
     checkDockerfileText(app.dockerfile, appDockerText);
-    if (!/turbo\s+prune\s+/.test(appDockerText)) fail("Fix: " + app.dockerfile + " must use turbo prune " + app.packageName + " --docker, as in the Turborepo with-docker example.");
+    if (!/turbo\\s+prune\\s+/.test(appDockerText)) fail("Fix: " + app.dockerfile + " must use turbo prune " + app.packageName + " --docker, as in the Turborepo with-docker example.");
   }
 } else {
   const docker = join(root, "Dockerfile");
@@ -1402,13 +1495,13 @@ if (!dockerReady) {
     for (const app of dockerApps) {
       const tag = "trio-product-gate:" + Date.now() + "-" + app.packageName.replace(/[^a-z0-9_.-]/gi, "-");
       const built = spawnSync("docker", ["build", "-f", app.dockerfile, "-t", tag, "."], { cwd: root, encoding: "utf8", timeout: 300000 });
-      if (built.status !== 0) fail("Fix: docker build -f " + app.dockerfile + " failed.\n" + String(built.stdout || "") + String(built.stderr || ""));
+      if (built.status !== 0) fail("Fix: docker build -f " + app.dockerfile + " failed.\\n" + String(built.stdout || "") + String(built.stderr || ""));
       spawnSync("docker", ["rmi", "-f", tag], { encoding: "utf8" });
     }
   } else {
     const tag = "trio-product-gate:" + Date.now();
     const built = spawnSync("docker", ["build", "-t", tag, "."], { cwd: root, encoding: "utf8", timeout: 300000 });
-    if (built.status !== 0) fail("Fix: docker build failed.\n" + String(built.stdout || "") + String(built.stderr || ""));
+    if (built.status !== 0) fail("Fix: docker build failed.\\n" + String(built.stdout || "") + String(built.stderr || ""));
     spawnSync("docker", ["rmi", "-f", tag], { encoding: "utf8" });
   }
 }
@@ -1439,24 +1532,38 @@ async function waitFor(url) {
 
 const port = await freePort();
 let liveRoot = root;
-try {
-  const rootPkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-  if (!rootPkg.scripts || typeof rootPkg.scripts.start !== "string" || rootPkg.scripts.start.trim() === "") {
-    if (existsSync(join(root, "turbo.json")) && existsSync(join(root, "apps"))) {
-      const names = readdirSync(join(root, "apps")).sort();
-      const ordered = [...names.filter((name) => name === "web" || name.endsWith("-web")), ...names.filter((name) => name !== "web" && !name.endsWith("-web"))];
-      for (const name of ordered) {
-        const appPkg = join(root, "apps", name, "package.json");
-        if (!existsSync(appPkg)) continue;
-        const app = JSON.parse(readFileSync(appPkg, "utf8"));
-        if (app.scripts && typeof app.scripts.start === "string" && app.scripts.start.trim() !== "") {
-          liveRoot = join(root, "apps", name);
-          break;
+const bootApps = affectedDeployableApps(root);
+const healthRule = "Health rule: GET /health must return HTTP 200 JSON with a status string. A web app whose GET / returns HTTP 200 HTML may use that page when /health is missing. An API app must expose GET /health.";
+if (bootApps.length > 0) {
+  console.log("trio-product-gate: " + healthRule);
+  const ordered = [...bootApps.filter((app) => app.dir === "apps/web" || app.dir.endsWith("-web")), ...bootApps.filter((app) => app.dir !== "apps/web" && !app.dir.endsWith("-web"))];
+  const primary = ordered[0];
+  if (primary === undefined) fail("Fix: no deployable app is available to boot.");
+  liveRoot = join(root, primary.dir);
+  const primaryPkg = JSON.parse(readFileSync(join(liveRoot, "package.json"), "utf8"));
+  if (!primaryPkg.scripts || typeof primaryPkg.scripts.start !== "string" || primaryPkg.scripts.start.trim() === "") {
+    fail("Fix: " + primary.dir + " has no start script.");
+  }
+} else {
+  try {
+    const rootPkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+    if (!rootPkg.scripts || typeof rootPkg.scripts.start !== "string" || rootPkg.scripts.start.trim() === "") {
+      if (existsSync(join(root, "turbo.json")) && existsSync(join(root, "apps"))) {
+        const names = readdirSync(join(root, "apps")).sort();
+        const ordered = [...names.filter((name) => name === "web" || name.endsWith("-web")), ...names.filter((name) => name !== "web" && !name.endsWith("-web"))];
+        for (const name of ordered) {
+          const appPkg = join(root, "apps", name, "package.json");
+          if (!existsSync(appPkg)) continue;
+          const app = JSON.parse(readFileSync(appPkg, "utf8"));
+          if (app.scripts && typeof app.scripts.start === "string" && app.scripts.start.trim() !== "") {
+            liveRoot = join(root, "apps", name);
+            break;
+          }
         }
       }
     }
-  }
-} catch {}
+  } catch {}
+}
 const child = spawn("npm", ["start"], {
   cwd: liveRoot,
   env: { ...process.env, PORT: String(port) },
@@ -1466,7 +1573,21 @@ const child = spawn("npm", ["start"], {
 try {
   const home = await waitFor("http://127.0.0.1:" + port + "/");
   const health = await waitFor("http://127.0.0.1:" + port + "/health");
-  if (home !== 200 || health !== 200) fail("Fix: live boot expected HTTP 200 on GET / and GET /health.");
+  let primaryHtml = false;
+  if (bootApps.length > 0) {
+    const homeResponseEarly = home === 0 ? undefined : await fetch("http://127.0.0.1:" + port + "/");
+    const homeTypeEarly = homeResponseEarly ? (homeResponseEarly.headers.get("content-type") ?? "") : "";
+    const homeBodyEarly = homeResponseEarly ? await homeResponseEarly.text() : "";
+    primaryHtml = home === 200 && (/text\\/html/i.test(homeTypeEarly) || /<!doctype html|<html[\\s>]/i.test(homeBodyEarly));
+    let jsonHealth = false;
+    if (health === 200) {
+      try {
+        const healthBody = await (await fetch("http://127.0.0.1:" + port + "/health")).json();
+        jsonHealth = typeof healthBody.status === "string" && healthBody.status !== "";
+      } catch {}
+    }
+    if (!jsonHealth && !primaryHtml) fail("Fix: live boot expected GET /health JSON with a status string, or HTTP 200 HTML on GET / for a web app. " + healthRule);
+  } else if (home !== 200 || health !== 200) fail("Fix: live boot expected HTTP 200 on GET / and GET /health.");
   const homeResponse = await fetch("http://127.0.0.1:" + port + "/");
   const homeType = homeResponse.headers.get("content-type") ?? "";
   const homeBody = await homeResponse.text();
@@ -1652,15 +1773,17 @@ try {
     }
   }
   if (wiringProblems.length > 0) fail([...new Set(wiringProblems)].join("\\n"));
-  const healthResponse = await fetch("http://127.0.0.1:" + port + "/health");
-  let healthJson;
-  try {
-    healthJson = await healthResponse.json();
-  } catch {
-    fail("Fix: GET /health must return JSON with a status string.");
-  }
-  if (typeof healthJson.status !== "string" || healthJson.status === "") {
-    fail("Fix: GET /health must return JSON with a status string.");
+  if (!(bootApps.length > 0 && primaryHtml)) {
+    const healthResponse = await fetch("http://127.0.0.1:" + port + "/health");
+    let healthJson;
+    try {
+      healthJson = await healthResponse.json();
+    } catch {
+      fail("Fix: GET /health must return JSON with a status string.");
+    }
+    if (typeof healthJson.status !== "string" || healthJson.status === "") {
+      fail("Fix: GET /health must return JSON with a status string.");
+    }
   }
   const contractPath = join(root, "api-contract.json");
   if (existsSync(contractPath)) {
@@ -1854,6 +1977,40 @@ try {
           }
           const failed = output.split(/\\r?\\n/).filter((line) => /^\\s+\\[.+\\] \\u203a /.test(line) || /^\\s+\\d+\\) \\[/.test(line)).map((line) => line.trim());
           fail("Fix: Playwright journey tests failed against the live app at http://127.0.0.1:" + port + ": " + [...new Set(failed)].join("; ") + "\\n" + output);
+        }
+      }
+    }
+  }
+  if (bootApps.length > 1) {
+    const orderedBoot = [...bootApps.filter((app) => app.dir === "apps/web" || app.dir.endsWith("-web")), ...bootApps.filter((app) => app.dir !== "apps/web" && !app.dir.endsWith("-web"))];
+    for (const app of orderedBoot.slice(1)) {
+      const appDir = join(root, app.dir);
+      const appPkg = JSON.parse(readFileSync(join(appDir, "package.json"), "utf8"));
+      if (!appPkg.scripts || typeof appPkg.scripts.start !== "string" || appPkg.scripts.start.trim() === "") fail("Fix: " + app.dir + " has no start script.");
+      const appPort = await freePort();
+      const appChild = spawn("npm", ["start"], { cwd: appDir, env: { ...process.env, PORT: String(appPort) }, stdio: "ignore", detached: true });
+      try {
+        const appHome = await waitFor("http://127.0.0.1:" + appPort + "/");
+        const appHealth = await waitFor("http://127.0.0.1:" + appPort + "/health");
+        let appHtml = false;
+        if (appHome === 200) {
+          const appHomeResponse = await fetch("http://127.0.0.1:" + appPort + "/");
+          const appType = appHomeResponse.headers.get("content-type") ?? "";
+          const appBody = await appHomeResponse.text();
+          appHtml = /text\\/html/i.test(appType) || /<!doctype html|<html[\\s>]/i.test(appBody);
+        }
+        let appJson = false;
+        if (appHealth === 200) {
+          try {
+            const appHealthBody = await (await fetch("http://127.0.0.1:" + appPort + "/health")).json();
+            appJson = typeof appHealthBody.status === "string" && appHealthBody.status !== "";
+          } catch {}
+        }
+        if (!appJson && !appHtml) fail("Fix: " + app.dir + " live boot expected GET /health JSON with a status string, or HTTP 200 HTML on GET / for a web app. " + healthRule);
+        console.log("trio-product-gate: booted " + app.dir);
+      } finally {
+        if (appChild.pid) {
+          try { process.kill(-appChild.pid, "SIGTERM"); } catch { try { appChild.kill("SIGTERM"); } catch {} }
         }
       }
     }
