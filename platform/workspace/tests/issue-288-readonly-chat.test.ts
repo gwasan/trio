@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
@@ -13,6 +14,9 @@ import { CHARTER_SLOTS, writeCharterSlot } from "../src/charter.ts";
 import { loadTargetRepos } from "../src/config.ts";
 import { handleChat, type EngineContext } from "../src/engine.ts";
 import { generateWorkspaceProducts } from "../src/generate-products.ts";
+
+import { probeDeployment, SMOKE_CHAT_MESSAGE } from "../../../template/app/deploy/app-stack.mjs";
+import { classifyIntent } from "../src/intent.ts";
 
 process.env.TRIO_DELIVERY_MODE = "github";
 delete process.env.TRIO_PROVIDER;
@@ -311,4 +315,118 @@ test("#288 dry-run chat writes nothing to real team state, shared requests, or l
     rmSync(root, { recursive: true, force: true });
     rmSync(dataDir, { recursive: true, force: true });
   }
+});
+
+type DryReply = { replied: boolean; plan: boolean; charter: boolean; failed: boolean; reply: string };
+
+async function withPlanningPortal(run: (base: string, dataDir: string) => Promise<void>): Promise<void> {
+  const root = configRoot();
+  const dataDir = mkdtempSync(join(tmpdir(), "trio-291-data-"));
+  process.env.TRIO_DATA_DIR = dataDir;
+  process.env.TRIO_TARGET_ROOT = root;
+  process.env.TRIO_APP_ROOT = root;
+  resolveCharter(dataDir);
+  const app = await portal(root);
+  try {
+    await run(app.base, dataDir);
+  } finally {
+    await app.close();
+    rmSync(root, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+}
+
+async function liveSmoke(base: string, sent: string[] = []): Promise<{ ok: boolean; detail: string }> {
+  const checks = await probeDeployment({
+    baseUrl: base,
+    teams: ["platform"],
+    appTeams: [],
+    passwords: { platform: PASSWORDS.platform! },
+    fetchImpl: async (url, init) => {
+      if (url.endsWith("/smoke-chat")) sent.push((JSON.parse(String(init?.body)) as { message: string }).message);
+      return fetch(url, init as RequestInit);
+    },
+  });
+  const check = checks.find((item) => item.label === "platform dry-run chat plan");
+  assert.ok(check);
+  return check;
+}
+
+test("#291 plan and design requests produce a new plan card", async () => {
+  const old = "Plan the product shell and the pages for every team.";
+  assert.equal(classifyIntent(old).kind, "feature");
+  assert.equal(classifyIntent("Design a page for every team.").kind, "feature");
+  await withPlanningPortal(async (base) => {
+    for (const message of [old, "Design a page for every team."]) {
+      const response = await post(base, "/team/platform/smoke-chat", { bot: "chief-of-staff", message }, auth("platform"));
+      assert.equal(response.status, 200, response.text);
+      const dry = JSON.parse(response.text) as DryReply;
+      assert.equal(dry.plan, true, response.text);
+      assert.equal(dry.failed, false, response.text);
+    }
+  });
+});
+
+test("#291 an old plan card does not pass a dry-run that returns no new card", async () => {
+  await withPlanningPortal(async (base, dataDir) => {
+    const first = await post(base, "/team/platform/chat", { bot: "chief-of-staff", message: "Build the product shell and the pages for every team." }, auth("platform"));
+    assert.ok(planCards(first.text) > 0, first.text);
+    const before = snapshotTree(dataDir);
+    const response = await post(base, "/team/platform/smoke-chat", { bot: "chief-of-staff", message: "Hello." }, auth("platform"));
+    const dry = JSON.parse(response.text) as DryReply;
+    assert.equal(response.status, 200, response.text);
+    assert.equal(dry.replied, true, response.text);
+    assert.equal(dry.plan, false, response.text);
+    const checks = await probeDeployment({
+      baseUrl: base, teams: ["platform"], appTeams: [], passwords: { platform: PASSWORDS.platform! },
+      fetchImpl: async (url, init) => fetch(url, url.endsWith("/smoke-chat") ? { ...init, body: JSON.stringify({ bot: "chief-of-staff", message: "Hello." }) } as RequestInit : init as RequestInit),
+    });
+    assert.deepEqual(checks.filter((item) => item.label === "platform dry-run chat plan").map((item) => [item.ok, item.detail]), [[false, "no chief-of-staff plan reply"]]);
+    const staleCharter = await probeDeployment({
+      baseUrl: base, teams: ["platform"], appTeams: [], passwords: { platform: PASSWORDS.platform! },
+      fetchImpl: async (url, init) => url.endsWith("/smoke-chat") ? new Response(JSON.stringify({ replied: true, plan: false, charter: true, failed: false }), { status: 200 }) : fetch(url, init as RequestInit),
+    });
+    assert.equal(staleCharter.find((item) => item.label === "platform dry-run chat plan")?.ok, false);
+    assert.equal((await liveSmoke(base)).ok, true);
+    assert.equal(snapshotTree(dataDir), before);
+  });
+});
+
+function rehearseSmokeMessage(): string[] {
+  const dir = mkdtempSync(join(tmpdir(), "trio-291-journey-"));
+  try {
+    const docker = join(dir, "docker");
+    writeFileSync(docker, "#!/bin/sh\n[ \"$1\" = exec ] && printf '{}'\nexit 0\n", { mode: 0o755 });
+    const url = new URL("../../../scripts/rehearsal-journey.ts", import.meta.url).href;
+    const code = [
+      "const { runJourney } = await import(" + JSON.stringify(url) + ");",
+      "globalThis.fetch = async (url, init) => {",
+      "  if (String(url).endsWith('/smoke-chat')) {",
+      "    process.stdout.write('CAPTURED ' + JSON.stringify(JSON.parse(init.body).message) + String.fromCharCode(10));",
+      "    process.exit(0);",
+      "  }",
+      "  return new Response(JSON.stringify({ messages: [] }), { status: 200 });",
+      "};",
+      "await runJourney({ image: '', container: 'test', base: 'http://127.0.0.1', work: process.cwd(), config: '', data: process.cwd(), stop() {} });",
+    ].join("\n");
+    const child = spawnSync(process.execPath, ["--experimental-strip-types", "--input-type=module", "-e", code], { encoding: "utf8", env: { ...process.env, TRIO_DOCKER: docker }, timeout: 30_000 });
+    assert.equal(child.status, 0, child.stderr);
+    return child.stdout.split("\n").filter((line) => line.startsWith("CAPTURED ")).map((line) => JSON.parse(line.slice(9)) as string);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("#291 the rehearsal and the live smoke check send the same build message", async () => {
+  const live: string[] = [];
+  await probeDeployment({
+    baseUrl: "http://127.0.0.1", teams: ["platform"], appTeams: [], passwords: { platform: PASSWORDS.platform! },
+    fetchImpl: async (url, init) => {
+      if (url.endsWith("/smoke-chat")) live.push((JSON.parse(String(init?.body)) as { message: string }).message);
+      return new Response(JSON.stringify({ replied: true, plan: true, charter: false, failed: false }), { status: 200 });
+    },
+  });
+  assert.deepEqual(live, [SMOKE_CHAT_MESSAGE]);
+  assert.match(SMOKE_CHAT_MESSAGE, /^Build\b/);
+  assert.deepEqual(rehearseSmokeMessage(), live);
 });

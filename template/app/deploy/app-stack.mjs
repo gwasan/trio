@@ -484,6 +484,8 @@ async function probeRoundTrip(url, fetchImpl, message, timeoutMs) {
   }
 }
 
+export const SMOKE_CHAT_MESSAGE = "Build the product shell and the pages for every team.";
+
 async function probeSmokeChat(url, team, password, fetchImpl, timeoutMs) {
   const label = team + " dry-run chat plan";
   try {
@@ -494,7 +496,7 @@ async function probeSmokeChat(url, team, password, fetchImpl, timeoutMs) {
         authorization: "Basic " + Buffer.from(team + ":" + password).toString("base64"),
         "content-type": "application/json",
       },
-      body: JSON.stringify({ bot: "chief-of-staff", message: "Plan the product shell and the pages for every team." }),
+      body: JSON.stringify({ bot: "chief-of-staff", message: SMOKE_CHAT_MESSAGE }),
     });
     if (response.status !== 200) return { label, ok: false, detail: "HTTP " + String(response.status) + " (expected 200)" };
     let parsed;
