@@ -78,7 +78,20 @@ const GH_STUB = [
 ].join("\n");
 
 function teamYaml(paths: readonly string[]): string {
-  return ["targetRepos:", "  - name: web", "    repo: example/web", "    defaultBranch: main", "    path: products/web", "    ownedPaths:", ...paths.map((p) => "      - \"" + p + "\""), ""].join("\n");
+  return [
+    "targetRepos:",
+    "  - name: web",
+    "    repo: example/web",
+    "    defaultBranch: main",
+    "    path: products/web",
+    "    ownedPaths:",
+    ...paths.map((p) => "      - \"" + p + "\""),
+    "  - name: api",
+    "    repo: example/api",
+    "    defaultBranch: main",
+    "    path: products/api",
+    "",
+  ].join("\n");
 }
 
 function write(root: string, rel: string, text: string): void {
@@ -176,6 +189,13 @@ export async function startRehearsal(root: string, packDir: string, options: { r
   mkdirSync(repos, { recursive: true });
   writeGenericConfig(config);
   createThrowawayRepos(repos);
+  for (const team of TEAMS) {
+    const checkout = join(data, "teams", team, "checkout", "example__web");
+    mkdirSync(join(checkout, ".."), { recursive: true });
+    git(["clone", "-q", join(repos, "example", "web.git"), checkout], data);
+    git(["remote", "set-url", "origin", "https://github.com/example/web.git"], checkout);
+  }
+  chmodRecursiveWritable(data);
   chmodRecursiveWritable(data);
   chmodRecursiveWritable(config);
   const container = "trio-release-rehearsal-" + work.split("-").at(-1);

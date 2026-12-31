@@ -130,7 +130,10 @@ function messages(text: string): Msg[] {
 }
 
 function lastCard(text: string, purpose: string): Card | undefined {
-  return messages(text).flatMap((m) => m.blocks ?? []).filter((b) => b.kind === "option-card" && b.payload?.purpose === purpose).map((b) => b.payload!).at(-1);
+  const visible = messages(text).filter((m) => !m.archived);
+  const lastUser = visible.map((m) => m.role).lastIndexOf("user");
+  const turn = visible.slice(lastUser + 1).filter((m) => m.role === "assistant");
+  return turn.flatMap((m) => m.blocks ?? []).filter((b) => b.kind === "option-card" && b.payload?.purpose === purpose).map((b) => b.payload!).at(-1);
 }
 
 function hasPlan(text: string): boolean {
@@ -138,7 +141,7 @@ function hasPlan(text: string): boolean {
 }
 
 async function pastCharter(base: string, team: string, text: string): Promise<string> {
-  for (let i = 0; i < 9 && !hasPlan(text); i += 1) {
+  for (let i = 0; i < 12; i += 1) {
     const card = lastCard(text, "charter");
     if (card?.id === undefined) break;
     const response = await post(base, "/team/" + team + "/select", { bot: "chief-of-staff", cardId: card.id, optionIds: ["skip-slot"] }, team);
@@ -158,9 +161,14 @@ export async function runJourney(rehearsal: Rehearsal): Promise<JourneyResult> {
   for (const team of TEAMS) {
     const login = await fetch(rehearsal.base + "/team/" + team + "/workspace", { headers: { authorization: auth(team) } });
     note(team + " login HTTP " + String(login.status), login.status === 200);
-    const goal = team === "platform" ? "Build the product shell and the pages for every team." : "Build the " + team + " page and show the shell navigation for every team.";
+    const goal = "Build the product shell and the pages for every team.";
+    const hello = await post(rehearsal.base, "/team/" + team + "/chat", { bot: "chief-of-staff", message: "Hello." }, team);
+    note(team + " first chat HTTP " + String(hello.status), hello.status === 200);
+    const charterDone = await pastCharter(rehearsal.base, team, hello.text);
+    const charterLeft = lastCard(charterDone, "charter") !== undefined;
+    note(team + " charter set " + (charterLeft || hello.status !== 200 ? "no" : "yes"), !charterLeft && hello.status === 200);
     const first = await post(rehearsal.base, "/team/" + team + "/chat", { bot: "chief-of-staff", message: goal }, team);
-    note(team + " first chat HTTP " + String(first.status), first.status === 200);
+    note(team + " shell goal HTTP " + String(first.status), first.status === 200);
     const planned = await pastCharter(rehearsal.base, team, first.text);
     note(team + " plan reply " + (hasPlan(planned) ? "present" : "missing"), hasPlan(planned));
     const smoke = await post(rehearsal.base, "/team/" + team + "/smoke-chat", { bot: "chief-of-staff", message: goal }, team);
@@ -206,9 +214,36 @@ export async function runJourney(rehearsal: Rehearsal): Promise<JourneyResult> {
   return { ok, lines };
 }
 
+export async function runBeforeCase(packDir: string): Promise<JourneyResult> {
+  const lines: string[] = [];
+  let ok = true;
+  const rehearsal = await startRehearsal(process.cwd(), packDir);
+  try {
+    for (const team of TEAMS) {
+      const hello = await post(rehearsal.base, "/team/" + team + "/chat", { bot: "chief-of-staff", message: "Hello." }, team);
+      await pastCharter(rehearsal.base, team, hello.text);
+      const goal = await post(rehearsal.base, "/team/" + team + "/chat", { bot: "chief-of-staff", message: "Build the product shell and the pages for every team." }, team);
+      const reproduced = goal.status === 400 && goal.text.includes("ENOENT") && goal.text.includes(".trio-delivery");
+      lines.push((reproduced ? "PASS " : "FAIL ") + "before case " + team + " shell goal after charter HTTP " + String(goal.status) + " " + goal.text.slice(0, 160).replace(/\s+/g, " "));
+      if (!reproduced) ok = false;
+    }
+  } finally {
+    rehearsal.stop();
+  }
+  return { ok, lines };
+}
+
 if (process.argv[1] !== undefined && process.argv[1].endsWith("rehearsal-journey.ts")) {
   const stub = await startStubModel();
   process.env.TRIO_REHEARSAL_MODEL_URL = stub.url;
+  const beforeIndex = process.argv.indexOf("--before");
+  if (beforeIndex !== -1) {
+    const before = await runBeforeCase(process.argv[beforeIndex + 1] ?? "");
+    console.log(before.lines.join("\n"));
+    console.log(before.ok ? "BEFORE CASE PASS" : "BEFORE CASE FAIL");
+    stub.server.close();
+    process.exit(before.ok ? 0 : 1);
+  }
   const rehearsal = await startRehearsal(process.cwd(), process.argv[2] ?? "release");
   try {
     const result = await runJourney(rehearsal);
