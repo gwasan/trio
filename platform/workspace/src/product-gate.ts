@@ -1909,10 +1909,29 @@ try {
     playwrightHrefs.push(pathToFileURL(join(dir, "playwright/index.mjs")).href);
     playwrightHrefs.push(pathToFileURL(join(dir, "playwright/index.js")).href);
   }
+  const playwrightRoots = [root];
+  if (existsSync(join(root, "apps"))) {
+    for (const app of readdirSync(join(root, "apps"), { withFileTypes: true })) {
+      if (app.isDirectory()) playwrightRoots.push(join(root, "apps", app.name));
+    }
+  }
+  const { createRequire: createPlaywrightRequire } = process.getBuiltinModule("node:module");
+  for (const appRoot of playwrightRoots) {
+    const requireApp = createPlaywrightRequire(join(appRoot, "package.json"));
+    for (const name of ["playwright", "@playwright/test"]) {
+      try {
+        playwrightHrefs.push(pathToFileURL(requireApp.resolve(name)).href);
+      } catch {}
+    }
+  }
   for (const href of playwrightHrefs) {
     try {
-      playwright = await import(href);
-      break;
+      const loaded = await import(href);
+      const candidate = loaded.chromium ? loaded : loaded.default;
+      if (candidate && candidate.chromium) {
+        playwright = candidate;
+        break;
+      }
     } catch {
       playwright = undefined;
     }

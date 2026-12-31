@@ -363,6 +363,25 @@ export function ensureLayoutCompliance(root: string): string[] {
 }
 
 
+export function ensureWebDefaultFont(root: string): string[] {
+  const written: string[] = [];
+  for (const app of deployableApps(root)) {
+    if (appKind(root, app.dir) !== "web") continue;
+    for (const name of ["app/globals.css", "src/app/globals.css"]) {
+      const path = join(root, app.dir, name);
+      if (!existsSync(path)) continue;
+      const css = readFileSync(path, "utf8");
+      const blocks = [...css.matchAll(/(?:^|[}\n])\s*body\s*\{([^}]*)\}/g)];
+      if (blocks.some((block) => (block[1] ?? "").includes("font-family") || (block[1] ?? "").includes("font:"))) continue;
+      if (/(?:^|[}\n])\s*html\s*\{[^}]*font-family\s*:/.test(css)) continue;
+      const next = "body {\n  font-family: system-ui, -apple-system, sans-serif;\n}\n\n" + css;
+      writeFileSync(path, next);
+      written.push(app.dir + "/" + name);
+    }
+  }
+  return written;
+}
+
 export function ensureNextStandalone(root: string): string[] {
   const written: string[] = [];
   for (const app of deployableApps(root)) {
@@ -535,6 +554,7 @@ export function prepareMonorepoBaseline(root: string): string[] {
   written.push(...ensureBaselineJourney(root));
   written.push(...ensurePlaywrightIgnored(root));
   written.push(...ensureNextStandalone(root));
+  written.push(...ensureWebDefaultFont(root));
   written.push(...ensureMonorepoDockerfiles(root));
   written.push(...ensureLayoutCompliance(root));
   written.push(...ensureTurborepoTestSetup(root));

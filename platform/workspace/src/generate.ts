@@ -1938,6 +1938,25 @@ export function changedSinceSnapshot(root: string, before: ReadonlyMap<string, U
   for (const path of before.keys()) {
     if (!after.has(path)) changed.add(path);
   }
+  const ignored = spawnSync("git", ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"], {
+    cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024,
+  });
+  if (ignored.status === 0) {
+    for (const path of String(ignored.stdout).split(String.fromCharCode(0))) {
+      if (path !== "") changed.delete(path);
+    }
+    const missing = [...changed].filter((path) => !after.has(path));
+    if (missing.length > 0) {
+      const checked = spawnSync("git", ["check-ignore", "-z", "--stdin"], {
+        cwd: root, input: missing.join(String.fromCharCode(0)) + String.fromCharCode(0), encoding: "utf8", maxBuffer: 64 * 1024 * 1024,
+      });
+      if (checked.status === 0 || checked.status === 1) {
+        for (const path of String(checked.stdout).split(String.fromCharCode(0))) {
+          if (path !== "") changed.delete(path);
+        }
+      }
+    }
+  }
   return [...changed].sort();
 }
 
