@@ -207,6 +207,7 @@ if (layout !== undefined) {
               name: name + "-monorepo",
               private: true,
               packageManager: TURBOREPO_LAYOUT.packageManager,
+              engines: { node: ">=22.18.0", pnpm: "10.33.4" },
               scripts: {
                 dev: "turbo run dev",
                 build: "turbo run build",
@@ -227,6 +228,10 @@ if (layout !== undefined) {
       {
         path: "pnpm-workspace.yaml",
         content: turborepoWorkspaceYaml(),
+      },
+      {
+        path: ".npmrc",
+        content: "engine-strict=true\nsave-exact=true\n",
       },
       {
         path: "turbo.json",

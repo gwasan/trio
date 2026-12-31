@@ -4,6 +4,7 @@
 # This workflow does not post it and does not grant statuses: write.
 # Steps live in packages/cli/src/gate-steps.ts. pnpm gate and trio check both run that list.
 name: gate
+run-name: ${{ inputs.sync_request != '' && format('gate {0}', inputs.sync_request) || 'gate' }}
 
 on:
   pull_request:
@@ -12,6 +13,29 @@ on:
     types: [submitted, dismissed]
   push:
     branches: [main]
+
+  workflow_dispatch:
+    inputs:
+      sync_pr:
+        description: Pull request number for a pstack sync
+        type: string
+        required: false
+        default: ""
+      sync_base:
+        description: Base commit for a pstack sync
+        type: string
+        required: false
+        default: ""
+      sync_head:
+        description: Head commit for a pstack sync
+        type: string
+        required: false
+        default: ""
+      sync_request:
+        description: Identifier used to find the dispatched sync run
+        type: string
+        required: false
+        default: ""
 
 # The scope check reads the diff and reviews. The gate job uploads
 # test-results with the Actions runtime token. Neither job grants actions write.
@@ -54,7 +78,7 @@ jobs:
       - name: Gate
         env:
           CI: "true"
-          TRIO_GATE_STEPS: lint,imports,typecheck,boundaries
+          TRIO_GATE_STEPS: lint,operating-method,pinning,imports,typecheck,boundaries
         run: pnpm gate
 
   tests:
@@ -102,9 +126,9 @@ jobs:
           CI: "true"
           GH_TOKEN: ${{ github.token }}
           GITHUB_TOKEN: ${{ github.token }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          HEAD_REF: ${{ github.head_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || inputs.sync_base }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || inputs.sync_head }}
+          HEAD_REF: ${{ github.head_ref || (inputs.sync_pr && github.ref_name) || '' }}
           REPOSITORY: ${{ github.repository }}
           TRIO_GATE_STEPS: tests
           TRIO_TEST_SHARD: ${{ matrix.shard }}
@@ -159,9 +183,9 @@ jobs:
           CI: "true"
           GH_TOKEN: ${{ github.token }}
           GITHUB_TOKEN: ${{ github.token }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          HEAD_REF: ${{ github.head_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || inputs.sync_base }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || inputs.sync_head }}
+          HEAD_REF: ${{ github.head_ref || (inputs.sync_pr && github.ref_name) || '' }}
           REPOSITORY: ${{ github.repository }}
           TRIO_GATE_STEPS: counterexamples,secrets,openapi,ownership,evidence,acceptance,named-evidence,gitleaks,timers,specs
         run: pnpm gate
@@ -413,6 +437,16 @@ jobs:
       - name: Install JavaScript dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Verify dispatched sync commit
+        if: inputs.sync_pr
+        env:
+          EXPECTED_HEAD: ${{ inputs.sync_head }}
+        run: |
+          if [ "$(git rev-parse HEAD)" != "$EXPECTED_HEAD" ]; then
+            echo "Fix: the dispatched gate checked a different commit from the sync pull request."
+            exit 1
+          fi
+
       - name: Require every gate job
         env:
           LINT: ${{ needs.lint.result }}
@@ -435,17 +469,17 @@ jobs:
           exit "$failed"
 
       - name: Scope
-        if: github.event.pull_request.number
+        if: ${{ github.event.pull_request.number || inputs.sync_pr }}
         env:
           CI: "true"
           GH_TOKEN: ${{ github.token }}
           GITHUB_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
-          PR_AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          HEAD_REF: ${{ github.head_ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.sync_pr }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login || (inputs.sync_pr && 'github-actions[bot]') || '' }}
+          PR_AUTHOR_TYPE: ${{ github.event.pull_request.user.type || (inputs.sync_pr && 'Bot') || '' }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || inputs.sync_base }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || inputs.sync_head }}
+          HEAD_REF: ${{ github.head_ref || (inputs.sync_pr && github.ref_name) || '' }}
           REPOSITORY: ${{ github.repository }}
           TRIO_GATE_STEPS: none
           TRIO_GATE_SCOPE: "1"

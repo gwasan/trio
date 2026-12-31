@@ -246,6 +246,15 @@ export function buildDist(outDir = join(repo, "dist")) {
     } finally {
       rmSync(chatRoot, { recursive: true, force: true });
     }
+    if (existsSync(join(repo, ".git"))) {
+      const head = spawnSync("git", ["-C", repo, "rev-parse", "HEAD"], { encoding: "utf8" });
+      const commit = head.status === 0 ? head.stdout.trim() : "";
+      if (/^[0-9a-f]{40}$/.test(commit)) {
+        writeFileSync(join(staging, "source-commit.json"), JSON.stringify({ commit }, null, 2) + "\n");
+      }
+    } else if (existsSync(join(outDir, "source-commit.json"))) {
+      cpSync(join(outDir, "source-commit.json"), join(staging, "source-commit.json"));
+    }
     publish(staging, outDir);
   } catch (error) {
     rmSync(staging, { recursive: true, force: true });

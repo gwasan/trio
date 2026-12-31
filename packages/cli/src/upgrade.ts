@@ -6,6 +6,7 @@ import { relocatedPath } from "../../../migrations/0.1.0.ts";
 import { applyAllowBuilds, missingPnpmMessage, pinPackageManager, pnpmVersion, supportedPnpm, unsupportedPnpmMessage } from "./git-build.ts";
 import { compareSemver, parseSemver } from "./semver.ts";
 import { trioRootFrom, trioVersion } from "./version.ts";
+import { resolveTrioWorkflowCommit, trioWorkflowReference } from "./workflow-pin.ts";
 
 export type Migration = {
   readonly to: string;
@@ -71,18 +72,18 @@ function pin(root: string): string {
   return match[1];
 }
 
-function writePin(root: string, version: string): void {
+function writePin(root: string, version: string, workflowReference: string): void {
   const file = join(root, "trio.config.yaml");
   const text = readFileSync(file, "utf8");
-  writeFileSync(file, text.replace(/^trio:\s*"?[0-9]+\.[0-9]+\.[0-9]+"?/m, `trio: "${version}"`));
+  writeFileSync(file, text.replace(/^trio:\s*"?[0-9]+\.[0-9]+\.[0-9]+"?/m, () => 'trio: "' + version + '"'));
   const workflow = join(root, ".github/workflows/gate.yml");
   if (!existsSync(workflow)) return;
   const body = readFileSync(workflow, "utf8");
   writeFileSync(
     workflow,
     body.replace(
-      /gwasan\/trio\/\.github\/workflows\/gate-reusable\.yml@v[0-9]+\.[0-9]+\.[0-9]+/g,
-      `gwasan/trio/.github/workflows/gate-reusable.yml@v${version}`,
+      /gwasan\/trio\/\.github\/workflows\/gate-reusable\.yml@(?:v[0-9]+\.[0-9]+\.[0-9]+|[0-9a-f]{40})(?:[ \t]+# v[0-9]+\.[0-9]+\.[0-9]+)?/g,
+      () => workflowReference,
     ),
   );
 }
@@ -99,6 +100,15 @@ export async function upgrade(version: string | undefined, root: string, env: No
     return 1;
   }
   const current = pin(root);
+  let workflowReference = "";
+  if (existsSync(join(root, ".github/workflows/gate.yml"))) {
+    try {
+      workflowReference = trioWorkflowReference(resolveTrioWorkflowCommit(trio, target), target);
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : String(error));
+      return 1;
+    }
+  }
   const before = new Map<string, string>();
   const binary = new Map<string, Buffer>();
   textFiles(root, root, before, binary);
@@ -129,6 +139,11 @@ export async function upgrade(version: string | undefined, root: string, env: No
   if (workspace !== undefined) files.set("pnpm-workspace.yaml", applyAllowBuilds(workspace, pnpm));
   const manifest = files.get("package.json");
   if (manifest !== undefined) files.set("package.json", pinPackageManager(manifest, pnpm));
+  const npmrc = files.get(".npmrc") ?? "engine-strict=true\n";
+  const npmLines = npmrc.split("\n").filter((line) => !/^\s*save-exact\s*=/.test(line));
+  while (npmLines.length > 0 && npmLines[npmLines.length - 1] === "") npmLines.pop();
+  npmLines.push("save-exact=true");
+  files.set(".npmrc", npmLines.join("\n") + "\n");
   for (const relative of before.keys()) {
     if (files.has(relative)) continue;
     const path = join(root, relative);
@@ -142,7 +157,7 @@ export async function upgrade(version: string | undefined, root: string, env: No
     writeFileSync(path, next);
   }
   if (moveOldBinaries) moveBinaries(root, binary);
-  writePin(root, target);
+  writePin(root, target, workflowReference);
   refreshRuntimePin(root, target);
   refreshTarballPins(root, target);
   refreshDeployTemplates(root, trio);

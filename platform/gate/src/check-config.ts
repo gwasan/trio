@@ -32,6 +32,7 @@ import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
 import { teamStackProblems } from "./stack-profile.ts";
 import { approvedTeams } from "./teams.ts";
+import { sharedMonorepoProblems } from "./shared-monorepo.ts";
 
 const overlayKeys = new Set(["team", "extra_checks", "tools", "model_ladders", "stack", "targetRepos"]);
 
@@ -533,6 +534,7 @@ export function configProblems(root: string): string[] {
   problems.push(...routineRangeProblems(root));
   problems.push(...transitionDrift(root));
   problems.push(...teamFolderProblems(root));
+  problems.push(...sharedMonorepoProblems(root));
   problems.push(...passwordProblems(root));
   problems.push(...adapterEnumDrift(root));
   problems.push(...providerRegistryProblems(root));

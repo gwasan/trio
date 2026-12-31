@@ -21,6 +21,7 @@
     "ui"
   ],
   "properties": {
+    "sharedMonorepo": {"description":"When enabled, every team targets one shared monorepo. A repository name requires that exact repository. Off by default.","oneOf":[{"type":"boolean"},{"type":"string","pattern":"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"}]},
     "driver": { "enum": ["opencode", "tool-loop"] },
     "version": { "const": 1 },
     "environment": { "enum": ["free-box", "demo-server", "kubernetes"] },

@@ -14,4 +14,4 @@ permissions:
 
 jobs:
   gate:
-    uses: gwasan/trio/.github/workflows/gate-reusable.yml@v__TRIO_VERSION__
+    uses: gwasan/trio/.github/workflows/gate-reusable.yml@f65260dfc6fc4b464676a98f293d3d5a39e19406 # v0.5.10

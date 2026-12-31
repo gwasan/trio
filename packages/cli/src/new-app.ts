@@ -7,6 +7,7 @@ import { parse } from "yaml";
 import { resolvedTrioPin } from "./gate-pack.ts";
 import { applyAllowBuilds, missingPnpmMessage, omitTrioPrepareAllow, pnpmVersion, releaseTarballSpec, supportedPnpm, unsupportedPnpmMessage } from "./git-build.ts";
 import { trioRootFrom, trioVersion } from "./version.ts";
+import { resolveTrioWorkflowCommit, trioWorkflowReference } from "./workflow-pin.ts";
 
 /** The gitignore create-trio writes. The packed app drops template/app/.gitignore, so this string is the list. */
 export const appGitignore =
@@ -265,9 +266,23 @@ export function createApp(
   const launcher = join(dir, "bin", "pnpm");
   if (existsSync(launcher)) chmodSync(launcher, 0o755);
   replaceTokens(dir, new Map([["__TRIO_VERSION__", version]]));
+  const workflow = join(dir, ".github/workflows/gate.yml");
+  if (existsSync(workflow)) {
+    const commit = resolveTrioWorkflowCommit(trio, version);
+    writeFileSync(
+      workflow,
+      readFileSync(workflow, "utf8")
+        .split("\n")
+        .map((line) => line.replace(
+          /gwasan\/trio\/\.github\/workflows\/gate-reusable\.yml@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+/,
+          () => trioWorkflowReference(commit, version),
+        ))
+        .join("\n"),
+    );
+  }
   writeIdentity(dir, app, repo, owner, region, models);
   const npmrc = join(dir, ".npmrc");
-  if (!existsSync(npmrc)) writeFileSync(npmrc, "engine-strict=true\n");
+  if (!existsSync(npmrc)) writeFileSync(npmrc, "engine-strict=true\nsave-exact=true\n");
   writeFileSync(join(dir, ".gitignore"), appGitignore);
   const local = tgzDir === undefined ? undefined : installLocalTarballs(dir, resolve(cwd, tgzDir), version);
   if (typeof local === "string") {
@@ -296,6 +311,7 @@ export function createApp(
   const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as {
     name?: string;
     packageManager?: string;
+    engines?: Record<string, string>;
     dependencies?: Record<string, string>;
   };
   pkg.name = app;
@@ -307,6 +323,7 @@ export function createApp(
       if (spec !== undefined) pkg.dependencies[name] = spec;
     }
   }
+  if (pkg.engines !== undefined) pkg.engines.pnpm = pnpm;
   writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
   if (local !== undefined) {
     const lockfile = join(dir, "pnpm-lock.yaml");

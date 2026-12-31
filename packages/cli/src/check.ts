@@ -34,6 +34,8 @@ import { portalLinkProblems } from "../../../platform/portal/src/links.ts";
 import { runPackageTasks } from "./turbo-run.ts";
 
 import { gateSteps } from "./gate-steps.ts";
+import { pinningProblems } from "../../../platform/gate/src/check-pinning.ts";
+import { sharedMonorepoProblems } from "../../../platform/gate/src/shared-monorepo.ts";
 
 import { parseSemver } from "./semver.ts";
 import { trioExecArgs, trioRootFrom, trioVersion } from "./version.ts";
@@ -349,6 +351,8 @@ export function configGate(trioRoot: string, appRoot: string): number {
       }
     }
     problems.push(...teamStackProblems(appRoot));
+    problems.push(...pinningProblems(appRoot));
+    problems.push(...sharedMonorepoProblems(appRoot));
     for (const relative of ["deploy/helm/values.yaml", "deploy/compose.yaml", "trio.config.yaml", "config/portal.yaml"]) {
       const file = join(appRoot, relative);
       if (existsSync(file)) problems.push(...secretProblems(file));
@@ -372,9 +376,11 @@ function workflowProblems(appRoot: string): string[] {
     return ["Fix: .github/workflows/gate.yml must call the trio reusable gate workflow."];
   }
   const text = readFileSync(file, "utf8");
-  const pin = `gwasan/trio/.github/workflows/gate-reusable.yml@v${version}`;
-  if (!text.includes(`uses: ${pin}`)) {
-    return [`Fix: .github/workflows/gate.yml must use ${pin}. An app cannot replace or weaken the gate.`];
+  const lines = text.split("\n").filter((line) => /^\s*uses:\s*/.test(line));
+  const line = lines[0] ?? "";
+  const match = /^\s*uses:\s+(gwasan\/trio\/\.github\/workflows\/gate-reusable\.yml)@([0-9a-f]{40})\s+# v([0-9]+\.[0-9]+\.[0-9]+)\s*$/.exec(line);
+  if (lines.length !== 1 || match === null || match[3] !== version) {
+    return ["Fix: .github/workflows/gate.yml must use gwasan/trio/.github/workflows/gate-reusable.yml pinned to the full commit SHA of v" + version + ", followed by # v" + version + ". Run trio upgrade. An app cannot replace or weaken the gate."];
   }
   return [];
 }

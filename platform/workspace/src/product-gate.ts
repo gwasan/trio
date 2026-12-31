@@ -1846,7 +1846,7 @@ jobs:
         with:
           node-version: "22.24.0"
       - name: install
-        run: if [ -f pnpm-lock.yaml ]; then corepack enable && pnpm install --frozen-lockfile && pnpm -r exec playwright install --with-deps chromium; npm install --no-save axe-core; else npm install --no-audit --no-fund && npm install --no-save playwright axe-core && npx playwright install --with-deps chromium; fi
+        run: if [ -f pnpm-lock.yaml ]; then corepack enable && pnpm install --frozen-lockfile && pnpm -r exec playwright install --with-deps chromium; npm install --no-save axe-core@4.14.1; else npm install --no-audit --no-fund && npm install --no-save playwright@1.66.0 axe-core@4.14.1 && npx --no-install playwright install --with-deps chromium; fi
       - name: tests
         run: npm test
       - name: product-gate

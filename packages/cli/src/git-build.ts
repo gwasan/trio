@@ -141,7 +141,17 @@ export function omitTrioPrepareAllow(text: string): string {
 }
 
 export function pinPackageManager(text: string, version: string): string {
-  const pin = `"packageManager": "pnpm@${version}"`;
-  if (text.includes('"packageManager":')) return text.replace(/"packageManager": "pnpm@[^"]+"/, pin);
-  return text.replace("{\n", `{\n  ${pin},\n`);
+  const pin = '"packageManager": "pnpm@' + version + '"';
+  let next = text.includes('"packageManager":')
+    ? text.replace(/"packageManager": "pnpm@[^"]+"/, () => pin)
+    : text.replace('{\n', () => '{\n  ' + pin + ',\n');
+  const manifest = JSON.parse(next) as Record<string, unknown>;
+  const engines = typeof manifest.engines === "object" && manifest.engines !== null
+    ? manifest.engines as Record<string, unknown>
+    : {};
+  if (engines.pnpm !== version) {
+    manifest.engines = { ...engines, pnpm: version };
+    next = JSON.stringify(manifest, null, 2) + '\n';
+  }
+  return next;
 }
