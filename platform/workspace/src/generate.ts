@@ -23,6 +23,7 @@ import {
 import { formatCharterContext, loadResolvedCharter, writeCharterSnapshot } from "./charter.ts";
 import { supportsToolCalling, type GateEvaluation } from "./builder-driver.ts";
 import { deliveryStampProblem } from "./gate-stamp.ts";
+import { COST_CAP_MESSAGE, costCapReached, setCostPhase } from "./cost-control.ts";
 import { resolveBuilderDriver, selectBuilderDriver } from "./opencode-driver.ts";
 import { emptyDeliveryProblems, extractFrontendCalls, isDeliveryMetadataPath, prepareSiblingContracts, siblingContractProblems } from "./sibling-contracts.ts";
 import { crossTeamDependencies, loadTeamScope, UnownedRouteError, ownershipDependencies, recordDependencies, siblingScopeRoots, type CrossTeamDependency } from "./cross-team-dependency.ts";
@@ -2122,6 +2123,10 @@ async function generateProductWithToolLoop(input: {
     .filter((line) => line !== "")
     .join("\n\n");
   const evaluateGates = async (): Promise<GateEvaluation> => {
+    setCostPhase("evaluating", input.checkout);
+    return evaluateCurrentTree();
+  };
+  const evaluateCurrentTree = async (): Promise<GateEvaluation> => {
     const changedNow = changedSinceSnapshot(input.checkout, baseline);
     const emptyProblems = emptyDeliveryProblems(input.checkout);
     const contractProblems = [...siblingContractProblems(input.checkout), ...pathOwnershipProblems(input.checkout, undefined, input.team)];
@@ -2228,12 +2233,14 @@ async function generateProductWithToolLoop(input: {
           : "You are a software builder working inside one repository worktree. Inspect files with list_files, read_file, and search_files, change them with write_file and edit_file, and verify with run_command. Never answer with delimited file blocks. Stay inside the worktree.",
       brief,
       converse: async (request) => {
+        if (costCapReached()) throw new Error(COST_CAP_MESSAGE);
         if (converse === undefined) throw new Error("Fix: the configured model provider does not support native tool calling.");
         return converse.call(input.provider, request);
       },
       evaluateGates,
     });
     if (result.ok) {
+      setCostPhase("delivering", input.checkout);
       const files = [...written].sort();
       return {
         ok: true,

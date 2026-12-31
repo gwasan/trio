@@ -201,6 +201,18 @@ async function runScenario(name: string, scenario: string): Promise<Record<strin
     if (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost") return originalFetch(input, init);
     throw new Error("The scripted rehearsal blocked an external request: " + parsed.origin);
   };
+  if (scenario === "cost-cap") {
+    const control = join(scratch, "cost-control");
+    mkdirSync(control);
+    process.env.TRIO_COST_CONTROL_DIR = control;
+    writeFileSync(join(control, "budget.json"), JSON.stringify({
+      attemptCapUsd: 4, totalCapUsd: 32, previousSpendUsd: 0,
+      inputPerMillion: 1, outputPerMillion: 1,
+      database: join(control, "usage.db"),
+    }));
+  } else {
+    delete process.env.TRIO_COST_CONTROL_DIR;
+  }
   const dataDir = join(scratch, "data");
   mkdirSync(dataDir);
   const teamDir = join(dataDir, "teams", team);
@@ -251,7 +263,7 @@ async function runScenario(name: string, scenario: string): Promise<Record<strin
     assert.equal(delivered.checks.every((check) => check.ok), true, JSON.stringify(delivered.checks.filter((check) => !check.ok), null, 2));
     assert.ok(delivered.pullUrl, "No pull request was created");
     assert.equal(base, revision, "checkout base is not the default branch");
-    if (scenario === "fresh" || scenario === "stamp" || scenario === "amend" || scenario === "merge") {
+    if (scenario === "fresh" || scenario === "stamp" || scenario === "amend" || scenario === "merge" || scenario === "cost-cap") {
       assert.equal(delivered.branch, taskBranch);
     }
     if (scenario === "stamp") {
@@ -303,9 +315,20 @@ async function runScenario(name: string, scenario: string): Promise<Record<strin
       assert.equal(changed.some((file) => file.includes("/tests/") || file.includes(".spec.")), false, changed.join(","));
       return { scenario: name, ok: true, modelCalls, pullUrl: delivered.pullUrl, branch: delivered.branch, commit: delivered.commit, proofDetail: proof.detail, changed };
     }
+    if (scenario === "cost-cap") {
+      const control = process.env.TRIO_COST_CONTROL_DIR ?? "";
+      assert.equal(initialTurns.length, 1);
+      assert.equal(existsSync(join(control, "cap-reached.json")), true);
+      assert.equal(turns.some((turn) => turn.event === "extra-call"), false);
+      assert.equal(turns.some((turn) => turn.event === "cost-cap"), true);
+      const phase = JSON.parse(readFileSync(join(control, "phase.json"), "utf8")) as { phase: string; stamped: boolean };
+      assert.equal(phase.phase, "delivering");
+      assert.equal(phase.stamped, true);
+      writeFileSync(join(dir, "cost-control.json"), JSON.stringify({ phase, capReached: JSON.parse(readFileSync(join(control, "cap-reached.json"), "utf8")), builderTurns: initialTurns.length }, null, 2) + nl);
+    }
     let proofOk: boolean | undefined;
     let mergedCommit = "";
-    if (scenario === "merge") {
+    if (scenario === "merge" || scenario === "cost-cap") {
       const qa = await runQualityAssurance({ commit: delivered.commit, checks: delivered.checks, urls: [], mode: "github" });
       assert.equal(qa.verdict, "pass", JSON.stringify(qa));
       const brief = draftEngineeringBrief({ request: title, index: indexRepository(checkout) });
@@ -345,6 +368,7 @@ const scenarios: [string, string][] = [
   ["e1-refactor-marked", "refactor-marked"],
   ["e2-refactor-unmarked", "refactor"],
   ["f-merge", "merge"],
+  ["g-cost-cap", "cost-cap"],
 ];
 const results: Record<string, unknown>[] = [];
 let failed = false;

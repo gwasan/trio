@@ -1,4 +1,5 @@
 import { classifyGateFailure, failureSignature, premiseReport, repeatedApproach, type GateFailureClass } from "./premise.ts";
+import { COST_CAP_MESSAGE, costCapReached, setCostPhase } from "./cost-control.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
@@ -283,6 +284,7 @@ export type OpencodeRunResult = {
   readonly ok: boolean;
   readonly output: string;
   readonly timedOut: boolean;
+  readonly capReached?: boolean;
 };
 
 export async function runOpencode(input: {
@@ -332,6 +334,14 @@ export async function runOpencode(input: {
         child.kill("SIGKILL");
       }
     };
+    let capReached = false;
+    const capTimer = setInterval(() => {
+      if (!capReached && costCapReached()) {
+        capReached = true;
+        setCostPhase("evaluating", input.worktree);
+        stop();
+      }
+    }, 200);
     const timer = setTimeout(() => {
       timedOut = true;
       stop();
@@ -341,12 +351,13 @@ export async function runOpencode(input: {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      clearInterval(capTimer);
       stop();
       terminateWorktreeProcesses(input.worktree);
       rmSync(configDir, { recursive: true, force: true });
       child.stdout?.destroy();
       child.stderr?.destroy();
-      resolvePromise({ ok, output: `${output}${extra}`.trim(), timedOut });
+      resolvePromise({ ...(capReached ? { capReached: true } : {}), ok, output: `${output}${extra}`.trim(), timedOut });
     };
     const settleAfterExit = (code: number | null): void => {
       setTimeout(() => finish(code === 0 && !timedOut, timedOut ? `\nFix: OpenCode was killed after ${Math.round(timeoutMs / 1000)} seconds.` : ""), OPENCODE_EXIT_GRACE_MS);
@@ -382,6 +393,12 @@ export function createOpencodeDriver(
       let lastFeedback = false;
       let feedbackCount = 0;
       for (let attempt = 1; attempt <= maxGateAttempts; attempt += 1) {
+        if (costCapReached()) {
+          if (started) return { ok: false, attempts: attempt - 1, notes, lastFailure: COST_CAP_MESSAGE + "\n" + lastFailure, toolTurns: attempt - 1 };
+          const gate = await input.evaluateGates(attempt);
+          return { ok: gate.ok, attempts: 0, notes, lastFailure: gate.ok ? "" : COST_CAP_MESSAGE + "\n" + gate.output, toolTurns: 0 };
+        }
+        setCostPhase("builder", input.worktree);
         const prompt =
           !started
             ? `${input.system}\n\n${input.brief}`
@@ -394,8 +411,10 @@ export function createOpencodeDriver(
           prompt,
           continuation: started,
         });
+        setCostPhase("evaluating", input.worktree);
         started = true;
-        if (!result.ok) notes.push(`OpenCode attempt ${attempt}/${maxGateAttempts} exited with an error: ${result.output.slice(-1500)}`);
+        if (result.capReached) notes.push(COST_CAP_MESSAGE);
+        else if (!result.ok) notes.push(`OpenCode attempt ${attempt}/${maxGateAttempts} exited with an error: ${result.output.slice(-1500)}`);
         const gate = await input.evaluateGates(attempt);
         if (gate.ok) {
           notes.push(`Attempt ${attempt}/${maxGateAttempts} succeeded.`);

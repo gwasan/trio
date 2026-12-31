@@ -101,3 +101,16 @@ if (scenario === "amend") {
 }
 gateCommands();
 console.log("Scripted builder finished scenario " + scenario + ".");
+if (scenario === "cost-cap") {
+  const { DatabaseSync } = require("node:sqlite");
+  const db = new DatabaseSync(path.join(process.env.TRIO_COST_CONTROL_DIR, "usage.db"));
+  db.exec("create table if not exists part (data text)");
+  db.prepare("insert into part(data) values (?)").run(JSON.stringify({ type: "step-finish", tokens: { input: 4000000, output: 0 } }));
+  db.close();
+  log({ event: "cost-cap" });
+  setTimeout(() => {
+    log({ event: "extra-call" });
+    fs.appendFileSync(path.join(root, "apps/truecontact-web/app/page.tsx"), String.fromCharCode(10));
+    process.exit(0);
+  }, 3000);
+}

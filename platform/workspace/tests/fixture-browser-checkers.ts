@@ -46,7 +46,7 @@ function installWrappers(): void {
   const dir = mkdtempSync(join(tmpdir(), "trio-fixture-browser-checkers-"));
   const linker = join(dir, "link.mjs");
   const linkerSource = [
-    'import { existsSync, lstatSync, mkdirSync, realpathSync, symlinkSync, unlinkSync } from "node:fs";',
+    'import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";',
     'import { dirname, join } from "node:path";',
     'const root = process.argv[2] || process.cwd();',
     "const repoRoot = " + JSON.stringify(repoRoot) + ";",
@@ -63,7 +63,15 @@ function installWrappers(): void {
     '  }',
     '  mkdirSync(dirname(target), { recursive: true });',
     '  if (existsSync(target)) continue;',
-    '  try { symlinkSync(realpathSync(source), target, "dir"); } catch {}',
+    '  try {',
+    '    symlinkSync(realpathSync(source), target, "dir");',
+    '    const exclude = join(root, ".git", "info", "exclude");',
+    '    if (existsSync(exclude)) {',
+    '      const entry = "/node_modules/" + name;',
+    '      const text = readFileSync(exclude, "utf8");',
+    '      if (!text.split(/\\r?\\n/).includes(entry)) writeFileSync(exclude, text + (text.endsWith("\\n") || text === "" ? "" : "\\n") + entry + "\\n");',
+    '    }',
+    '  } catch {}',
     '}',
     '',
   ].join("\n");

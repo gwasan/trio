@@ -1,4 +1,5 @@
 import { classifyGateFailure, failureSignature, premiseReport, repeatedApproach, type GateFailureClass } from "./premise.ts";
+import { COST_CAP_MESSAGE, costCapReached, setCostPhase } from "./cost-control.ts";
 import { spawn } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -411,7 +412,10 @@ export const toolLoopDriver: BuilderDriver = {
     let previousClass: { failureClass: GateFailureClass; signature: string } | undefined;
     let feedbackCount = 0;
     for (let attempt = 1; attempt <= maxGateAttempts; attempt += 1) {
+      if (attempt > 1 && costCapReached()) return { ok: false, attempts: attempt - 1, notes, lastFailure: COST_CAP_MESSAGE + "\n" + lastFailure, toolTurns };
+      setCostPhase("builder", input.worktree);
       for (let turn = 1; turn <= maxToolTurns; turn += 1) {
+        if (costCapReached()) break;
         const response = await input.converse({
           system: input.system,
           messages,
@@ -430,6 +434,7 @@ export const toolLoopDriver: BuilderDriver = {
         for (const call of response.toolCalls) results.push(await executeTool(input.worktree, call));
         messages.push({ role: "user", toolResults: results });
       }
+      setCostPhase("evaluating", input.worktree);
       const gate = await input.evaluateGates(attempt);
       if (gate.ok) {
         notes.push(`Attempt ${attempt}/${maxGateAttempts} succeeded.`);

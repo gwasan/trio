@@ -819,7 +819,7 @@ function productGateScriptBody(stack = "node"): string {
   const skipUnused = adapter.id === "nextjs" || adapter.id === "nestjs";
   return `import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -1015,14 +1015,83 @@ function trioInstallJourneyNetworkMonitor() {
   }
 }
 
+
+const trioGatePlan = ["tests", "syntax", "comments", "dockerfiles", "gate-files", "lockfile", "ownership", "test-change", "typecheck", "lint", "build", "docker", "boot", "browser"];
+const trioGateResults = new Map();
+let trioGateCurrent = "tests";
+function trioGateBegin(name) {
+  trioGateCurrent = name;
+}
+function trioGateMark(name, status) {
+  trioGateResults.set(name, status);
+  trioGateCurrent = name;
+}
+function trioGateLogFile() {
+  const dir = trioGitDirectory();
+  if (dir === undefined) return "";
+  return join(dir, "trio-gate-full.log");
+}
+function trioWriteGateLog(text) {
+  const file = trioGateLogFile();
+  if (file === "") return "";
+  try {
+    writeFileSync(file, text);
+    return file;
+  } catch {
+    return "";
+  }
+}
+function trioFailingItems(message) {
+  const lines = String(message).split(/\\r?\\n/);
+  const kept = [];
+  const interesting = /not ok |✖|× |\\bFAIL\\b|Error:|error TS|Fix:|AssertionError|ELIFECYCLE|failed|\\berror\\b/i;
+  const located = /\\.(?:[cm]?[jt]sx?|css)(?::|\\()\\d+/;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (interesting.test(line) || located.test(line)) {
+      kept.push(line.trimEnd());
+      const next = lines[i + 1];
+      if (next !== undefined && /^\\s+\\S/.test(next) && !interesting.test(next)) kept.push(next.trimEnd());
+    }
+  }
+  const unique = [...new Set(kept.length > 0 ? kept : lines.map((line) => line.trimEnd()).filter(Boolean))];
+  let text = unique.join(String.fromCharCode(10));
+  if (text.length <= 1500) return text;
+  const head = unique[0] ?? "";
+  const budget = 1500 - head.length - 20;
+  let rest = unique.slice(1).join(String.fromCharCode(10));
+  if (rest.length > budget) rest = rest.slice(0, Math.max(0, budget)) + String.fromCharCode(10) + "…[truncated]…";
+  return (head + String.fromCharCode(10) + rest).slice(0, 1500);
+}
+function trioGateSummary(failedStep, message) {
+  const lines = ["trio-product-gate: summary"];
+  let seenFailure = false;
+  for (const name of trioGatePlan) {
+    let status = trioGateResults.get(name);
+    if (failedStep !== undefined && name === failedStep) status = "fail";
+    if (status === undefined) status = seenFailure ? "not run" : "pass";
+    if (status === "fail") seenFailure = true;
+    lines.push(status + " " + name);
+  }
+  if (failedStep !== undefined) {
+    lines.push("failing items:");
+    lines.push(trioFailingItems(message));
+    const file = trioWriteGateLog(String(message));
+    if (file !== "") lines.push("full log: " + file);
+  }
+  return lines.join(String.fromCharCode(10));
+}
+
 function fail(message) {
-  console.error(message);
-  if (typeof trioVisualProblems !== "undefined" && trioVisualProblems.length > 0 && !trioVisualProblems.some((problem) => message.includes(problem))) {
-    console.error([...new Set(trioVisualProblems)].join("\\n"));
+  let text = String(message);
+  if (typeof trioVisualProblems !== "undefined" && trioVisualProblems.length > 0 && !trioVisualProblems.some((problem) => text.includes(problem))) {
+    text = text + String.fromCharCode(10) + [...new Set(trioVisualProblems)].join(String.fromCharCode(10));
     trioVisualProblems.length = 0;
   }
+  console.error(trioGateSummary(trioGateCurrent, text));
   process.exit(1);
 }
+
 
 delete process.env.NODE_PATH;
 const root = process.cwd();
@@ -1058,6 +1127,26 @@ function trioGateStampPath() {
 const trioBuilderSide = process.env.TRIO_EVALUATOR !== "1";
 const trioStampAtStart = trioGateStampPath();
 if (trioBuilderSide && trioStampAtStart !== undefined) rmSync(trioStampAtStart, { force: true });
+
+{
+  const earlyPkgPath = join(root, "package.json");
+  if (existsSync(earlyPkgPath)) {
+    try {
+      const earlyPkg = JSON.parse(readFileSync(earlyPkgPath, "utf8"));
+      if (earlyPkg.scripts && typeof earlyPkg.scripts.test === "string" && earlyPkg.scripts.test.trim() !== "") {
+        const tested = spawnSync("npm", ["test"], { cwd: root, encoding: "utf8", env: process.env, timeout: 300000, maxBuffer: 64 * 1024 * 1024 });
+        if (tested.status !== 0) {
+          trioGateCurrent = "tests";
+          fail("Fix: npm test failed.\\n" + String(tested.stdout || "") + String(tested.stderr || ""));
+        }
+      }
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+  }
+}
+trioGateMark("tests", "pass");
+trioGateBegin("syntax");
 
 const files = [];
 walk(root, files);
@@ -1095,6 +1184,8 @@ for (const file of files) {
     }
   }
 }
+trioGateMark("syntax", "pass");
+trioGateBegin("comments");
 if (commentProblems.length > 0) fail(commentProblems.join(String.fromCharCode(10)));
 
 function checkDockerfileText(rel, text) {
@@ -1106,6 +1197,8 @@ function checkDockerfileText(rel, text) {
   if (!/^\\s*HEALTHCHECK\\s+/im.test(text)) fail("Fix: " + rel + " must contain HEALTHCHECK.");
 }
 
+trioGateMark("comments", "pass");
+trioGateBegin("dockerfiles");
 const monorepoDeployables = deployableApps(root);
 if (monorepoDeployables.length > 0) {
   for (const app of monorepoDeployables) {
@@ -1190,6 +1283,8 @@ function taskBaseRefs() {
   return refs;
 }
 
+trioGateMark("dockerfiles", "pass");
+trioGateBegin("gate-files");
 const gateSelfPath = "scripts/trio-product-gate.mjs";
 if (!existsSync(join(root, gateSelfPath))) fail("Fix: restore " + gateSelfPath + ". Do not delete the Trio gate file.");
 const gateSelf = readFileSync(join(root, gateSelfPath), "utf8");
@@ -1311,6 +1406,8 @@ if (isGitRepo()) {
   }
 }
 
+trioGateMark("gate-files", "pass");
+trioGateBegin("lockfile");
 if (existsSync(join(root, "pnpm-workspace.yaml"))) {
   if (!existsSync(join(root, "pnpm-lock.yaml"))) {
     fail("Fix: pnpm-lock.yaml is missing. Run pnpm install --lockfile-only and commit pnpm-lock.yaml.");
@@ -1349,8 +1446,12 @@ if (isGitRepo()) {
     const productDiff = [...changed].filter((rel) => rel !== ".trio" && !rel.startsWith(".trio/") && rel !== ".trio-delivery" && !rel.startsWith(".trio-delivery/"));
     const sourceChanged = productDiff.some((rel) => isSourcePath(rel));
     const testChanged = productDiff.some((rel) => isTestPath(rel));
+    trioGateMark("lockfile", "pass");
+    trioGateBegin("ownership");
     const ownershipProblems = pathOwnershipProblems(root);
     if (ownershipProblems.length > 0) fail(ownershipProblems.join("\\n"));
+    trioGateMark("ownership", "pass");
+    trioGateBegin("test-change");
     const recordedRefactor = [...changed].some((rel) => {
       if (!rel.startsWith(".trio-delivery/") || !rel.endsWith(".json")) return false;
       try {
@@ -1599,6 +1700,7 @@ function resolveTsc() {
   return candidates.find((path) => existsSync(path));
 }
 
+trioGateBegin("typecheck");
 const pkgPath = join(root, "package.json");
 let scripts = {};
 if (existsSync(pkgPath)) {
@@ -1629,6 +1731,7 @@ if (existsSync(join(root, "tsconfig.json"))) {
 const checkEnv = { ...process.env };
 delete checkEnv.NODE_ENV;
 for (const name of ["typecheck", "lint", "build"]) {
+  trioGateBegin(name);
   if (typeof scripts[name] === "string" && scripts[name].trim() !== "") {
     const turboTask = existsSync(join(root, "turbo.json")) && /\\bturbo\\b/.test(scripts[name]) && existsSync(join(root, "node_modules", ".bin", "turbo"));
     const ran = turboTask
@@ -1637,8 +1740,11 @@ for (const name of ["typecheck", "lint", "build"]) {
     if (turboTask) console.log("trio-product-gate: turbo run " + name + (turboCanUseAffected(root) ? " --affected" : ""));
     if (ran.status !== 0) fail("Fix: npm run " + name + " failed.\\n" + String(ran.stdout || "") + String(ran.stderr || ""));
   }
+  trioGateMark(name, "pass");
 }
 
+trioGateMark("build", "pass");
+trioGateBegin("docker");
 const requireDocker = process.env.CI === "true" || process.env.CI === "1" || process.argv.includes("--require-docker");
 const dockerInfo = spawnSync("docker", ["info"], { encoding: "utf8" });
 const dockerReady = dockerInfo.status === 0;
@@ -1687,6 +1793,8 @@ async function waitFor(url) {
 
 const port = await freePort();
 let liveRoot = root;
+trioGateMark("docker", "pass");
+trioGateBegin("boot");
 const bootApps = affectedDeployableApps(root);
 const healthRule = "Health rule: GET /health must return HTTP 200 JSON with a status string. A web app whose GET / returns HTTP 200 HTML may use that page when /health is missing. An API app must expose GET /health.";
 if (bootApps.length > 0) {
@@ -2030,6 +2138,8 @@ try {
     }
   }
   const { createRequire: createPlaywrightRequire } = process.getBuiltinModule("node:module");
+  trioGateMark("boot", "pass");
+  trioGateBegin("browser");
   const playwrightRoots = [...new Set([liveRoot, ...(typeof trioNextAppDirs !== "undefined" ? trioNextAppDirs : []), root])];
   const checkerEntry = (dir, name) => {
     const packageDir = join(dir, "node_modules", name);
@@ -2313,11 +2423,13 @@ try {
   }
 }
 
+trioGateMark("browser", "pass");
 if (trioVisualProblems.length > 0) fail([...new Set(trioVisualProblems)].join("\\n"));
 
 const trioPassedHash = trioWorktreeHash();
 const trioPassedStamp = trioGateStampPath();
 if (trioBuilderSide && trioPassedStamp !== undefined && trioPassedHash !== "") writeFileSync(trioPassedStamp, trioPassedHash + String.fromCharCode(10));
+console.log(trioGateSummary(undefined, ""));
 console.log("trio-product-gate: ok");
 `;
 }
@@ -2414,7 +2526,7 @@ export function attachProductGate(
       const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { scripts?: Record<string, string> };
       const scripts = { ...(pkg.scripts ?? {}) };
       if (typeof scripts.test !== "string" || scripts.test.trim() === "") scripts.test = isTurboAppsMonorepo(root) ? "turbo run test" : "node --test";
-      scripts.gate = "npm test && node scripts/trio-product-gate.mjs";
+      scripts.gate = "node scripts/trio-product-gate.mjs";
       writeIfDifferent(pkgPath, `${JSON.stringify({ ...pkg, scripts }, null, 2)}\n`);
       written.push("package.json");
     } catch {

@@ -54,7 +54,7 @@ function writeFakeDocker(dir: string, ok: boolean): string {
 function writeProduct(root: string): void {
   writeFileSync(
     join(root, "package.json"),
-    `${JSON.stringify({ scripts: { test: "node --test", start: "node server.js", gate: "npm test && node scripts/trio-product-gate.mjs" } }, null, 2)}\n`,
+    `${JSON.stringify({ scripts: { test: "node --test", start: "node server.js", gate: "node scripts/trio-product-gate.mjs" } }, null, 2)}\n`,
   );
   writeFileSync(join(root, "server.js"), passingHtmlServer);
   mkdirSync(join(root, "tests"), { recursive: true });

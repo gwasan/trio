@@ -46,7 +46,7 @@ export const nodeAdapter: StackAdapter = {
           {
             name: input.name,
             private: true,
-            scripts: { test: "node --test", start: "node server.js", gate: "npm test && node scripts/trio-product-gate.mjs" },
+            scripts: { test: "node --test", start: "node server.js", gate: "node scripts/trio-product-gate.mjs" },
           },
           null,
           2,
