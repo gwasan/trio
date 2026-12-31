@@ -246,6 +246,7 @@ export class ${className} {
               name: name + "-monorepo",
               private: true,
               packageManager: TURBOREPO_LAYOUT.packageManager,
+              engines: { node: ">=22.18.0", pnpm: "10.33.4" },
               scripts: {
                 dev: "turbo run dev",
                 build: "turbo run build",
@@ -266,6 +267,10 @@ export class ${className} {
       {
         path: "pnpm-workspace.yaml",
         content: turborepoWorkspaceYaml(),
+      },
+      {
+        path: ".npmrc",
+        content: "engine-strict=true\nsave-exact=true\n",
       },
       {
         path: "turbo.json",
@@ -556,7 +561,7 @@ test("workspace OpenAPI contract declares health and items endpoints", () => {
       },
       {
         path: "Dockerfile",
-        content: `FROM node:22-alpine AS base
+        content: `FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS base
 ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
 RUN corepack enable && corepack prepare ${TURBOREPO_LAYOUT.packageManager} --activate

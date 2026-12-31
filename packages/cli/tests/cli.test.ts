@@ -17,6 +17,7 @@ import { tarballPackageVersion } from "../src/gate-pack.ts";
 import { appGitignore, createApp, NEUTRAL_OWNER } from "../src/new-app.ts";
 import { missingReadmePaths } from "../src/readme-paths.ts";
 import { upgrade } from "../src/upgrade.ts";
+import { resolveTrioWorkflowCommit, trioWorkflowReference } from "../src/workflow-pin.ts";
 import { trioRootFrom, trioVersion } from "../src/version.ts";
 import { headCommit, pinnedRefEnv } from "./pinned-ref.ts";
 
@@ -52,7 +53,8 @@ test("create-trio writes a pinned app and refuses a second copy", () => {
     assert.match(config, new RegExp(`login: ${NEUTRAL_OWNER}`));
     assert.match(config, new RegExp(`url: "https://example\\.invalid/${basename(dir).toLowerCase()}\\.git"`));
     const workflow = readFileSync(join(dir, ".github/workflows/gate.yml"), "utf8");
-    assert.match(workflow, new RegExp(`uses: gwasan/trio/\\.github/workflows/gate-reusable\\.yml@v${versionPattern}`));
+    assert.match(workflow, /uses: gwasan\/trio\/\.github\/workflows\/gate-reusable\.yml@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+/);
+    assert.ok(workflow.includes(trioWorkflowReference(resolveTrioWorkflowCommit(trio, version), version)));
     assert.match(readFileSync(join(dir, "CODEOWNERS"), "utf8"), /Placeholder owner: @app-owner/);
     assert.match(readFileSync(join(dir, "CODEOWNERS"), "utf8"), new RegExp(`/\\.github/ @${NEUTRAL_OWNER}`));
     assert.equal(existsSync(join(dir, "apis")), false);
@@ -468,7 +470,7 @@ test("upgrade moves apis and screens into apps and bumps the pin", async () => {
     const config = join(dir, "trio.config.yaml");
     writeFileSync(config, readFileSync(config, "utf8").replaceAll(version, "0.0.0"));
     const workflow = join(dir, ".github/workflows/gate.yml");
-    writeFileSync(workflow, readFileSync(workflow, "utf8").replaceAll(`@v${version}`, "@v0.0.0"));
+    writeFileSync(workflow, readFileSync(workflow, "utf8").replace(/gwasan\/trio\/\.github\/workflows\/gate-reusable\.yml@[0-9a-f]{40} # v[0-9.]+/, "gwasan/trio/.github/workflows/gate-reusable.yml@v0.0.0"));
     writeFileSync(join(dir, "KEEP.txt"), "keep\n");
     const kept = new Map([["KEEP.txt", "keep\n"]]);
     assert.deepEqual([...migrate(kept)], [...kept]);
@@ -531,7 +533,7 @@ test("upgrade moves apis and screens into apps and bumps the pin", async () => {
     assert.equal(dockerfile.includes("ignore-scripts"), false);
     assert.equal(readFileSync(join(dir, "CODEOWNERS"), "utf8"), "/apps/payments/api/ @gwasan\n/apps/payments/web/ @gwasan\n");
     assert.match(readFileSync(config, "utf8"), /trio: "0\.1\.0"/);
-    assert.match(readFileSync(workflow, "utf8"), /@v0\.1\.0/);
+    assert.match(readFileSync(workflow, "utf8"), /^    uses: gwasan\/trio\/\.github\/workflows\/gate-reusable\.yml@[0-9a-f]{40} \# v0\.1\.0$/m);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -589,7 +591,7 @@ test("upgrade recomputes a cross-team import, moves a binary, and the gate passe
     const config = join(dir, "trio.config.yaml");
     writeFileSync(config, readFileSync(config, "utf8").replaceAll(version, "0.0.0"));
     const workflow = join(dir, ".github/workflows/gate.yml");
-    writeFileSync(workflow, readFileSync(workflow, "utf8").replaceAll(`@v${version}`, "@v0.0.0"));
+    writeFileSync(workflow, readFileSync(workflow, "utf8").replace(/gwasan\/trio\/\.github\/workflows\/gate-reusable\.yml@[0-9a-f]{40} # v[0-9.]+/, "gwasan/trio/.github/workflows/gate-reusable.yml@v0.0.0"));
     assert.equal(await upgrade(version, dir), 0);
     const upgraded = readFileSync(join(dir, "apps/ledger/web/src/index.ts"), "utf8");
     assert.match(upgraded, /import "\.\.\/\.\.\/\.\.\/billing\/api\/src\/public\.ts"/);

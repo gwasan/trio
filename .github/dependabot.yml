@@ -1,0 +1,35 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directories:
+      - /
+      - /template/app
+      - /spikes/runtime
+    schedule:
+      interval: monthly
+    groups:
+      npm-updates:
+        patterns:
+          - "*"
+  - package-ecosystem: github-actions
+    directories:
+      - /
+      - /template/app
+    schedule:
+      interval: monthly
+    groups:
+      github-actions-updates:
+        patterns:
+          - "*"
+  - package-ecosystem: docker
+    directories:
+      - /deploy
+      - /deploy/aws
+      - /deploy/runtime
+      - /template/app/deploy
+    schedule:
+      interval: monthly
+    groups:
+      docker-updates:
+        patterns:
+          - "*"

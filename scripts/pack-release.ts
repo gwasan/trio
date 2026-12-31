@@ -255,7 +255,7 @@ function stageGate(dir: string): void {
   }
   const gateDeps = peerExoticTrioDependencies({
     "@trio/runtime": runtimeUrl,
-    yaml: "^2.8.1",
+    yaml: "2.9.1",
   });
   writeJson(join(dir, "package.json"), {
     name: "@trio/gate",

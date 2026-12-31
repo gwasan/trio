@@ -83,7 +83,7 @@ test("test files are discovered without a hand-edited manifest", () => {
 test("the gate runs the runtime spike tests on Node 22", () => {
   const caller = readFileSync(join(root, ".github/workflows/gate.yml"), "utf8");
   const workflow = readFileSync(join(root, ".github/workflows/gate-reusable.yml"), "utf8");
-  assert.match(caller, /node-version:\s*22/);
+  assert.match(caller, /node-version:\s*"?22/);
   assert.match(caller, /run: pnpm gate/);
   assert.match(caller, /uses: \.\/\.github\/workflows\/gate-reusable\.yml/);
   assert.doesNotMatch(caller, /actions:\s*write/);

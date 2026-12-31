@@ -46,6 +46,8 @@ export const nodeAdapter: StackAdapter = {
           {
             name: input.name,
             private: true,
+            packageManager: "pnpm@10.33.4",
+            engines: { node: ">=22.18.0", pnpm: "10.33.4" },
             scripts: { test: "node --test", start: "node server.js", gate: "npm test && node scripts/trio-product-gate.mjs" },
           },
           null,
@@ -88,7 +90,11 @@ test("health payload is ok", () => {
       {
         path: "Dockerfile",
         content:
-          'FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nUSER node\nHEALTHCHECK CMD node -e "fetch(\'http://127.0.0.1:\'+(process.env.PORT||3000)+\'/health\').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"\nCMD ["node", "server.js"]\n',
+          'FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400\nWORKDIR /app\nCOPY . .\nUSER node\nHEALTHCHECK CMD node -e "fetch(\'http://127.0.0.1:\'+(process.env.PORT||3000)+\'/health\').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"\nCMD ["node", "server.js"]\n',
+      },
+      {
+        path: ".npmrc",
+        content: "engine-strict=true\nsave-exact=true\n",
       },
     ];
     return files;

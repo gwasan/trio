@@ -10,6 +10,8 @@ export type GateStep = {
 
 export const gateSteps: readonly GateStep[] = [
   { name: "lint", command: "pnpm", args: ["lint"] },
+  { name: "operating-method", command: "node", args: ["--experimental-strip-types", "platform/gate/src/check-operating-method.ts"] },
+  { name: "pinning", command: "node", args: ["--experimental-strip-types", "platform/gate/src/check-pinning.ts"] },
   { name: "imports", command: "node", args: ["--experimental-strip-types", "platform/gate/src/check-dynamic.ts"] },
   { name: "typecheck", command: "pnpm", args: ["typecheck"] },
   { name: "boundaries", command: "pnpm", args: ["boundaries"] },

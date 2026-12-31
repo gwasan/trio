@@ -1,5 +1,7 @@
 # Agents
 
+Trio is an adoptable TypeScript and pnpm framework for teams of software agents.
+
 Coding agents in this repository follow [poteto's pstack principles](https://github.com/cursor/plugins/blob/main/pstack/docs/guide/08-principles.md).
 
 Use the principles. Do not restate them as a substitute for the check.
@@ -16,3 +18,25 @@ Use the principles. Do not restate them as a substitute for the check.
 - Land changes through a pull request. Do not push to `main`.
 - No secrets in the repository. A password or a key stays outside, named with a `secret://` reference.
 - No employer names in code, configuration, tests, or docs.
+
+## Setup and verification
+
+Run from the repository root:
+
+- Install: `pnpm install --frozen-lockfile`
+- Full gate: `pnpm gate`
+- Lint: `pnpm lint`
+- Type check: `pnpm typecheck`
+- Module boundaries: `pnpm boundaries`
+- Tests: `pnpm test`
+- Configuration, secrets and images: `pnpm config:check`, `pnpm secrets`, and `node --experimental-strip-types platform/gate/src/check-images.ts`
+- Operating method and dependency pins: `node --experimental-strip-types platform/gate/src/check-operating-method.ts` and `node --experimental-strip-types platform/gate/src/check-pinning.ts`
+
+The full list of gate steps is in `packages/cli/src/gate-steps.ts`. Do not weaken, skip or delete a check to make a change pass.
+
+## Operating method and decisions
+
+- Read [docs/decisions/0001-operating-method.md](docs/decisions/0001-operating-method.md) before starting work.
+- Keep dependencies pinned as described in [docs/decisions/0002-dependency-pinning-and-sync.md](docs/decisions/0002-dependency-pinning-and-sync.md).
+- Do not edit vendored skills in `.opencode/skills/`. Keep Trio-specific additions outside that folder.
+- Write no code comments, except links to upstream bug reports.

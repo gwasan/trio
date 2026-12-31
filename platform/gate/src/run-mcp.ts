@@ -150,10 +150,13 @@ async function unlock(context: BrowserContext, root: string, path: string): Prom
   const team = teamOf(path);
   if (page === undefined || team === undefined) return;
   const heading = page.getByRole("heading", { name: "Sign in" });
-  if (!(await heading.isVisible().catch(() => false))) return;
-  await page.getByLabel("Password").fill(passwordFor(root, team));
-  await page.getByRole("button", { name: "Open" }).click();
-  await heading.waitFor({ state: "hidden", timeout: 5_000 });
+  if (await heading.isVisible().catch(() => false)) {
+    await page.getByLabel("Password").fill(passwordFor(root, team));
+    await page.getByRole("button", { name: "Open" }).click();
+    await heading.waitFor({ state: "hidden", timeout: 5_000 });
+  }
+  const preview = page.getByRole("button", { name: "Screen preview" }).filter({ visible: true });
+  if ((await preview.count()) > 0) await preview.first().click();
 }
 
 function stepCall(checkId: string, call: McpCall): McpCall {

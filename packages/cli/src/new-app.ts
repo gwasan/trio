@@ -7,6 +7,7 @@ import { parse } from "yaml";
 import { resolvedTrioPin } from "./gate-pack.ts";
 import { applyAllowBuilds, missingPnpmMessage, omitTrioPrepareAllow, pnpmVersion, releaseTarballSpec, supportedPnpm, unsupportedPnpmMessage } from "./git-build.ts";
 import { trioRootFrom, trioVersion } from "./version.ts";
+import { resolveTrioWorkflowCommit, trioWorkflowReference } from "./workflow-pin.ts";
 
 /** The gitignore create-trio writes. The packed app drops template/app/.gitignore, so this string is the list. */
 export const appGitignore =
@@ -112,6 +113,32 @@ function installedTrioCommit(root: string): string | undefined {
   if (fromPath !== undefined) return fromPath;
   const envSha = process.env.GITHUB_SHA;
   return envSha !== undefined && COMMIT.test(envSha) ? envSha : undefined;
+}
+
+function syncLockfileSpecifiers(dir: string, dependencies: Record<string, string> | undefined): void {
+  const file = join(dir, "pnpm-lock.yaml");
+  if (dependencies === undefined || !existsSync(file)) return;
+  const lines = readFileSync(file, "utf8").split("\n");
+  let inRoot = false;
+  let group = "";
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index] ?? "";
+    if (/^  \S/.test(line)) inRoot = line === "  .:";
+    if (!inRoot) continue;
+    const groupMatch = /^    (dependencies|devDependencies|optionalDependencies):$/.exec(line);
+    if (groupMatch !== null) {
+      group = groupMatch[1] ?? "";
+      continue;
+    }
+    if (/^    \S/.test(line)) group = "";
+    const nameMatch = /^      ['"]?([^'"]+)['"]?:$/.exec(line);
+    if (group === "" || nameMatch === null) continue;
+    const spec = dependencies[nameMatch[1] ?? ""];
+    const next = lines[index + 1];
+    if (spec === undefined || next === undefined || !/^        specifier: /.test(next)) continue;
+    lines[index + 1] = "        specifier: " + spec;
+  }
+  writeFileSync(file, lines.join("\n"));
 }
 
 function retargetLockfile(dir: string, commit: string): void {
@@ -265,9 +292,23 @@ export function createApp(
   const launcher = join(dir, "bin", "pnpm");
   if (existsSync(launcher)) chmodSync(launcher, 0o755);
   replaceTokens(dir, new Map([["__TRIO_VERSION__", version]]));
+  const workflow = join(dir, ".github/workflows/gate.yml");
+  if (existsSync(workflow)) {
+    const commit = resolveTrioWorkflowCommit(trio, version);
+    writeFileSync(
+      workflow,
+      readFileSync(workflow, "utf8")
+        .split("\n")
+        .map((line) => line.replace(
+          /gwasan\/trio\/\.github\/workflows\/gate-reusable\.yml@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+/,
+          () => trioWorkflowReference(commit, version),
+        ))
+        .join("\n"),
+    );
+  }
   writeIdentity(dir, app, repo, owner, region, models);
   const npmrc = join(dir, ".npmrc");
-  if (!existsSync(npmrc)) writeFileSync(npmrc, "engine-strict=true\n");
+  if (!existsSync(npmrc)) writeFileSync(npmrc, "engine-strict=true\nsave-exact=true\n");
   writeFileSync(join(dir, ".gitignore"), appGitignore);
   const local = tgzDir === undefined ? undefined : installLocalTarballs(dir, resolve(cwd, tgzDir), version);
   if (typeof local === "string") {
@@ -296,6 +337,7 @@ export function createApp(
   const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as {
     name?: string;
     packageManager?: string;
+    engines?: Record<string, string>;
     dependencies?: Record<string, string>;
   };
   pkg.name = app;
@@ -307,6 +349,7 @@ export function createApp(
       if (spec !== undefined) pkg.dependencies[name] = spec;
     }
   }
+  if (pkg.engines !== undefined) pkg.engines.pnpm = pnpm;
   writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
   if (local !== undefined) {
     const lockfile = join(dir, "pnpm-lock.yaml");
@@ -314,6 +357,7 @@ export function createApp(
   } else {
     const commit = installedTrioCommit(trio);
     if (commit !== undefined) retargetLockfile(dir, commit);
+    syncLockfileSpecifiers(dir, pkg.dependencies);
   }
   console.log(`created ${dir} on trio ${version}`);
   return 0;

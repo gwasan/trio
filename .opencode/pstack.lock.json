@@ -1,0 +1,76 @@
+{
+  "repository": "cursor/plugins",
+  "path": "pstack",
+  "branch": "main",
+  "commit": "6806285baa693aa11896f68bdb1b9d12d54ff779",
+  "skills": [
+    "create-verification-skill",
+    "maintain-verification-skill",
+    "correct",
+    "no-comments",
+    "principle-attack-the-premise",
+    "principle-prove-it-works"
+  ],
+  "files": [
+    {
+      "path": ".opencode/skills/correct/SKILL.md",
+      "source": "pstack/skills/correct/SKILL.md",
+      "sha256": "e347045d00c967a0b831ef883cc6ac79d21329aa10b5968637df95de7febf0ba",
+      "mode": "100644"
+    },
+    {
+      "path": ".opencode/skills/create-verification-skill/SKILL.md",
+      "source": "pstack/skills/create-verification-skill/SKILL.md",
+      "sha256": "d353973547bf8ad8977eca645f4cd4feaed0d32f4b43d1448f906b0a76c4d694",
+      "mode": "100644"
+    },
+    {
+      "path": ".opencode/skills/create-verification-skill/references/feature-map-example/README.md",
+      "source": "pstack/skills/create-verification-skill/references/feature-map-example/README.md",
+      "sha256": "cb7bd782cf89968a4ba3d58a5151db837430db92d19a6f52a906973b77b516ba",
+      "mode": "100644"
+    },
+    {
+      "path": ".opencode/skills/create-verification-skill/references/feature-map-example/create-note.md",
+      "source": "pstack/skills/create-verification-skill/references/feature-map-example/create-note.md",
+      "sha256": "644a44c74f35d38c2feb7cd05a0121fdebbb623e8dc376c185b565a581d1ccf7",
+      "mode": "100644"
+    },
+    {
+      "path": ".opencode/skills/create-verification-skill/references/feature-map-example/search.md",
+      "source": "pstack/skills/create-verification-skill/references/feature-map-example/search.md",
+      "sha256": "6e87b9e7f2791a7776ba1bb83f371cd285c306c67f19d245cc4dd6ca3015c823",
+      "mode": "100644"
+    },
+    {
+      "path": ".opencode/skills/maintain-verification-skill/SKILL.md",
+      "source": "pstack/skills/maintain-verification-skill/SKILL.md",
+      "sha256": "515c0eaa054b3f6be1b1fb06f2c2f173c80fddb58bbcac57576f89c479bc68e8",
+      "mode": "100644"
+    },
+    {
+      "path": ".opencode/skills/no-comments/SKILL.md",
+      "source": "pstack/skills/no-comments/SKILL.md",
+      "sha256": "054a46f2662c725add02d9e0440d8dcb4351f3bd0afcf797acc22a501b527b54",
+      "mode": "100644"
+    },
+    {
+      "path": ".opencode/skills/principle-attack-the-premise/SKILL.md",
+      "source": "pstack/skills/principle-attack-the-premise/SKILL.md",
+      "sha256": "831e916c540f4b6b720b7472aeea6e6ef93996655e36cc2517221f6f2081b480",
+      "mode": "100644"
+    },
+    {
+      "path": ".opencode/skills/principle-prove-it-works/SKILL.md",
+      "source": "pstack/skills/principle-prove-it-works/SKILL.md",
+      "sha256": "3d6c482e341974cfcb8d19ebf66fb1d4274d8673af35e36d3c231a6aa9e03f25",
+      "mode": "100644"
+    },
+    {
+      "path": ".opencode/skills/pstack-license/LICENSE",
+      "source": "pstack/LICENSE",
+      "sha256": "bc957ca6bee02792566a1a028d105e02e247c6e77cf057061674273da77b200e",
+      "mode": "100644"
+    }
+  ]
+}
