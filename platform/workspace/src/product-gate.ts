@@ -613,7 +613,8 @@ async function bootOneProduct(root: string, label: string): Promise<{ ok: boolea
     if (!jsonHealth && !htmlHome) {
       return { ok: false, out: `Fix: ${label} live boot expected GET /health JSON with a status string, or HTTP 200 HTML on GET / for a web app. Got GET / ${home} and GET /health ${health}.` };
     }
-    if (htmlHome) {
+    const webApp = label === "apps/web" || label.endsWith("-web") || label.endsWith("/web");
+    if (htmlHome && webApp) {
       const icon = await fetch(`http://127.0.0.1:${port}/favicon.ico`, { redirect: "manual" });
       if (icon.status >= 400) {
         return { ok: false, out: "Fix: Serve HTTP 204 for GET /favicon.ico" };
@@ -623,6 +624,9 @@ async function bootOneProduct(root: string, label: string): Promise<{ ok: boolea
       }
     }
     if (jsonHealth) return { ok: true, out: `${label}: GET /health HTTP 200 JSON` };
+    if (!webApp) {
+      return { ok: false, out: `Fix: ${label} is an API app and must expose GET /health JSON with a status string.` };
+    }
     return { ok: true, out: `${label}: GET / HTTP 200 HTML` };
   } finally {
     stop();
@@ -1183,7 +1187,7 @@ if (isGitRepo()) {
         }
       }
     }
-    if (!compared) {
+    if (!compared && base === "") {
       const parent = gitOut(["rev-parse", "--verify", "HEAD~1"]);
       if (parent.status === 0) addGitNames(changed, ["diff", "--name-only", "HEAD~1..HEAD"]);
     }
