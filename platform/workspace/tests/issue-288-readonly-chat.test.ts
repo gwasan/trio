@@ -181,6 +181,7 @@ test("#288 deployed topology: first chat message plans and saves cross-team requ
 
 test("#288 planning failure after the user message is saved becomes a chief-of-staff Fix reply", async () => {
   const root = configRoot();
+  process.env.TRIO_APP_ROOT = root;
   const dataDir = mkdtempSync(join(tmpdir(), "trio-288-fail-"));
   try {
     const blocked = join(dataDir, "not-a-dir");
@@ -209,6 +210,7 @@ test("#288 planning failure after the user message is saved becomes a chief-of-s
 
 test("#288 dry-run chat requires the team's own login", async () => {
   const root = configRoot();
+  process.env.TRIO_APP_ROOT = root;
   const dataDir = mkdtempSync(join(tmpdir(), "trio-288-auth-"));
   process.env.TRIO_DATA_DIR = dataDir;
   const app = await portal(root);
@@ -236,6 +238,7 @@ test("#288 dry-run chat requires the team's own login", async () => {
 
 test("#288 dry-run chat accepts only the team's own scope", async () => {
   const root = configRoot();
+  process.env.TRIO_APP_ROOT = root;
   const dataDir = mkdtempSync(join(tmpdir(), "trio-288-scope-"));
   process.env.TRIO_DATA_DIR = dataDir;
   const app = await portal(root);
@@ -253,6 +256,7 @@ test("#288 dry-run chat accepts only the team's own scope", async () => {
 
 test("#288 dry-run chat is rate-limited per team", async () => {
   const root = configRoot();
+  process.env.TRIO_APP_ROOT = root;
   const dataDir = mkdtempSync(join(tmpdir(), "trio-288-rate-"));
   process.env.TRIO_DATA_DIR = dataDir;
   const app = await portal(root);
@@ -273,6 +277,7 @@ test("#288 dry-run chat is rate-limited per team", async () => {
 
 test("#288 dry-run chat writes nothing to real team state, shared requests, or logs", async () => {
   const root = configRoot();
+  process.env.TRIO_APP_ROOT = root;
   const dataDir = mkdtempSync(join(tmpdir(), "trio-288-dry-"));
   process.env.TRIO_DATA_DIR = dataDir;
   const seed = openTeamStore({ team: "delta", dataDir });
