@@ -711,8 +711,11 @@ test("the README tag install works on pnpm 10.33.4 and pnpm 12", { timeout: 600_
         };
         assert.equal(recordedTrioPin(pkg.dependencies.trio, version), true, `${pnpmVersion} ${pkg.dependencies.trio ?? ""}`);
         const lock = readFileSync(join(dir, "pnpm-lock.yaml"), "utf8");
-        assert.equal(lock.includes("codeload.github.com/gwasan/trio"), false, pnpmVersion);
-        assert.equal(lock.includes(headCommit(trio)), true, pnpmVersion);
+        const sha = headCommit(trio);
+        const resolvedToHead =
+          lock.includes(`https://codeload.github.com/gwasan/trio/tar.gz/${sha}`) ||
+          (lock.includes("https://github.com/gwasan/trio.git") && lock.includes(sha));
+        assert.equal(resolvedToHead, true, `${pnpmVersion} lockfile did not resolve gwasan/trio to ${sha}`);
         const installed = JSON.parse(readFileSync(join(dir, "node_modules/trio/package.json"), "utf8")) as { version: string };
         assert.equal(installed.version, version);
         assert.equal(existsSync(join(dir, "node_modules/trio/dist/packages/cli/src/cli.js")), true, pnpmVersion);

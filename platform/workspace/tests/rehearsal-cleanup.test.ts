@@ -57,4 +57,23 @@ test("the rehearsal build refuses to start when root inode or disk use is above 
   const proofOut = String(proof.stdout) + String(proof.stderr);
   assert.notEqual(proof.status, 0, proofOut);
   assert.match(proofOut, /above 85%/);
+
+  const dfDisk = join(dir, "df-disk");
+  executable(dfDisk, "#!/bin/sh\nif [ \"$1\" = \"-i\" ]; then\n  printf 'Filesystem Inodes IUsed IFree IUse%% Mounted on\\n/dev/root 100 40 60 40%% /\\n'\nelse\n  printf 'Filesystem Size Used Avail Use%% Mounted on\\n/dev/root 100 90 10 90%% /\\n'\nfi\n");
+  const ranDisk = spawnSync(process.execPath, ["--experimental-strip-types", "scripts/rehearse-release.ts", dir], {
+    encoding: "utf8",
+    env: { ...process.env, TRIO_DF: dfDisk, TRIO_DOCKER: join(dir, "missing-docker") },
+  });
+  const outDisk = String(ranDisk.stdout) + String(ranDisk.stderr);
+  assert.notEqual(ranDisk.status, 0, outDisk);
+  assert.match(outDisk, /root disk use is 90%, above 85%/);
+  assert.match(outDisk, /Refusing to start the build/);
+
+  const proofDisk = spawnSync("bash", ["scripts/container-proof.sh", dir], {
+    encoding: "utf8",
+    env: { ...process.env, TRIO_DF: dfDisk },
+  });
+  const proofDiskOut = String(proofDisk.stdout) + String(proofDisk.stderr);
+  assert.notEqual(proofDisk.status, 0, proofDiskOut);
+  assert.match(proofDiskOut, /above 85%/);
 });
