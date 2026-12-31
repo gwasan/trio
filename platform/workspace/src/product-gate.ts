@@ -1614,14 +1614,91 @@ try {
     }
     return undefined;
   };
+  const resolveWorkspaceImport = (fromFile, spec) => {
+    if (spec.startsWith(".") || spec.startsWith("@/") || spec.startsWith("node:")) return undefined;
+    const parts = spec.split("/");
+    const pkgName = spec.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0];
+    if (pkgName === "") return undefined;
+    const sub = spec === pkgName ? "" : spec.slice(pkgName.length + 1);
+    let dir = dirname(fromFile);
+    let owner;
+    while (true) {
+      const pkgPath = join(dir, "package.json");
+      if (existsSync(pkgPath)) {
+        try { owner = JSON.parse(readFileSync(pkgPath, "utf8")); } catch { owner = undefined; }
+        break;
+      }
+      if (dir === root) break;
+      const parent = dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+    if (owner === undefined) return undefined;
+    const deps = Object.assign({}, owner.dependencies || {}, owner.devDependencies || {});
+    if (deps[pkgName] === undefined) return undefined;
+    const locations = [join(dir, "node_modules", pkgName), join(root, "node_modules", pkgName)];
+    if (existsSync(join(root, "packages"))) {
+      for (const name of readdirSync(join(root, "packages"))) locations.push(join(root, "packages", name));
+    }
+    let pkgDir;
+    for (const location of locations) {
+      const manifest = join(location, "package.json");
+      if (!existsSync(manifest)) continue;
+      try {
+        const parsed = JSON.parse(readFileSync(manifest, "utf8"));
+        if (parsed.name === pkgName) { pkgDir = location; break; }
+      } catch {}
+    }
+    if (pkgDir === undefined) return undefined;
+    let manifest;
+    try { manifest = JSON.parse(readFileSync(join(pkgDir, "package.json"), "utf8")); } catch { return undefined; }
+    const pick = (value) => {
+      if (typeof value === "string") return value;
+      if (value && typeof value === "object") return pick(value.import || value.default || value.require || value.node);
+      return undefined;
+    };
+    let target;
+    const exportsField = manifest.exports;
+    if (typeof exportsField === "string" && sub === "") target = exportsField;
+    else if (exportsField && typeof exportsField === "object" && !Array.isArray(exportsField)) {
+      const key = sub === "" ? "." : "./" + sub;
+      if (exportsField[key] !== undefined) target = pick(exportsField[key]);
+      else {
+        for (const pattern of Object.keys(exportsField)) {
+          if (!pattern.includes("*")) continue;
+          const star = pattern.indexOf("*");
+          const prefix = pattern.slice(0, star);
+          const suffix = pattern.slice(star + 1);
+          if (key.startsWith(prefix) && key.endsWith(suffix) && key.length >= prefix.length + suffix.length) {
+            const mapped = pick(exportsField[pattern]);
+            if (typeof mapped === "string") target = mapped.replace("*", key.slice(prefix.length, key.length - suffix.length));
+            break;
+          }
+        }
+      }
+    }
+    if (target === undefined && sub === "" && typeof manifest.main === "string") target = manifest.main;
+    if (target === undefined && sub !== "") target = "./" + sub;
+    if (typeof target !== "string") return undefined;
+    const base = join(pkgDir, target);
+    for (const candidate of [base, base + ".tsx", base + ".ts", base + ".jsx", base + ".js", join(base, "index.tsx"), join(base, "index.ts")]) {
+      if (existsSync(candidate)) return candidate;
+    }
+    return undefined;
+  };
   const fileHasUseClient = (filePath, seen) => {
-    if (!filePath || !existsSync(filePath) || seen.has(filePath)) return false;
+    if (!filePath || !existsSync(filePath) || seen.has(filePath) || !statSync(filePath).isFile()) return false;
     seen.add(filePath);
     const text = readFileSync(filePath, "utf8");
     if (/^\\s*["']use client["']\\s*;?/m.test(text.slice(0, 400))) return true;
     const dir = dirname(filePath);
-    for (const match of text.matchAll(/(?:from|import)\\s+["'](\\.[^"']+|@\\/[^"']+)["']/g)) {
+    for (const match of text.matchAll(/(?:from|import)\\s+["']([^"']+)["']/g)) {
       const spec = match[1];
+      if (!spec.startsWith(".") && !spec.startsWith("@/")) {
+        const resolved = resolveWorkspaceImport(filePath, spec);
+        if (resolved !== undefined && fileHasUseClient(resolved, seen)) return true;
+        continue;
+      }
       const base = spec.startsWith("@/") ? join(root, spec.slice(2)) : join(dir, spec);
       for (const candidate of [base, base + ".tsx", base + ".ts", base + ".jsx", base + ".js", join(base, "index.tsx"), join(base, "index.ts"), join(base, "index.jsx"), join(base, "index.js")]) {
         if (existsSync(candidate) && fileHasUseClient(candidate, seen)) return true;
