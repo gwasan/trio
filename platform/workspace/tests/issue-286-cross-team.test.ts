@@ -14,6 +14,7 @@ import {
   pendingIncomingRequests,
   planningDependencies,
   recordDependencies,
+  recordSharedDependencies,
   scopePlanOptions,
   SHARED_CROSS_TEAM_FILE,
   surfaceIncomingRequests,
@@ -417,6 +418,13 @@ test("#286 malformed cross-team-requests.json fails closed without overwriting a
     assert.throws(
       () =>
         recordDependencies(repo, dataDir, [
+          { sourceTeam: "platform", ownerTeam: "alpha", contract: "apps/web/app/alpha/nav.ts", message: "request" },
+        ]),
+      /malformed JSON/,
+    );
+    assert.throws(
+      () =>
+        recordSharedDependencies(dataDir, [
           { sourceTeam: "platform", ownerTeam: "alpha", contract: "apps/web/app/alpha/nav.ts", message: "request" },
         ]),
       /malformed JSON/,
