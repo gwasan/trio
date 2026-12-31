@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { preRunProductGate } from "../src/scaffold-prepare.ts";
 
 const stock = "/workspace/trio-v052-work/e2e-single/premise/scaffold-f44f177";
-const prepared = "/workspace/trio-v052-work/e2e-single/premise/prepared5";
+const prepared = "/workspace/trio-v052-work/e2e-single/premise/prepared6";
 
 function copyRepo(source: string): string {
   const dest = mkdtempSync(join(process.env.TMPDIR || tmpdir(), "trio-baseline-gate-"));
