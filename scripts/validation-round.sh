@@ -325,7 +325,7 @@ install_app() {
     const pkg = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
     pkg.dependencies = { ...(pkg.dependencies ?? {}), trio: process.argv[2] };
     pkg.devDependencies = { ...(pkg.devDependencies ?? {}) };
-    if (pkg.devDependencies["@types/node"] === undefined) pkg.devDependencies["@types/node"] = "^22.19.0";
+    if (pkg.devDependencies["@types/node"] === undefined) pkg.devDependencies["@types/node"] = "22.20.8";
     fs.writeFileSync(process.argv[1], JSON.stringify(pkg, null, 2) + "\n");
   ' "$APP_DIR/package.json" "$tarball"
   if ! (cd "$APP_DIR" && pnpm install --ignore-scripts >"$work/install.log" 2>&1); then

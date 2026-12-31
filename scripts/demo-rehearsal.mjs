@@ -71,7 +71,7 @@ test("health payload is ok", () => {
 });
 `,
     Dockerfile:
-      'FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nUSER node\nHEALTHCHECK CMD node -e "require(\'http\').get(\'http://127.0.0.1:\'+(process.env.PORT||3000)+\'/health\',(r)=>process.exit(r.statusCode===200?0:1)).on(\'error\',()=>process.exit(1))"\nCMD ["node", "server.js"]\n',
+      'FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400\nWORKDIR /app\nCOPY . .\nUSER node\nHEALTHCHECK CMD node -e "require(\'http\').get(\'http://127.0.0.1:\'+(process.env.PORT||3000)+\'/health\',(r)=>process.exit(r.statusCode===200?0:1)).on(\'error\',()=>process.exit(1))"\nCMD ["node", "server.js"]\n',
   },
 };
 

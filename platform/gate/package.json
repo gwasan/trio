@@ -11,9 +11,9 @@
   "dependencies": {
     "@stoplight/spectral-cli": "6.15.0",
     "@trio/runtime": "workspace:*",
-    "yaml": "^2.8.1"
+    "yaml": "2.9.1"
   },
   "devDependencies": {
-    "@types/node": "^22.19.0"
+    "@types/node": "22.20.8"
   }
 }
