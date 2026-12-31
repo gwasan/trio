@@ -116,7 +116,32 @@ function ensureDependencies(dir: string): void {
   }
   const root = existsSync(join(dir, "../../package.json")) && dir.includes("/apps/") ? join(dir, "../..") : dir;
   if (existsSync(join(root, "node_modules"))) return;
+  if (existsSync(join(root, "pnpm-lock.yaml"))) {
+    spawnSync("pnpm", ["install", "--frozen-lockfile"], { cwd: root, encoding: "utf8", timeout: 300_000 });
+    return;
+  }
   spawnSync("npm", ["install", "--no-audit", "--no-fund"], { cwd: root, encoding: "utf8", timeout: 300_000 });
+}
+
+function packageRoot(dir: string): string {
+  return existsSync(join(dir, "../../package.json")) && dir.includes("/apps/") ? join(dir, "../..") : dir;
+}
+
+function buildProblem(dir: string, label: string): string | undefined {
+  const root = packageRoot(dir);
+  let script = "";
+  try {
+    const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { scripts?: { build?: unknown } };
+    if (typeof pkg.scripts?.build === "string") script = pkg.scripts.build;
+  } catch {
+    return undefined;
+  }
+  if (script.trim() === "") return undefined;
+  const command = existsSync(join(root, "pnpm-lock.yaml")) ? "pnpm" : "npm";
+  const built = spawnSync(command, ["run", "build"], { cwd: root, encoding: "utf8", timeout: 600_000 });
+  if (built.status === 0) return undefined;
+  const tail = ((built.stdout ?? "") + (built.stderr ?? "")).trim().split("\n").slice(-8).join("\n");
+  return "Fix: the " + label + " did not build from the recorded commit, so proof cannot start it.\n" + tail;
 }
 
 function descendants(pid: number): Set<number> {
@@ -403,6 +428,12 @@ export async function captureDeliveryProof(input: {
 
   ensureDependencies(webRoot);
   if (apiRoot !== undefined) ensureDependencies(apiRoot);
+  const webBuild = buildProblem(webRoot, "website");
+  if (webBuild !== undefined) return { ok: false, detail: webBuild };
+  if (apiRoot !== undefined) {
+    const apiBuild = buildProblem(apiRoot, "data service");
+    if (apiBuild !== undefined) return { ok: false, detail: apiBuild };
+  }
 
   const webPort = await freePort();
   const apiPort = apiRoot === undefined ? undefined : await freePort();
@@ -450,7 +481,7 @@ export async function captureDeliveryProof(input: {
       const linked = linkPlaywright(journeyCheckout);
       const config = writeConfig(runDir, journeyCheckout, base);
       const args = [playwrightCli(), "test", journey.file, "--config", config];
-      if (journey.title !== "") args.push("--grep", journey.title);
+      if (journey.title !== "") args.push("--grep", journey.title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
       const ran = spawnSync(process.execPath, args, {
         cwd: journeyCheckout,
         encoding: "utf8",
