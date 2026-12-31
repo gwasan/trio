@@ -388,18 +388,25 @@ export function ensureNextStandalone(root: string): string[] {
 
 export function ensureBaselineJourney(root: string): string[] {
   const written: string[] = [];
+  let index = 0;
   for (const app of deployableApps(root)) {
     if (appKind(root, app.dir) !== "web") continue;
     const testsDir = join(root, app.dir, "tests");
+    const legacy = join(testsDir, "home.journey.ts");
+    const spec = join(testsDir, "home.spec.ts");
+    if (existsSync(legacy) && !existsSync(spec) && /@playwright\/test/.test(readFileSync(legacy, "utf8"))) {
+      writeFileSync(spec, readFileSync(legacy, "utf8"));
+      rmSync(legacy);
+      written.push(relative(root, legacy).replaceAll("\\", "/"), relative(root, spec).replaceAll("\\", "/"));
+    }
+    mkdirSync(testsDir, { recursive: true });
     const existing: string[] = [];
     walkSource(join(root, app.dir), existing);
     const hasJourney = existing.some((file) => {
       const rel = relative(root, file).replaceAll("\\", "/");
-      return /\/(?:tests|test|e2e)\/.*\.(?:spec|journey)\.(?:ts|tsx|js|mjs)$/.test(rel) && /@playwright\/test/.test(readFileSync(file, "utf8"));
+      return /\/(?:tests|test|e2e)\/.*\.spec\.(?:ts|tsx|js|mjs)$/.test(rel) && /@playwright\/test/.test(readFileSync(file, "utf8"));
     });
     if (!hasJourney) {
-      mkdirSync(testsDir, { recursive: true });
-      const spec = join(testsDir, "home.journey.ts");
       writeFileSync(spec, [
         'import { expect, test } from "@playwright/test";',
         "",
@@ -420,15 +427,89 @@ export function ensureBaselineJourney(root: string): string[] {
       ].join("\n"));
       written.push(relative(root, spec).replaceAll("\\", "/"));
     }
+    const configRel = app.dir + "/playwright.config.ts";
+    const configPath = join(root, configRel);
+    if (!existsSync(configPath)) {
+      const port = String(3100 + index);
+      writeFileSync(configPath, [
+        'import { defineConfig, devices } from "@playwright/test";',
+        "",
+        'const port = process.env.PLAYWRIGHT_PORT || "' + port + '";',
+        'const baseURL = "http://127.0.0.1:" + port;',
+        "",
+        "export default defineConfig({",
+        '  testDir: ".",',
+        '  testMatch: ["tests/**/*.spec.{ts,tsx,js,mjs}", "test/**/*.spec.{ts,tsx,js,mjs}", "e2e/**/*.spec.{ts,tsx,js,mjs}"],',
+        "  fullyParallel: true,",
+        "  forbidOnly: !!process.env.CI,",
+        "  retries: 0,",
+        "  workers: 2,",
+        '  reporter: [["list"], ["html", { open: "never" }]],',
+        '  use: { baseURL, trace: "retain-on-failure" },',
+        "  projects: [",
+        '    { name: "desktop-1280", use: { ...devices["Desktop Chrome"], viewport: { width: 1280, height: 800 } } },',
+        '    { name: "mobile-390", use: { ...devices["Desktop Chrome"], viewport: { width: 390, height: 844 } } },',
+        "  ],",
+        "  webServer: {",
+        '    command: "pnpm exec next start -p " + port,',
+        "    url: baseURL,",
+        "    reuseExistingServer: !process.env.CI,",
+        "  },",
+        "});",
+        "",
+      ].join("\n"));
+      written.push(configRel);
+    }
     const pkgPath = join(root, app.dir, "package.json");
     const pkg = readJson(pkgPath);
     if (pkg !== undefined) {
+      const before = JSON.stringify(pkg);
       const dev = (pkg.devDependencies && typeof pkg.devDependencies === "object" ? pkg.devDependencies : {}) as Record<string, unknown>;
-      if (dev["@playwright/test"] === undefined) {
-        dev["@playwright/test"] = "1.66.0";
-        pkg.devDependencies = dev;
+      if (dev["@playwright/test"] === undefined) dev["@playwright/test"] = "1.66.0";
+      pkg.devDependencies = dev;
+      const scripts = (pkg.scripts && typeof pkg.scripts === "object" ? pkg.scripts : {}) as Record<string, unknown>;
+      if (typeof scripts["test:e2e"] !== "string" || scripts["test:e2e"] === "") scripts["test:e2e"] = "playwright test";
+      if (typeof scripts.test !== "string" || scripts.test === "") scripts.test = "playwright test";
+      else if (scripts.test !== "playwright test" && scripts["test:e2e"] === "playwright test" && !String(scripts.test).includes("playwright test")) scripts.test = String(scripts.test) + " && playwright test";
+      pkg.scripts = scripts;
+      if (JSON.stringify(pkg) !== before) {
         writeJson(pkgPath, pkg);
         written.push(app.dir + "/package.json");
+      }
+    }
+    index += 1;
+  }
+  if (index > 0) {
+    ensureTurborepoTestSetup(root);
+    const turboPath = join(root, "turbo.json");
+    const turbo = readJson(turboPath);
+    if (turbo !== undefined) {
+      const before = JSON.stringify(turbo);
+      const tasks = (turbo.tasks && typeof turbo.tasks === "object" ? turbo.tasks : {}) as Record<string, Record<string, unknown>>;
+      const plays: string[] = [];
+      for (const app of deployableApps(root)) {
+        if (appKind(root, app.dir) === "web") plays.push(app.packageName);
+      }
+      for (const name of plays) {
+        tasks[name + "#test"] = { dependsOn: ["^test", "build"], cache: false };
+        tasks[name + "#test:e2e"] = { dependsOn: ["^build", "build"], cache: false };
+      }
+      tasks["test:e2e"] = tasks["test:e2e"] ?? { dependsOn: ["^build", "build"], cache: false };
+      turbo.tasks = tasks;
+      if (JSON.stringify(turbo) !== before) {
+        writeJson(turboPath, turbo);
+        written.push("turbo.json");
+      }
+    }
+    const rootPkgPath = join(root, "package.json");
+    const rootPkg = readJson(rootPkgPath);
+    if (rootPkg !== undefined) {
+      const scripts = (rootPkg.scripts && typeof rootPkg.scripts === "object" ? rootPkg.scripts : {}) as Record<string, unknown>;
+      if (typeof scripts["test:e2e"] !== "string") {
+        scripts["test:e2e"] = "turbo run test:e2e";
+        rootPkg.scripts = scripts;
+        writeJson(rootPkgPath, rootPkg);
+        written.push("package.json");
       }
     }
   }
