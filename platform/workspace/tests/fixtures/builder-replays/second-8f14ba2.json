@@ -1,0 +1,9 @@
+{
+  "source": "builder run from 8f14ba2; stopped checkout and diagnosis-shell",
+  "recordedFailures": [
+    "Fix: apps/truecontact-web/playwright-report/index.html is missing the mobile viewport meta tag.",
+    "web#test: Error: No tests found",
+    "Fix: Next.js products require Playwright journey tests (*.spec.ts) covering user-facing pages and mobile viewport visibility."
+  ],
+  "generatedOutput": "apps/truecontact-web/playwright-report/index.html"
+}

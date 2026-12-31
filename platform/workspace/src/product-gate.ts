@@ -980,6 +980,15 @@ if (monorepoDeployables.length > 0) {
     const appDocker = join(root, app.dockerfile);
     if (!existsSync(appDocker)) fail("Fix: " + app.dockerfile + " is missing. This repository is a Turborepo with apps/*. Put a Dockerfile in each deployable app, using turbo prune " + app.packageName + " --docker, and build it from the repository root with docker build -f " + app.dockerfile + " . Do not add a root Dockerfile.");
     const appDockerText = readFileSync(appDocker, "utf8");
+    for (const dockerLine of appDockerText.split(String.fromCharCode(10))) {
+      if (dockerLine.trim().startsWith('#')) continue;
+      const words = dockerLine.trim().split(' ').map((word) => word.trim()).filter(Boolean);
+      const turboAt = words.findIndex((word) => word === 'turbo' || word.startsWith('turbo@'));
+      if (turboAt >= 0 && words[turboAt + 1] === 'prune' && words[turboAt + 2] && !words[turboAt + 2].includes('$')) {
+        const target = words[turboAt + 2].replaceAll(String.fromCharCode(34), '').replaceAll(String.fromCharCode(39), '');
+        if (target !== app.packageName) fail('Fix: ' + app.dockerfile + ' runs turbo prune ' + target + ', but ' + app.dir + '/package.json names the package ' + app.packageName + '. Use turbo prune ' + app.packageName + ' --docker.');
+      }
+    }
     checkDockerfileText(app.dockerfile, appDockerText);
     if (!/turbo\\s+prune\\s+/.test(appDockerText)) fail("Fix: " + app.dockerfile + " must use turbo prune " + app.packageName + " --docker, as in the Turborepo with-docker example.");
   }
