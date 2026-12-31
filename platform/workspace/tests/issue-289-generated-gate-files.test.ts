@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -68,6 +69,26 @@ test("#289 a team hand edit to a Trio-managed gate file is still stopped", () =>
     write(repo, "package.json", JSON.stringify({ ...pkg, description: "hand edit" }, null, 2) + "\n");
     const pkgProblems = pathOwnershipProblems(repo, undefined, "alpha");
     assert.equal(pkgProblems.some((line) => line.includes("package.json") && line.includes("delta")), true, pkgProblems.join("\n"));
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("#289 a hand edit to the gate script with a recomputed stamp is still stopped", () => {
+  const repo = seededRepo();
+  try {
+    attachProductGate(repo, "node");
+    const path = join(repo, "scripts/trio-product-gate.mjs");
+    const edited = readFileSync(path, "utf8") + "\nconsole.log('hand edit');\n";
+    const marker = "const TRIO_GATE_" + "SHA256 = ";
+    const quote = String.fromCharCode(34);
+    const body = edited.split("\n").map((line) => (line.startsWith(marker + quote) ? marker + quote + quote + ";" : line)).join("\n");
+    const digest = createHash("sha256").update(body).digest("hex");
+    const forged = edited.replace(/const TRIO_GATE_SHA256 = "[0-9a-f]*";/, marker + quote + digest + quote + ";");
+    assert.notEqual(forged, edited);
+    writeFileSync(path, forged);
+    const problems = pathOwnershipProblems(repo, undefined, "alpha");
+    assert.equal(problems.some((line) => line.includes("scripts/trio-product-gate.mjs") && line.includes("delta")), true, problems.join("\n"));
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }

@@ -1,9 +1,8 @@
 import { frontendContextTestPaths } from "./journey-locations.ts";
 import { loadProductPolicyFile, type QualityTools } from "./policy.ts";
-import { workflowText } from "./product-gate.ts";
+import { productGateScript, workflowText } from "./product-gate.ts";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 
 
@@ -413,11 +412,7 @@ function isUnchangedGeneratedFile(root: string, defaultBranch: string, file: str
     return generatedPackageJson(base) === current;
   }
   if (file === "scripts/trio-product-gate.mjs") {
-    const marker = "const TRIO_GATE_" + "SHA256 = ";
-    const stamp = current.split(marker).slice(1).map((part) => part.split("\n")[0] ?? "").map((line) => /^"([0-9a-f]+)";/.exec(line)?.[1] ?? "").find((value) => value !== "") ?? "";
-    const quote = String.fromCharCode(34);
-    const body = current.split("\n").map((line) => (line.startsWith(marker + quote) ? marker + quote + quote + ";" : line)).join("\n");
-    return stamp !== "" && createHash("sha256").update(body).digest("hex") === stamp;
+    return ["node", "nextjs", "nestjs"].some((stack) => productGateScript(stack) === current);
   }
   if (file === ".github/workflows/trio-product-gate.yml") return generatedWorkflowTexts(root).includes(current);
   return false;
