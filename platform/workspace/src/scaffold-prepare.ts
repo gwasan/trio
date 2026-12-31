@@ -327,6 +327,7 @@ function acceptanceTagRules(root: string): string[] {
   return [
     '    "playwright/require-tags": "error",',
     '    "playwright/valid-test-tags": ["error", { "allowedTags": ' + allowed + ' }],',
+    '    "no-restricted-syntax": ["error", { "selector": "CallExpression[callee.property.name=\'route\']", "message": "Proof journeys must hit the real backend; do not mock routes with .route()." }, { "selector": "CallExpression[callee.property.name=\'routeFromHAR\']", "message": "Proof journeys must hit the real backend; do not mock routes with .routeFromHAR()." }],',
   ];
 }
 
@@ -372,7 +373,7 @@ export function ensurePlaywrightLintRules(root: string): string[] {
         const end = text.indexOf(String.fromCharCode(10) + "};", start);
         if (end > start) {
           const lines = text.slice(start, end).split(String.fromCharCode(10)).filter((line) =>
-            !line.includes('"playwright/require-tags"') && !line.includes('"playwright/valid-test-tags"'));
+            !line.includes('"playwright/require-tags"') && !line.includes('"playwright/valid-test-tags"') && !line.includes('"no-restricted-syntax"'));
           const updatedBlock = lines.join(String.fromCharCode(10)).replace(anchor, [anchor, ...trioAcceptanceTagRules].join(String.fromCharCode(10)));
           const updated = text.slice(0, start) + updatedBlock + text.slice(end);
           if (updated !== text) {

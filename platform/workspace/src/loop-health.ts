@@ -4,15 +4,33 @@ import { DatabaseSync } from "node:sqlite";
 
 import { costControlDir, modelUsageCost, readModelUsage, type ModelBudget } from "../../model-provider/src/cost-budget.ts";
 
+export type LoopHealthOutcome = "merged" | "reverted" | "open" | "failed" | "aborted";
+export type TrustStage = "low-trust" | "high-trust" | "factory";
+
 export type LoopHealthRecord = {
   readonly trajectoryPath: string;
   readonly attempt: number;
   readonly costUsd: number | null;
   readonly tokens: { readonly input: number; readonly output: number; readonly reasoning: number; readonly cacheRead: number; readonly cacheWrite: number } | null;
-  readonly gateResult: "pass" | "fail";
+  readonly gateResult: "pass" | "fail" | "aborted";
   readonly proofResult: "pass" | "fail" | "not-run";
   readonly humanCatches: readonly string[];
+  readonly outcome: LoopHealthOutcome;
+  readonly model?: string;
+  readonly modelReason?: string;
   readonly recordedAt: string;
+};
+
+export type LoopHealthSummary = {
+  readonly stage: TrustStage;
+  readonly window: number;
+  readonly totalAttempts: number;
+  readonly totalChanges: number;
+  readonly mergedChanges: number;
+  readonly revertedChanges: number;
+  readonly humanCatches: number;
+  readonly mergeRate: number;
+  readonly attemptsPerAccepted: number | null;
 };
 
 function roots(teamDir: string): string[] {
@@ -89,17 +107,29 @@ export function recordLoopHealthAttempt(input: {
   readonly teamDir: string;
   readonly attempt: number;
   readonly gateOk: boolean;
+  readonly aborted?: boolean;
   readonly output: string;
+  readonly model?: string;
+  readonly modelReason?: string;
+  readonly humanCatches?: readonly string[];
+  readonly outcome?: LoopHealthOutcome;
 }): LoopHealthRecord {
   const usage = usageSnapshot();
+  const model = input.model ?? (process.env.TRIO_MODEL ?? "").trim();
+  const modelReason = input.modelReason ?? (process.env.TRIO_MODEL_REASON ?? "").trim();
+  const gateResult: LoopHealthRecord["gateResult"] = input.aborted === true ? "aborted" : input.gateOk ? "pass" : "fail";
+  const outcome: LoopHealthOutcome = input.outcome ?? (input.aborted === true ? "aborted" : input.gateOk ? "open" : "failed");
   const record: LoopHealthRecord = {
     trajectoryPath: saveTrajectory(input.teamDir, input.attempt, input.output),
     attempt: input.attempt,
     costUsd: usage.costUsd,
     tokens: usage.tokens,
-    gateResult: input.gateOk ? "pass" : "fail",
+    gateResult,
     proofResult: "not-run",
-    humanCatches: [],
+    humanCatches: input.humanCatches ?? [],
+    outcome,
+    ...(model === "" ? {} : { model }),
+    ...(modelReason === "" ? {} : { modelReason }),
     recordedAt: new Date().toISOString(),
   };
   for (const dir of roots(input.teamDir)) {
@@ -113,16 +143,87 @@ export function recordLoopHealthAttempt(input: {
 export function recordLoopHealthProof(teamDir: string, proofOk: boolean): void {
   const dir = join(teamDir, "loop-health");
   if (!existsSync(dir)) return;
-  const attempts = readdirSync(dir).filter((name) => /^attempt-\d+\.json$/.test(name)).sort();
+  const attempts = readdirSync(dir).filter((name) => /^attempt-\d+\.json$/.test(name)).sort((a, b) => Number(a.slice(8, -5)) - Number(b.slice(8, -5)));
   const latest = attempts.at(-1);
   if (latest === undefined) return;
   const current = JSON.parse(readFileSync(join(dir, latest), "utf8")) as LoopHealthRecord;
-  const updated: LoopHealthRecord = { ...current, proofResult: proofOk ? "pass" : "fail", recordedAt: new Date().toISOString() };
+  const updated: LoopHealthRecord = {
+    ...current,
+    proofResult: proofOk ? "pass" : "fail",
+    outcome: proofOk ? current.outcome : "failed",
+    recordedAt: new Date().toISOString(),
+  };
   for (const root of roots(teamDir)) {
     mkdirSync(root, { recursive: true });
     writeFileSync(join(root, latest), JSON.stringify(updated, null, 2) + "\n");
     appendFileSync(join(root, "summary.jsonl"), JSON.stringify(updated) + "\n");
   }
+}
+
+export function recordLoopHealthOutcome(teamDir: string, outcome: "merged" | "reverted", humanCatches?: readonly string[]): void {
+  const dir = join(teamDir, "loop-health");
+  if (!existsSync(dir)) return;
+  const attempts = readdirSync(dir).filter((name) => /^attempt-\d+\.json$/.test(name)).sort((a, b) => Number(a.slice(8, -5)) - Number(b.slice(8, -5)));
+  const latest = attempts.at(-1);
+  if (latest === undefined) return;
+  const current = JSON.parse(readFileSync(join(dir, latest), "utf8")) as LoopHealthRecord;
+  const updated: LoopHealthRecord = {
+    ...current,
+    outcome,
+    ...(humanCatches === undefined ? {} : { humanCatches }),
+    recordedAt: new Date().toISOString(),
+  };
+  for (const root of roots(teamDir)) {
+    mkdirSync(root, { recursive: true });
+    writeFileSync(join(root, latest), JSON.stringify(updated, null, 2) + "\n");
+    appendFileSync(join(root, "summary.jsonl"), JSON.stringify(updated) + "\n");
+  }
+}
+
+export function readLoopHealthRecords(teamDir: string): LoopHealthRecord[] {
+  const dir = join(teamDir, "loop-health");
+  if (!existsSync(dir)) return [];
+  const files = readdirSync(dir)
+    .filter((name) => /^attempt-\d+\.json$/.test(name))
+    .sort((a, b) => Number(a.slice(8, -5)) - Number(b.slice(8, -5)));
+  const records: LoopHealthRecord[] = [];
+  for (const name of files) {
+    try {
+      records.push(JSON.parse(readFileSync(join(dir, name), "utf8")) as LoopHealthRecord);
+    } catch {
+      continue;
+    }
+  }
+  return records;
+}
+
+export function summarizeLoopHealth(teamDir: string, window = 20): LoopHealthSummary {
+  const all = readLoopHealthRecords(teamDir);
+  const recent = window > 0 ? all.slice(-window) : all;
+  const totalAttempts = recent.length;
+  const mergedChanges = recent.filter((r) => r.outcome === "merged").length;
+  const revertedChanges = recent.filter((r) => r.outcome === "reverted").length;
+  const finished = recent.filter((r) => r.outcome === "merged" || r.outcome === "reverted" || r.outcome === "failed" || r.outcome === "aborted");
+  const totalChanges = finished.length;
+  const humanCatches = recent.reduce((sum, r) => sum + (Array.isArray(r.humanCatches) ? r.humanCatches.length : 0), 0);
+  const mergeRate = totalChanges === 0 ? 0 : mergedChanges / totalChanges;
+  const attemptsPerAccepted = mergedChanges === 0 ? null : totalAttempts / mergedChanges;
+  let stage: TrustStage = "low-trust";
+  if (mergedChanges > 0 && attemptsPerAccepted !== null && humanCatches === 0 && revertedChanges === 0) {
+    if (mergeRate >= 0.9 && attemptsPerAccepted <= 1.2) stage = "factory";
+    else if (mergeRate >= 0.8 && attemptsPerAccepted <= 1.5) stage = "high-trust";
+  }
+  return {
+    stage,
+    window,
+    totalAttempts,
+    totalChanges,
+    mergedChanges,
+    revertedChanges,
+    humanCatches,
+    mergeRate,
+    attemptsPerAccepted,
+  };
 }
 
 export function loopHealthTeamDir(checkout: string, teamDir?: string): string | undefined {

@@ -1,6 +1,7 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -590,6 +591,111 @@ function suiteResults(reportPath: string): SuiteResult[] {
   return out;
 }
 
+
+async function parentCommitPassedCriteria(input: {
+  checkout: string;
+  commit: string;
+  defaultBranch: string;
+  journeys: readonly { criterion: string; journey: { file: string; title: string } | undefined }[];
+}): Promise<string[]> {
+  const base = proofBaseCommit(input.checkout, input.commit, input.defaultBranch);
+  if (base === "" || base === input.commit) return [];
+  const tempRoot = mkdtempSync(join(tmpdir(), "trio-proof-parent-"));
+  const parentDir = join(tempRoot, "work");
+  const added = spawnSync("git", ["-C", input.checkout, "worktree", "add", "--detach", parentDir, base], { encoding: "utf8" });
+  if (added.status !== 0) {
+    rmSync(tempRoot, { recursive: true, force: true });
+    return [];
+  }
+  let parentWebChild: ChildProcess | undefined;
+  let parentApiChild: ChildProcess | undefined;
+  try {
+    const linkDirs = ["node_modules"];
+    const appsDir = join(input.checkout, "apps");
+    if (existsSync(appsDir)) {
+      for (const name of readdirSync(appsDir)) linkDirs.push(join("apps", name, "node_modules"));
+    }
+    const pkgsDir = join(input.checkout, "packages");
+    if (existsSync(pkgsDir)) {
+      for (const name of readdirSync(pkgsDir)) linkDirs.push(join("packages", name, "node_modules"));
+    }
+    for (const rel of linkDirs) {
+      const src = join(input.checkout, rel);
+      const dst = join(parentDir, rel);
+      if (existsSync(src) && !existsSync(dst)) {
+        mkdirSync(dirname(dst), { recursive: true });
+        symlinkSync(src, dst, "dir");
+      }
+    }
+    const copiedFiles = new Set<string>();
+    for (const item of input.journeys) {
+      if (item.journey === undefined) continue;
+      const rel = item.journey.file;
+      if (copiedFiles.has(rel)) continue;
+      copiedFiles.add(rel);
+      const src = join(input.checkout, rel);
+      const dst = join(parentDir, rel);
+      if (existsSync(src)) {
+        mkdirSync(dirname(dst), { recursive: true });
+        copyFileSync(src, dst);
+      }
+    }
+    let parentWebRoot = appRoot(parentDir);
+    if (parentWebRoot === parentDir) parentWebRoot = siblingApp(parentDir, "-web", undefined) ?? parentWebRoot;
+    if (parentWebRoot === undefined) return [];
+    const parentApiRoot = parentWebRoot !== parentDir ? siblingApp(parentDir, "-api", parentWebRoot) : undefined;
+    if (buildProblem(parentWebRoot, "parent website") !== undefined) return [];
+    if (parentApiRoot !== undefined && packageRoot(parentApiRoot) !== packageRoot(parentWebRoot)) {
+      if (buildProblem(parentApiRoot, "parent data service") !== undefined) return [];
+    }
+    const pWebPort = await freePort();
+    const pApiPort = parentApiRoot === undefined ? undefined : await freePort();
+    const pApiBase = pApiPort === undefined ? "" : "http://127.0.0.1:" + String(pApiPort);
+    parentApiChild = parentApiRoot === undefined || pApiPort === undefined ? undefined : startApp(parentApiRoot, pApiPort, {});
+    parentWebChild = startApp(parentWebRoot, pWebPort, pApiBase === "" ? {} : { API_BASE_URL: pApiBase, API_URL: pApiBase, NEXT_PUBLIC_API_URL: pApiBase });
+    const pBase = "http://127.0.0.1:" + String(pWebPort);
+    if (parentApiChild !== undefined && pApiPort !== undefined) {
+      await waitFor(pApiBase + "/health", 45_000);
+    }
+    const webReady = await waitFor(pBase + "/", 60_000);
+    if (!webReady) return [];
+    const byCriterion = new Map<string, boolean[]>();
+    for (const [index, item] of input.journeys.entries()) {
+      if (item.journey === undefined) continue;
+      const runDir = join(tempRoot, "run-" + String(index + 1));
+      mkdirSync(runDir, { recursive: true });
+      const linked = linkPlaywright(parentDir);
+      const config = writeConfig(runDir, parentDir, pBase);
+      const args = [checkoutPlaywrightCli(parentDir, item.journey.file), "test", item.journey.file, "--config", config];
+      if (item.journey.title !== "") args.push("--grep", item.journey.title.replace(/[.*+?^${}()|[\]\\]/g, "\$&"));
+      const ran = spawnSync(process.execPath, args, {
+        cwd: parentDir,
+        encoding: "utf8",
+        timeout: 120_000,
+        env: playwrightEnv(),
+      });
+      const report = join(runDir, "report.json");
+      const passed = ran.status === 0 && reportPassed(report, "desktop") && reportPassed(report, "mobile");
+      if (linked) rmSync(linked, { recursive: true, force: true });
+      const list = byCriterion.get(item.criterion) ?? [];
+      list.push(passed);
+      byCriterion.set(item.criterion, list);
+    }
+    const problems: string[] = [];
+    for (const [criterion, outcomes] of byCriterion.entries()) {
+      if (outcomes.length > 0 && outcomes.every((passed) => passed)) {
+        problems.push("Fix: fail-to-pass: acceptance journey already passed on the parent commit: " + criterion);
+      }
+    }
+    return problems;
+  } finally {
+    stopApp(parentWebChild);
+    stopApp(parentApiChild);
+    spawnSync("git", ["-C", input.checkout, "worktree", "remove", "--force", parentDir], { encoding: "utf8" });
+    rmSync(tempRoot, { recursive: true, force: true });
+  }
+}
+
 function scoreExistingTests(input: {
   checkout: string;
   commit: string;
@@ -697,7 +803,7 @@ async function captureDeliveryProofInner(input: {
       const linked = linkPlaywright(item.dir);
       if (linked !== undefined) linkedForMatching.push(linked);
     }
-    journeys = criteria.flatMap((id) => {
+    journeys = criteria.flatMap<{ criterion: string; journey: ReturnType<typeof findJourneyById> }>((id) => {
       const listed = listPlaywrightJourneys(web.dir).filter((journey) => journey.tags.some((tag) => tag.replace(/^@/, "") === id));
       const fromApi = listed.length > 0 || api === undefined ? [] : listPlaywrightJourneys(api.dir).filter((journey) => journey.tags.some((tag) => tag.replace(/^@/, "") === id));
       const matches = listed.length > 0 ? listed : fromApi;
@@ -820,8 +926,16 @@ async function captureDeliveryProofInner(input: {
       baseUrl: base,
       runDir: join(dir, "existing-tests"),
     });
+    const parentProblems = refactorOnlyMarked(input.teamDir, input.repos, input.commit)
+      ? []
+      : await parentCommitPassedCriteria({
+          checkout: web.dir,
+          commit: input.commit,
+          defaultBranch: web.repo.defaultBranch,
+          journeys,
+        });
     const failToPass = {
-      ok: shots.length > 0 && shots.every((shot) => shot.passed),
+      ok: shots.length > 0 && shots.every((shot) => shot.passed) && parentProblems.length === 0,
       journeys: shots.map((shot) => ({ criterion: shot.criterion, journey: shot.journey, passed: shot.passed })),
     };
     const scoring: ProofScoring = { failToPass, passToPass: existing.scoring };
@@ -833,7 +947,7 @@ async function captureDeliveryProofInner(input: {
       criteria,
       checkouts: checkouts.map((item) => ({ repo: item.repo.repo, dir: item.dir })),
     });
-    const scored = [...problems, ...existing.problems];
+    const scored = [...problems, ...parentProblems, ...existing.problems];
     if (!failToPass.ok && !scored.some((problem) => problem.includes("did not pass"))) {
       scored.push("Fix: fail-to-pass: an acceptance journey did not pass.");
     }

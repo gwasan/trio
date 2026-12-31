@@ -28,11 +28,11 @@ function writeApp(checkout: string, heading: string): void {
   ].join("\n"));
 }
 
-function product(options: { heading: string; existingPasses: boolean; journeyPasses: boolean }): { teamDir: string; commit: string } {
+function product(options: { baseHeading: string; headHeading: string; existingPasses: boolean; journeyPasses: boolean }): { teamDir: string; commit: string } {
   const teamDir = mkdtempSync(join(tmpdir(), "trio-scoring-"));
   const checkout = join(teamDir, "checkout", "example__web");
   mkdirSync(join(checkout, "tests"), { recursive: true });
-  writeApp(checkout, "Ready");
+  writeApp(checkout, options.baseHeading);
   writeFileSync(join(checkout, "playwright.config.mjs"), "export default {}\n");
   writeFileSync(join(checkout, "tests", "existing.spec.ts"), [
     "import { expect, test } from '@playwright/test';",
@@ -47,7 +47,7 @@ function product(options: { heading: string; existingPasses: boolean; journeyPas
   git(checkout, ["config", "user.name", "Proof"]);
   git(checkout, ["add", "."]);
   git(checkout, ["commit", "-q", "-m", "base"]);
-  writeApp(checkout, options.heading);
+  writeApp(checkout, options.headHeading);
   writeFileSync(join(checkout, "tests", "journey.spec.ts"), [
     "import { expect, test } from '@playwright/test';",
     "test('home page shows Ready', { tag: '@AC1' }, async ({ page }) => {",
@@ -62,7 +62,7 @@ function product(options: { heading: string; existingPasses: boolean; journeyPas
 }
 
 test("proof fails when the new acceptance journey fails even if existing tests pass", async () => {
-  const built = product({ heading: "Ready", existingPasses: true, journeyPasses: false });
+  const built = product({ baseHeading: "Old", headHeading: "Ready", existingPasses: true, journeyPasses: false });
   try {
     const result = await captureDeliveryProof({ teamDir: built.teamDir, commit: built.commit, criteria: ["AC1"], repos: [repo] });
     assert.equal(result.ok, false, result.detail);
@@ -75,7 +75,7 @@ test("proof fails when the new acceptance journey fails even if existing tests p
 });
 
 test("proof fails when an existing test fails even if the new acceptance journey passes", async () => {
-  const built = product({ heading: "Ready", existingPasses: false, journeyPasses: true });
+  const built = product({ baseHeading: "Old", headHeading: "Ready", existingPasses: false, journeyPasses: true });
   try {
     const result = await captureDeliveryProof({ teamDir: built.teamDir, commit: built.commit, criteria: ["AC1"], repos: [repo] });
     assert.equal(result.ok, false, result.detail);
@@ -87,8 +87,20 @@ test("proof fails when an existing test fails even if the new acceptance journey
   }
 });
 
-test("proof passes when the new acceptance journey and the existing tests both pass", async () => {
-  const built = product({ heading: "Ready", existingPasses: true, journeyPasses: true });
+test("proof rejects a new journey that already passes on the parent commit", async () => {
+  const built = product({ baseHeading: "Ready", headHeading: "Ready", existingPasses: true, journeyPasses: true });
+  try {
+    const result = await captureDeliveryProof({ teamDir: built.teamDir, commit: built.commit, criteria: ["AC1"], repos: [repo] });
+    assert.equal(result.ok, false, result.detail);
+    assert.equal(result.manifest?.scoring?.failToPass.ok, false, JSON.stringify(result.manifest?.scoring));
+    assert.match(result.detail, /already passed on the parent commit: AC1/);
+  } finally {
+    rmSync(built.teamDir, { recursive: true, force: true });
+  }
+});
+
+test("proof passes when the new journey fails on parent, passes on head, and existing tests still pass", async () => {
+  const built = product({ baseHeading: "Old", headHeading: "Ready", existingPasses: true, journeyPasses: true });
   try {
     const result = await captureDeliveryProof({ teamDir: built.teamDir, commit: built.commit, criteria: ["AC1"], repos: [repo] });
     assert.equal(result.ok, true, result.detail);

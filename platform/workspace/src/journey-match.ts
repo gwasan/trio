@@ -217,8 +217,21 @@ export function recordedBrowserApps(checkout: string, gitDir: string | undefined
   return recorded.browserRequired === true ? ["."] : [];
 }
 
+export function journeyMockProblems(checkout: string): string[] {
+  const problems: string[] = [];
+  for (const file of journeyFiles(checkout)) {
+    const full = join(checkout, file);
+    if (!existsSync(full)) continue;
+    const text = readFileSync(full, "utf8");
+    if (/\b(?:page|context|browserContext)\.route(?:FromHAR)?\s*\(/.test(text)) {
+      problems.push("Fix: proof journey mocks network routes (use the real backend): " + file);
+    }
+  }
+  return problems;
+}
+
 export function recordedMappingProblems(checkout: string, gitDir: string): string[] {
-  return [...acceptanceCoverageProblems(checkout, gitDir), ...journeyTagProblems(checkout, gitDir)];
+  return [...acceptanceCoverageProblems(checkout, gitDir), ...journeyTagProblems(checkout, gitDir), ...journeyMockProblems(checkout)];
 }
 
 export function acceptanceCoverageProblems(checkout: string, gitDir: string): string[] {

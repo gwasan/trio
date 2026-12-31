@@ -470,7 +470,7 @@ export function createOpencodeDriver(
         else if (!result.ok) notes.push(`OpenCode attempt ${attempt}/${maxGateAttempts} exited with an error: ${result.output.slice(-1500)}`);
         const gate = await input.evaluateGates(attempt);
         const healthDir = loopHealthTeamDir(input.worktree, process.env.TRIO_TEAM_DIR);
-        if (healthDir !== undefined) recordLoopHealthAttempt({ teamDir: healthDir, attempt, gateOk: gate.ok, output: result.output });
+        if (healthDir !== undefined) recordLoopHealthAttempt({ teamDir: healthDir, attempt, gateOk: gate.ok, aborted: result.capReached === true || result.timedOut === true, output: result.output });
         if (gate.ok) {
           notes.push(`Attempt ${attempt}/${maxGateAttempts} succeeded.`);
           return { ok: true, attempts: attempt, notes, lastFailure: "", toolTurns: attempt };

@@ -12,6 +12,7 @@ import { checkoutHasAutomatedTests, ensureNodeModulesIgnored, generateProduct } 
 import { typedCriteriaFromGoal, typedCriterionProblems } from "./typed-acceptance.ts";
 import { browserAppsInScope, type BrowserScope } from "./journey-match.ts";
 import { closeDeliveryWithReason, markDeliveryMerged, overlappingDeliveryProblem, readDeliveryGoals, recordOpenDelivery } from "./delivery-overlap.ts";
+import { recordLoopHealthOutcome } from "./loop-health.ts";
 import { refreshRepoMemory } from "./memory-refresh.ts";
 import { committedBuildArtefactProblems, productDockerfileProblems, productGateIntegrityProblems } from "./product-gate.ts";
 import { deployableApps, monorepoDockerfileProblems } from "./monorepo-apps.ts";
@@ -449,7 +450,7 @@ export async function mergePullRequest(input: {
     if (!isGitSha(sha)) {
       return { ok: false, error: text.trim() === "" ? "GitHub merge did not return a commit SHA." : text.trim() };
     }
-    if (input.teamDir !== undefined) markDeliveryMerged(input.teamDir, input.pullUrl);
+    if (input.teamDir !== undefined) { markDeliveryMerged(input.teamDir, input.pullUrl); recordLoopHealthOutcome(input.teamDir, "merged"); }
     return { ok: true, sha };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "GitHub merge request failed." };
