@@ -12,6 +12,7 @@ import {
 } from "../../team-store/src/workspace-memory.ts";
 import { defaultBotsFor, knownBotIds, slugBotId } from "./bots.ts";
 import { checkoutPath, loadWorkspaceTargetRepos } from "./config.ts";
+import { acceptancePlanFromStoredPlan } from "./acceptance-ids.ts";
 import { captureDeliveryProof, proofProblems, readProofRecord, writeProofRecord } from "./delivery-proof.ts";
 import { loadProductPolicyFile } from "./policy.ts";
 import { customBotCard, deployCard, handoffCard, handoffTargetCard, planCard, steppedCard } from "./cards.ts";
@@ -754,7 +755,7 @@ function tailoredPlanCard(
   target: { targetProductId?: string; targetRepo?: string } = {},
 ): OptionCard {
   const base = planCard(cardId, request, brief?.criteria ?? criteria, {
-    ...(brief === undefined ? {} : { engineeringBrief: brief.briefText, files: brief.files, contracts: brief.contracts }),
+    ...(brief === undefined ? {} : { engineeringBrief: brief.briefText, files: brief.files, contracts: brief.contracts, acceptance: brief.acceptance }),
     ...target,
   });
   if (chat?.options === undefined) return base;
@@ -1505,13 +1506,15 @@ async function deliverAndReport(
     ? plan.context.criteria.filter((item): item is string => typeof item === "string" && item.trim() !== "")
     : [];
   const teamDir = dirname(ctx.store.file);
+  const acceptance = acceptancePlanFromStoredPlan(plan?.context);
   const proof = await captureDeliveryProof({
     teamDir,
     commit: engineered.commit,
-    criteria,
+    criteria: acceptance.userFacing.map((item) => item.id),
+    acceptance,
     repos: repos,
   });
-  writeProofRecord(teamDir, taskId, { commit: engineered.commit, criteria });
+  writeProofRecord(teamDir, taskId, { commit: engineered.commit, criteria: acceptance.userFacing.map((item) => item.id), acceptance });
   const proofBlock: VisualBlock = {
     kind: "proof",
     payload: {

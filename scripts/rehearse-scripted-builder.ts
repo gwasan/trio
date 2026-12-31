@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -9,6 +9,9 @@ import { fileURLToPath } from "node:url";
 import { pathToFileURL } from "node:url";
 
 import { checkoutPath } from "../platform/workspace/src/config.ts";
+import { captureDeliveryProof } from "../platform/workspace/src/delivery-proof.ts";
+import { draftEngineeringBrief } from "../platform/workspace/src/planning.ts";
+import { indexRepository } from "../platform/workspace/src/repo-index.ts";
 import { mergePullRequest, runEngineer, runQualityAssurance } from "../platform/workspace/src/delivery.ts";
 import type { ModelProvider } from "../platform/model-provider/src/index.ts";
 import { command, fixtureDir } from "./replay-builder.ts";
@@ -222,6 +225,21 @@ try {
   assert.deepEqual(productChanges.sort(), ["apps/truecontact-web/app/page.tsx", "apps/truecontact-web/tests/plumbing.spec.ts"]);
   const qa = await runQualityAssurance({ commit: delivered.commit, checks: delivered.checks, urls: [], mode: "github" });
   assert.equal(qa.verdict, "pass", JSON.stringify(qa));
+  const brief = draftEngineeringBrief({ request: "Change the home page text", index: indexRepository(checkout) });
+  const proof = await captureDeliveryProof({
+    teamDir,
+    commit: delivered.commit,
+    criteria: brief.acceptance.userFacing.map((item) => item.id),
+    acceptance: brief.acceptance,
+    repos: [repo] as Parameters<typeof captureDeliveryProof>[0]["repos"],
+  });
+  json("proof.json", proof);
+  const proofRoot = join(teamDir, "proof");
+  if (existsSync(proofRoot)) {
+    cpSync(proofRoot, join(evidence, "proof"), { recursive: true });
+  }
+  assert.equal(proof.ok, true, proof.detail);
+  console.log("Trio proof: " + proof.detail);
   const merged = await mergePullRequest({ pullUrl: delivered.pullUrl, title: "Change the home page text" });
   assert.equal(merged.ok, true, JSON.stringify(merged));
   assert.equal(git(remote, "rev-parse", "main"), mergedSha);

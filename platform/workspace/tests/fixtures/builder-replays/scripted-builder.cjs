@@ -21,7 +21,7 @@ fs.writeFileSync(page, before.replace(original, "TrueContact plumbing check is v
 const spec = [
   'import { expect, test } from "@playwright/test";',
   '',
-  'test("home page shows the updated TrueContact text on desktop and mobile", async ({ page }, info) => {',
+  'test("home page shows the updated TrueContact text on desktop and mobile", { tag: "@AC1" }, async ({ page }, info) => {',
   '  await page.goto("/");',
   '  const text = page.getByText("TrueContact plumbing check is visible.", { exact: true });',
   '  await expect(text).toBeVisible();',

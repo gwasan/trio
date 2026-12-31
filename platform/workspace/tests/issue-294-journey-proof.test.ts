@@ -42,7 +42,7 @@ function product(text: string, journey: boolean): { teamDir: string; checkout: s
       join(checkout, "tests", "home.spec.ts"),
       [
         "import { expect, test } from '@playwright/test';",
-        "test('" + criterion + "', async ({ page }) => {",
+        "test('" + criterion + "', { tag: '@AC1' }, async ({ page }) => {",
         "  await page.goto('/');",
         "  await expect(page.getByRole('heading', { name: 'Ready' })).toBeVisible();",
         "});",
@@ -65,11 +65,11 @@ test("a page that loads but shows the wrong result fails proof", async () => {
     const result = await captureDeliveryProof({
       teamDir: built.teamDir,
       commit: built.commit,
-      criteria: [criterion],
+      criteria: ["AC1"],
       repos: [repo],
     });
     assert.equal(result.ok, false, result.detail);
-    const problems = proofProblems({ teamDir: built.teamDir, commit: built.commit, criteria: [criterion] });
+    const problems = proofProblems({ teamDir: built.teamDir, commit: built.commit, criteria: ["AC1"] });
     assert.equal(problems.length > 0, true);
     assert.match(problems.join("\n") + result.detail, /did not pass|no journey proof/);
   } finally {
@@ -83,7 +83,7 @@ test("a criterion with no journey fails proof", async () => {
     const result = await captureDeliveryProof({
       teamDir: built.teamDir,
       commit: built.commit,
-      criteria: [criterion],
+      criteria: ["AC1"],
       repos: [repo],
     });
     assert.equal(result.ok, false);
@@ -99,13 +99,13 @@ test("a journey that asserts the right result passes proof at desktop and 390px"
     const result = await captureDeliveryProof({
       teamDir: built.teamDir,
       commit: built.commit,
-      criteria: [criterion],
+      criteria: ["AC1"],
       repos: [repo],
     });
     assert.equal(result.ok, true, result.detail);
     assert.equal(result.manifest?.shots[0]?.passed, true);
     assert.equal(result.manifest?.shots[0]?.journey, "tests/home.spec.ts");
-    assert.deepEqual(proofProblems({ teamDir: built.teamDir, commit: built.commit, criteria: [criterion] }), []);
+    assert.deepEqual(proofProblems({ teamDir: built.teamDir, commit: built.commit, criteria: ["AC1"] }), []);
   } finally {
     rmSync(built.teamDir, { recursive: true, force: true });
   }
@@ -146,7 +146,7 @@ test("a monorepo proves its website against its own data service", async () => {
     ].join("\n"));
     put("apps/alpha-web/tests/home.spec.ts", [
       "import { expect, test } from '@playwright/test';",
-      "test('" + criterion + "', async ({ page }) => {",
+      "test('" + criterion + "', { tag: '@AC1' }, async ({ page }) => {",
       "  await page.goto('/');",
       "  await expect(page.getByRole('heading', { name: 'Ready' })).toBeVisible();",
       "});",
@@ -157,7 +157,7 @@ test("a monorepo proves its website against its own data service", async () => {
     git(checkout, ["add", "."]);
     git(checkout, ["commit", "-q", "-m", "product"]);
     const commit = spawnSync("git", ["-C", checkout, "rev-parse", "HEAD"], { encoding: "utf8" }).stdout.trim();
-    const result = await captureDeliveryProof({ teamDir, commit, criteria: [criterion], repos: [{ name: "app", repo: "example/web", defaultBranch: "main", role: "fullstack" }] });
+    const result = await captureDeliveryProof({ teamDir, commit, criteria: ["AC1"], repos: [{ name: "app", repo: "example/web", defaultBranch: "main", role: "fullstack" }] });
     assert.equal(result.ok, true, result.detail);
     const booted = await bootProductHttp(checkout);
     assert.equal(booted.ok, true, booted.out);

@@ -1,4 +1,5 @@
 import { requestedFilePaths } from "./generate.ts";
+import { acceptancePlanFromGoal, formatAcceptanceForBuilder } from "./acceptance-ids.ts";
 import { acceptanceCriteria } from "./intent.ts";
 import { formatRepoIndex, type RepoIndex } from "./repo-index.ts";
 
@@ -14,6 +15,7 @@ export type EngineeringBrief = {
   readonly files: readonly string[];
   readonly contracts: readonly string[];
   readonly criteria: readonly string[];
+  readonly acceptance: import("./acceptance-ids.ts").AcceptancePlan;
 };
 
 function words(text: string): string[] {
@@ -116,5 +118,7 @@ export function draftEngineeringBrief(input: {
     "Repository index:",
     formatRepoIndex(input.index),
   ].join("\n");
-  return { humanGoal, briefText, files, contracts, criteria };
+  const acceptance = acceptancePlanFromGoal(humanGoal, criteria);
+  const briefWithIds = briefText + "\n" + formatAcceptanceForBuilder(acceptance);
+  return { humanGoal, briefText: briefWithIds, files, contracts, criteria, acceptance };
 }

@@ -5,7 +5,7 @@ import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { evidenceBytesMatch } from "../../gate/src/check-named-evidence.ts";
-import { parseSpec } from "../../gate/src/spec-front.ts";
+import { acceptancePlanFromGoal, excludedReport, type AcceptancePlan } from "./acceptance-ids.ts";
 import { checkoutPath } from "./config.ts";
 import { isRunJourneySpecPath } from "./journey-locations.ts";
 import { freePort } from "./product-gate.ts";
@@ -275,19 +275,6 @@ function walk(dir: string, out: string[]): void {
   }
 }
 
-function frontMatterTests(checkout: string): { says: string; test: string }[] {
-  const files: string[] = [];
-  walk(checkout, files);
-  const found: { says: string; test: string }[] = [];
-  for (const file of files) {
-    if (!file.endsWith(".md")) continue;
-    const parsed = parseSpec(readFileSync(file, "utf8"), relative(checkout, file));
-    if (!parsed.ok) continue;
-    for (const check of parsed.checks) found.push({ says: check.says, test: check.test });
-  }
-  return found;
-}
-
 function journeyFiles(checkout: string): string[] {
   const files: string[] = [];
   walk(checkout, files);
@@ -297,36 +284,46 @@ function journeyFiles(checkout: string): string[] {
     .sort();
 }
 
-function testTitles(text: string): string[] {
-  const titles: string[] = [];
-  for (const match of text.matchAll(/\btest(?:\.only)?\(\s*(["'`])([\s\S]*?)\1/g)) {
-    if (match[2] !== undefined) titles.push(match[2]);
-  }
-  return titles;
+function criterionId(text: string): string | undefined {
+  const match = /\bAC(\d+)\b/.exec(text);
+  return match === null ? undefined : "AC" + match[1];
 }
 
-function normal(text: string): string {
-  return text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+function testBlocks(text: string): string[] {
+  const blocks: string[] = [];
+  const pattern = /\btest(?:\.only)?\(/g;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(text)) !== null) {
+    blocks.push(text.slice(match.index, match.index + 500));
+  }
+  return blocks;
+}
+
+function blockHasId(block: string, id: string): boolean {
+  const title = /^test(?:\.only)?\(\s*(["'`])([\s\S]*?)\1/.exec(block);
+  if (title !== null && title[2] !== undefined) {
+    const prefix = /^\s*(AC\d+)\b/.exec(title[2]);
+    if (prefix !== null && prefix[1] === id) return true;
+  }
+  const tag = new RegExp("tag:\\s*(?:\\[[^\\]]*?)?[\"']@" + id + "\\b");
+  return tag.test(block);
+}
+
+export function findJourneyById(checkout: string, id: string): { readonly file: string; readonly title: string } | undefined {
+  for (const rel of journeyFiles(checkout)) {
+    const text = readFileSync(join(checkout, rel), "utf8");
+    for (const block of testBlocks(text)) {
+      if (!blockHasId(block, id)) continue;
+      const title = /^test(?:\.only)?\(\s*(["'`])([\s\S]*?)\1/.exec(block);
+      return { file: rel, title: title?.[2] ?? "" };
+    }
+  }
+  return undefined;
 }
 
 export function findJourney(checkout: string, criterion: string): { readonly file: string; readonly title: string } | undefined {
-  const wanted = normal(criterion);
-  for (const named of frontMatterTests(checkout)) {
-    if (normal(named.says) !== wanted) continue;
-    const file = join(checkout, named.test);
-    if (!existsSync(file) || !isRunJourneySpecPath(named.test, false)) continue;
-    const titles = testTitles(readFileSync(file, "utf8"));
-    return { file: named.test, title: titles[0] ?? "" };
-  }
-  for (const rel of journeyFiles(checkout)) {
-    const text = readFileSync(join(checkout, rel), "utf8");
-    const titles = testTitles(text);
-    for (const title of titles) {
-      const have = normal(title);
-      if (have === wanted || have.includes(wanted) || wanted.includes(have)) return { file: rel, title };
-    }
-    if (wanted !== "" && normal(text).includes(wanted) && titles.length > 0) return { file: rel, title: titles[0] ?? "" };
-  }
+  const id = criterionId(criterion);
+  if (id !== undefined) return findJourneyById(checkout, id);
   return undefined;
 }
 
@@ -363,6 +360,19 @@ function playwrightEnv(): NodeJS.ProcessEnv {
   return { ...process.env, NODE_PATH: existing === undefined || existing === "" ? modules : existing + ":" + modules };
 }
 
+function checkoutPlaywrightCli(checkout: string, journeyFile: string): string {
+  let dir = dirname(join(checkout, journeyFile));
+  while (true) {
+    const candidate = join(dir, "node_modules", "@playwright", "test", "cli.js");
+    if (existsSync(candidate)) return candidate;
+    if (dir === checkout || dirname(dir) === dir) break;
+    dir = dirname(dir);
+  }
+  const root = join(checkout, "node_modules", "@playwright", "test", "cli.js");
+  if (existsSync(root)) return root;
+  return playwrightCli();
+}
+
 function playwrightCli(): string {
   return join(playwrightDirectory(), "cli.js");
 }
@@ -383,8 +393,8 @@ function writeConfig(dir: string, testDir: string, baseURL: string): string {
     "  reporter: [['json', { outputFile: " + JSON.stringify(join(dir, "report.json")) + " }]],",
     "  use: { baseURL: " + JSON.stringify(baseURL) + ", video: 'on', trace: 'on', screenshot: 'on' },",
     "  projects: [",
-    "    { name: 'desktop', use: { viewport: { width: " + String(DESKTOP.width) + ", height: " + String(DESKTOP.height) + " } } },",
-    "    { name: 'mobile', use: { viewport: { width: " + String(MOBILE.width) + ", height: " + String(MOBILE.height) + " } } },",
+    "    { name: 'desktop-1280', use: { viewport: { width: " + String(DESKTOP.width) + ", height: " + String(DESKTOP.height) + " } } },",
+    "    { name: 'mobile-390', use: { viewport: { width: " + String(MOBILE.width) + ", height: " + String(MOBILE.height) + " } } },",
     "  ],",
     "};",
     "",
@@ -409,7 +419,7 @@ function reportPassed(reportPath: string, project: string): boolean {
     for (const child of record.suites ?? []) visit(child);
   };
   for (const suite of report.suites ?? []) visit(suite);
-  const mine = seen.filter((item) => item.project === project);
+  const mine = seen.filter((item) => item.project === project || item.project === project + (project === "desktop" ? "-1280" : "-390"));
   return mine.length > 0 && mine.every((item) => item.status === "passed" || item.status === "expected");
 }
 
@@ -479,10 +489,22 @@ export function proofProblems(input: {
   return problems;
 }
 
+function acceptanceFromCriteria(criteria: readonly string[]): AcceptancePlan {
+  const ids = criteria.map((item) => criterionId(item)).filter((item): item is string => item !== undefined);
+  if (ids.length === criteria.length && ids.length > 0) {
+    return {
+      userFacing: criteria.map((text, index) => ({ id: ids[index] ?? "AC" + String(index + 1), text, userFacing: true as const })),
+      excluded: [],
+    };
+  }
+  return acceptancePlanFromGoal(criteria[0] ?? "", criteria.slice(1));
+}
+
 export async function captureDeliveryProof(input: {
   readonly teamDir: string;
   readonly commit: string;
   readonly criteria: readonly string[];
+  readonly acceptance?: AcceptancePlan;
   readonly repos: readonly TargetRepo[];
 }): Promise<ProofResult> {
   if (input.commit === "") return { ok: false, detail: "Fix: no commit was recorded, so proof cannot be captured." };
@@ -505,14 +527,22 @@ export async function captureDeliveryProof(input: {
   if (api === undefined && webRoot !== web.dir) apiRoot = siblingApp(web.dir, "-api", webRoot);
   const apiCheckout = api ?? (apiRoot === undefined ? undefined : web);
 
-  const criteria = input.criteria.length > 0 ? [...input.criteria] : [];
-  if (criteria.length === 0) return { ok: false, detail: "Fix: the proof names no acceptance criterion." };
-  const journeys = criteria.map((criterion) => ({
-    criterion,
-    journey: findJourney(web.dir, criterion) ?? (api === undefined ? undefined : findJourney(api.dir, criterion)),
+  const acceptance = input.acceptance ?? acceptanceFromCriteria(input.criteria);
+  const criteria = acceptance.userFacing.map((item) => item.id);
+  const excluded = excludedReport(acceptance);
+  if (criteria.length === 0) {
+    const detail = "Fix: the proof names no user-facing acceptance criterion.";
+    return { ok: false, detail: excluded === "" ? detail : detail + "\n" + excluded };
+  }
+  const journeys = acceptance.userFacing.map((item) => ({
+    criterion: item.id,
+    journey: findJourneyById(web.dir, item.id) ?? (api === undefined ? undefined : findJourneyById(api.dir, item.id)),
   }));
   const missing = journeys.filter((item) => item.journey === undefined).map((item) => "Fix: acceptance criterion has no journey: " + item.criterion);
-  if (missing.length > 0) return { ok: false, detail: missing.join("\n") };
+  if (missing.length > 0) {
+    const detail = missing.join("\n");
+    return { ok: false, detail: excluded === "" ? detail : detail + "\n" + excluded };
+  }
 
   ensureDependencies(webRoot);
   if (apiRoot !== undefined) ensureDependencies(apiRoot);
@@ -568,7 +598,7 @@ export async function captureDeliveryProof(input: {
       const journeyCheckout = existsSync(join(web.dir, journey.file)) ? web.dir : (api?.dir ?? web.dir);
       const linked = linkPlaywright(journeyCheckout);
       const config = writeConfig(runDir, journeyCheckout, base);
-      const args = [playwrightCli(), "test", journey.file, "--config", config];
+      const args = [checkoutPlaywrightCli(journeyCheckout, journey.file), "test", journey.file, "--config", config];
       if (journey.title !== "") args.push("--grep", journey.title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
       const ran = spawnSync(process.execPath, args, {
         cwd: journeyCheckout,
@@ -640,6 +670,7 @@ export function proofFiles(teamDir: string, commit: string): string[] {
 export type ProofRecord = {
   readonly commit: string;
   readonly criteria: readonly string[];
+  readonly acceptance?: AcceptancePlan;
 };
 
 function recordPath(teamDir: string, taskId: string): string {
@@ -657,7 +688,7 @@ export function readProofRecord(teamDir: string, taskId: string): ProofRecord | 
   try {
     const parsed = JSON.parse(readFileSync(file, "utf8")) as ProofRecord;
     if (typeof parsed.commit !== "string") return undefined;
-    return { commit: parsed.commit, criteria: Array.isArray(parsed.criteria) ? parsed.criteria : [] };
+    return { commit: parsed.commit, criteria: Array.isArray(parsed.criteria) ? parsed.criteria : [], ...(parsed.acceptance === undefined ? {} : { acceptance: parsed.acceptance }) };
   } catch {
     return undefined;
   }

@@ -18,6 +18,7 @@ export function planCard(
   criteria: readonly string[],
   extra: {
     readonly engineeringBrief?: string;
+    readonly acceptance?: unknown;
     readonly files?: readonly string[];
     readonly contracts?: readonly string[];
     readonly targetProductId?: string;
@@ -42,6 +43,7 @@ export function planCard(
       humanGoal: request,
       criteria,
       ...(extra.engineeringBrief === undefined ? {} : { engineeringBrief: extra.engineeringBrief }),
+      ...(extra.acceptance === undefined ? {} : { acceptance: extra.acceptance }),
       ...(extra.files === undefined ? {} : { files: extra.files }),
       ...(extra.contracts === undefined ? {} : { contracts: extra.contracts }),
       ...(extra.targetProductId === undefined ? {} : { targetProductId: extra.targetProductId }),
