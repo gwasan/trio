@@ -10,6 +10,7 @@ import { resolveStackAdapter } from "./adapters/index.ts";
 import { journeyLocationsSource } from "./journey-locations.ts";
 import { turborepoCharterEntries } from "./turborepo-layout.ts";
 import { loadProductPolicyFile, type QualityTools } from "./policy.ts";
+import { isTurboAppsMonorepo } from "./monorepo-apps.ts";
 
 const HARDCODED_PORT = /(?:listen\s*\(\s*(?:3000|8080)\b)|(?::(?:3000|8080)\b)|(?:PORT\s*(?:\|\||\?\?|=)\s*(?:3000|8080)\b)/;
 const HARDCODED_PORT_3002 = /(?:listen\s*\(\s*3002\b)|(?::3002\b)|(?:PORT\s*(?:\|\||\?\?|=)\s*['"]?3002\b)|(?:['"]-p['"]\s*,\s*['"]?3002\b)|(?:-p\s+3002\b)/;
@@ -640,10 +641,15 @@ export async function bootProductHttp(root: string): Promise<{ ok: boolean; out:
 export function productGateScript(stack = "node"): string {
   return stampGateScript(
     productGateScriptBody(stack)
+      .replace("/*TRIO_MONOREPO_APPS*/", () => monorepoAppsSource())
       .replace("/*TRIO_CONTRACT_ANALYSIS*/", () => contractAnalysisSource())
       .replace("/*TRIO_TURBOREPO_LAYOUT*/", () => (stack === "nextjs" || stack === "nestjs" ? turborepoLayoutSource() : ""))
       .replace("/*TRIO_PATH_OWNERSHIP*/", () => journeyLocationsSource() + "\n" + policySource() + "\n" + workflowSource() + "\n" + pathOwnershipSource()),
   );
+}
+
+function monorepoAppsSource(): string {
+  return inlineModule("monorepo-apps");
 }
 
 function contractAnalysisSource(): string {
@@ -718,6 +724,7 @@ import { pathToFileURL } from "node:url";
 /*TRIO_CONTRACT_ANALYSIS*/
 /*TRIO_TURBOREPO_LAYOUT*/
 /*TRIO_PATH_OWNERSHIP*/
+/*TRIO_MONOREPO_APPS*/
 
 const TRIO_GATE_SHA256 = "";
 
@@ -847,15 +854,29 @@ for (const file of files) {
   }
 }
 
-const docker = join(root, "Dockerfile");
-if (!existsSync(docker)) fail("Fix: Dockerfile is missing.");
-const dockerText = readFileSync(docker, "utf8");
-if (!/^\\s*FROM\\s+\\S+/m.test(dockerText) || !/^\\s*(?:CMD|ENTRYPOINT)\\s+/m.test(dockerText)) {
-  fail("Fix: Dockerfile must contain FROM and CMD or ENTRYPOINT.");
+function checkDockerfileText(rel, text) {
+  if (!/^\s*FROM\s+\S+/m.test(text) || !/^\s*(?:CMD|ENTRYPOINT)\s+/m.test(text)) {
+    fail("Fix: " + rel + " must contain FROM and CMD or ENTRYPOINT.");
+  }
+  const dockerUser = /^\s*USER\s+(\S+)/im.exec(text)?.[1] ?? "";
+  if (dockerUser === "" || /^(?:root|0)$/i.test(dockerUser)) fail("Fix: " + rel + " must switch to a non-root USER.");
+  if (!/^\s*HEALTHCHECK\s+/im.test(text)) fail("Fix: " + rel + " must contain HEALTHCHECK.");
 }
-const dockerUser = /^\\s*USER\\s+(\\S+)/im.exec(dockerText)?.[1] ?? "";
-if (dockerUser === "" || /^(?:root|0)$/i.test(dockerUser)) fail("Fix: Dockerfile must switch to a non-root USER.");
-if (!/^\\s*HEALTHCHECK\\s+/im.test(dockerText)) fail("Fix: Dockerfile must contain HEALTHCHECK.");
+
+const monorepoDeployables = deployableApps(root);
+if (monorepoDeployables.length > 0) {
+  for (const app of monorepoDeployables) {
+    const appDocker = join(root, app.dockerfile);
+    if (!existsSync(appDocker)) fail("Fix: " + app.dockerfile + " is missing. This repository is a Turborepo with apps/*. Put a Dockerfile in each deployable app, using turbo prune " + app.packageName + " --docker, and build it from the repository root with docker build -f " + app.dockerfile + " . Do not add a root Dockerfile.");
+    const appDockerText = readFileSync(appDocker, "utf8");
+    checkDockerfileText(app.dockerfile, appDockerText);
+    if (!/turbo\s+prune\s+/.test(appDockerText)) fail("Fix: " + app.dockerfile + " must use turbo prune " + app.packageName + " --docker, as in the Turborepo with-docker example.");
+  }
+} else {
+  const docker = join(root, "Dockerfile");
+  if (!existsSync(docker)) fail("Fix: Dockerfile is missing.");
+  checkDockerfileText("Dockerfile", readFileSync(docker, "utf8"));
+}
 
 function gitOut(args) {
   return spawnSync("git", args, { cwd: root, encoding: "utf8" });
@@ -1363,9 +1384,9 @@ for (const name of ["typecheck", "lint", "build"]) {
   if (typeof scripts[name] === "string" && scripts[name].trim() !== "") {
     const turboTask = existsSync(join(root, "turbo.json")) && /\\bturbo\\b/.test(scripts[name]) && existsSync(join(root, "node_modules", ".bin", "turbo"));
     const ran = turboTask
-      ? spawnSync(join(root, "node_modules", ".bin", "turbo"), ["run", name, "--affected"], { cwd: root, encoding: "utf8", env: checkEnv, timeout: 180000 })
+      ? spawnSync(join(root, "node_modules", ".bin", "turbo"), turboCanUseAffected(root) ? ["run", name, "--affected"] : ["run", name], { cwd: root, encoding: "utf8", env: checkEnv, timeout: 180000 })
       : spawnSync("npm", ["run", name], { cwd: root, encoding: "utf8", env: checkEnv, timeout: 180000 });
-    if (turboTask) console.log("trio-product-gate: turbo run " + name + " --affected");
+    if (turboTask) console.log("trio-product-gate: turbo run " + name + (turboCanUseAffected(root) ? " --affected" : ""));
     if (ran.status !== 0) fail("Fix: npm run " + name + " failed.\\n" + String(ran.stdout || "") + String(ran.stderr || ""));
   }
 }
@@ -1376,10 +1397,20 @@ const dockerReady = dockerInfo.status === 0;
 if (!dockerReady) {
   if (requireDocker) fail("Fix: Docker is required for the container build check.");
 } else {
-  const tag = "trio-product-gate:" + Date.now();
-  const built = spawnSync("docker", ["build", "-t", tag, "."], { cwd: root, encoding: "utf8", timeout: 300000 });
-  if (built.status !== 0) fail("Fix: docker build failed.\\n" + String(built.stdout || "") + String(built.stderr || ""));
-  spawnSync("docker", ["rmi", "-f", tag], { encoding: "utf8" });
+  const dockerApps = affectedDeployableApps(root);
+  if (dockerApps.length > 0) {
+    for (const app of dockerApps) {
+      const tag = "trio-product-gate:" + Date.now() + "-" + app.packageName.replace(/[^a-z0-9_.-]/gi, "-");
+      const built = spawnSync("docker", ["build", "-f", app.dockerfile, "-t", tag, "."], { cwd: root, encoding: "utf8", timeout: 300000 });
+      if (built.status !== 0) fail("Fix: docker build -f " + app.dockerfile + " failed.\n" + String(built.stdout || "") + String(built.stderr || ""));
+      spawnSync("docker", ["rmi", "-f", tag], { encoding: "utf8" });
+    }
+  } else {
+    const tag = "trio-product-gate:" + Date.now();
+    const built = spawnSync("docker", ["build", "-t", tag, "."], { cwd: root, encoding: "utf8", timeout: 300000 });
+    if (built.status !== 0) fail("Fix: docker build failed.\n" + String(built.stdout || "") + String(built.stderr || ""));
+    spawnSync("docker", ["rmi", "-f", tag], { encoding: "utf8" });
+  }
 }
 
 function freePort() {
@@ -1886,7 +1917,7 @@ jobs:
       - name: install
         run: if [ -f pnpm-lock.yaml ]; then corepack enable && pnpm install --frozen-lockfile && pnpm -r exec playwright install --with-deps chromium; npm install --no-save axe-core; else npm install --no-audit --no-fund && npm install --no-save playwright axe-core && npx playwright install --with-deps chromium; fi
       - name: tests
-        run: if [ -f turbo.json ] && grep -q '"test": "turbo' package.json && [ -x node_modules/.bin/turbo ]; then node_modules/.bin/turbo run test --affected; else npm test; fi
+        run: if [ -f turbo.json ] && grep -q '"test": "turbo' package.json && [ -x node_modules/.bin/turbo ]; then if git rev-parse --is-inside-work-tree >/dev/null 2>&1 && { git rev-parse --verify origin/main >/dev/null 2>&1 || git rev-parse --verify main >/dev/null 2>&1; }; then node_modules/.bin/turbo run test --affected; else node_modules/.bin/turbo run test; fi; else npm test; fi
       - name: product-gate
         run: npm run gate
       - name: health
@@ -1930,7 +1961,7 @@ export function attachProductGate(
     try {
       const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { scripts?: Record<string, string> };
       const scripts = { ...(pkg.scripts ?? {}) };
-      if (typeof scripts.test !== "string" || scripts.test.trim() === "") scripts.test = "node --test";
+      if (typeof scripts.test !== "string" || scripts.test.trim() === "") scripts.test = isTurboAppsMonorepo(root) ? "turbo run test" : "node --test";
       scripts.gate = "npm test && node scripts/trio-product-gate.mjs";
       writeIfDifferent(pkgPath, `${JSON.stringify({ ...pkg, scripts }, null, 2)}\n`);
       written.push("package.json");

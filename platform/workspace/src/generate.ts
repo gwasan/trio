@@ -7,6 +7,7 @@ import { z } from "zod";
 
 import type { ModelProvider } from "../../model-provider/src/index.ts";
 import { resolveStackAdapter } from "./adapters/index.ts";
+import { deployableApps, ensureTurborepoTestSetup, monorepoDockerfileProblems } from "./monorepo-apps.ts";
 import { loadProductPolicyFile } from "./policy.ts";
 import {
   attachProductGate,
@@ -527,7 +528,13 @@ export function generationContext(root: string): string {
 }
 
 function dockerfileValid(root: string, dockerfilePath: string): boolean {
+  if (deployableApps(root).length > 0) return monorepoDockerfileProblems(root, productDockerfileProblems).length === 0;
   return productDockerfileProblems(root, dockerfilePath).length === 0;
+}
+
+function productDockerProblems(root: string, dockerfilePath: string): string[] {
+  if (deployableApps(root).length > 0) return monorepoDockerfileProblems(root, productDockerfileProblems);
+  return productDockerfileProblems(root, dockerfilePath);
 }
 
 export function isAutomatedTestPath(file: string): boolean {
@@ -2084,6 +2091,7 @@ async function generateProductWithToolLoop(input: {
     .filter((line) => line !== "")
     .join("\n\n");
   const evaluateGates = async (): Promise<GateEvaluation> => {
+    ensureTurborepoTestSetup(input.checkout);
     const changedNow = changedSinceSnapshot(input.checkout, baseline);
     const emptyProblems = emptyDeliveryProblems(input.checkout);
     const contractProblems = [...siblingContractProblems(input.checkout), ...pathOwnershipProblems(input.checkout, undefined, input.team)];
@@ -2125,7 +2133,7 @@ async function generateProductWithToolLoop(input: {
     const syntax = checkWrittenJavaScript(input.checkout, writtenNow);
     if (!syntax.ok) problems.push(`Fix: JavaScript syntax check failed.\n${capTestFailure(syntax.out, TEST_FAILURE_CAP)}`);
     const dockerfilePath = existsSync(join(input.checkout, "Dockerfile")) ? "Dockerfile" : "Dockerfile";
-    const dockerProblems = productDockerfileProblems(input.checkout, dockerfilePath);
+    const dockerProblems = productDockerProblems(input.checkout, dockerfilePath);
     if (dockerProblems.length > 0 || !dockerfileValid(input.checkout, dockerfilePath)) {
       problems.push(dockerProblems[0] ?? `Fix: ${dockerfilePath} is missing or is not a valid Dockerfile.`);
     }
@@ -2397,7 +2405,8 @@ export async function generateProduct(input: {
         repair = testRepairPrompt(syntax.out, failingFileContext(input.checkout, [{ path: syntax.file, content: "" }]), writtenFiles());
         continue;
       }
-      const dockerProblems = productDockerfileProblems(input.checkout, manifest.dockerfilePath);
+      ensureTurborepoTestSetup(input.checkout);
+      const dockerProblems = productDockerProblems(input.checkout, manifest.dockerfilePath);
       if (dockerProblems.length > 0 || !dockerfileValid(input.checkout, manifest.dockerfilePath)) {
         throw new Error(dockerProblems[0] ?? `Fix: ${manifest.dockerfilePath} is missing or is not a valid Dockerfile.`);
       }

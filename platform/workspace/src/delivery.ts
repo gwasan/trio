@@ -11,6 +11,7 @@ import { productCheckoutPath, writeProductLockfile } from "./generate-products.t
 import { checkoutHasAutomatedTests, ensureNodeModulesIgnored, generateProduct } from "./generate.ts";
 import { refreshRepoMemory } from "./memory-refresh.ts";
 import { committedBuildArtefactProblems, productDockerfileProblems, productGateIntegrityProblems } from "./product-gate.ts";
+import { deployableApps, monorepoDockerfileProblems } from "./monorepo-apps.ts";
 import { emptyDeliveryProblems, isDeliveryMetadataPath } from "./sibling-contracts.ts";
 import type { TargetRepo } from "./schema.ts";
 import { openWorkspaceMemory } from "../../team-store/src/workspace-memory.ts";
@@ -491,7 +492,7 @@ function trioOwnedCheckout(root: string): boolean {
 }
 
 function productStandardChecks(root: string): { name: string; ok: boolean; detail: string }[] {
-  const dockerProblems = productDockerfileProblems(root, "Dockerfile");
+  const dockerProblems = deployableApps(root).length > 0 ? monorepoDockerfileProblems(root, productDockerfileProblems) : productDockerfileProblems(root, "Dockerfile");
   const dockerfile = dockerProblems.length === 0;
   const tests = hasTestFile(root);
   let local = dockerfile;
