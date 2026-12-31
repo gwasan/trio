@@ -362,8 +362,17 @@ export function proofProblems(input: {
   for (const checkout of input.checkouts ?? []) {
     const recorded = manifest.commits?.[checkout.repo];
     const head = gitHead(checkout.dir);
-    if (recorded !== undefined && head !== "" && recorded !== head) {
-      problems.push("Fix: the proof for " + checkout.repo + " is not from the commit now in the checkout.");
+    if (head === "") continue;
+    if (recorded === undefined || recorded === "") {
+      problems.push("Fix: the proof does not record the commit of " + checkout.repo + " being merged.");
+    } else if (recorded !== head) {
+      problems.push("Fix: the proof for " + checkout.repo + " is from commit " + recorded.slice(0, 12) + ", not the commit " + head.slice(0, 12) + " being merged.");
+    }
+  }
+  if (/^[0-9a-f]{40}$/.test(input.commit)) {
+    const recorded = Object.values(manifest.commits ?? {});
+    if (recorded.length > 0 && !recorded.includes(input.commit)) {
+      problems.push("Fix: the proof was captured from product commits that do not include the commit " + input.commit.slice(0, 12) + " being merged.");
     }
   }
   const recording = join(dir, manifest.recording || "journey.webm");

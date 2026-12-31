@@ -1566,6 +1566,22 @@ function premiseFromChecks(checks: readonly { readonly detail: string }[]): stri
   return undefined;
 }
 
+function mergeCheckouts(ctx: EngineContext, teamDir: string): { repo: string; dir: string }[] {
+  const found: { repo: string; dir: string }[] = [];
+  const configRoot = ctx.configRoot ?? ctx.targetRoot;
+  for (const repo of ctx.targetRepos) {
+    const delivered = checkoutPath(teamDir, repo);
+    if (existsSync(delivered)) {
+      found.push({ repo: repo.repo, dir: delivered });
+      continue;
+    }
+    if (configRoot === undefined || configRoot === "") continue;
+    const local = repo.path === undefined || repo.path === "" ? join(configRoot, "products", repo.name) : join(configRoot, repo.path);
+    if (existsSync(local)) found.push({ repo: repo.repo, dir: local });
+  }
+  return found;
+}
+
 async function completeTask(ctx: EngineContext, taskId: string): Promise<void> {
   const task = ctx.store.listTasks().find((item) => item.id === taskId);
   if (task === undefined) throw new Error("Fix: the task is missing.");
@@ -1574,7 +1590,12 @@ async function completeTask(ctx: EngineContext, taskId: string): Promise<void> {
   const proofRecord = readProofRecord(proofTeamDir, taskId);
   const proofMissing = proofRecord === undefined
     ? ["Fix: no proof from the running app exists for this delivery."]
-    : proofProblems({ teamDir: proofTeamDir, commit: proofRecord.commit, criteria: proofRecord.criteria });
+    : proofProblems({
+        teamDir: proofTeamDir,
+        commit: proofRecord.commit,
+        criteria: proofRecord.criteria,
+        checkouts: mergeCheckouts(ctx, proofTeamDir),
+      });
   if (proofMissing.length > 0) {
     reply(
       ctx,
