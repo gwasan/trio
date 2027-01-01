@@ -16,6 +16,8 @@ Model choice changes cost and success rate. Paid attempts must stay inside a tot
 
 Estimate the next paid attempt from recorded token use before launch. Use the first Bedrock candidate when that estimate is under 4 US dollars. Otherwise use the fallback candidate when the estimate is 10 US dollars or less. Both stay inside the 42 US dollar total. After a model failure of the first candidate, use the fallback under the same caps. Two failures that share a premise stop spending until the premise is written down and tested. Overlapping paid attempts are not allowed. Every model role resolves to one pinned model id. The pin is model-agnostic: the check fails when a role resolves to a different id or to an unpinned id.
 
+Configuration holds only the single pinned id: one entry in the model list and one rung for each role. The schemas reject a second rung and a configured fallback, and a team overlay cannot name another model. The fallback candidate lives only in the model policy code. The policy applies it as an override for one attempt and records the reason. It is never written to configuration, so the next attempt starts again from the pinned id unless the policy selects the override again.
+
 ## Evidence
 
 Published coding-benchmark results and recorded token use with published per-token rates are the inputs to the order and the estimate.
