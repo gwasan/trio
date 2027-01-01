@@ -35,11 +35,7 @@ import { approvedTeams } from "./teams.ts";
 
 const overlayKeys = new Set(["team", "extra_checks", "tools", "model_ladders", "stack", "targetRepos"]);
 
-const defaultLadder = [
-  "openai.gpt-oss-20b-1:0",
-  "qwen.qwen3-coder-30b-a3b-v1:0",
-  "openai.gpt-oss-120b-1:0",
-] as const;
+const defaultLadder = ["global.zai.glm-5.3"] as const;
 
 export function checkJsonschemaBin(root: string): string {
   const local = join(root, ".venv/bin/check-jsonschema");

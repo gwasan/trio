@@ -193,7 +193,7 @@ export const teamSchema = {
     "ladder": {
       "type": "array",
       "minItems": 1,
-      "maxItems": 5,
+      "maxItems": 1,
       "items": {
         "type": "object",
         "additionalProperties": false,
