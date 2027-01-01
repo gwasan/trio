@@ -46,13 +46,16 @@ function installWrappers(): void {
   const dir = mkdtempSync(join(tmpdir(), "trio-fixture-browser-checkers-"));
   const linker = join(dir, "link.mjs");
   writeFileSync(linker, [
-    'import { existsSync, lstatSync, mkdirSync, realpathSync, symlinkSync, unlinkSync } from "node:fs";',
+    'import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, symlinkSync, unlinkSync } from "node:fs";',
     'import { dirname, join } from "node:path";',
     'if (process.env.TRIO_SKIP_BROWSER_CHECKERS === "1") process.exit(0);',
     'const root = process.argv[2] || process.cwd();',
     "const repoRoot = " + JSON.stringify(repoRoot) + ";",
     'if (!existsSync(join(root, "package.json")) || realpathSync(root) === realpathSync(repoRoot)) process.exit(0);',
+    'const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));',
+    'const declared = new Set([...Object.keys(pkg.dependencies ?? {}), ...Object.keys(pkg.devDependencies ?? {})]);',
     'for (const name of ["@playwright/test", "@axe-core/playwright", "axe-core"]) {',
+    '  if (!declared.has(name) && !(name === "axe-core" && declared.has("@axe-core/playwright"))) continue;',
     '  const source = join(repoRoot, "node_modules", name);',
     '  if (!existsSync(join(source, "package.json"))) continue;',
     '  const target = join(root, "node_modules", name);',

@@ -1411,10 +1411,37 @@ function appRouterDocumentProblems(
   return problems;
 }
 
+function productDeclaredDependencyNames(root: string): Set<string> {
+  const names = new Set<string>();
+  const visit = (dir: string): void => {
+    const pkg = readPackageJson(dir);
+    if (pkg !== undefined) {
+      for (const name of declaredDependencyNames(pkg)) names.add(name);
+    }
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.name === "node_modules" || entry.name === ".git") continue;
+      visit(join(dir, entry.name));
+    }
+  };
+  visit(root);
+  return names;
+}
+
 function linkPortalBrowserCheckers(root: string): void {
   const sourceRoot = "/opt/playwright/node_modules";
   if (!existsSync(join(sourceRoot, "playwright", "package.json"))) return;
+  const declared = productDeclaredDependencyNames(root);
+  const wantsPlaywright = declared.has("@playwright/test") || declared.has("playwright");
+  const wantsAxe = declared.has("@axe-core/playwright") || declared.has("axe-core");
   for (const name of ["@playwright/test", "@axe-core/playwright", "playwright", "playwright-core", "axe-core"]) {
+    if ((name === "@playwright/test" || name === "playwright" || name === "playwright-core") && !wantsPlaywright) continue;
+    if ((name === "@axe-core/playwright" || name === "axe-core") && !wantsAxe) continue;
     const source = join(sourceRoot, ...name.split("/"));
     const target = join(root, "node_modules", ...name.split("/"));
     if (!existsSync(join(source, "package.json")) || existsSync(target)) continue;
