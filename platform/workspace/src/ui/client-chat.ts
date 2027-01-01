@@ -44,7 +44,7 @@ function renderBlocks(blocks) {
       wrap.append(card);
     } else if (block.kind === "proof") {
       const commit = String(payload.commit || "");
-      const base = location.pathname.replace(/\/$/, "");
+      const base = location.pathname.replace(/\\/$/, "");
       const card = el("div", { class: "card proof-card" }, [
         el("div", { class: "card-head" }, [
           el("h3", { text: "Proof from the running app" }),
@@ -349,7 +349,16 @@ function chatParams() {
 }
 
 async function loadChat() {
-  state.chat = await api("/messages?" + chatParams());
+  const generation = ++chatLoadGeneration;
+  const query = chatParams();
+  const payload = await api("/messages?" + query);
+  if (generation !== chatLoadGeneration) return false;
+  state.chat = payload;
+  return true;
+}
+
+async function reloadChat() {
+  if (await loadChat()) paintChat();
 }
 
 function paintChatToolbar() {
@@ -364,8 +373,7 @@ function paintChatToolbar() {
     state.chatQuery = search.value.trim();
     state.chatPage = 1;
     writeUrl(true);
-    await loadChat();
-    paintChat();
+    await reloadChat();
   };
   search.addEventListener("change", applySearch);
   search.addEventListener("keydown", async (event) => {
@@ -393,8 +401,7 @@ function paintChatToolbar() {
       if (state.chatPage >= pages) return;
       state.chatPage += 1;
       writeUrl(true);
-      await loadChat();
-      paintChat();
+      await reloadChat();
     },
   }));
   bar.append(el("button", {
@@ -405,8 +412,7 @@ function paintChatToolbar() {
       closeOverflow();
       state.chatPage = 1;
       writeUrl(true);
-      await loadChat();
-      paintChat();
+      await reloadChat();
       const latest = document.getElementById("chat-log");
       if (latest) latest.scrollTop = latest.scrollHeight;
     },
@@ -420,8 +426,7 @@ function paintChatToolbar() {
       state.chatArchived = !state.chatArchived;
       state.chatPage = 1;
       writeUrl(true);
-      await loadChat();
-      paintChat();
+      await reloadChat();
     },
   }));
   bar.append(el("button", {
@@ -434,8 +439,7 @@ function paintChatToolbar() {
       if (ids.length === 0) return;
       await api("/messages/archive", { method: "POST", body: JSON.stringify({ ids }) });
       state.chatSelected = {};
-      await loadChat();
-      paintChat();
+      await reloadChat();
     },
   }));
   bar.append(el("button", {
@@ -447,8 +451,7 @@ function paintChatToolbar() {
       const ids = selectedIds(state.chatSelected);
       await purgeSelected("/messages/purge", ids, "messages");
       state.chatSelected = {};
-      await loadChat();
-      paintChat();
+      await reloadChat();
     },
   }));
 }
@@ -473,8 +476,7 @@ function paintChat() {
           state.chatQuery = "";
           state.chatPage = 1;
           writeUrl(true);
-          await loadChat();
-          paintChat();
+          await reloadChat();
         },
       }));
     }

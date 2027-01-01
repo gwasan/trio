@@ -16,18 +16,24 @@ function memoryParams() {
 }
 
 async function loadMemory() {
-  state.memory = await api("/memory?" + memoryParams());
-  if (!state.memory) return;
+  const generation = ++memoryLoadGeneration;
+  const view = state.memoryView;
+  const query = memoryParams();
+  const first = await api("/memory?" + query);
+  if (generation !== memoryLoadGeneration) return false;
+  state.memory = first;
+  if (!state.memory) return true;
   const total = Number(state.memory.total || 0);
   let page = 1;
-  if (state.memoryView === "graph") {
+  if (view === "graph") {
     const nodes = (state.memory.nodes || []).slice();
     const seen = new Set(nodes.map((node) => node.id));
     while (nodes.length < total && page < 20) {
       page += 1;
-      const params = new URLSearchParams(memoryParams());
+      const params = new URLSearchParams(query);
       params.set("page", String(page));
       const next = await api("/memory?" + params.toString());
+      if (generation !== memoryLoadGeneration) return false;
       for (const node of next.nodes || []) {
         if (seen.has(node.id)) continue;
         nodes.push(node);
@@ -35,17 +41,21 @@ async function loadMemory() {
       }
       state.memory = { ...next, nodes: nodes, edges: next.edges || state.memory.edges || [], total: total, page: 1 };
     }
-  } else if (state.memoryView === "tree") {
+  } else if (view === "tree") {
     const groups = (state.memory.groups || []).map((group) => ({ ...group, nodes: (group.nodes || []).slice() }));
     const seen = new Set(groups.flatMap((group) => group.nodes.map((node) => node.id)));
     while (seen.size < total && page < 20) {
       page += 1;
-      const params = new URLSearchParams(memoryParams());
+      const params = new URLSearchParams(query);
       params.set("page", String(page));
       const next = await api("/memory?" + params.toString());
+      if (generation !== memoryLoadGeneration) return false;
       for (const group of next.groups || []) {
-        const match = groups.find((item) => item.id === group.id);
-        if (!match) continue;
+        let match = groups.find((item) => item.id === group.id);
+        if (!match) {
+          match = { ...group, nodes: [] };
+          groups.push(match);
+        }
         for (const node of group.nodes || []) {
           if (seen.has(node.id)) continue;
           match.nodes.push(node);
@@ -53,15 +63,17 @@ async function loadMemory() {
         }
       }
     }
+    if (generation !== memoryLoadGeneration) return false;
     state.memory = { ...state.memory, groups: groups, total: total, page: 1 };
-  } else if (state.memoryView === "timeline") {
+  } else if (view === "timeline") {
     const items = (state.memory.items || []).slice();
     const seen = new Set(items.map((item) => item.node && item.node.id));
     while (items.length < total && page < 20) {
       page += 1;
-      const params = new URLSearchParams(memoryParams());
+      const params = new URLSearchParams(query);
       params.set("page", String(page));
       const next = await api("/memory?" + params.toString());
+      if (generation !== memoryLoadGeneration) return false;
       for (const item of next.items || []) {
         const id = item.node && item.node.id;
         if (!id || seen.has(id)) continue;
@@ -69,8 +81,14 @@ async function loadMemory() {
         seen.add(id);
       }
     }
+    if (generation !== memoryLoadGeneration) return false;
     state.memory = { ...state.memory, items: items, total: total, page: 1 };
   }
+  return generation === memoryLoadGeneration;
+}
+
+async function reloadMemory() {
+  if (await loadMemory()) paintBots();
 }
 
 function memoryNodesFromView() {
@@ -178,15 +196,13 @@ async function editMemory(node) {
   const content = next.trim();
   if (!content) return;
   await api("/memory", { method: "POST", body: JSON.stringify({ id: node.id, title: node.title, content }) });
-  await loadMemory();
-  paintBots();
+  await reloadMemory();
 }
 
 async function archiveMemory(node) {
   await api("/memory/archive", { method: "POST", body: JSON.stringify({ id: node.id }) });
   state.memoryInspect = null;
-  await loadMemory();
-  paintBots();
+  await reloadMemory();
 }
 
 async function purgeMemory() {
@@ -198,8 +214,7 @@ async function purgeMemory() {
   await api("/memory/purge", { method: "POST", body: JSON.stringify({ ids: chosen }) });
   state.memorySelected = {};
   state.memoryInspect = null;
-  await loadMemory();
-  paintBots();
+  await reloadMemory();
 }
 
 function paintMemoryNode(node, extra) {
@@ -752,8 +767,7 @@ function paintMemory() {
         state.memoryView = view[0];
         state.memoryPage = 1;
         writeUrl(true);
-        await loadMemory();
-        paintBots();
+        await reloadMemory();
       },
     }));
   }
@@ -765,8 +779,7 @@ function paintMemory() {
     state.memoryQuery = search.value.trim();
     state.memoryPage = 1;
     writeUrl(true);
-    await loadMemory();
-    paintBots();
+    await reloadMemory();
   };
   search.addEventListener("change", applySearch);
   search.addEventListener("keydown", async (event) => {
@@ -784,8 +797,7 @@ function paintMemory() {
     state.memoryType = type.value;
     state.memoryPage = 1;
     writeUrl(true);
-    await loadMemory();
-    paintBots();
+    await reloadMemory();
   });
   const status = el("select", { "aria-label": "Filter by status" });
   for (const value of ["", "active", "superseded", "archived"]) {
@@ -796,8 +808,7 @@ function paintMemory() {
     state.memoryStatus = status.value;
     state.memoryPage = 1;
     writeUrl(true);
-    await loadMemory();
-    paintBots();
+    await reloadMemory();
   });
   const teamFilter = el("input", { type: "text", "aria-label": "Filter by team", placeholder: "Team" });
   teamFilter.value = state.memoryTeam;
@@ -805,16 +816,14 @@ function paintMemory() {
     state.memoryTeam = teamFilter.value.trim();
     state.memoryPage = 1;
     writeUrl(true);
-    await loadMemory();
-    paintBots();
+    await reloadMemory();
   });
   filters.append(search, type, status, teamFilter);
   filters.append(sortSelect(state.memorySort, async (value) => {
     state.memorySort = value;
     state.memoryPage = 1;
     writeUrl(true);
-    await loadMemory();
-    paintBots();
+    await reloadMemory();
   }, false));
   host.append(filters);
 
@@ -844,14 +853,12 @@ function paintMemory() {
   pager(pagerHost, state.memoryPage, total, pageSize, async (page) => {
     state.memoryPage = page;
     writeUrl(true);
-    await loadMemory();
-    paintBots();
+    await reloadMemory();
   }, async (pageSize) => {
     state.memoryPageSize = pageSize;
     state.memoryPage = 1;
     writeUrl(true);
-    await loadMemory();
-    paintBots();
+    await reloadMemory();
   });
   pagerHost.append(el("button", { type: "button", class: "ghost", text: "Bulk Purge", onclick: () => purgeMemory() }));
   if (pagerHost.childNodes.length > 0) host.append(pagerHost);
@@ -1108,19 +1115,29 @@ function showTab(tab) {
 }
 
 async function paint() {
+  const generation = ++paintGeneration;
   paintSwitcher();
-  try { await loadChat(); } catch { state.chat = { items: [], total: 0 }; }
-  paintChat();
-  try { await loadTasks(); } catch { state.tasks = { items: [], total: 0 }; }
-  paintTasks();
-  try { await loadChanges(); } catch { state.changes = { items: [], total: 0 }; }
-  paintChanges();
+  let chatCurrent = false;
+  try { chatCurrent = await loadChat(); } catch { state.chat = { items: [], total: 0 }; chatCurrent = true; }
+  if (generation !== paintGeneration) return;
+  if (chatCurrent) paintChat();
+  let tasksCurrent = false;
+  try { tasksCurrent = await loadTasks(); } catch { state.tasks = { items: [], total: 0 }; tasksCurrent = true; }
+  if (generation !== paintGeneration) return;
+  if (tasksCurrent) paintTasks();
+  let changesCurrent = false;
+  try { changesCurrent = await loadChanges(); } catch { state.changes = { items: [], total: 0 }; changesCurrent = true; }
+  if (generation !== paintGeneration) return;
+  if (changesCurrent) paintChanges();
+  let memoryCurrent = false;
   try {
-    await loadMemory();
+    memoryCurrent = await loadMemory();
   } catch {
     state.memory = { groups: [], items: [], nodes: [], edges: [], total: 0 };
+    memoryCurrent = true;
   }
-  paintBots();
+  if (generation !== paintGeneration) return;
+  if (memoryCurrent) paintBots();
   if (state.tab === "changes" && state.graphOpen) paintGraph();
   if (state.tab === "chat") {
     const focus = latestChatFocus();
@@ -1128,6 +1145,23 @@ async function paint() {
     requestAnimationFrame(() => revealInChat(latestChatFocus()));
   }
   setComposerEnabled(true);
+}
+
+async function refreshWorkspace() {
+  if (refreshRunning) {
+    refreshQueued = true;
+    return;
+  }
+  refreshRunning = true;
+  try {
+    do {
+      refreshQueued = false;
+      state.snap = await api("/workspace?bot=" + encodeURIComponent(state.bot));
+      await paint();
+    } while (refreshQueued);
+  } finally {
+    refreshRunning = false;
+  }
 }
 
 async function boot() {
@@ -1225,9 +1259,8 @@ async function boot() {
   await paint();
   setComposerEnabled(true);
   const source = new EventSource("/team/" + team + "/events");
-  source.onmessage = async () => {
-    state.snap = await api("/workspace?bot=" + encodeURIComponent(state.bot));
-    await paint();
+  source.onmessage = () => {
+    void refreshWorkspace();
   };
 }
 

@@ -11,7 +11,16 @@ export function workspaceClientTasks(): string {
 }
 
 async function loadTasks() {
-  state.tasks = await api("/tasks?" + taskParams());
+  const generation = ++taskLoadGeneration;
+  const query = taskParams();
+  const payload = await api("/tasks?" + query);
+  if (generation !== taskLoadGeneration) return false;
+  state.tasks = payload;
+  return true;
+}
+
+async function reloadTasks() {
+  if (await loadTasks()) paintTasks();
 }
 
 function paintTaskToolbar() {
@@ -23,8 +32,7 @@ function paintTaskToolbar() {
     state.taskQuery = search.value.trim();
     state.taskPage = 1;
     writeUrl(true);
-    await loadTasks();
-    paintTasks();
+    await reloadTasks();
   };
   search.addEventListener("change", applySearch);
   search.addEventListener("keydown", async (event) => {
@@ -38,8 +46,7 @@ function paintTaskToolbar() {
     state.taskSort = value;
     state.taskPage = 1;
     writeUrl(true);
-    await loadTasks();
-    paintTasks();
+    await reloadTasks();
   }));
   for (const status of [["all", "All"], ["progress", "In progress"], ["passed", "Passed"], ["failed", "Failed"]]) {
     bar.append(el("button", {
@@ -51,8 +58,7 @@ function paintTaskToolbar() {
         state.taskStatus = status[0];
         state.taskPage = 1;
         writeUrl(true);
-        await loadTasks();
-        paintTasks();
+        await reloadTasks();
       },
     }));
   }
@@ -64,8 +70,7 @@ function paintTaskToolbar() {
       state.taskArchived = !state.taskArchived;
       state.taskPage = 1;
       writeUrl(true);
-      await loadTasks();
-      paintTasks();
+      await reloadTasks();
     },
   }));
   if (((state.tasks && state.tasks.items) || []).length === 0) return;
@@ -100,8 +105,7 @@ function paintTaskToolbar() {
       if (ids.length === 0) return;
       await api("/tasks/archive", { method: "POST", body: JSON.stringify({ ids }) });
       state.taskSelected = {};
-      await loadTasks();
-      paintTasks();
+      await reloadTasks();
     },
   }));
   bar.append(el("button", {
@@ -111,8 +115,7 @@ function paintTaskToolbar() {
     onclick: async () => {
       await purgeSelected("/tasks/purge", selectedIds(state.taskSelected), "tasks");
       state.taskSelected = {};
-      await loadTasks();
-      paintTasks();
+      await reloadTasks();
     },
   }));
 }
@@ -177,14 +180,12 @@ function paintTasks() {
   pager(document.getElementById("task-pager"), state.taskPage, (state.tasks && state.tasks.total) || 0, state.taskPageSize, async (page) => {
     state.taskPage = page;
     writeUrl(true);
-    await loadTasks();
-    paintTasks();
+    await reloadTasks();
   }, async (pageSize) => {
     state.taskPageSize = pageSize;
     state.taskPage = 1;
     writeUrl(true);
-    await loadTasks();
-    paintTasks();
+    await reloadTasks();
   });
 }
 `;

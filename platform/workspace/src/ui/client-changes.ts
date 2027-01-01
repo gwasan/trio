@@ -10,7 +10,16 @@ export function workspaceClientChanges(): string {
 }
 
 async function loadChanges() {
-  state.changes = await api("/changes?" + changeParams());
+  const generation = ++changeLoadGeneration;
+  const query = changeParams();
+  const payload = await api("/changes?" + query);
+  if (generation !== changeLoadGeneration) return false;
+  state.changes = payload;
+  return true;
+}
+
+async function reloadChanges() {
+  if (await loadChanges()) paintChanges();
 }
 
 function paintChangeToolbar() {
@@ -25,8 +34,7 @@ function paintChangeToolbar() {
     state.changeQuery = search.value.trim();
     state.changePage = 1;
     writeUrl(true);
-    await loadChanges();
-    paintChanges();
+    await reloadChanges();
   };
   search.addEventListener("change", applySearch);
   search.addEventListener("keydown", async (event) => {
@@ -40,8 +48,7 @@ function paintChangeToolbar() {
     state.changeSort = value;
     state.changePage = 1;
     writeUrl(true);
-    await loadChanges();
-    paintChanges();
+    await reloadChanges();
   }));
   bar.append(el("button", {
     type: "button",
@@ -51,8 +58,7 @@ function paintChangeToolbar() {
       state.changeArchived = !state.changeArchived;
       state.changePage = 1;
       writeUrl(true);
-      await loadChanges();
-      paintChanges();
+      await reloadChanges();
     },
   }));
   if (showGraph && graphBar) {
@@ -92,8 +98,7 @@ function paintChangeToolbar() {
       if (ids.length === 0) return;
       await api("/changes/archive", { method: "POST", body: JSON.stringify({ ids }) });
       state.changeSelected = {};
-      await loadChanges();
-      paintChanges();
+      await reloadChanges();
     },
   }));
   bar.append(el("button", {
@@ -103,8 +108,7 @@ function paintChangeToolbar() {
     onclick: async () => {
       await purgeSelected("/changes/purge", selectedIds(state.changeSelected), "changes");
       state.changeSelected = {};
-      await loadChanges();
-      paintChanges();
+      await reloadChanges();
     },
   }));
 }
@@ -167,14 +171,12 @@ function paintChanges() {
   pager(document.getElementById("change-pager"), state.changePage, (state.changes && state.changes.total) || 0, state.changePageSize, async (page) => {
     state.changePage = page;
     writeUrl(true);
-    await loadChanges();
-    paintChanges();
+    await reloadChanges();
   }, async (pageSize) => {
     state.changePageSize = pageSize;
     state.changePage = 1;
     writeUrl(true);
-    await loadChanges();
-    paintChanges();
+    await reloadChanges();
   });
   const canvas = document.getElementById("graph-canvas");
   if (canvas) canvas.hidden = !state.graphOpen;

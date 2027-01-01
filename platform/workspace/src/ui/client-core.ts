@@ -46,6 +46,13 @@ const state = {
   memoryZoom: 1,
   memoryFit: true,
 };
+let chatLoadGeneration = 0;
+let taskLoadGeneration = 0;
+let changeLoadGeneration = 0;
+let memoryLoadGeneration = 0;
+let paintGeneration = 0;
+let refreshRunning = false;
+let refreshQueued = false;
 
 async function api(path, options) {
   const response = await fetch("/team/" + team + path, {
