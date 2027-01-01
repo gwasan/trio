@@ -12,11 +12,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const configText = readFileSync(join(root, "trio.config.yaml"), "utf8");
 const baseText = readFileSync(join(root, "config/base.yaml"), "utf8");
 
-const ladder = [
-  "openai.gpt-oss-20b-1:0",
-  "qwen.qwen3-coder-30b-a3b-v1:0",
-  "openai.gpt-oss-120b-1:0",
-];
+const ladder = ["global.zai.glm-5.3"];
 
 test("trio.config.yaml matches the platform config and the deploy defaults", () => {
   const config = loadConfig(configText);
