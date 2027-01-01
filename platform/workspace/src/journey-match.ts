@@ -223,7 +223,7 @@ export function journeyMockProblems(checkout: string): string[] {
     const full = join(checkout, file);
     if (!existsSync(full)) continue;
     const text = readFileSync(full, "utf8");
-    if (/\b(?:page|context|browserContext)\.route(?:FromHAR)?\s*\(/.test(text)) {
+    if (/\.route(?:FromHAR|WebSocket)?\s*\(/.test(text)) {
       problems.push("Fix: proof journey mocks network routes (use the real backend): " + file);
     }
   }
