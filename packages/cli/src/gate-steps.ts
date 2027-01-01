@@ -11,6 +11,11 @@ export type GateStep = {
 export const gateSteps: readonly GateStep[] = [
   { name: "lint", command: "pnpm", args: ["lint"] },
   {
+    name: "automation",
+    command: "node",
+    args: ["--experimental-strip-types", "platform/gate/src/check-automation.ts"],
+  },
+  {
     name: "decisions",
     command: "node",
     args: ["--experimental-strip-types", "platform/gate/src/check-decisions.ts"],

@@ -25,6 +25,7 @@ import { formatCharterContext, loadResolvedCharter, writeCharterSnapshot } from 
 import { supportsToolCalling, type GateEvaluation } from "./builder-driver.ts";
 import { deliveryStampProblem } from "./gate-stamp.ts";
 import { COST_CAP_MESSAGE, costCapReached, setCostPhase } from "./cost-control.ts";
+import { paidAttemptLaunchFromEnvironment } from "./model-policy.ts";
 import { resolveBuilderDriver, selectBuilderDriver } from "./opencode-driver.ts";
 import { emptyDeliveryProblems, extractFrontendCalls, isDeliveryMetadataPath, prepareSiblingContracts, siblingContractProblems } from "./sibling-contracts.ts";
 import { crossTeamDependencies, loadTeamScope, UnownedRouteError, ownershipDependencies, recordDependencies, siblingScopeRoots, type CrossTeamDependency } from "./cross-team-dependency.ts";
@@ -2240,6 +2241,12 @@ async function generateProductWithToolLoop(input: {
     return { ok: true, output: `${tested.out}\n${verified.out}` };
   };
   const driver = selectBuilderDriver(driverName);
+  const launch = paidAttemptLaunchFromEnvironment();
+  if (launch !== undefined && !launch.allowed) {
+    return failGeneration({ ok: false, unavailable: false, detail: launch.reason, summary: "", files: [], testOutput: "" });
+  }
+  const previousModelReason = process.env.TRIO_MODEL_REASON;
+  if (launch !== undefined && launch.allowed) process.env.TRIO_MODEL_REASON = launch.reason;
   const previousTeamDir = process.env.TRIO_TEAM_DIR;
   try {
     if (input.teamDir !== undefined && input.teamDir !== "") process.env.TRIO_TEAM_DIR = input.teamDir;
@@ -2259,6 +2266,8 @@ async function generateProductWithToolLoop(input: {
     });
     if (previousTeamDir === undefined) delete process.env.TRIO_TEAM_DIR;
     else process.env.TRIO_TEAM_DIR = previousTeamDir;
+    if (previousModelReason === undefined) delete process.env.TRIO_MODEL_REASON;
+    else process.env.TRIO_MODEL_REASON = previousModelReason;
     if (result.ok) {
       setCostPhase("delivering", input.checkout);
       const files = [...written].sort();
@@ -2282,6 +2291,8 @@ async function generateProductWithToolLoop(input: {
   } catch (error) {
     if (previousTeamDir === undefined) delete process.env.TRIO_TEAM_DIR;
     else process.env.TRIO_TEAM_DIR = previousTeamDir;
+    if (previousModelReason === undefined) delete process.env.TRIO_MODEL_REASON;
+    else process.env.TRIO_MODEL_REASON = previousModelReason;
     const lastError = error instanceof Error ? error.message : "Fix: code generation failed.";
     if (credentialsUnavailable(error)) {
       return failGeneration({ ok: false, unavailable: true, detail: lastError, summary: "", files: [], testOutput: lastError });

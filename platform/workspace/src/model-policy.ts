@@ -1,4 +1,6 @@
-import type { ModelUsage } from "../../model-provider/src/cost-budget.ts";
+import { costControlDir, modelUsageCost, readModelUsage, type ModelBudget, type ModelUsage } from "../../model-provider/src/cost-budget.ts";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 
 export type ModelRate = {
   readonly id: string;
@@ -87,4 +89,69 @@ export function selectBuilderModel(input: {
     };
   }
   return { allowed: false, reason: "Fix: no further model fallback is permitted after " + input.previousModel + "." };
+}
+
+export type PaidAttemptLaunch =
+  | { readonly allowed: true; readonly model: string; readonly reason: string; readonly estimatedCostUsd: number; readonly attemptCapUsd: number }
+  | { readonly allowed: false; readonly reason: string };
+
+export function paidAttemptLaunch(input: {
+  readonly budget: ModelBudget;
+  readonly recordedUsage: ModelUsage;
+  readonly previous?: { readonly model?: string; readonly outcome?: string; readonly failureKind?: "model" | "plumbing" };
+  readonly configuredModel?: string;
+  readonly samePremiseFailures?: number;
+  readonly overlappingPaidAttempt?: boolean;
+}): PaidAttemptLaunch {
+  const spent = modelUsageCost(input.recordedUsage, input.budget);
+  const remainingTotalBudgetUsd = input.budget.totalCapUsd - input.budget.previousSpendUsd - spent;
+  const previousFailed = input.previous !== undefined && (input.previous.outcome === "failed" || input.previous.outcome === "aborted");
+  const selection = selectBuilderModel({
+    recordedUsage: input.recordedUsage,
+    remainingTotalBudgetUsd,
+    ...(previousFailed && input.previous?.model !== undefined ? { previousModel: input.previous.model } : {}),
+    ...(previousFailed ? { failureKind: input.previous?.failureKind ?? "plumbing" } : {}),
+    ...(input.samePremiseFailures === undefined ? {} : { samePremiseFailures: input.samePremiseFailures }),
+    ...(input.overlappingPaidAttempt === undefined ? {} : { overlappingPaidAttempt: input.overlappingPaidAttempt }),
+  });
+  if (!selection.allowed) return { allowed: false, reason: selection.reason };
+  const configured = (input.configuredModel ?? "").trim();
+  const model = previousFailed && input.previous?.failureKind === "model" ? selection.model : configured === "" ? selection.model : configured;
+  const estimatedCostUsd = MODEL_RATES[model] === undefined ? selection.estimatedCostUsd : estimateAttemptCostUsd(input.recordedUsage, model);
+  const attemptCapUsd = Math.min(selection.attemptCapUsd, input.budget.attemptCapUsd);
+  if (estimatedCostUsd > attemptCapUsd) {
+    return { allowed: false, reason: "Fix: estimated cost $" + estimatedCostUsd.toFixed(2) + " for " + model + " exceeds cap $" + attemptCapUsd.toFixed(2) + "." };
+  }
+  const reason = model === selection.model ? selection.reason : "configured model " + model + " within $" + attemptCapUsd.toFixed(2) + " cap (estimated $" + estimatedCostUsd.toFixed(2) + ")";
+  return { allowed: true, model, reason, estimatedCostUsd, attemptCapUsd };
+}
+
+export function paidAttemptLaunchFromEnvironment(env: NodeJS.ProcessEnv = process.env): PaidAttemptLaunch | undefined {
+  const dir = costControlDir(env);
+  if (dir === undefined) return undefined;
+  const file = join(dir, "budget.json");
+  if (!existsSync(file)) return undefined;
+  let budget: ModelBudget;
+  try {
+    budget = JSON.parse(readFileSync(file, "utf8")) as ModelBudget;
+  } catch {
+    return { allowed: false, reason: "Fix: the cost budget file could not be read before launch." };
+  }
+  let recordedUsage: ModelUsage;
+  try {
+    recordedUsage = readModelUsage(budget.database, budget.baselineRow ?? 0);
+  } catch {
+    recordedUsage = { steps: 0, input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 };
+  }
+  const previousModel = (env.TRIO_PREVIOUS_MODEL ?? "").trim();
+  const failureKind = (env.TRIO_PREVIOUS_FAILURE_KIND ?? "").trim();
+  const samePremise = Number(env.TRIO_SAME_PREMISE_FAILURES ?? "0");
+  return paidAttemptLaunch({
+    budget,
+    recordedUsage,
+    configuredModel: (env.TRIO_MODEL ?? "").trim(),
+    ...(previousModel === "" ? {} : { previous: { model: previousModel, outcome: "failed", failureKind: failureKind === "model" ? "model" : "plumbing" } }),
+    ...(Number.isFinite(samePremise) && samePremise > 0 ? { samePremiseFailures: samePremise } : {}),
+    overlappingPaidAttempt: existsSync(join(dir, "paid-attempt.lock")),
+  });
 }

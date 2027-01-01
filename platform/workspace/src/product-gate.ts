@@ -1136,6 +1136,51 @@ function trioGateStampPath() {
 const trioBuilderSide = process.env.TRIO_EVALUATOR !== "1";
 const trioStampAtStart = trioGateStampPath();
 if (trioBuilderSide && trioStampAtStart !== undefined) rmSync(trioStampAtStart, { force: true });
+const trioStaticProblems = [];
+
+
+if (isGitRepo()) {
+  const trioEarlyHead = gitOut(["rev-parse", "--verify", "HEAD"]);
+  if (trioEarlyHead.status === 0) {
+    const trioEarlyChanged = new Set();
+    addGitNames(trioEarlyChanged, ["diff", "--name-only", "HEAD"]);
+    addGitNames(trioEarlyChanged, ["diff", "--name-only", "--cached"]);
+    addGitNames(trioEarlyChanged, ["ls-files", "--others", "--exclude-standard"]);
+    const trioEarlyBase = resolveBaseRef();
+    let trioEarlyCompared = false;
+    if (trioEarlyBase !== "") {
+      const trioEarlyMerge = gitOut(["merge-base", trioEarlyBase, "HEAD"]);
+      if (trioEarlyMerge.status === 0) {
+        const trioEarlyMergeBase = String(trioEarlyMerge.stdout).trim();
+        const trioEarlyHeadSha = String(trioEarlyHead.stdout).trim();
+        if (trioEarlyMergeBase !== "" && trioEarlyMergeBase !== trioEarlyHeadSha) {
+          addGitNames(trioEarlyChanged, ["diff", "--name-only", trioEarlyMergeBase + "..HEAD"]);
+          trioEarlyCompared = true;
+        }
+      }
+    }
+    if (!trioEarlyCompared && trioEarlyBase === "") {
+      const trioEarlyParent = gitOut(["rev-parse", "--verify", "HEAD~1"]);
+      if (trioEarlyParent.status === 0) addGitNames(trioEarlyChanged, ["diff", "--name-only", "HEAD~1..HEAD"]);
+    }
+    const trioEarlyProductDiff = [...trioEarlyChanged].filter((rel) => rel !== ".trio" && !rel.startsWith(".trio/") && rel !== ".trio-delivery" && !rel.startsWith(".trio-delivery/"));
+    const trioEarlySourceChanged = trioEarlyProductDiff.some((rel) => isSourcePath(rel));
+    const trioEarlyTestChanged = trioEarlyProductDiff.some((rel) => isTestPath(rel));
+    const trioEarlyRefactor = [...trioEarlyChanged].some((rel) => {
+      if (!rel.startsWith(".trio-delivery/") || !rel.endsWith(".json")) return false;
+      try {
+        return JSON.parse(readFileSync(join(root, rel), "utf8")).refactorOnly === true;
+      } catch {
+        return false;
+      }
+    });
+    const trioEarlyOwnershipProblems = pathOwnershipProblems(root);
+    trioStaticProblems.push(...trioEarlyOwnershipProblems);
+    if (process.env.TRIO_REFACTOR_ONLY !== "1" && !trioEarlyRefactor && trioEarlySourceChanged && !trioEarlyTestChanged) {
+      trioStaticProblems.push("Fix: product source changed without adding or updating an automated test under tests/.");
+    }
+  }
+}
 
 const trioAcceptanceDir = trioGitDirectory();
 if (trioAcceptanceDir !== undefined) {
@@ -1145,11 +1190,14 @@ if (trioAcceptanceDir !== undefined) {
     if (trioMappingProblems.length === 0 && recordedBrowserApps(root, trioAcceptanceDir).length === 0) {
       for (const trioCriterionId of trioCriterionIds) console.log("Excluded from journey proof: " + trioCriterionId + ". Reason: no browser app in delivery scope");
     }
-    if (trioMappingProblems.length > 0) fail(trioMappingProblems.join("\\n"));
+    trioStaticProblems.push(...trioMappingProblems);
   }
 }
 
 
+
+
+if (trioStaticProblems.length > 0) fail([...new Set(trioStaticProblems)].join("\\n"));
 
 {
   const earlyPkgPath = join(root, "package.json");
@@ -1488,6 +1536,7 @@ if (isGitRepo()) {
     }
   }
 }
+
 
 {
   const siblingPath = join(root, ".trio/sibling-contracts.json");
