@@ -63,6 +63,7 @@
     "evidence": "node --experimental-strip-types platform/gate/src/check-evidence.ts",
     "acceptance": "node --experimental-strip-types platform/gate/src/check-acceptance.ts",
     "attribution": "node --experimental-strip-types platform/gate/src/check-attribution.ts",
+    "pinned-model:check": "node --experimental-strip-types platform/gate/src/check-pinned-model.ts",
     "evidence:named": "node --experimental-strip-types platform/gate/src/check-named-evidence.ts",
     "secrets": "node --experimental-strip-types platform/gate/src/check-secrets.ts",
     "gate:scope": "node --experimental-strip-types platform/gate/src/check-scope-cli.ts",

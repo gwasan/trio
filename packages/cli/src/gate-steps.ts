@@ -21,6 +21,11 @@ export const gateSteps: readonly GateStep[] = [
     args: ["--experimental-strip-types", "platform/gate/src/check-decisions.ts"],
   },
   {
+    name: "pinned-model",
+    command: "node",
+    args: ["--experimental-strip-types", "platform/gate/src/check-pinned-model.ts"],
+  },
+  {
     name: "attribution",
     command: "node",
     args: ["--experimental-strip-types", "platform/gate/src/check-attribution.ts"],
