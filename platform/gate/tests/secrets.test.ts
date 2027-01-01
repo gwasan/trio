@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 
 import { assertSha256, secretProblems } from "../src/check-secrets.ts";
-import { createTempDir } from "../src/temp-dir.ts";
+import { repoRoot } from "../src/repo-root.ts";
+import { createTempDir, deleteTempDir } from "../src/temp-dir.ts";
 
 const alphabet = "346789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 
@@ -47,4 +48,48 @@ test("a planted key in the pull request diff fails the secrets scan", () => {
   assert.match(text, /Fix:/);
   assert.match(text, /gitleaks/);
   assert.equal(text.includes(value), false);
+});
+
+test("only the recorded badge line is allowed, by exact path, rule, and line", () => {
+  const replay = "platform/workspace/tests/fixtures/builder-replays/sixth-094cc77.patch";
+  const recorded = readFileSync(join(repoRoot(import.meta.url), replay), "utf8");
+  const key = `GITHUB_TOKEN=${planted()}\n`;
+  const scan = (files: Readonly<Record<string, string>>): string[] => {
+    const dir = createTempDir("trio-secrets-allow-");
+    try {
+      const git = (args: string[]): string => {
+        const result = spawnSync("git", ["-C", dir, "-c", "user.email=gate@example.com", "-c", "user.name=gate", ...args], {
+          encoding: "utf8",
+        });
+        assert.equal(result.status, 0, result.stderr);
+        return result.stdout.trim();
+      };
+      git(["init", "-q"]);
+      git(["commit", "-q", "--allow-empty", "-m", "base"]);
+      const base = git(["rev-parse", "HEAD"]);
+      for (const [name, text] of Object.entries(files)) {
+        mkdirSync(dirname(join(dir, name)), { recursive: true });
+        writeFileSync(join(dir, name), text);
+      }
+      git(["add", "."]);
+      git(["commit", "-q", "-m", "add"]);
+      return secretProblems(dir, { ...process.env, BASE_SHA: base, HEAD_SHA: git(["rev-parse", "HEAD"]) });
+    } finally {
+      deleteTempDir(dir);
+    }
+  };
+  assert.deepEqual(scan({ [replay]: recorded }), []);
+  const refused: ReadonlyArray<readonly [Readonly<Record<string, string>>, string]> = [
+    [{ "notes/copy.patch": recorded }, "notes/copy.patch:generic-api-key:114"],
+    [{ [replay]: `\n${recorded}` }, `${replay}:generic-api-key:115`],
+    [{ [replay]: recorded + key }, `${replay}:github-pat:`],
+    [{ [replay]: recorded, "notes/added.txt": key }, "notes/added.txt:github-pat:1"],
+    [{ "notes/spoof.txt": `++ b/${replay}\n${key}` }, "notes/spoof.txt:github-pat:2"],
+  ];
+  for (const [files, finding] of refused) {
+    const text = scan(files).join("\n");
+    assert.match(text, /Fix: gitleaks found a secret/);
+    assert.equal(text.includes(finding), true, text);
+    assert.equal(text.includes(key.trim()), false);
+  }
 });
