@@ -8,6 +8,7 @@ import { test } from "node:test";
 import { attachProductGate, bootProductHttp } from "../src/product-gate.ts";
 import { affectedDeployableApps, ensureTurborepoTestSetup, monorepoDockerfileProblems } from "../src/monorepo-apps.ts";
 import { productDockerfileProblems } from "../src/product-gate.ts";
+import { linkBrowserCheckers } from "./fixture-browser-checkers.ts";
 
 function temp(prefix: string): string {
   return mkdtempSync(join(process.env.TMPDIR || tmpdir(), prefix));
@@ -115,6 +116,8 @@ function monorepo(): string {
   write(root, "apps/shop-web/Dockerfile", dockerfile("shop-web"));
   write(root, "apps/shop-api/Dockerfile", dockerfile("shop-api"));
   linkTurbo(root);
+  linkBrowserCheckers(root);
+  linkBrowserCheckers(join(root, "apps/shop-web"));
   return root;
 }
 
@@ -151,6 +154,33 @@ test("an apps monorepo builds, boots and health-checks each app", async () => {
   }
 });
 
+test("the gate stops probing an app once the health rule is met", () => {
+  const root = monorepo();
+  try {
+    const log = join(root, "missed.log");
+    const counted = (server: string, missing: string): string =>
+      server.replace("http.createServer((req, res) => {", `http.createServer((req, res) => {
+  if (req.url === "${missing}") {
+    appendFileSync(${JSON.stringify(log)}, "${missing}\\n");
+    res.writeHead(404, { "content-type": "application/json" });
+    res.end("{}");
+    return;
+  }`).replace('import http from "node:http";', 'import http from "node:http";\nimport { appendFileSync } from "node:fs";');
+    write(root, "missed.log", "");
+    write(root, "apps/shop-web/server.mjs", counted(webServer, "/health"));
+    write(root, "apps/shop-api/server.mjs", counted(apiServer, "/"));
+    attachProductGate(root, "node");
+    const ran = runGate(root, { PATH: fakeDocker(root) + ":" + (process.env.PATH ?? ""), CI: "1" });
+    const out = String(ran.stdout) + String(ran.stderr);
+    assert.equal(ran.status, 0, out);
+    assert.match(out, /booted apps\/shop-api/);
+    const misses = readFileSync(log, "utf8").split("\n").filter((line) => line !== "");
+    assert.equal(misses.length < 10, true, `${misses.length} probes of a missing path`);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("a single-app repository still requires the root Dockerfile and GET /health", async () => {
   const root = temp("trio-single-app-");
   try {
@@ -171,6 +201,7 @@ test("a single-app repository still requires the root Dockerfile and GET /health
       "CMD [\"node\", \"server.mjs\"]",
       "",
     ].join("\n"));
+    linkBrowserCheckers(root);
     attachProductGate(root, "node");
     const ran = runGate(root);
     const out = String(ran.stdout) + String(ran.stderr);

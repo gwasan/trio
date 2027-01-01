@@ -1863,6 +1863,31 @@ async function waitFor(url) {
   return 0;
 }
 
+async function waitForApp(base) {
+  const started = Date.now();
+  let homeAt = 0;
+  while (Date.now() < (homeAt === 0 ? started + 60000 : homeAt + 30000)) {
+    let home = 0;
+    try {
+      const page = await fetch(base + "/");
+      home = page.status;
+      const body = await page.text();
+      if (home === 200 && (/text\\/html/i.test(page.headers.get("content-type") ?? "") || /<!doctype html|<html[\\s>]/i.test(body))) return { html: true, json: false };
+      if (home === 200 && homeAt === 0) homeAt = Date.now();
+    } catch {}
+    try {
+      const health = await fetch(base + "/health");
+      const homeSettled = home === 200 || (home >= 400 && home < 500) || Date.now() - started >= 30000;
+      if (health.status === 200 && homeSettled) {
+        const body = await health.json();
+        if (typeof body.status === "string" && body.status !== "") return { html: false, json: true };
+      }
+    } catch {}
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return { html: false, json: false };
+}
+
 const port = await freePort();
 let liveRoot = root;
 trioGateMark("docker", "pass");
@@ -1906,23 +1931,16 @@ const child = spawn("npm", ["start"], {
   detached: true,
 });
 try {
-  const home = await waitFor("http://127.0.0.1:" + port + "/");
-  const health = await waitFor("http://127.0.0.1:" + port + "/health");
   let primaryHtml = false;
   if (bootApps.length > 0) {
-    const homeResponseEarly = home === 0 ? undefined : await fetch("http://127.0.0.1:" + port + "/");
-    const homeTypeEarly = homeResponseEarly ? (homeResponseEarly.headers.get("content-type") ?? "") : "";
-    const homeBodyEarly = homeResponseEarly ? await homeResponseEarly.text() : "";
-    primaryHtml = home === 200 && (/text\\/html/i.test(homeTypeEarly) || /<!doctype html|<html[\\s>]/i.test(homeBodyEarly));
-    let jsonHealth = false;
-    if (health === 200) {
-      try {
-        const healthBody = await (await fetch("http://127.0.0.1:" + port + "/health")).json();
-        jsonHealth = typeof healthBody.status === "string" && healthBody.status !== "";
-      } catch {}
-    }
-    if (!jsonHealth && !primaryHtml) fail("Fix: live boot expected GET /health JSON with a status string, or HTTP 200 HTML on GET / for a web app. " + healthRule);
-  } else if (home !== 200 || health !== 200) fail("Fix: live boot expected HTTP 200 on GET / and GET /health.");
+    const booted = await waitForApp("http://127.0.0.1:" + port);
+    primaryHtml = booted.html;
+    if (!booted.json && !booted.html) fail("Fix: live boot expected GET /health JSON with a status string, or HTTP 200 HTML on GET / for a web app. " + healthRule);
+  } else {
+    const home = await waitFor("http://127.0.0.1:" + port + "/");
+    const health = await waitFor("http://127.0.0.1:" + port + "/health");
+    if (home !== 200 || health !== 200) fail("Fix: live boot expected HTTP 200 on GET / and GET /health.");
+  }
   const homeResponse = await fetch("http://127.0.0.1:" + port + "/");
   const homeType = homeResponse.headers.get("content-type") ?? "";
   const homeBody = await homeResponse.text();
@@ -2464,23 +2482,8 @@ try {
       const appPort = await freePort();
       const appChild = spawn("npm", ["start"], { cwd: appDir, env: { ...process.env, PORT: String(appPort) }, stdio: "ignore", detached: true });
       try {
-        const appHome = await waitFor("http://127.0.0.1:" + appPort + "/");
-        const appHealth = await waitFor("http://127.0.0.1:" + appPort + "/health");
-        let appHtml = false;
-        if (appHome === 200) {
-          const appHomeResponse = await fetch("http://127.0.0.1:" + appPort + "/");
-          const appType = appHomeResponse.headers.get("content-type") ?? "";
-          const appBody = await appHomeResponse.text();
-          appHtml = /text\\/html/i.test(appType) || /<!doctype html|<html[\\s>]/i.test(appBody);
-        }
-        let appJson = false;
-        if (appHealth === 200) {
-          try {
-            const appHealthBody = await (await fetch("http://127.0.0.1:" + appPort + "/health")).json();
-            appJson = typeof appHealthBody.status === "string" && appHealthBody.status !== "";
-          } catch {}
-        }
-        if (!appJson && !appHtml) fail("Fix: " + app.dir + " live boot expected GET /health JSON with a status string, or HTTP 200 HTML on GET / for a web app. " + healthRule);
+        const booted = await waitForApp("http://127.0.0.1:" + appPort);
+        if (!booted.json && !booted.html) fail("Fix: " + app.dir + " live boot expected GET /health JSON with a status string, or HTTP 200 HTML on GET / for a web app. " + healthRule);
         console.log("trio-product-gate: booted " + app.dir);
       } finally {
         if (appChild.pid) {
