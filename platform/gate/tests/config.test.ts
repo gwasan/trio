@@ -81,11 +81,7 @@ test("transitions.yaml and the Mermaid block match the state machine", () => {
   assert.deepEqual(transitionDrift(root), []);
 });
 
-const defaultLadder = [
-  "openai.gpt-oss-20b-1:0",
-  "qwen.qwen3-coder-30b-a3b-v1:0",
-  "openai.gpt-oss-120b-1:0",
-];
+const defaultLadder = ["global.zai.glm-5.3"];
 
 test("a team overlay cannot name the 480b model", () => {
   const result = validateSchema(
@@ -190,7 +186,7 @@ test("env:NAME is accepted on secret keys in an overlay", () => {
   assert.deepEqual(secretProblems(join(fixtures, "secret-env-overlay.yaml")), []);
 });
 
-test("the default model ladder is those three Bedrock models in that order", () => {
+test("the default model ladder is the one pinned Bedrock model", () => {
   const document = parse(readFileSync(join(root, "config/base.yaml"), "utf8")) as {
     agents: Record<string, { model_ladder: { provider: string; name: string }[] }>;
   };

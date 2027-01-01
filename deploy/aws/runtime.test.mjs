@@ -30,7 +30,7 @@ test("fake reads the first ladder rung and the config environment", () => {
     assert.equal(settings.id, "fake");
     assert.equal(settings.role, role);
     assert.equal(settings.model, ladder.model);
-    assert.equal(settings.model, "openai.gpt-oss-20b-1:0");
+    assert.equal(settings.model, "global.zai.glm-5.3");
     assert.equal(settings.environment, "free-box");
     assert.equal(settings.region, "ap-southeast-2");
   }
