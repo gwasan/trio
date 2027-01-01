@@ -10,6 +10,12 @@ export type ModelRate = {
   readonly defaultCapUsd: number;
 };
 
+export const GLM_53_MODEL = "global.zai.glm-5.3";
+export const KIMI_K3_MODEL = "global.moonshotai.kimi-k3";
+export const GLM_53_ATTEMPT_CAP_USD = 4;
+export const KIMI_K3_ATTEMPT_CAP_USD = 10;
+export const TOTAL_BUILDER_BUDGET_USD = 42;
+
 export const MODEL_RATES: Readonly<Record<string, ModelRate>> = {
   "zai.glm-5": { id: "zai.glm-5", inputPerMillion: 1.03, outputPerMillion: 3.3, defaultCapUsd: 4 },
   "zai.glm-5.3": { id: "zai.glm-5.3", inputPerMillion: 1.68, outputPerMillion: 5.28, cachedInputPerMillion: 0.312, defaultCapUsd: 4 },
@@ -32,6 +38,77 @@ export type ModelSelectionResult =
   | { readonly allowed: true; readonly model: string; readonly attemptCapUsd: number; readonly estimatedCostUsd: number; readonly reason: string }
   | { readonly allowed: false; readonly reason: string; readonly estimatedCostUsd?: number };
 
+function isGlm53(model: string): boolean {
+  return model === "zai.glm-5.3" || model === GLM_53_MODEL || model.endsWith("/zai.glm-5.3") || model.endsWith("/global.zai.glm-5.3");
+}
+
+function isKimiK3(model: string): boolean {
+  return model === "moonshotai.kimi-k3" || model === KIMI_K3_MODEL || model.endsWith("/moonshotai.kimi-k3") || model.endsWith("/global.moonshotai.kimi-k3");
+}
+
+function isDroppedGlm5(model: string): boolean {
+  return model === "zai.glm-5" || model.endsWith("/zai.glm-5");
+}
+
+function allowModel(model: string, attemptCapUsd: number, estimatedCostUsd: number, reason: string): ModelSelectionResult {
+  return { allowed: true, model, attemptCapUsd, estimatedCostUsd, reason };
+}
+
+function refuseCost(glmEst: number, kimiEst: number, remainingTotalBudgetUsd: number): ModelSelectionResult {
+  return {
+    allowed: false,
+    estimatedCostUsd: kimiEst,
+    reason:
+      "Fix: estimated cost exceeds cap (GLM 5.3 $" +
+      glmEst.toFixed(2) +
+      " under $" +
+      GLM_53_ATTEMPT_CAP_USD.toFixed(2) +
+      ", Kimi K3 $" +
+      kimiEst.toFixed(2) +
+      " at most $" +
+      KIMI_K3_ATTEMPT_CAP_USD.toFixed(2) +
+      ", remaining budget $" +
+      remainingTotalBudgetUsd.toFixed(2) +
+      ").",
+  };
+}
+
+function selectPrimary(recordedUsage: ModelUsage, remainingTotalBudgetUsd: number): ModelSelectionResult {
+  const glmEst = estimateAttemptCostUsd(recordedUsage, GLM_53_MODEL);
+  if (glmEst < GLM_53_ATTEMPT_CAP_USD && glmEst <= remainingTotalBudgetUsd) {
+    return allowModel(
+      GLM_53_MODEL,
+      Math.min(GLM_53_ATTEMPT_CAP_USD, remainingTotalBudgetUsd),
+      glmEst,
+      "GLM 5.3 first because the recorded-token estimate $" + glmEst.toFixed(2) + " is under $4",
+    );
+  }
+  const kimiEst = estimateAttemptCostUsd(recordedUsage, KIMI_K3_MODEL);
+  if (kimiEst <= KIMI_K3_ATTEMPT_CAP_USD && kimiEst <= remainingTotalBudgetUsd) {
+    return allowModel(
+      KIMI_K3_MODEL,
+      Math.min(KIMI_K3_ATTEMPT_CAP_USD, remainingTotalBudgetUsd),
+      kimiEst,
+      "Kimi K3 fallback because GLM 5.3 estimated $" + glmEst.toFixed(2) + " is not under $4 and Kimi K3 estimated $" + kimiEst.toFixed(2) + " is $10 or less",
+    );
+  }
+  return refuseCost(glmEst, kimiEst, remainingTotalBudgetUsd);
+}
+
+function selectKimi(recordedUsage: ModelUsage, remainingTotalBudgetUsd: number, why: string): ModelSelectionResult {
+  const kimiEst = estimateAttemptCostUsd(recordedUsage, KIMI_K3_MODEL);
+  if (kimiEst <= KIMI_K3_ATTEMPT_CAP_USD && kimiEst <= remainingTotalBudgetUsd) {
+    return allowModel(
+      KIMI_K3_MODEL,
+      Math.min(KIMI_K3_ATTEMPT_CAP_USD, remainingTotalBudgetUsd),
+      kimiEst,
+      why + " Kimi K3 estimated $" + kimiEst.toFixed(2) + " is $10 or less",
+    );
+  }
+  const glmEst = estimateAttemptCostUsd(recordedUsage, GLM_53_MODEL);
+  return refuseCost(glmEst, kimiEst, remainingTotalBudgetUsd);
+}
+
 export function selectBuilderModel(input: {
   readonly previousModel?: string;
   readonly failureKind?: "model" | "plumbing";
@@ -46,49 +123,17 @@ export function selectBuilderModel(input: {
   if ((input.samePremiseFailures ?? 0) >= 2) {
     return { allowed: false, reason: "Fix: two failures share the same premise. Stop spending and test the premise first." };
   }
-  if (input.previousModel === undefined || input.failureKind === "plumbing") {
-    const model = "zai.glm-5";
-    const estimatedCostUsd = estimateAttemptCostUsd(input.recordedUsage, model);
-    const cap = Math.min(4, input.remainingTotalBudgetUsd);
-    if (estimatedCostUsd > cap) {
-      return {
-        allowed: false,
-        estimatedCostUsd,
-        reason: "Fix: estimated cost $" + estimatedCostUsd.toFixed(2) + " for " + model + " exceeds cap $" + cap.toFixed(2) + ".",
-      };
+  const previous = input.previousModel;
+  if (previous === undefined || input.failureKind === "plumbing" || isDroppedGlm5(previous)) {
+    if (previous !== undefined && input.failureKind === "plumbing" && isKimiK3(previous)) {
+      return selectKimi(input.recordedUsage, input.remainingTotalBudgetUsd, "retry Kimi K3 after a plumbing failure.");
     }
-    return { allowed: true, model, attemptCapUsd: cap, estimatedCostUsd, reason: "initial GLM 5 attempt within $4 cap" };
+    return selectPrimary(input.recordedUsage, input.remainingTotalBudgetUsd);
   }
-  if (input.previousModel === "zai.glm-5" && input.failureKind === "model") {
-    const glm53 = "global.zai.glm-5.3";
-    const glm53Est = estimateAttemptCostUsd(input.recordedUsage, glm53);
-    if (glm53Est <= 4 && glm53Est <= input.remainingTotalBudgetUsd) {
-      return {
-        allowed: true,
-        model: glm53,
-        attemptCapUsd: Math.min(4, input.remainingTotalBudgetUsd),
-        estimatedCostUsd: glm53Est,
-        reason: "fallback to GLM 5.3 after GLM 5 model failure (estimated $" + glm53Est.toFixed(2) + " <= $4)",
-      };
-    }
-    const kimi = "global.moonshotai.kimi-k3";
-    const kimiEst = estimateAttemptCostUsd(input.recordedUsage, kimi);
-    if (kimiEst <= 10 && kimiEst <= input.remainingTotalBudgetUsd) {
-      return {
-        allowed: true,
-        model: kimi,
-        attemptCapUsd: Math.min(10, input.remainingTotalBudgetUsd),
-        estimatedCostUsd: kimiEst,
-        reason: "fallback to Kimi K3 after GLM 5 model failure (GLM 5.3 estimated $" + glm53Est.toFixed(2) + " > $4; Kimi K3 estimated $" + kimiEst.toFixed(2) + " <= $10)",
-      };
-    }
-    return {
-      allowed: false,
-      estimatedCostUsd: kimiEst,
-      reason: "Fix: fallback models exceed the cost cap (GLM 5.3 $" + glm53Est.toFixed(2) + ", Kimi K3 $" + kimiEst.toFixed(2) + ", remaining budget $" + input.remainingTotalBudgetUsd.toFixed(2) + ").",
-    };
+  if (isGlm53(previous) && input.failureKind === "model") {
+    return selectKimi(input.recordedUsage, input.remainingTotalBudgetUsd, "fallback to Kimi K3 after a GLM 5.3 model failure.");
   }
-  return { allowed: false, reason: "Fix: no further model fallback is permitted after " + input.previousModel + "." };
+  return { allowed: false, reason: "Fix: no further model fallback is permitted after " + previous + "." };
 }
 
 export type PaidAttemptLaunch =
@@ -104,7 +149,7 @@ export function paidAttemptLaunch(input: {
   readonly overlappingPaidAttempt?: boolean;
 }): PaidAttemptLaunch {
   const spent = modelUsageCost(input.recordedUsage, input.budget);
-  const remainingTotalBudgetUsd = input.budget.totalCapUsd - input.budget.previousSpendUsd - spent;
+  const remainingTotalBudgetUsd = Math.min(TOTAL_BUILDER_BUDGET_USD, input.budget.totalCapUsd) - input.budget.previousSpendUsd - spent;
   const previousFailed = input.previous !== undefined && (input.previous.outcome === "failed" || input.previous.outcome === "aborted");
   const selection = selectBuilderModel({
     recordedUsage: input.recordedUsage,
@@ -115,15 +160,15 @@ export function paidAttemptLaunch(input: {
     ...(input.overlappingPaidAttempt === undefined ? {} : { overlappingPaidAttempt: input.overlappingPaidAttempt }),
   });
   if (!selection.allowed) return { allowed: false, reason: selection.reason };
-  const configured = (input.configuredModel ?? "").trim();
-  const model = previousFailed && input.previous?.failureKind === "model" ? selection.model : configured === "" ? selection.model : configured;
-  const estimatedCostUsd = MODEL_RATES[model] === undefined ? selection.estimatedCostUsd : estimateAttemptCostUsd(input.recordedUsage, model);
-  const attemptCapUsd = Math.min(selection.attemptCapUsd, input.budget.attemptCapUsd);
-  if (estimatedCostUsd > attemptCapUsd) {
+  const model = selection.model;
+  const estimatedCostUsd = estimateAttemptCostUsd(input.recordedUsage, model);
+  const attemptCapUsd = Math.min(selection.attemptCapUsd, remainingTotalBudgetUsd);
+  const overGlm = model === GLM_53_MODEL && estimatedCostUsd >= GLM_53_ATTEMPT_CAP_USD;
+  const overKimi = model === KIMI_K3_MODEL && estimatedCostUsd > KIMI_K3_ATTEMPT_CAP_USD;
+  if (overGlm || overKimi || estimatedCostUsd > attemptCapUsd) {
     return { allowed: false, reason: "Fix: estimated cost $" + estimatedCostUsd.toFixed(2) + " for " + model + " exceeds cap $" + attemptCapUsd.toFixed(2) + "." };
   }
-  const reason = model === selection.model ? selection.reason : "configured model " + model + " within $" + attemptCapUsd.toFixed(2) + " cap (estimated $" + estimatedCostUsd.toFixed(2) + ")";
-  return { allowed: true, model, reason, estimatedCostUsd, attemptCapUsd };
+  return { allowed: true, model, reason: selection.reason, estimatedCostUsd, attemptCapUsd };
 }
 
 export function paidAttemptLaunchFromEnvironment(env: NodeJS.ProcessEnv = process.env): PaidAttemptLaunch | undefined {

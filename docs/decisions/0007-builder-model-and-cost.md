@@ -10,20 +10,20 @@ Accepted
 
 ## Context
 
-Model choice changes cost and success rate. Paid attempts must stay inside a total budget.
+Model choice changes cost and success rate. Paid attempts must stay inside a total budget. A weaker earlier candidate is no longer used.
 
 ## Decision
 
-The next real attempt uses the current builder model. If it fails for a model reason, estimate the next attempt from recorded token use before launch. Try the stronger model of the same family if the estimate is at most 4 US dollars. Otherwise try the alternate model if the estimate is at most 10 US dollars. Every attempt counts within the total budget. Two failures that share a premise stop spending until the premise is written down and tested. Overlapping paid attempts are not allowed.
+Estimate the next paid attempt from recorded token use before launch. Use the first Bedrock candidate when that estimate is under 4 US dollars. Otherwise use the fallback candidate when the estimate is 10 US dollars or less. Both stay inside the 42 US dollar total. After a model failure of the first candidate, use the fallback under the same caps. Two failures that share a premise stop spending until the premise is written down and tested. Overlapping paid attempts are not allowed. Every model role resolves to one pinned model id. The pin is model-agnostic: the check fails when a role resolves to a different id or to an unpinned id.
 
 ## Evidence
 
-Recorded token use and published per-token rates are the inputs to the estimate.
+Published coding-benchmark results and recorded token use with published per-token rates are the inputs to the order and the estimate.
 
 ## Consequences
 
-A launch is refused when the estimate is over the cap. The loop-health record stores the model and the reason it was chosen.
+A launch is refused when the estimate is over the cap or the remaining total. The loop-health record stores the model and the reason it was chosen. A config check fails when any role is unpinned or disagrees with the single pinned id.
 
 ## Supersedes
 
-None.
+The earlier order that started with the weaker candidate of the same family.

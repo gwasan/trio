@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { parse } from "yaml";
 
 import type { BuilderDriver, BuilderRunInput, BuilderRunResult } from "./builder-driver.ts";
+import { paidAttemptLaunchFromEnvironment } from "./model-policy.ts";
 import { toolLoopDriver } from "./tool-loop-driver.ts";
 
 export const OPENCODE_ATTEMPT_TIMEOUT_MS = 600_000;
@@ -65,7 +66,9 @@ export function resolveBuilderDriver(
 export function opencodeModel(env: NodeJS.ProcessEnv = process.env): string {
   const override = (env.TRIO_OPENCODE_MODEL ?? "").trim();
   if (override !== "") return override;
-  const model = (env.TRIO_MODEL ?? "").split(",")[0]?.trim() ?? "";
+  const launch = paidAttemptLaunchFromEnvironment(env);
+  const selected = launch !== undefined && launch.allowed ? launch.model : "";
+  const model = selected !== "" ? selected : ((env.TRIO_MODEL ?? "").split(",")[0]?.trim() ?? "");
   const provider = (env.TRIO_PROVIDER ?? "").trim();
   if (provider === "openai-compatible" || provider === "litellm" || provider === "portkey") {
     return model.includes("/") ? model : `trio-openai/${model}`;
