@@ -21,31 +21,19 @@ agents:
     step_up_after_failures: 1
     model_ladder:
       - provider: bedrock
-        name: openai.gpt-oss-20b-1:0
-      - provider: bedrock
-        name: qwen.qwen3-coder-30b-a3b-v1:0
-      - provider: bedrock
-        name: openai.gpt-oss-120b-1:0
+        name: global.zai.glm-5.3
   engineer:
     framework: openhands
     step_up_after_failures: 1
     model_ladder:
       - provider: bedrock
-        name: openai.gpt-oss-20b-1:0
-      - provider: bedrock
-        name: qwen.qwen3-coder-30b-a3b-v1:0
-      - provider: bedrock
-        name: openai.gpt-oss-120b-1:0
+        name: global.zai.glm-5.3
   tester:
     framework: playwright
     step_up_after_failures: 1
     model_ladder:
       - provider: bedrock
-        name: openai.gpt-oss-20b-1:0
-      - provider: bedrock
-        name: qwen.qwen3-coder-30b-a3b-v1:0
-      - provider: bedrock
-        name: openai.gpt-oss-120b-1:0
+        name: global.zai.glm-5.3
 model_retry:
   attempts: 3
   backoff_ms: 100
