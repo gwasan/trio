@@ -94,3 +94,23 @@ test("mocking routes in a proof journey fails both ESLint and the gate check", (
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("the gate and the generated lint rule refuse every Playwright network mock, whatever the receiver is called", () => {
+  const root = mkdtempSync(join(tmpdir(), "trio-mock-forms-"));
+  try {
+    const extracted = spawnSync("tar", ["-xzf", join(import.meta.dirname, "fixtures/pr8-bc638e6.tar.gz"), "-C", root, "--strip-components=1"], { encoding: "utf8" });
+    assert.equal(extracted.status, 0, extracted.stderr);
+    const file = join(root, "apps/truecontact-web/tests/home.spec.ts");
+    const original = readFileSync(file, "utf8");
+    assert.deepEqual(journeyMockProblems(root), []);
+    for (const call of ["page.context().route(", "secondPage.route(", "page.routeWebSocket(", "shared.routeFromHAR("]) {
+      writeFileSync(file, original + "\nawait " + call + "'**/api/health', () => undefined);\n");
+      assert.equal(journeyMockProblems(root).length, 1, call);
+    }
+    ensurePlaywrightLintRules(root);
+    const lint = readFileSync(join(root, "packages/eslint-config/next.js"), "utf8");
+    for (const name of ["route", "routeFromHAR", "routeWebSocket"]) assert.equal(lint.includes("callee.property.name='" + name + "'"), true, name);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
