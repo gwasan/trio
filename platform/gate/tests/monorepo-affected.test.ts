@@ -52,7 +52,7 @@ test("turbo affected runs one app and not the other", () => {
     write(root, "apps/beta-web/src/page.ts", "export const page = 2;\n");
     git(["add", "-A"]);
     git(["commit", "-qm", "change beta"]);
-    const dry = spawnSync(turbo, ["run", "build", "--affected", "--dry=json"], { cwd: root, encoding: "utf8" });
+    const dry = spawnSync(turbo, ["run", "build", "--affected", "--dry=json"], { cwd: root, encoding: "utf8", env: { ...process.env, TURBO_SCM_BASE: "main", TURBO_SCM_HEAD: "HEAD" } });
     if (dry.error !== undefined || dry.status !== 0) return;
     const tasks = (JSON.parse(dry.stdout) as { tasks: { taskId: string }[] }).tasks.map((task) => task.taskId);
     assert.ok(tasks.includes("beta-web#build"), tasks.join(" "));
