@@ -1,5 +1,5 @@
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import { costControlDir, modelUsageCost, readModelUsage, type ModelBudget } from "../../model-provider/src/cost-budget.ts";
@@ -151,6 +151,20 @@ export function recordLoopHealthAttempt(input: {
   readonly humanCatches?: readonly string[];
   readonly outcome?: LoopHealthOutcome;
 }): LoopHealthRecord {
+  if (!knownDataDirectory(input.teamDir)) {
+    noticeLoopHealthSkip("the team directory is outside a known data directory.");
+    return {
+      trajectoryPath: "",
+      attempt: input.attempt,
+      costUsd: null,
+      tokens: null,
+      gateResult: input.aborted === true ? "aborted" : input.gateOk ? "pass" : "fail",
+      proofResult: "not-run",
+      humanCatches: input.humanCatches ?? [],
+      outcome: input.outcome ?? (input.aborted === true ? "aborted" : input.gateOk ? "open" : "failed"),
+      recordedAt: new Date().toISOString(),
+    };
+  }
   const usage = usageSnapshot(input.teamDir);
   const model = input.model ?? (process.env.TRIO_MODEL ?? "").trim();
   const modelReason = input.modelReason ?? (process.env.TRIO_MODEL_REASON ?? "").trim();
@@ -178,6 +192,10 @@ export function recordLoopHealthAttempt(input: {
 }
 
 export function recordLoopHealthProof(teamDir: string, proofOk: boolean): void {
+  if (!knownDataDirectory(teamDir)) {
+    noticeLoopHealthSkip("the team directory is outside a known data directory.");
+    return;
+  }
   const dir = join(teamDir, "loop-health");
   if (!existsSync(dir)) return;
   const attempts = readdirSync(dir).filter((name) => /^attempt-\d+\.json$/.test(name)).sort((a, b) => Number(a.slice(8, -5)) - Number(b.slice(8, -5)));
@@ -198,6 +216,10 @@ export function recordLoopHealthProof(teamDir: string, proofOk: boolean): void {
 }
 
 export function recordLoopHealthOutcome(teamDir: string, outcome: "merged" | "reverted", humanCatches?: readonly string[]): void {
+  if (!knownDataDirectory(teamDir)) {
+    noticeLoopHealthSkip("the team directory is outside a known data directory.");
+    return;
+  }
   const dir = join(teamDir, "loop-health");
   if (!existsSync(dir)) return;
   const attempts = readdirSync(dir).filter((name) => /^attempt-\d+\.json$/.test(name)).sort((a, b) => Number(a.slice(8, -5)) - Number(b.slice(8, -5)));
@@ -275,8 +297,35 @@ export function summarizeLoopHealth(teamDir: string, window = 20): LoopHealthSum
   };
 }
 
-export function loopHealthTeamDir(checkout: string, teamDir?: string): string | undefined {
-  if (teamDir !== undefined && teamDir !== "") return teamDir;
-  const parent = join(checkout, "..", "..");
-  return existsSync(parent) ? parent : undefined;
+function noticeLoopHealthSkip(reason: string): void {
+  console.error("Fix: loop-health recording skipped because " + reason);
+}
+
+function explicitTeamDirectory(teamDir?: string): string | undefined {
+  const named = (teamDir ?? "").trim();
+  if (named !== "") return named;
+  const fromEnv = (process.env.TRIO_TEAM_DIR ?? "").trim();
+  return fromEnv === "" ? undefined : fromEnv;
+}
+
+function knownDataDirectory(dir: string): boolean {
+  const resolved = resolve(dir);
+  if (resolved === "" || resolved === sep) return false;
+  const dataDir = (process.env.TRIO_DATA_DIR ?? "").trim();
+  if (dataDir === "") return true;
+  const root = resolve(dataDir);
+  return resolved === root || resolved.startsWith(root + sep);
+}
+
+export function loopHealthTeamDir(_checkout: string, teamDir?: string): string | undefined {
+  const explicit = explicitTeamDirectory(teamDir);
+  if (explicit === undefined) {
+    noticeLoopHealthSkip("no team directory is set.");
+    return undefined;
+  }
+  if (!knownDataDirectory(explicit)) {
+    noticeLoopHealthSkip("the team directory is outside a known data directory.");
+    return undefined;
+  }
+  return explicit;
 }
