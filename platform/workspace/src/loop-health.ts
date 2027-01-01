@@ -89,13 +89,50 @@ function saveTrajectory(teamDir: string, attempt: number, output: string): strin
   return target;
 }
 
-function usageSnapshot(): { costUsd: number | null; tokens: LoopHealthRecord["tokens"] } {
-  const modelBudget = budget();
-  if (modelBudget === undefined) return { costUsd: null, tokens: null };
+function usageCursorPath(teamDir: string): string {
+  return join(teamDir, "loop-health", "usage-cursor.json");
+}
+
+function lastUsageRow(teamDir: string, fallback: number): number {
+  const file = usageCursorPath(teamDir);
+  if (!existsSync(file)) return fallback;
   try {
-    const usage = readModelUsage(modelBudget.database, modelBudget.baselineRow ?? 0);
+    const parsed = JSON.parse(readFileSync(file, "utf8")) as { row?: unknown };
+    return typeof parsed.row === "number" && Number.isFinite(parsed.row) ? parsed.row : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function maxPartRow(database: string): number {
+  const db = new DatabaseSync(database, { readOnly: true });
+  try {
+    const row = db.prepare("select max(rowid) as row from part").get() as { row?: number | null };
+    return typeof row.row === "number" ? row.row : 0;
+  } finally {
+    db.close();
+  }
+}
+
+function usageSource(): { database: string; baselineRow: number; budget: ModelBudget | undefined } | undefined {
+  const modelBudget = budget();
+  if (modelBudget !== undefined && existsSync(modelBudget.database)) {
+    return { database: modelBudget.database, baselineRow: modelBudget.baselineRow ?? 0, budget: modelBudget };
+  }
+  const database = trajectoryDatabase();
+  if (database === undefined) return undefined;
+  return { database, baselineRow: 0, budget: undefined };
+}
+
+function usageSnapshot(teamDir: string): { costUsd: number | null; tokens: LoopHealthRecord["tokens"] } {
+  const source = usageSource();
+  if (source === undefined) return { costUsd: null, tokens: null };
+  try {
+    const usage = readModelUsage(source.database, lastUsageRow(teamDir, source.baselineRow));
+    mkdirSync(join(teamDir, "loop-health"), { recursive: true });
+    writeFileSync(usageCursorPath(teamDir), JSON.stringify({ row: maxPartRow(source.database) }) + "\n");
     return {
-      costUsd: modelUsageCost(usage, modelBudget),
+      costUsd: source.budget === undefined ? null : modelUsageCost(usage, source.budget),
       tokens: { input: usage.input, output: usage.output, reasoning: usage.reasoning, cacheRead: usage.cacheRead, cacheWrite: usage.cacheWrite },
     };
   } catch {
@@ -114,7 +151,7 @@ export function recordLoopHealthAttempt(input: {
   readonly humanCatches?: readonly string[];
   readonly outcome?: LoopHealthOutcome;
 }): LoopHealthRecord {
-  const usage = usageSnapshot();
+  const usage = usageSnapshot(input.teamDir);
   const model = input.model ?? (process.env.TRIO_MODEL ?? "").trim();
   const modelReason = input.modelReason ?? (process.env.TRIO_MODEL_REASON ?? "").trim();
   const gateResult: LoopHealthRecord["gateResult"] = input.aborted === true ? "aborted" : input.gateOk ? "pass" : "fail";
@@ -180,7 +217,7 @@ export function recordLoopHealthOutcome(teamDir: string, outcome: "merged" | "re
   }
 }
 
-export function readLoopHealthRecords(teamDir: string): LoopHealthRecord[] {
+function readLoopHealthRecordsFrom(teamDir: string): LoopHealthRecord[] {
   const dir = join(teamDir, "loop-health");
   if (!existsSync(dir)) return [];
   const files = readdirSync(dir)
@@ -195,6 +232,18 @@ export function readLoopHealthRecords(teamDir: string): LoopHealthRecord[] {
     }
   }
   return records;
+}
+
+export function readLoopHealthRecords(teamDir: string): LoopHealthRecord[] {
+  const own = readLoopHealthRecordsFrom(teamDir);
+  if (own.length > 0) return own;
+  const nested: LoopHealthRecord[] = [];
+  for (const root of [join(teamDir, "data", "teams"), join(teamDir, "teams")]) {
+    if (!existsSync(root)) continue;
+    for (const name of readdirSync(root).sort()) nested.push(...readLoopHealthRecordsFrom(join(root, name)));
+  }
+  nested.sort((left, right) => left.recordedAt.localeCompare(right.recordedAt) || left.attempt - right.attempt);
+  return nested;
 }
 
 export function summarizeLoopHealth(teamDir: string, window = 20): LoopHealthSummary {
