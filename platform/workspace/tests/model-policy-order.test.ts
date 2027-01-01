@@ -179,3 +179,22 @@ test("OpenCode model resolution uses the policy-selected id when a paid launch i
     rmSync(small, { recursive: true, force: true });
   }
 });
+
+test("TRIO_OPENCODE_MODEL cannot replace the policy-selected model with a different id", () => {
+  const small = control({ input: 200_000, output: 20_000 });
+  const saved = { ...process.env };
+  try {
+    process.env.TRIO_COST_CONTROL_DIR = small;
+    process.env.TRIO_MODEL = "global.zai.glm-5.3";
+    process.env.TRIO_OPENCODE_MODEL = "global.moonshotai.kimi-k3";
+    delete process.env.TRIO_PREVIOUS_MODEL;
+    delete process.env.TRIO_PROVIDER;
+    assert.throws(() => opencodeModel(process.env), /Fix: TRIO_OPENCODE_MODEL must be the policy-selected model global\.zai\.glm-5\.3/);
+    process.env.TRIO_OPENCODE_MODEL = "amazon-bedrock/global.zai.glm-5.3";
+    assert.equal(opencodeModel(process.env), "amazon-bedrock/global.zai.glm-5.3");
+  } finally {
+    for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
+    Object.assign(process.env, saved);
+    rmSync(small, { recursive: true, force: true });
+  }
+});
