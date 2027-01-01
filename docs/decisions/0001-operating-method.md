@@ -14,7 +14,7 @@ Agent work needs a deterministic loop: a written rule is weaker than a check, an
 
 ## Decision
 
-Follow the loop rule: fix the design, then add a check, then write a rule. Move from low trust to high trust only on recorded evidence. Adopt a proven pattern before inventing one.
+Follow the loop rule: fix the design, then add a check, then write a rule. Move from low trust to high trust only on recorded evidence. Adopt a proven pattern before inventing one. Engine development may use cloud coding agents; product building may not.
 
 ## Evidence
 
