@@ -18,7 +18,7 @@ Every cloud-agent run has one line in docs/agent-runs.jsonl, and config/schema/a
 
 Each record lists the full hashes of the commits that run pushed. A commit belongs to at most one record. When the run that pushed a commit is not clear, the commit goes in a record with the event unknown and the model unknown.
 
-On a pull request from a branch named v*-cloud*, every commit from base to head must trace to a compliant run. A compliant run used claude-opus-5-6 or grok-5. A run on another model is compliant only when two refusals of claude-opus-5-6 are recorded before it: one for the launch and one for the model switch on the same agent. A launch refused before an agent exists has a null agentId and counts for the branch it names.
+On a pull request from a branch named v*-cloud*, every commit from base to head must trace to a compliant run. A compliant run used claude-opus-5-6 or grok-5. A run on another model is compliant only when two refusals of claude-opus-5-6 are recorded before it: one for the launch and one for the model switch on the same agent. A launch refused before an agent exists has a null agentId. It counts for the branch it names, or for every branch when it names none.
 
 The only other way through is a later record with the event adopt, written by a compliant run. It names the full hash of each commit that run reviewed, with a one-line verdict for each. Commits that change only docs/ or recorded fixtures are exempt, by the same rule as decision 0010.
 

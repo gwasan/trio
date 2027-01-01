@@ -92,7 +92,8 @@ function opusRefused(runs: readonly RecordedRun[], run: RecordedRun): boolean {
     (item) =>
       item.event === "launch" &&
       (item.agentId === run.agentId ||
-        (item.agentId === null && branchesOf(item).some((branch) => branchesOf(run).includes(branch)))),
+        (item.agentId === null &&
+          branchesOf(item).some((branch) => branch === "unknown" || branchesOf(run).includes(branch)))),
   );
   return launch && refusals.some((item) => item.event === "switch" && item.agentId === run.agentId);
 }

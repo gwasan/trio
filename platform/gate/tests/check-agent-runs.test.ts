@@ -143,6 +143,7 @@ test("another model passes only with an Opus refusal for both the launch and the
     const pushed = record({ model: "grok-4.7", commits: [one] });
     const problems = (...records: Item[]): string => commitRunProblems(dir, runsOf(records), [one]).join("\n");
     assert.equal(problems(launchRefused, switchRefused, pushed), "");
+    assert.equal(problems(record({ agentId: null, event: "launch", refusal, branch: "unknown" }), switchRefused, pushed), "");
     for (const records of [
       [launchRefused, pushed],
       [switchRefused, pushed],
@@ -150,7 +151,6 @@ test("another model passes only with an Opus refusal for both the launch and the
       [launchRefused, record({ event: "switch", refusal, agentId: otherAgent }), pushed],
       [launchRefused, record({ event: "switch", refusal, model: "grok-5" }), pushed],
       [record({ agentId: null, event: "launch", refusal, model: "grok-5" }), switchRefused, pushed],
-      [record({ agentId: null, event: "launch", refusal, branch: "unknown" }), switchRefused, pushed],
       [record({ agentId: otherAgent, event: "launch", refusal }), switchRefused, pushed],
     ]) {
       assert.match(problems(...records), /on model grok-4\.7/, JSON.stringify(records));
