@@ -23,6 +23,10 @@ function writePinnedRepo(root: string, options: {
   const chat = options.chat ?? pinned;
   mkdirSync(join(root, "config", "teams", "orders"), { recursive: true });
   writeFileSync(join(root, "config", "base.yaml"), [
+    "pinned_model:",
+    "  id: " + pinned,
+    "  end_of_life: \"2099-01-01\"",
+    "  end_of_life_source: https://example.invalid/model-card",
     "agents:",
     "  chief_of_staff:",
     "    model_ladder:",
@@ -130,6 +134,10 @@ test("a role with no model ladder fails the check", () => {
   try {
     writePinnedRepo(root);
     writeFileSync(join(root, "config", "base.yaml"), [
+      "pinned_model:",
+      "  id: " + PINNED,
+      "  end_of_life: \"2099-01-01\"",
+      "  end_of_life_source: https://example.invalid/model-card",
       "agents:",
       "  chief_of_staff:",
       "    model_ladder:",

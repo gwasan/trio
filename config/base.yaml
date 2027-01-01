@@ -15,6 +15,10 @@ identities:
   - kind: user
     login: gwasan
     owns: all
+pinned_model:
+  id: global.zai.glm-5.3
+  end_of_life: "2027-01-30"
+  end_of_life_source: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-zai-glm-5-3.html
 agents:
   chief_of_staff:
     framework: google-adk

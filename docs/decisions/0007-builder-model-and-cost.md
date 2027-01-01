@@ -18,13 +18,15 @@ Estimate the next paid attempt from recorded token use before launch. Use the fi
 
 Configuration holds only the single pinned id: one entry in the model list and one rung for each role. The schemas reject a second rung and a configured fallback, and a team overlay cannot name another model. The fallback candidate lives only in the model policy code. The policy applies it as an override for one attempt and records the reason. It is never written to configuration, so the next attempt starts again from the pinned id unless the policy selects the override again.
 
+The pinned model stays `global.zai.glm-5.3` for v0.5.11. Its end of life is 2027-01-30, from the AWS Bedrock GLM 5.3 model card at https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-zai-glm-5-3.html. `config/base.yaml` records that date and that source. The pinned-model check warns from 30 days before end of life, starting 2026-12-31, and fails from 14 days before end of life, starting 2027-01-16. The failure names the re-pin and issue #311.
+
 ## Evidence
 
 Published coding-benchmark results and recorded token use with published per-token rates are the inputs to the order and the estimate.
 
 ## Consequences
 
-A launch is refused when the estimate is over the cap or the remaining total. The attempt cap comes from the selected model: 4 US dollars for the pinned model and 10 US dollars for the fallback, bounded by the remaining total. A budget file cannot keep a fallback attempt at the pinned model's cap. The loop-health record stores the model and the reason it was chosen. A config check fails when any role is unpinned or disagrees with the single pinned id.
+A launch is refused when the estimate is over the cap or the remaining total. The attempt cap comes from the selected model: 4 US dollars for the pinned model and 10 US dollars for the fallback, bounded by the remaining total. A budget file cannot keep a fallback attempt at the pinned model's cap. The loop-health record stores the model and the reason it was chosen. A config check fails when any role is unpinned or disagrees with the single pinned id. From 2026-12-31 the pinned-model check warns that the pin must be replaced. From 2027-01-16 it fails until the model is re-pinned. Issue #311 tracks that re-pin.
 
 ## Supersedes
 
