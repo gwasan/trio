@@ -1,13 +1,17 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
 
 import type { ModelProvider } from "../../model-provider/src/index.ts";
 import { openTeamStore } from "../../team-store/src/index.ts";
+import { checkoutPath } from "../src/config.ts";
 import { handleChat, handleSelect } from "../src/engine.ts";
+import { acceptanceCoverageProblems } from "../src/journey-match.ts";
+import { ensurePlaywrightLintRules } from "../src/scaffold-prepare.ts";
+import { typedCriteriaFromGoal, typedCriterionProblems } from "../src/typed-acceptance.ts";
 import { optionCardSchema, type OptionCard, type TargetRepo } from "../src/schema.ts";
 import "./fixture-browser-checkers.ts";
 
@@ -71,9 +75,11 @@ function files(browser: boolean): { path: string; content: string }[] {
 
 async function delivered(browser: boolean, body: (fixture: {
   teamDir: string;
+  checkout: string;
+  prompts: readonly string[];
   record: { commit: string; criteria: string[] };
   merge: () => Promise<{ merges: number; reply: string }>;
-}) => Promise<void>): Promise<void> {
+}) => Promise<void>, humanGoal = goal): Promise<void> {
   const scratch = mkdtempSync(join(tmpdir(), "trio-merge-criteria-"));
   const saved = { ...process.env };
   const savedFetch = globalThis.fetch;
@@ -106,10 +112,14 @@ async function delivered(browser: boolean, body: (fixture: {
     });
     delete process.env.TRIO_COST_CONTROL_DIR;
     const chat: ModelProvider = { id: "openai-compatible", modelId: "stub-chat", complete: async () => "" };
+    const prompts: string[] = [];
     const engineerProvider: ModelProvider = {
       id: "openai-compatible",
       modelId: "stub-engineer",
-      complete: async () => JSON.stringify({ files: files(browser), summary: "Add the Ready page.", testCommand: "node --test tests/health.test.js", dockerfilePath: "Dockerfile" }),
+      complete: async (...args: unknown[]) => {
+        prompts.push(JSON.stringify(args));
+        return JSON.stringify({ files: files(browser), summary: "Add the Ready page.", testCommand: "node --test tests/health.test.js", dockerfilePath: "Dockerfile" });
+      },
     };
     const ctx = { team: "team-a", store, dataDir, targetRepos: [repo], provider: chat, engineerProvider };
     const card = (purpose: OptionCard["purpose"]): OptionCard => {
@@ -118,13 +128,15 @@ async function delivered(browser: boolean, body: (fixture: {
       assert.ok(found, JSON.stringify(["chief-of-staff", "engineer"].flatMap((bot) => store.listMessages(bot)), null, 1));
       return found;
     };
-    await handleChat(ctx, "chief-of-staff", goal);
+    await handleChat(ctx, "chief-of-staff", humanGoal);
     await handleSelect(ctx, "chief-of-staff", { cardId: card("plan").id, optionIds: ["approve-build"] });
     const deploy = card("deploy");
     const teamDir = dirname(store.file);
     const record = JSON.parse(readFileSync(join(teamDir, "proof", "task-" + String(deploy.context?.taskId) + ".json"), "utf8")) as { commit: string; criteria: string[] };
     await body({
       teamDir,
+      checkout: checkoutPath(teamDir, repo),
+      prompts,
       record,
       merge: async () => {
         let merges = 0;
@@ -172,4 +184,32 @@ test("a delivery without a browser app records and excludes every criterion and 
     const outcome = await fixture.merge();
     assert.equal(outcome.merges > 0, true, outcome.reply);
   });
+});
+
+const recordedGoal = "Build the product shell in this monorepo: the Next.js website needs a shared layout with navigation to Home, Check a contact, Scam alerts and Verify a message, a home page that explains the product and links to those three checks, and consistent styling that works at 390px and on desktop. The data service must provide a real health endpoint, and the home page must read and show that service status.";
+
+test("the recorded plain-English goal feeds the same criteria to the brief, lint, coverage and proof", { timeout: 300_000 }, async () => {
+  await delivered(false, async (fixture) => {
+    const file = JSON.parse(readFileSync(join(fixture.checkout, ".git", "trio-acceptance.json"), "utf8")) as { ids: string[]; criteria: { id: string; outcome: string }[] };
+    assert.deepEqual(typedCriterionProblems(file), []);
+    assert.deepEqual(file.criteria, typedCriteriaFromGoal(recordedGoal));
+    assert.deepEqual(file.ids, ["AC1", "AC2"]);
+    for (const item of file.criteria) assert.equal(fixture.prompts.some((prompt) => prompt.includes(item.id + ": " + item.outcome)), true, item.id);
+    assert.deepEqual(fixture.record.criteria, file.ids);
+
+    const replay = mkdtempSync(join(tmpdir(), "trio-single-source-"));
+    try {
+      execFileSync("tar", ["-xzf", join(import.meta.dirname, "fixtures/pr8-bc638e6.tar.gz"), "-C", replay, "--strip-components=1"]);
+      git(replay, "init", "-q", "-b", "main");
+      writeFileSync(join(replay, ".git", "trio-acceptance.json"), JSON.stringify({ ...file, browserRequired: true }));
+      symlinkSync(join(import.meta.dirname, "../../../node_modules"), join(replay, "apps/truecontact-web/node_modules"), "dir");
+      ensurePlaywrightLintRules(replay);
+      const lint = readFileSync(join(replay, "packages/eslint-config/next.js"), "utf8");
+      const allowed = /"allowedTags": (\[[^\]]*\])/.exec(lint)?.[1] ?? "[]";
+      assert.deepEqual(JSON.parse(allowed), file.ids.map((id) => "@" + id));
+      assert.deepEqual(acceptanceCoverageProblems(replay, join(replay, ".git")), file.ids.map((id) => "Fix: acceptance criterion has no journey: " + id));
+    } finally {
+      rmSync(replay, { recursive: true, force: true });
+    }
+  }, recordedGoal);
 });
