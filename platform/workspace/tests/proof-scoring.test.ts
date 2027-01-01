@@ -28,7 +28,7 @@ function writeApp(checkout: string, heading: string): void {
   ].join("\n"));
 }
 
-function product(options: { baseHeading: string; headHeading: string; existingPasses: boolean; journeyPasses: boolean }): { teamDir: string; commit: string } {
+function product(options: { baseHeading: string; headHeading: string; existingPasses: boolean; journeyPasses: boolean; journeyTitle?: string }): { teamDir: string; commit: string } {
   const teamDir = mkdtempSync(join(tmpdir(), "trio-scoring-"));
   const checkout = join(teamDir, "checkout", "example__web");
   mkdirSync(join(checkout, "tests"), { recursive: true });
@@ -50,7 +50,7 @@ function product(options: { baseHeading: string; headHeading: string; existingPa
   writeApp(checkout, options.headHeading);
   writeFileSync(join(checkout, "tests", "journey.spec.ts"), [
     "import { expect, test } from '@playwright/test';",
-    "test('home page shows Ready', { tag: '@AC1' }, async ({ page }) => {",
+    "test('" + (options.journeyTitle ?? "home page shows Ready") + "', { tag: '@AC1' }, async ({ page }) => {",
     "  await page.goto('/');",
     "  await expect(page.getByRole('heading', { name: '" + (options.journeyPasses ? "Ready" : "Broken") + "' })).toBeVisible();",
     "});",
@@ -106,6 +106,19 @@ test("proof passes when the new journey fails on parent, passes on head, and exi
     assert.equal(result.ok, true, result.detail);
     assert.equal(result.manifest?.scoring?.failToPass.ok, true);
     assert.equal(result.manifest?.scoring?.passToPass.ok, true);
+  } finally {
+    rmSync(built.teamDir, { recursive: true, force: true });
+  }
+});
+
+test("proof rejects a journey that already passes on the parent commit when its title has regular expression characters", async () => {
+  const built = product({ baseHeading: "Ready", headHeading: "Ready", existingPasses: true, journeyPasses: true, journeyTitle: "home page shows Ready (saved) [v1.0]?" });
+  try {
+    const result = await captureDeliveryProof({ teamDir: built.teamDir, commit: built.commit, criteria: ["AC1"], repos: [repo] });
+    assert.equal(result.manifest?.shots[0]?.passed, true, result.detail);
+    assert.equal(result.ok, false, result.detail);
+    assert.equal(result.manifest?.scoring?.failToPass.ok, false, JSON.stringify(result.manifest?.scoring));
+    assert.match(result.detail, /already passed on the parent commit: AC1/);
   } finally {
     rmSync(built.teamDir, { recursive: true, force: true });
   }
