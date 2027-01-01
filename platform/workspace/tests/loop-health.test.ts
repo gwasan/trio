@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
-import { recordLoopHealthAttempt, recordLoopHealthOutcome, recordLoopHealthProof, summarizeLoopHealth } from "../src/loop-health.ts";
+import { loopHealthTeamDir, recordLoopHealthAttempt, recordLoopHealthOutcome, recordLoopHealthProof, summarizeLoopHealth } from "../src/loop-health.ts";
 
 test("loop-health records are written for passing, failing, and aborted attempts and report trust stage", () => {
   const teamDir = mkdtempSync(join(tmpdir(), "trio-loop-health-"));
@@ -145,5 +145,41 @@ test("the loop-health summary command reports the stage from team records", () =
     assert.equal(summary.stage, "factory");
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("loop-health recording skips a shallow checkout instead of writing outside a team data directory", () => {
+  const previousTeam = process.env.TRIO_TEAM_DIR;
+  const previousData = process.env.TRIO_DATA_DIR;
+  delete process.env.TRIO_TEAM_DIR;
+  delete process.env.TRIO_DATA_DIR;
+  const notices: string[] = [];
+  const originalError = console.error;
+  console.error = (...args: unknown[]) => {
+    notices.push(args.map(String).join(" "));
+  };
+  try {
+    const derived = loopHealthTeamDir(tmpdir());
+    assert.equal(derived, undefined);
+    assert.equal(notices.some((line) => line.includes("loop-health recording skipped")), true, notices.join("\n"));
+    assert.equal(existsSync("/loop-health"), false);
+    const outside = loopHealthTeamDir(tmpdir(), "/");
+    assert.equal(outside, undefined);
+    assert.equal(existsSync("/loop-health"), false);
+    const teamDir = mkdtempSync(join(tmpdir(), "trio-loop-explicit-"));
+    try {
+      const explicit = loopHealthTeamDir(tmpdir(), teamDir);
+      assert.equal(explicit, teamDir);
+      recordLoopHealthAttempt({ teamDir: explicit ?? "", attempt: 1, gateOk: false, output: "fail" });
+      assert.equal(existsSync(join(teamDir, "loop-health", "attempt-1.json")), true);
+    } finally {
+      rmSync(teamDir, { recursive: true, force: true });
+    }
+  } finally {
+    console.error = originalError;
+    if (previousTeam === undefined) delete process.env.TRIO_TEAM_DIR;
+    else process.env.TRIO_TEAM_DIR = previousTeam;
+    if (previousData === undefined) delete process.env.TRIO_DATA_DIR;
+    else process.env.TRIO_DATA_DIR = previousData;
   }
 });
