@@ -115,7 +115,7 @@ export function attributionProblems(root: string, revs: readonly string[], confi
 
 export function commitsInRange(root: string, range: string): string[] {
   const listed = git(root, ["rev-list", "--reverse", range]);
-  if (!listed.ok || listed.out === "") return [];
+  if (!listed.ok) throw new Error("Fix: commit range " + range + " could not be read.");
   return listed.out.split("\n").map((line) => line.trim()).filter((line) => line !== "");
 }
 
@@ -168,18 +168,16 @@ if (isDirectRun(import.meta.url)) {
       : repoRoot(import.meta.url);
     const parsed = parseArgs(process.argv.slice(2));
     const commits = [...parsed.commits];
-    if (parsed.range !== undefined) commits.push(...commitsInRange(root, parsed.range));
-    if (commits.length === 0) {
+    let range = parsed.range;
+    if (commits.length === 0 && range === undefined) {
       const base = (process.env.TRIO_ATTRIBUTION_BASE ?? process.env.BASE_SHA ?? "").trim();
       const head = (process.env.TRIO_ATTRIBUTION_HEAD ?? process.env.HEAD_SHA ?? process.env.GITHUB_SHA ?? "").trim();
-      if (base !== "" && head !== "") commits.push(...commitsInRange(root, base + ".." + head));
+      if (base !== "" && head !== "") range = base + ".." + head;
       else if (head !== "" && base === "") commits.push(head);
-      else {
-        const range = defaultRange(root);
-        if (range !== undefined) commits.push(...commitsInRange(root, range));
-      }
+      else range = defaultRange(root);
     }
-    if (commits.length === 0) {
+    if (range !== undefined) commits.push(...commitsInRange(root, range));
+    if (commits.length === 0 && range === undefined) {
       console.error("Fix: pass --commit SHA, --range A..B, or set BASE_SHA and HEAD_SHA.");
       process.exit(1);
     }
@@ -188,7 +186,7 @@ if (isDirectRun(import.meta.url)) {
       for (const problem of problems) console.error(problem);
       process.exit(1);
     }
-    console.log("attribution: ok");
+    console.log(commits.length === 0 ? "attribution: ok (no commits in range)" : "attribution: ok");
   } catch (error) {
     console.error(error instanceof Error ? error.message : "Fix: the attribution check failed.");
     process.exit(1);

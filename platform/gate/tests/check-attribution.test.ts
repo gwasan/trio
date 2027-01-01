@@ -220,3 +220,49 @@ test("a dated decision record can override a named hand-authored code commit", (
     deleteTempDir(dir);
   }
 });
+
+test("a range with no commits passes and a range that cannot be read still fails", () => {
+  const dir = createTempDir("trio-attr-empty-");
+  try {
+    git(dir, ["init", "-q", "-b", "main"]);
+    git(dir, ["config", "user.name", "Local Writer"]);
+    git(dir, ["config", "user.email", "local@example.com"]);
+    writeFileSync(join(dir, "engine.ts"), "export const n = 1;\n");
+    git(dir, ["add", "engine.ts"]);
+    git(dir, ["commit", "-q", "-m", "first"]);
+    const first = git(dir, ["rev-parse", "HEAD"]);
+    writeFileSync(join(dir, "engine.ts"), "export const n = 2;\n");
+    git(dir, ["commit", "-q", "-a", "-m", "second"]);
+    const second = git(dir, ["rev-parse", "HEAD"]);
+    const env = { ...process.env };
+    for (const key of ["BASE_SHA", "HEAD_SHA", "GITHUB_SHA", "TRIO_ATTRIBUTION_BASE", "TRIO_ATTRIBUTION_HEAD"]) delete env[key];
+    const check = (args: readonly string[], extra: NodeJS.ProcessEnv = {}): { status: number | null; output: string } => {
+      const result = spawnSync(process.execPath, ["--experimental-strip-types", script, ...args], {
+        cwd: dir,
+        encoding: "utf8",
+        env: { ...env, ...extra },
+      });
+      return { status: result.status, output: String(result.stdout ?? "") + String(result.stderr ?? "") };
+    };
+    const empty = [
+      check([], { BASE_SHA: second, HEAD_SHA: second }),
+      check(["--range", second + ".." + second]),
+      check(["--range", second + ".." + first]),
+      check([]),
+    ];
+    for (const ran of empty) {
+      assert.equal(ran.status, 0, ran.output);
+      assert.equal(ran.output.trim(), "attribution: ok (no commits in range)");
+    }
+    const missing = "0123456789012345678901234567890123456789";
+    for (const ran of [check([], { BASE_SHA: missing, HEAD_SHA: second }), check(["--range", missing + ".." + second])]) {
+      assert.equal(ran.status, 1, ran.output);
+      assert.match(ran.output, /Fix: commit range .+ could not be read/);
+    }
+    const handAuthored = check(["--range", first + ".." + second]);
+    assert.equal(handAuthored.status, 1, handAuthored.output);
+    assert.match(handAuthored.output, /lacks cloud-agent attribution/);
+  } finally {
+    deleteTempDir(dir);
+  }
+});
