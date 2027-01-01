@@ -8,9 +8,11 @@ import { test } from "node:test";
 import { changedSinceSnapshot, checkoutFileSnapshot } from "../src/generate.ts";
 import { attachProductGate } from "../src/product-gate.ts";
 import { ensureWebDefaultFont } from "../src/scaffold-prepare.ts";
+import { linkBrowserCheckers } from "./fixture-browser-checkers.ts";
+import { recordedCheckout, recordedCommits, recordedPlaywrightReport } from "./recorded-baseline.ts";
 
-const baseline = process.env.TRIO_REPLAY_BASELINE ?? "/workspace/trio-v052-work/e2e-single/premise/prepared6";
-const recorded = "/workspace/trio-v052-work/tmp/trio-scripted-LdQjNC/data/teams/truecontact/checkout/example__plumbing";
+const baseline = recordedCheckout(recordedCommits.prepared6);
+const recorded = recordedPlaywrightReport;
 const reportRel = "apps/truecontact-web/playwright-report/index.html";
 
 function git(dir: string, ...args: string[]) {
@@ -18,7 +20,7 @@ function git(dir: string, ...args: string[]) {
 }
 
 test("change detection ignores the recorded Playwright report that Trio treated as a hardcoded secret", () => {
-  const source = join(recorded, reportRel);
+  const source = recorded;
   assert.equal(existsSync(source), true, "recorded playwright report is missing");
   const report = readFileSync(source, "utf8");
   assert.match(report, /(?:AKIA|ASIA)[0-9A-Z]{16}/i);
@@ -82,11 +84,12 @@ test("the product gate finds Playwright installed in the web app and checks the 
     git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
     const install = spawnSync("pnpm", ["install", "--frozen-lockfile", "--prefer-offline"], { cwd: repo, encoding: "utf8", timeout: 180000 });
     assert.equal(install.status, 0, String(install.stdout) + String(install.stderr));
+    linkBrowserCheckers(join(repo, "apps/truecontact-web"));
     const build = spawnSync("pnpm", ["run", "build"], { cwd: repo, encoding: "utf8", timeout: 180000, env: { ...process.env, TURBO_CONCURRENCY: "2" } });
     assert.equal(build.status, 0, String(build.stdout).slice(-2000) + String(build.stderr).slice(-2000));
     attachProductGate(repo, "nextjs");
     const gateSource = readFileSync(join(repo, "scripts/trio-product-gate.mjs"), "utf8");
-    assert.match(gateSource, /requireApp\.resolve/);
+    assert.match(gateSource, /createPlaywrightRequire/);
     assert.equal(existsSync(join(repo, "node_modules/playwright")), false);
     assert.equal(existsSync(join(repo, "apps/truecontact-web/node_modules/@playwright/test")), true);
 

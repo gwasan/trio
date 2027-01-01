@@ -9,8 +9,10 @@ import type { ModelProvider } from "../../model-provider/src/index.ts";
 import { openTeamStore } from "../../team-store/src/index.ts";
 import { loadTargetRepos } from "../src/config.ts";
 import { handleChat, handleSelect } from "../src/engine.ts";
+import { readGateStamp, worktreeTreeHash, writeGateStamp } from "../src/gate-stamp.ts";
 import { attachProductGate } from "../src/product-gate.ts";
 import { optionCardSchema } from "../src/schema.ts";
+import { linkBrowserCheckers } from "./fixture-browser-checkers.ts";
 
 const git = (cwd: string, ...args: string[]): string =>
   execFileSync("git", ["-c", "user.name=seed", "-c", "user.email=seed@localhost", ...args], { cwd, encoding: "utf8" }).trim();
@@ -48,6 +50,7 @@ test("after two attempts fail the same gate, the chief of staff reports the prem
     write(repo, "apps/web/app/billing/page.tsx", "export const billing = 1;\n");
     write(repo, "apps/web/app/support/page.tsx", "export const supportMarker = 2;\n");
     attachProductGate(repo, "node");
+    linkBrowserCheckers(repo);
     git(repo, "init", "-q", "-b", "main");
     git(repo, "add", "-A");
     git(repo, "commit", "-q", "-m", "seed");
@@ -78,6 +81,11 @@ test("after two attempts fail the same gate, the chief of staff reports the prem
             toolCalls: [{ id: "w" + String(writes), name: "write_file", input: { path: "apps/web/app/billing/page.tsx", content: "export const billing = ;\n" } }],
           };
         }
+        const checkout = join(dataDir, "teams/team-a/checkout/example__platform-app");
+        const tree = worktreeTreeHash(checkout);
+        writeGateStamp(checkout, tree);
+        assert.notEqual(tree, "");
+        assert.equal(readGateStamp(checkout), tree);
         return { text: "done", toolCalls: [], stopReason: "end_turn" };
       },
     };

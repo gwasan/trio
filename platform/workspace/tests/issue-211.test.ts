@@ -17,6 +17,7 @@ import { optionCardSchema } from "../src/schema.ts";
 import { workspaceClientMarkdown } from "../src/ui/client-markdown.ts";
 import { workspaceClientMemory } from "../src/ui/client-memory.ts";
 import { workspaceStyles } from "../src/ui/styles.ts";
+import "./fixture-browser-checkers.ts";
 
 process.env.TRIO_DELIVERY_MODE = "local";
 

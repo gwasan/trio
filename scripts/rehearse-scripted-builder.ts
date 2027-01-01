@@ -32,7 +32,7 @@ function runInsideReleaseImage(): never {
   mkdirSync(evidence, { recursive: true });
   const data = mkdtempSync(join(process.env.TMPDIR || tmpdir(), "trio-scripted-data-"));
   const trio = resolve(fileURLToPath(new URL("..", import.meta.url)));
-  const dockerBin = process.env.TRIO_DOCKER ?? "/workspace/trio-v052-work/bin/docker";
+  const dockerBin = process.env.TRIO_DOCKER ?? "docker";
   const image = releaseImage();
   const token = spawnSync("/usr/local/bin/gh", ["auth", "token"], { encoding: "utf8" });
   const githubToken = token.status === 0 && token.stdout.trim() !== "" ? token.stdout.trim() : "rehearsal-throwaway";
@@ -70,7 +70,7 @@ function runInsideReleaseImage(): never {
   process.exit(result.status ?? 1);
 }
 
-if (process.env.TRIO_INSIDE_RELEASE_IMAGE !== "1" || !existsSync("/.dockerenv")) runInsideReleaseImage();
+if (process.env.TRIO_RELEASE_IMAGE && (process.env.TRIO_INSIDE_RELEASE_IMAGE !== "1" || !existsSync("/.dockerenv"))) runInsideReleaseImage();
 
 if (process.argv.includes("--lifecycle") || process.env.TRIO_SCRIPTED_LIFECYCLE === "1") {
   const { spawnSync } = await import("node:child_process");

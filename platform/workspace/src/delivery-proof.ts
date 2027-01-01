@@ -1,6 +1,6 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -624,7 +624,7 @@ async function parentCommitPassedCriteria(input: {
       const dst = join(parentDir, rel);
       if (existsSync(src) && !existsSync(dst)) {
         mkdirSync(dirname(dst), { recursive: true });
-        symlinkSync(src, dst, "dir");
+        cpSync(src, dst, { recursive: true, verbatimSymlinks: true });
       }
     }
     const copiedFiles = new Set<string>();

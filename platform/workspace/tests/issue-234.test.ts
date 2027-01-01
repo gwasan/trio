@@ -6,6 +6,7 @@ import { test } from "node:test";
 
 import type { ModelProvider } from "../../model-provider/src/index.ts";
 import { generateProduct, repairHints, scaffoldManifestProblems } from "../src/generate.ts";
+import "./fixture-browser-checkers.ts";
 
 function stubProvider(script: (message: string, call: number) => string): ModelProvider {
   let calls = 0;

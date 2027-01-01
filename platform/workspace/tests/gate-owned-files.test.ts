@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,6 +7,8 @@ import { test } from "node:test";
 
 import type { ModelProvider } from "../../model-provider/src/index.ts";
 import { generateProduct } from "../src/generate.ts";
+import { readGateStamp, worktreeTreeHash, writeGateStamp } from "../src/gate-stamp.ts";
+import "./fixture-browser-checkers.ts";
 
 const server = `const { createServer } = require("node:http");
 function start() {
@@ -27,6 +30,7 @@ const dockerfile = "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nEXPOSE 3000\nUS
 
 test("a gate file attached by Trio on a failed attempt does not block the next driver attempt", async () => {
   const checkout = mkdtempSync(join(tmpdir(), "trio-gate-owned-"));
+  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: checkout });
   try {
     let turns = 0;
     const provider: ModelProvider = {
@@ -54,7 +58,13 @@ test("a gate file attached by Trio on a failed attempt does not block the next d
             ],
           };
         }
-        if (turns === 2) return { text: "done", toolCalls: [], stopReason: "end_turn" };
+        if (turns === 2) {
+          const tree = worktreeTreeHash(checkout);
+          writeGateStamp(checkout, tree);
+          assert.notEqual(tree, "");
+          assert.equal(readGateStamp(checkout), tree);
+          return { text: "done", toolCalls: [], stopReason: "end_turn" };
+        }
         if (turns === 3) {
           return {
             text: "",
@@ -71,6 +81,10 @@ test("a gate file attached by Trio on a failed attempt does not block the next d
             ],
           };
         }
+        const tree = worktreeTreeHash(checkout);
+        writeGateStamp(checkout, tree);
+        assert.notEqual(tree, "");
+        assert.equal(readGateStamp(checkout), tree);
         return { text: "fixed", toolCalls: [], stopReason: "end_turn" };
       },
     };

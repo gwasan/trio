@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { productGateScript } from "../../src/product-gate.ts";
 import { prepareMonorepoBaseline } from "../../src/scaffold-prepare.ts";
+import { recordedCheckout, recordedCommits, tagRecordedJourneySpecs } from "../recorded-baseline.ts";
 
-export const recordedBaseline = process.env.TRIO_GATE_BASELINE ?? "/workspace/trio-v052-work/e2e-single/premise/prepared8";
-export const recordedSkip = existsSync(recordedBaseline) ? false : "Needs the recorded product baseline.";
+export const recordedBaseline = recordedCheckout(recordedCommits.prepared8, true);
 
 export function command(dir: string, name: string, args: string[]): void {
   const result = spawnSync(name, args, {
@@ -27,12 +27,14 @@ export function createRecordedCheckout(baseline = recordedBaseline): string {
   const dir = mkdtempSync(join(process.env.TMPDIR || tmpdir(), "trio-recorded-gate-"));
   command(dir, "git", ["clone", "-q", baseline, "."]);
   prepareMonorepoBaseline(dir);
+  command(dir, "git", ["checkout", "-q", "HEAD", "--", "apps/truecontact-web/tests/home.spec.ts"]);
   writeFileSync(join(dir, "scripts/trio-product-gate.mjs"), productGateScript("nextjs"));
   command(dir, "pnpm", ["install", "--lockfile-only", "--prefer-offline"]);
   command(dir, "git", ["add", "-A"]);
   command(dir, "git", ["-c", "user.name=trio-test", "-c", "user.email=trio-test@localhost", "commit", "-q", "--allow-empty", "-m", "Prepare current gate"]);
   command(dir, "git", ["update-ref", "refs/remotes/origin/main", "HEAD"]);
   command(dir, "git", ["apply", "--3way", "--whitespace=nowarn", "--exclude=.trio/charter.json", join(here, "builder-replays/fourth-8c914bb.patch")]);
+  tagRecordedJourneySpecs(dir);
   command(dir, "pnpm", ["install", "--frozen-lockfile", "--prefer-offline"]);
   return dir;
 }

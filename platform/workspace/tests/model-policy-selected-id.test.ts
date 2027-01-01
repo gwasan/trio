@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
 import { generateProduct } from "../src/generate.ts";
+import "./fixture-browser-checkers.ts";
 
 test("an allowed launch that selects another model records and runs the selected id, then restores the configured id", async () => {
   const root = mkdtempSync(join(tmpdir(), "trio-selected-model-"));

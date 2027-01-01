@@ -9,6 +9,7 @@ import { generateProduct } from "../src/generate.ts";
 import { spawnSync } from "node:child_process";
 
 import { attachProductGate, bootProductHttp, generatedTestProblems, productDockerfileProblems } from "../src/product-gate.ts";
+import "./fixture-browser-checkers.ts";
 
 function stubProvider(script: (message: string) => string): ModelProvider {
   return {

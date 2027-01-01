@@ -23,8 +23,8 @@ import { handleChat, handleSelect, type EngineContext } from "../src/engine.ts";
 import { changedSinceSnapshot, checkoutFileSnapshot, restoreBaseline } from "../src/generate.ts";
 import { generateWorkspaceProducts } from "../src/generate-products.ts";
 import { optionCardSchema, type OptionCard } from "../src/schema.ts";
-import "./fixture-browser-checkers.ts";
 import { readGateStamp, worktreeTreeHash, writeGateStamp } from "../src/gate-stamp.ts";
+import "./fixture-browser-checkers.ts";
 
 process.env.TRIO_DELIVERY_MODE = "local";
 process.env.TRIO_BUILDER_DRIVER = "tool-loop";

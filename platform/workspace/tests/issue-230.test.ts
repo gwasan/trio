@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 
 import { generateProduct, repairHints } from "../src/generate.ts";
+import "./fixture-browser-checkers.ts";
 
 function writeCheckoutFile(root: string, relativePath: string, content: string): void {
   const path = join(root, relativePath);

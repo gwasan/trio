@@ -9,6 +9,7 @@ import type { ModelProvider } from "../../model-provider/src/index.ts";
 import { generateProduct, requestedFilePaths } from "../src/generate.ts";
 import { draftEngineeringBrief } from "../src/planning.ts";
 import { indexRepository } from "../src/repo-index.ts";
+import "./fixture-browser-checkers.ts";
 
 function writeFile(root: string, relativePath: string, content: string): void {
   const path = join(root, relativePath);

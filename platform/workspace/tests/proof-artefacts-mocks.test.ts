@@ -13,7 +13,6 @@ import { loadLintModule } from "./fixture-lint-modules.ts";
 function findModule(name: string): string {
   const roots = [
     process.env.TRIO_LINT_MODULES ?? "",
-    "/workspace/trio-v052-work/tmp/gate-compare/full-new/packages/eslint-config/node_modules",
     join(import.meta.dirname, "../../../node_modules"),
   ].filter(Boolean);
   for (const root of roots) {

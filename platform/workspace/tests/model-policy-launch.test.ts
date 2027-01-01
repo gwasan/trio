@@ -7,6 +7,7 @@ import { test } from "node:test";
 
 import { generateProduct } from "../src/generate.ts";
 import { paidAttemptLaunchFromEnvironment } from "../src/model-policy.ts";
+import "./fixture-browser-checkers.ts";
 
 function control(tokens: { input: number; output: number }, extra: Record<string, unknown> = {}): string {
   const dir = mkdtempSync(join(tmpdir(), "trio-model-launch-"));

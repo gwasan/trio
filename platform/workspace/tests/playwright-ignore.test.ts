@@ -7,9 +7,9 @@ import { test } from "node:test";
 
 import { attachProductGate } from "../src/product-gate.ts";
 import { ensurePlaywrightIgnored } from "../src/scaffold-prepare.ts";
+import { recordedCheckout, recordedCommits, recordedReport } from "./recorded-baseline.ts";
 
-const base = "/workspace/trio-v052-work/e2e-single/premise";
-const recorded = join(base, "prepared5");
+const recorded = recordedCheckout(recordedCommits.prepared5);
 
 test("ignored Playwright reports do not fail the gate, while tracked or unignored HTML still does", () => {
   const dir = mkdtempSync(join(process.env.TMPDIR || tmpdir(), "trio-playwright-ignore-"));
@@ -19,13 +19,14 @@ test("ignored Playwright reports do not fail the gate, while tracked or unignore
     cpSync(join(recorded, ".gitignore"), join(dir, ".gitignore"));
     for (const folder of ["playwright-report", "test-results", "blob-report"]) {
       mkdirSync(join(dir, "apps/truecontact-web", folder), { recursive: true });
-      cpSync(join(base, "repro-shell-report/index.html"), join(dir, "apps/truecontact-web", folder, "index.html"));
+      cpSync(recordedReport, join(dir, "apps/truecontact-web", folder, "index.html"));
     }
     attachProductGate(dir, "node");
     const source = readFileSync(join(dir, "scripts/trio-product-gate.mjs"), "utf8");
     const walkStart = source.indexOf("function walk(dir, files)");
     const walkEnd = source.indexOf("function commentAllowed(", walkStart);
-    const listStart = source.indexOf("const root = process.cwd();");
+    const listWalk = source.indexOf("walk(root, files);");
+    const listStart = source.lastIndexOf("const files = [];", listWalk);
     const listEnd = source.indexOf("for (const file of files) {", listStart);
     let rule = -1;
     for (const m of source.matchAll(/is missing the mobile viewport meta tag/g)) {
@@ -37,8 +38,9 @@ test("ignored Playwright reports do not fail the gate, while tracked or unignore
     assert.ok(walkStart >= 0 && walkEnd > walkStart && listStart >= 0 && listEnd > listStart && htmlStart >= 0 && htmlEnd > htmlStart);
     const script = [
       'import { spawnSync } from "node:child_process";',
-      'import { existsSync, readdirSync, readFileSync } from "node:fs";',
+      'import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";',
       'import { join, relative } from "node:path";',
+      'const root = process.cwd();',
       'function fail(message) { console.error(message); process.exit(1); }',
       source.slice(walkStart, walkEnd),
       source.slice(listStart, listEnd),

@@ -12,6 +12,7 @@ import { resolveStackAdapter } from "../src/adapters/index.ts";
 import { CRASH_RECOVERY_MESSAGE, recoverInterruptedBuilds } from "../src/crash-recovery.ts";
 import { ensureNodeModulesIgnored, scaffoldManifestProblems } from "../src/generate.ts";
 import { generateProductRepo } from "../src/generate-products.ts";
+import "./fixture-browser-checkers.ts";
 import {
   attachProductGate,
   committedBuildArtefactProblems,

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { attachProductGate } from "../src/product-gate.ts";
+import { linkBrowserCheckers } from "./fixture-browser-checkers.ts";
 import { prepareSiblingContracts, siblingContractProblems } from "../src/sibling-contracts.ts";
 
 const git = (cwd: string, ...args: string[]): string =>
@@ -106,6 +107,7 @@ function run(files: Record<string, string>, side: "web" | "api", check: (result:
     }
     if (side === "api") write(api, "src/app.ts", "const controllers = [AcmeController, CatalogController];\nconsole.log(controllers);\n");
     attachProductGate(target, "node");
+    linkBrowserCheckers(target);
     git(target, "init", "-q", "-b", "main");
     git(target, "add", "-A");
     git(target, "commit", "-q", "-m", "seed");

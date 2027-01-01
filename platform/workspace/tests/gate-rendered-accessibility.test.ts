@@ -7,7 +7,7 @@ import { after, before, describe, test } from "node:test";
 
 import { productGateScript } from "../src/product-gate.ts";
 import { prepareMonorepoBaseline } from "../src/scaffold-prepare.ts";
-import { createRecordedCheckout, failures, recordedSkip, runBuilderGate } from "./fixtures/recorded-gate.ts";
+import { createRecordedCheckout, failures, runBuilderGate } from "./fixtures/recorded-gate.ts";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
@@ -140,7 +140,7 @@ test("prepare pins the accessibility checker in every web application only", () 
   }
 });
 
-describe("builder-side gate on the recorded fourth attempt", { skip: recordedSkip }, () => {
+describe("builder-side gate on the recorded fourth attempt", () => {
   let dir = "";
   let builder: { status: number | null; out: string };
   before(() => {

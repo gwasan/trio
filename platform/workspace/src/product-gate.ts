@@ -1053,11 +1053,11 @@ function trioWriteGateLog(text) {
 function trioFailingItems(message) {
   const lines = String(message).split(/\\r?\\n/);
   const kept = [];
-  const interesting = /not ok |✖|× |\\bFAIL\\b|Error:|error TS|Fix:|AssertionError|ELIFECYCLE|failed|\\berror\\b/i;
+  const interesting = /not ok |✖|× |\\bFAIL\\b|Error:|error TS|Fix:|AssertionError|ELIFECYCLE|failed|\\berror\\b|Locator:/i;
   const located = /\\.(?:[cm]?[jt]sx?|css)(?::|\\()\\d+/;
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
-    if (interesting.test(line) || located.test(line)) {
+    if (interesting.test(line) || (located.test(line) && !line.includes("✓"))) {
       kept.push(line.trimEnd());
       const next = lines[i + 1];
       if (next !== undefined && /^\\s+\\S/.test(next) && !interesting.test(next)) kept.push(next.trimEnd());
@@ -1313,6 +1313,7 @@ function isGatePath(rel) {
 
 function isSourcePath(rel) {
   if (isTestPath(rel) || isGatePath(rel)) return false;
+  if (/\\.tsbuildinfo$/i.test(rel) || /(^|\\/)\\.next\\//.test(rel)) return false;
   return new RegExp("\\\\.(?:js|mjs|cjs|ts|tsx|html|css|json)$", "i").test(rel) || rel === "Dockerfile";
 }
 

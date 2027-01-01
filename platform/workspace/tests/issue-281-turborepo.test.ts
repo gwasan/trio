@@ -11,6 +11,7 @@ import { readCharterSnapshot } from "../src/charter.ts";
 import { generateProductRepo } from "../src/generate-products.ts";
 import { prepareSiblingContracts, siblingContractProblems } from "../src/sibling-contracts.ts";
 import { TURBOREPO_LAYOUT, turborepoLayoutProblems } from "../src/turborepo-layout.ts";
+import "./fixture-browser-checkers.ts";
 
 const git = (cwd: string, ...args: string[]): string =>
   execFileSync("git", ["-c", "user.name=seed", "-c", "user.email=seed@localhost", ...args], { cwd, encoding: "utf8" }).trim();

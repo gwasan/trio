@@ -11,6 +11,7 @@ import { handleChat, handleSelect } from "../src/engine.ts";
 import { generateProduct } from "../src/generate.ts";
 import { recordLoopHealthAttempt, readLoopHealthRecords } from "../src/loop-health.ts";
 import { toolLoopDriver } from "../src/tool-loop-driver.ts";
+import "./fixture-browser-checkers.ts";
 
 function restore(saved: NodeJS.ProcessEnv): void {
   for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];

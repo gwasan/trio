@@ -8,6 +8,7 @@ import { test } from "node:test";
 import { main } from "../../../packages/cli/src/cli.ts";
 import { generateWorkspaceProducts } from "../src/generate-products.ts";
 import { resetProductRepo } from "../src/reset-product.ts";
+import { linkBrowserCheckers } from "./fixture-browser-checkers.ts";
 
 const git = (cwd: string, ...args: string[]): string =>
   execFileSync("git", ["-c", "user.name=seed", "-c", "user.email=seed@localhost", ...args], { cwd, encoding: "utf8" }).trim();
@@ -115,6 +116,10 @@ test("the starter commits pnpm-lock.yaml and the gate fails when it is missing o
     assert.match(readFileSync(join(web, "Dockerfile"), "utf8"), /pnpm install --frozen-lockfile/);
     assert.doesNotMatch(readFileSync(join(web, "Dockerfile"), "utf8"), /--no-frozen-lockfile/);
     assert.match(readFileSync(join(web, ".github/workflows/trio-product-gate.yml"), "utf8"), /pnpm install --frozen-lockfile/);
+    const ownershipPath = join(web, ".trio/path-ownership.json");
+    const ownership = JSON.parse(readFileSync(ownershipPath, "utf8")) as { defaultOwner?: string };
+    ownership.defaultOwner = "team-a";
+    writeFileSync(ownershipPath, JSON.stringify(ownership, null, 2) + "\n");
     git(web, "init", "-q", "-b", "main");
     git(web, "add", "-A");
     git(web, "commit", "-q", "-m", "seed");
@@ -127,10 +132,14 @@ test("the starter commits pnpm-lock.yaml and the gate fails when it is missing o
     const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { dependencies: Record<string, string> };
     pkg.dependencies["left-pad"] = "1.3.0";
     writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n");
+    const testPath = join(web, "apps/web/tests/lockfile.test.js");
+    mkdirSync(dirname(testPath), { recursive: true });
+    writeFileSync(testPath, "const { test } = require(\"node:test\");\ntest(\"lockfile\", () => {});\n");
     const stale = gate(web);
     assert.notEqual(stale.status, 0);
     assert.match(stale.out, /pnpm-lock\.yaml is out of date/);
     git(web, "checkout", "-q", "--", "apps/web/package.json");
+    rmSync(testPath);
 
     rmSync(join(web, "pnpm-lock.yaml"));
     const missing = gate(web);
@@ -270,6 +279,9 @@ test("a context team delivers a new page, nav entry, journey spec and API endpoi
       git(repo, "commit", "-q", "-m", "seed");
       const installed = spawnSync("pnpm", ["install", "--frozen-lockfile"], { cwd: repo, encoding: "utf8", timeout: 300_000 });
       assert.equal(installed.status, 0, String(installed.stdout) + String(installed.stderr));
+      linkBrowserCheckers(repo);
+      linkBrowserCheckers(join(repo, "apps/web"));
+      linkBrowserCheckers(join(repo, "apps/api"));
     }
 
     git(web, "checkout", "-q", "-b", "trio/team-a/history");

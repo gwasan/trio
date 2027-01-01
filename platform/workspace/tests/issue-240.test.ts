@@ -9,6 +9,7 @@ import type { ModelCompletion, ModelProvider, ModelRequest } from "../../model-p
 import { generateProduct, repairHints, untrackLegacyBuildArtefacts } from "../src/generate.ts";
 import { generateProductRepo } from "../src/generate-products.ts";
 import { committedBuildArtefactProblems } from "../src/product-gate.ts";
+import "./fixture-browser-checkers.ts";
 
 function git(cwd: string, args: readonly string[]): string {
   const ran = spawnSync("git", ["-C", cwd, ...args], {

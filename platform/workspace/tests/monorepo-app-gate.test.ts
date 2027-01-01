@@ -8,6 +8,7 @@ import { test } from "node:test";
 import { attachProductGate, bootProductHttp } from "../src/product-gate.ts";
 import { affectedDeployableApps, ensureTurborepoTestSetup, monorepoDockerfileProblems } from "../src/monorepo-apps.ts";
 import { productDockerfileProblems } from "../src/product-gate.ts";
+import "./fixture-browser-checkers.ts";
 
 function temp(prefix: string): string {
   return mkdtempSync(join(process.env.TMPDIR || tmpdir(), prefix));
