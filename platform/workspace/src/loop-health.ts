@@ -57,6 +57,20 @@ function trajectoryDatabase(): string | undefined {
   return existsSync(fallback) ? fallback : undefined;
 }
 
+function attemptFiles(dir: string): string[] {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir).filter((name) => /^attempt-\d+\.json$/.test(name)).sort((a, b) => fileNumber(a) - fileNumber(b));
+}
+
+function fileNumber(name: string): number {
+  return Number(name.slice(8, -5));
+}
+
+function nextFileNumber(teamDir: string, attempt: number): number {
+  const latest = attemptFiles(join(teamDir, "loop-health")).at(-1);
+  return latest === undefined ? attempt : Math.max(attempt, fileNumber(latest) + 1);
+}
+
 function saveTrajectory(teamDir: string, attempt: number, output: string): string {
   const dir = join(teamDir, "loop-health", "trajectories");
   mkdirSync(dir, { recursive: true });
@@ -93,14 +107,15 @@ function usageCursorPath(teamDir: string): string {
   return join(teamDir, "loop-health", "usage-cursor.json");
 }
 
-function lastUsageRow(teamDir: string, fallback: number): number {
+function lastUsageRow(teamDir: string, database: string, latestRow: number): number | undefined {
   const file = usageCursorPath(teamDir);
-  if (!existsSync(file)) return fallback;
+  if (!existsSync(file)) return undefined;
   try {
-    const parsed = JSON.parse(readFileSync(file, "utf8")) as { row?: unknown };
-    return typeof parsed.row === "number" && Number.isFinite(parsed.row) ? parsed.row : fallback;
+    const parsed = JSON.parse(readFileSync(file, "utf8")) as { database?: unknown; row?: unknown };
+    if (parsed.database !== database || typeof parsed.row !== "number" || parsed.row > latestRow) return undefined;
+    return parsed.row;
   } catch {
-    return fallback;
+    return undefined;
   }
 }
 
@@ -114,29 +129,25 @@ function maxPartRow(database: string): number {
   }
 }
 
-function usageSource(): { database: string; baselineRow: number; budget: ModelBudget | undefined } | undefined {
-  const modelBudget = budget();
-  if (modelBudget !== undefined && existsSync(modelBudget.database)) {
-    return { database: modelBudget.database, baselineRow: modelBudget.baselineRow ?? 0, budget: modelBudget };
-  }
-  const database = trajectoryDatabase();
-  if (database === undefined) return undefined;
-  return { database, baselineRow: 0, budget: undefined };
-}
-
 function usageSnapshot(teamDir: string): { costUsd: number | null; tokens: LoopHealthRecord["tokens"] } {
-  const source = usageSource();
-  if (source === undefined) return { costUsd: null, tokens: null };
+  const unknown = { costUsd: null, tokens: null };
+  const modelBudget = budget();
+  const database = trajectoryDatabase();
+  if (database === undefined) return unknown;
+  const priced = modelBudget !== undefined && modelBudget.database === database ? modelBudget : undefined;
   try {
-    const usage = readModelUsage(source.database, lastUsageRow(teamDir, source.baselineRow));
+    const latestRow = maxPartRow(database);
+    const previousRow = lastUsageRow(teamDir, database, latestRow);
     mkdirSync(join(teamDir, "loop-health"), { recursive: true });
-    writeFileSync(usageCursorPath(teamDir), JSON.stringify({ row: maxPartRow(source.database) }) + "\n");
+    writeFileSync(usageCursorPath(teamDir), JSON.stringify({ database, row: latestRow }) + "\n");
+    if (previousRow === undefined && priced === undefined) return unknown;
+    const usage = readModelUsage(database, Math.max(previousRow ?? 0, priced?.baselineRow ?? 0));
     return {
-      costUsd: source.budget === undefined ? null : modelUsageCost(usage, source.budget),
+      costUsd: priced === undefined ? null : modelUsageCost(usage, priced),
       tokens: { input: usage.input, output: usage.output, reasoning: usage.reasoning, cacheRead: usage.cacheRead, cacheWrite: usage.cacheWrite },
     };
   } catch {
-    return { costUsd: null, tokens: null };
+    return unknown;
   }
 }
 
@@ -165,13 +176,14 @@ export function recordLoopHealthAttempt(input: {
       recordedAt: new Date().toISOString(),
     };
   }
+  const number = nextFileNumber(input.teamDir, input.attempt);
   const usage = usageSnapshot(input.teamDir);
   const model = input.model ?? (process.env.TRIO_MODEL ?? "").trim();
   const modelReason = input.modelReason ?? (process.env.TRIO_MODEL_REASON ?? "").trim();
   const gateResult: LoopHealthRecord["gateResult"] = input.aborted === true ? "aborted" : input.gateOk ? "pass" : "fail";
   const outcome: LoopHealthOutcome = input.outcome ?? (input.aborted === true ? "aborted" : input.gateOk ? "open" : "failed");
   const record: LoopHealthRecord = {
-    trajectoryPath: saveTrajectory(input.teamDir, input.attempt, input.output),
+    trajectoryPath: saveTrajectory(input.teamDir, number, input.output),
     attempt: input.attempt,
     costUsd: usage.costUsd,
     tokens: usage.tokens,
@@ -185,7 +197,7 @@ export function recordLoopHealthAttempt(input: {
   };
   for (const dir of roots(input.teamDir)) {
     mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, "attempt-" + String(input.attempt) + ".json"), JSON.stringify(record, null, 2) + "\n");
+    writeFileSync(join(dir, "attempt-" + String(number) + ".json"), JSON.stringify(record, null, 2) + "\n");
     appendFileSync(join(dir, "summary.jsonl"), JSON.stringify(record) + "\n");
   }
   return record;
@@ -198,8 +210,7 @@ export function recordLoopHealthProof(teamDir: string, proofOk: boolean): void {
   }
   const dir = join(teamDir, "loop-health");
   if (!existsSync(dir)) return;
-  const attempts = readdirSync(dir).filter((name) => /^attempt-\d+\.json$/.test(name)).sort((a, b) => Number(a.slice(8, -5)) - Number(b.slice(8, -5)));
-  const latest = attempts.at(-1);
+  const latest = attemptFiles(dir).at(-1);
   if (latest === undefined) return;
   const current = JSON.parse(readFileSync(join(dir, latest), "utf8")) as LoopHealthRecord;
   const updated: LoopHealthRecord = {
@@ -222,8 +233,7 @@ export function recordLoopHealthOutcome(teamDir: string, outcome: "merged" | "re
   }
   const dir = join(teamDir, "loop-health");
   if (!existsSync(dir)) return;
-  const attempts = readdirSync(dir).filter((name) => /^attempt-\d+\.json$/.test(name)).sort((a, b) => Number(a.slice(8, -5)) - Number(b.slice(8, -5)));
-  const latest = attempts.at(-1);
+  const latest = attemptFiles(dir).at(-1);
   if (latest === undefined) return;
   const current = JSON.parse(readFileSync(join(dir, latest), "utf8")) as LoopHealthRecord;
   const updated: LoopHealthRecord = {
@@ -239,14 +249,10 @@ export function recordLoopHealthOutcome(teamDir: string, outcome: "merged" | "re
   }
 }
 
-function readLoopHealthRecordsFrom(teamDir: string): LoopHealthRecord[] {
+export function readLoopHealthRecords(teamDir: string): LoopHealthRecord[] {
   const dir = join(teamDir, "loop-health");
-  if (!existsSync(dir)) return [];
-  const files = readdirSync(dir)
-    .filter((name) => /^attempt-\d+\.json$/.test(name))
-    .sort((a, b) => Number(a.slice(8, -5)) - Number(b.slice(8, -5)));
   const records: LoopHealthRecord[] = [];
-  for (const name of files) {
+  for (const name of attemptFiles(dir)) {
     try {
       records.push(JSON.parse(readFileSync(join(dir, name), "utf8")) as LoopHealthRecord);
     } catch {
@@ -256,44 +262,67 @@ function readLoopHealthRecordsFrom(teamDir: string): LoopHealthRecord[] {
   return records;
 }
 
-export function readLoopHealthRecords(teamDir: string): LoopHealthRecord[] {
-  const own = readLoopHealthRecordsFrom(teamDir);
-  if (own.length > 0) return own;
-  const nested: LoopHealthRecord[] = [];
-  for (const root of [join(teamDir, "data", "teams"), join(teamDir, "teams")]) {
-    if (!existsSync(root)) continue;
-    for (const name of readdirSync(root).sort()) nested.push(...readLoopHealthRecordsFrom(join(root, name)));
+function recordDirectories(root: string): string[] {
+  const found = [root, join(root, "data"), join(root, ".trio-data")];
+  for (const teams of [join(root, "data", "teams"), join(root, ".trio-data", "teams"), join(root, "teams")]) {
+    if (!existsSync(teams)) continue;
+    for (const name of readdirSync(teams).sort()) found.push(join(teams, name));
   }
-  nested.sort((left, right) => left.recordedAt.localeCompare(right.recordedAt) || left.attempt - right.attempt);
-  return nested;
+  return found.filter((dir) => existsSync(join(dir, "loop-health")));
 }
 
-export function summarizeLoopHealth(teamDir: string, window = 20): LoopHealthSummary {
-  const all = readLoopHealthRecords(teamDir);
-  const recent = window > 0 ? all.slice(-window) : all;
-  const totalAttempts = recent.length;
-  const mergedChanges = recent.filter((r) => r.outcome === "merged").length;
-  const revertedChanges = recent.filter((r) => r.outcome === "reverted").length;
-  const finished = recent.filter((r) => r.outcome === "merged" || r.outcome === "reverted" || r.outcome === "failed" || r.outcome === "aborted");
-  const totalChanges = finished.length;
-  const humanCatches = recent.reduce((sum, r) => sum + (Array.isArray(r.humanCatches) ? r.humanCatches.length : 0), 0);
+function changesFrom(records: readonly LoopHealthRecord[]): LoopHealthOutcome[] {
+  const changes: LoopHealthOutcome[] = [];
+  let previous: LoopHealthRecord | undefined;
+  for (const record of records) {
+    const continues = previous !== undefined && record.attempt > previous.attempt && previous.outcome !== "merged" && previous.outcome !== "reverted";
+    if (continues) changes.pop();
+    changes.push(record.outcome);
+    previous = record;
+  }
+  return changes;
+}
+
+function summarizeRecords(records: readonly LoopHealthRecord[], window: number): LoopHealthSummary {
+  const changes = changesFrom(records);
+  const totalAttempts = records.length;
+  const mergedChanges = changes.filter((outcome) => outcome === "merged").length;
+  const revertedChanges = changes.filter((outcome) => outcome === "reverted").length;
+  const totalChanges = changes.filter((outcome) => outcome !== "open").length;
+  const humanCatches = records.reduce((sum, r) => sum + (Array.isArray(r.humanCatches) ? r.humanCatches.length : 0), 0);
   const mergeRate = totalChanges === 0 ? 0 : mergedChanges / totalChanges;
   const attemptsPerAccepted = mergedChanges === 0 ? null : totalAttempts / mergedChanges;
   let stage: TrustStage = "low-trust";
-  if (mergedChanges > 0 && attemptsPerAccepted !== null && humanCatches === 0 && revertedChanges === 0) {
+  if (attemptsPerAccepted !== null && humanCatches === 0 && revertedChanges === 0) {
     if (mergeRate >= 0.9 && attemptsPerAccepted <= 1.2) stage = "factory";
     else if (mergeRate >= 0.8 && attemptsPerAccepted <= 1.5) stage = "high-trust";
   }
+  return { stage, window, totalAttempts, totalChanges, mergedChanges, revertedChanges, humanCatches, mergeRate, attemptsPerAccepted };
+}
+
+export function summarizeLoopHealth(root: string, window = 20): LoopHealthSummary {
+  const teams = recordDirectories(root).map((dir) => {
+    const records = readLoopHealthRecords(dir);
+    return summarizeRecords(window > 0 ? records.slice(-window) : records, window);
+  });
+  const [only] = teams;
+  if (only === undefined) return summarizeRecords([], window);
+  if (teams.length === 1) return only;
+  const sum = (pick: (team: LoopHealthSummary) => number): number => teams.reduce((total, team) => total + pick(team), 0);
+  const totalAttempts = sum((team) => team.totalAttempts);
+  const totalChanges = sum((team) => team.totalChanges);
+  const mergedChanges = sum((team) => team.mergedChanges);
+  const stages: readonly TrustStage[] = ["low-trust", "high-trust", "factory"];
   return {
-    stage,
+    stage: stages.find((stage) => teams.some((team) => team.stage === stage)) ?? "low-trust",
     window,
     totalAttempts,
     totalChanges,
     mergedChanges,
-    revertedChanges,
-    humanCatches,
-    mergeRate,
-    attemptsPerAccepted,
+    revertedChanges: sum((team) => team.revertedChanges),
+    humanCatches: sum((team) => team.humanCatches),
+    mergeRate: totalChanges === 0 ? 0 : mergedChanges / totalChanges,
+    attemptsPerAccepted: mergedChanges === 0 ? null : totalAttempts / mergedChanges,
   };
 }
 
