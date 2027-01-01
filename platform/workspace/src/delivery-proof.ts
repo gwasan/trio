@@ -592,6 +592,95 @@ function suiteResults(reportPath: string): SuiteResult[] {
 }
 
 
+function commandTail(ran: { stdout?: string | null; stderr?: string | null }): string {
+  return ((ran.stdout ?? "") + (ran.stderr ?? "")).trim().split("\n").slice(-8).join("\n");
+}
+
+function packageUsesNextOrTurbopack(dir: string): boolean {
+  for (const name of ["next.config.js", "next.config.mjs", "next.config.ts", "next.config.cjs"]) {
+    if (existsSync(join(dir, name))) return true;
+  }
+  try {
+    const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as {
+      dependencies?: Record<string, unknown>;
+      devDependencies?: Record<string, unknown>;
+      scripts?: Record<string, unknown>;
+    };
+    if (pkg.dependencies?.next !== undefined || pkg.devDependencies?.next !== undefined) return true;
+    for (const script of Object.values(pkg.scripts ?? {})) {
+      if (typeof script === "string" && (/(^|[\s/])next([\s/]|$)/.test(script) || script.includes("turbopack"))) return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+function parentRejectsLinkedModules(root: string): boolean {
+  if (packageUsesNextOrTurbopack(root)) return true;
+  for (const group of ["apps", "packages"]) {
+    const dir = join(root, group);
+    if (!existsSync(dir)) continue;
+    for (const name of readdirSync(dir)) {
+      if (packageUsesNextOrTurbopack(join(dir, name))) return true;
+    }
+  }
+  return false;
+}
+
+function linkParentModules(parentDir: string, checkout: string): void {
+  const linkDirs = ["node_modules"];
+  const appsDir = join(checkout, "apps");
+  if (existsSync(appsDir)) {
+    for (const name of readdirSync(appsDir)) linkDirs.push(join("apps", name, "node_modules"));
+  }
+  const pkgsDir = join(checkout, "packages");
+  if (existsSync(pkgsDir)) {
+    for (const name of readdirSync(pkgsDir)) linkDirs.push(join("packages", name, "node_modules"));
+  }
+  for (const rel of linkDirs) {
+    const src = join(checkout, rel);
+    const dst = join(parentDir, rel);
+    if (existsSync(src) && !existsSync(dst)) {
+      mkdirSync(dirname(dst), { recursive: true });
+      symlinkSync(src, dst, "dir");
+    }
+  }
+}
+
+function installParentDependencies(parentDir: string, checkout: string): string[] | undefined {
+  let command = "";
+  let args: string[] = [];
+  if (existsSync(join(parentDir, "pnpm-lock.yaml"))) {
+    command = "pnpm";
+    args = ["install", "--frozen-lockfile", "--offline"];
+  } else if (existsSync(join(parentDir, "package-lock.json"))) {
+    command = "npm";
+    args = ["ci", "--offline"];
+  } else if (existsSync(join(parentDir, "yarn.lock"))) {
+    command = "yarn";
+    const version = spawnSync("yarn", ["--version"], { cwd: parentDir, encoding: "utf8" });
+    const major = Number(String(version.stdout ?? "1").trim().split(".")[0]);
+    args = Number.isFinite(major) && major >= 2 ? ["install", "--immutable"] : ["install", "--frozen-lockfile", "--offline"];
+  }
+  if (command !== "") {
+    const ran = spawnSync(command, args, {
+      cwd: parentDir,
+      encoding: "utf8",
+      timeout: 300_000,
+      env: command === "yarn" && args.includes("--immutable") ? { ...process.env, YARN_ENABLE_NETWORK: "0" } : process.env,
+    });
+    if (ran.status === 0) return undefined;
+    const tail = commandTail(ran);
+    return ["Fix: the parent commit dependencies could not be installed, so fail-to-pass cannot be scored.", tail === "" ? command + " " + args.join(" ") + " exited (" + String(ran.status) + ")" : tail];
+  }
+  if (parentRejectsLinkedModules(parentDir)) {
+    return ["Fix: the parent commit has no lockfile, and a linked node_modules cannot be used for this project, so fail-to-pass cannot be scored."];
+  }
+  linkParentModules(parentDir, checkout);
+  return undefined;
+}
+
 async function parentCommitPassedCriteria(input: {
   checkout: string;
   commit: string;
@@ -610,23 +699,8 @@ async function parentCommitPassedCriteria(input: {
   let parentWebChild: ChildProcess | undefined;
   let parentApiChild: ChildProcess | undefined;
   try {
-    const linkDirs = ["node_modules"];
-    const appsDir = join(input.checkout, "apps");
-    if (existsSync(appsDir)) {
-      for (const name of readdirSync(appsDir)) linkDirs.push(join("apps", name, "node_modules"));
-    }
-    const pkgsDir = join(input.checkout, "packages");
-    if (existsSync(pkgsDir)) {
-      for (const name of readdirSync(pkgsDir)) linkDirs.push(join("packages", name, "node_modules"));
-    }
-    for (const rel of linkDirs) {
-      const src = join(input.checkout, rel);
-      const dst = join(parentDir, rel);
-      if (existsSync(src) && !existsSync(dst)) {
-        mkdirSync(dirname(dst), { recursive: true });
-        symlinkSync(src, dst, "dir");
-      }
-    }
+    const installed = installParentDependencies(parentDir, input.checkout);
+    if (installed !== undefined) return installed;
     const copiedFiles = new Set<string>();
     for (const item of input.journeys) {
       if (item.journey === undefined) continue;
