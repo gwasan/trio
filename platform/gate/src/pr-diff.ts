@@ -1,4 +1,8 @@
 import { spawnSync } from "node:child_process";
+import { closeSync, openSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { createTempDir, deleteTempDir } from "./temp-dir.ts";
 
 function blank(value: string | undefined): boolean {
   return value === undefined || value === "" || /^0+$/.test(value);
@@ -7,6 +11,26 @@ function blank(value: string | undefined): boolean {
 function git(root: string, args: readonly string[]): { readonly status: number; readonly stdout: string; readonly stderr: string } {
   const result = spawnSync("git", [...args], { cwd: root, encoding: "utf8" });
   return { status: result.status ?? 1, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
+}
+
+function gitOutput(root: string, args: readonly string[]): { readonly status: number; readonly stdout: string; readonly stderr: string } {
+  const dir = createTempDir("trio-git-output-");
+  const stdoutPath = join(dir, "stdout");
+  const stderrPath = join(dir, "stderr");
+  const stdoutFd = openSync(stdoutPath, "w");
+  const stderrFd = openSync(stderrPath, "w");
+  try {
+    const result = spawnSync("git", [...args], { cwd: root, stdio: ["ignore", stdoutFd, stderrFd] });
+    return {
+      status: result.status ?? 1,
+      stdout: readFileSync(stdoutPath, "utf8"),
+      stderr: readFileSync(stderrPath, "utf8") || (result.error?.message ?? ""),
+    };
+  } finally {
+    closeSync(stdoutFd);
+    closeSync(stderrFd);
+    deleteTempDir(dir);
+  }
 }
 
 export function resolveBase(root: string, env: NodeJS.ProcessEnv): string {
@@ -73,13 +97,13 @@ export function diffPatch(root: string, env: NodeJS.ProcessEnv): string {
   const base = resolveBase(root, env);
   const head = blank(env.HEAD_SHA) ? "HEAD" : (env.HEAD_SHA ?? "HEAD");
   if (base === "") {
-    const shown = git(root, ["show", "--format=", "--patch", head]);
+    const shown = gitOutput(root, ["show", "--format=", "--patch", head]);
     if (shown.status !== 0) {
       throw new Error(`Fix: git show ${head} failed. The secrets check fails closed.\n${shown.stderr}`);
     }
     return shown.stdout;
   }
-  const result = git(root, ["diff", "--no-ext-diff", "--unified=0", `${base}...${head}`]);
+  const result = gitOutput(root, ["diff", "--no-ext-diff", "--unified=0", `${base}...${head}`]);
   if (result.status !== 0) {
     throw new Error(`Fix: git diff ${base}...${head} failed. The secrets check fails closed.\n${result.stderr}`);
   }

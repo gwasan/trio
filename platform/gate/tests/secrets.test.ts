@@ -50,6 +50,65 @@ test("a planted key in the pull request diff fails the secrets scan", () => {
   assert.equal(text.includes(value), false);
 });
 
+function largeRepo(secret: string | undefined): { dir: string; base: string; head: string } {
+  const dir = createTempDir("trio-secrets-large-");
+  const git = (args: string[]): string => {
+    const result = spawnSync("git", ["-C", dir, "-c", "user.email=gate@example.com", "-c", "user.name=gate", ...args], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  git(["init", "-q"]);
+  git(["commit", "-q", "--allow-empty", "-m", "base"]);
+  const base = git(["rev-parse", "HEAD"]);
+  const line = "clean pull request text with no credential\n";
+  const body = line.repeat(Math.ceil((1024 * 1024 + 4096) / line.length));
+  writeFileSync(join(dir, "notes.txt"), secret === undefined ? body : `${body}GITHUB_TOKEN=${secret}\n`);
+  git(["add", "notes.txt"]);
+  git(["commit", "-q", "-m", "add"]);
+  return { dir, base, head: git(["rev-parse", "HEAD"]) };
+}
+
+test("a pull request diff over 1 MiB with no secret passes the secrets scan", () => {
+  const repo = largeRepo(undefined);
+  try {
+    const diff = spawnSync("git", ["-C", repo.dir, "diff", "--no-ext-diff", "--unified=0", `${repo.base}...${repo.head}`], {
+      encoding: "utf8",
+      maxBuffer: 8 * 1024 * 1024,
+    });
+    assert.equal(diff.status, 0, diff.stderr);
+    assert.equal(diff.stdout.length > 1024 * 1024, true, String(diff.stdout.length));
+    assert.deepEqual(secretProblems(repo.dir, { ...process.env, BASE_SHA: repo.base, HEAD_SHA: repo.head }), []);
+  } finally {
+    deleteTempDir(repo.dir);
+  }
+});
+
+test("the same diff over 1 MiB with a planted secret fails the secrets scan", () => {
+  const value = planted();
+  const repo = largeRepo(value);
+  try {
+    const text = secretProblems(repo.dir, { ...process.env, BASE_SHA: repo.base, HEAD_SHA: repo.head }).join("\n");
+    assert.match(text, /Fix: gitleaks found a secret/);
+    assert.equal(text.includes(value), false);
+  } finally {
+    deleteTempDir(repo.dir);
+  }
+});
+
+test("a git diff that cannot be read fails the secrets scan closed", () => {
+  const repo = largeRepo(undefined);
+  try {
+    assert.throws(
+      () => secretProblems(repo.dir, { ...process.env, BASE_SHA: "1".repeat(40), HEAD_SHA: repo.head }),
+      /Fix: git diff .* failed\. The secrets check fails closed\./,
+    );
+  } finally {
+    deleteTempDir(repo.dir);
+  }
+});
+
 test("only the recorded badge line is allowed, by exact path, rule, and line", () => {
   const replay = "platform/workspace/tests/fixtures/builder-replays/sixth-094cc77.patch";
   const recorded = readFileSync(join(repoRoot(import.meta.url), replay), "utf8");
