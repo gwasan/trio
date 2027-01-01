@@ -24,7 +24,7 @@ Published coding-benchmark results and recorded token use with published per-tok
 
 ## Consequences
 
-A launch is refused when the estimate is over the cap or the remaining total. The loop-health record stores the model and the reason it was chosen. A config check fails when any role is unpinned or disagrees with the single pinned id.
+A launch is refused when the estimate is over the cap or the remaining total. The attempt cap comes from the selected model: 4 US dollars for the pinned model and 10 US dollars for the fallback, bounded by the remaining total. A budget file cannot keep a fallback attempt at the pinned model's cap. The loop-health record stores the model and the reason it was chosen. A config check fails when any role is unpinned or disagrees with the single pinned id.
 
 ## Supersedes
 
