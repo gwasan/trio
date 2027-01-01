@@ -413,10 +413,18 @@ export const toolLoopDriver: BuilderDriver = {
     let previousClass: { failureClass: GateFailureClass; signature: string } | undefined;
     let feedbackCount = 0;
     for (let attempt = 1; attempt <= maxGateAttempts; attempt += 1) {
-      if (attempt > 1 && costCapReached()) return { ok: false, attempts: attempt - 1, notes, lastFailure: COST_CAP_MESSAGE + "\n" + lastFailure, toolTurns };
+      if (attempt > 1 && costCapReached()) {
+        const cappedDir = loopHealthTeamDir(input.worktree, process.env.TRIO_TEAM_DIR);
+        if (cappedDir !== undefined) recordLoopHealthAttempt({ teamDir: cappedDir, attempt, gateOk: false, aborted: true, output: COST_CAP_MESSAGE });
+        return { ok: false, attempts: attempt - 1, notes, lastFailure: COST_CAP_MESSAGE + "\n" + lastFailure, toolTurns };
+      }
       setCostPhase("builder", input.worktree);
+      let capped = false;
       for (let turn = 1; turn <= maxToolTurns; turn += 1) {
-        if (costCapReached()) break;
+        if (costCapReached()) {
+          capped = true;
+          break;
+        }
         const response = await input.converse({
           system: input.system,
           messages,
@@ -438,7 +446,7 @@ export const toolLoopDriver: BuilderDriver = {
       setCostPhase("evaluating", input.worktree);
       const gate = await input.evaluateGates(attempt);
       const healthDir = loopHealthTeamDir(input.worktree, process.env.TRIO_TEAM_DIR);
-      if (healthDir !== undefined) recordLoopHealthAttempt({ teamDir: healthDir, attempt, gateOk: gate.ok, output: gate.output });
+      if (healthDir !== undefined) recordLoopHealthAttempt({ teamDir: healthDir, attempt, gateOk: gate.ok, aborted: capped || costCapReached(), output: capped || costCapReached() ? COST_CAP_MESSAGE + "\n" + gate.output : gate.output });
       if (gate.ok) {
         notes.push(`Attempt ${attempt}/${maxGateAttempts} succeeded.`);
         return { ok: true, attempts: attempt, notes, lastFailure: "", toolTurns };
