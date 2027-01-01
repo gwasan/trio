@@ -20,11 +20,7 @@ setLogger(null);
 
 const configDir = fileURLToPath(new URL("../../config", import.meta.url));
 const secret = "test-webhook-secret";
-const ladder = [
-  "openai.gpt-oss-20b-1:0",
-  "qwen.qwen3-coder-30b-a3b-v1:0",
-  "openai.gpt-oss-120b-1:0",
-];
+const pinned = "global.zai.glm-5.3";
 
 function sign(body: string): string {
   return "sha256=" + createHmac("sha256", secret).update(body).digest("hex");
@@ -43,7 +39,7 @@ async function posted(port: number, pathname: string, body: string, headers: Rec
   return { status: response.status, body: (await response.json()) as { state?: string; error?: string; stalled?: boolean } };
 }
 
-test("a new work item starts on rung 0 after an earlier item stepped up", { timeout: 60_000 }, async () => {
+test("a new work item stays on the pinned model after an earlier item failed", { timeout: 60_000 }, async () => {
   const workRoot = mkdtempSync(path.join(tmpdir(), "trio-rung-"));
   const memory = new SqliteTeamMemory(path.join(workRoot, "memory.db"));
   const sequence = { n: 0 };
@@ -92,7 +88,7 @@ test("a new work item starts on rung 0 after an earlier item stepped up", { time
       pull_request: { merged: true, head: { ref: `spec/payments/${first.identifier}` } },
     });
     assert.equal(callsFor(bedrock, "engineer").length, 0);
-    assert.equal(runtime.modelId("engineer"), ladder[0]);
+    assert.equal(runtime.modelId("engineer"), pinned);
     await github("fail-a", {
       action: "completed",
       check_run: {
@@ -102,7 +98,7 @@ test("a new work item starts on rung 0 after an earlier item stepped up", { time
       },
     });
     assert.equal(callsFor(bedrock, "engineer").length, 0);
-    assert.equal(runtime.modelId("engineer"), ladder[1]);
+    assert.equal(runtime.modelId("engineer"), pinned);
     await github("cancel-a", {
       action: "submitted",
       review: { state: "changes_requested", body: "cancel" },
@@ -118,9 +114,9 @@ test("a new work item starts on rung 0 after an earlier item stepped up", { time
       action: "closed",
       pull_request: { merged: true, head: { ref: `spec/payments/${second.identifier}` } },
     });
-    assert.equal(runtime.modelId("engineer"), ladder[0]);
+    assert.equal(runtime.modelId("engineer"), pinned);
     assert.equal(callsFor(bedrock, "engineer").length, 0);
-    assert.equal(runtime.modelId("engineer"), ladder[0]);
+    assert.equal(runtime.modelId("engineer"), pinned);
   } finally {
     runtime.stop();
     await server.close();
@@ -130,7 +126,7 @@ test("a new work item starts on rung 0 after an earlier item stepped up", { time
   }
 });
 
-test("a tester failure steps the engineer, and a pass does not", { timeout: 60_000 }, async () => {
+test("a tester failure keeps the engineer on the pinned model, and a pass does not move it", { timeout: 60_000 }, async () => {
   const workRoot = mkdtempSync(path.join(tmpdir(), "trio-step-"));
   const memory = new SqliteTeamMemory(path.join(workRoot, "memory.db"));
   const sequence = { n: 0 };
@@ -182,7 +178,7 @@ test("a tester failure steps the engineer, and a pass does not", { timeout: 60_0
       pull_request: { merged: true, head: { ref: `spec/payments/${item.identifier}` } },
     });
     assert.equal(callsFor(bedrock, "engineer").length, 0);
-    assert.equal(runtime.modelId("engineer"), ladder[0]);
+    assert.equal(runtime.modelId("engineer"), pinned);
     await github("pass-c", {
       action: "completed",
       check_run: { name: "gate", conclusion: "success", pull_requests: [{ head: { ref: workRef } }] },
@@ -190,8 +186,8 @@ test("a tester failure steps the engineer, and a pass does not", { timeout: 60_0
     assert.equal(runtime.currentItem()?.state, "GateChecks");
     assert.equal(callsFor(bedrock, "tester").length, 0);
     assert.equal(callsFor(bedrock, "engineer").length, 0);
-    assert.equal(runtime.modelId("engineer"), ladder[1]);
-    assert.equal(runtime.modelId("tester"), ladder[1]);
+    assert.equal(runtime.modelId("engineer"), pinned);
+    assert.equal(runtime.modelId("tester"), pinned);
 
     verdict = "pass";
     await github("pass-c2", {
@@ -199,14 +195,14 @@ test("a tester failure steps the engineer, and a pass does not", { timeout: 60_0
       check_run: { name: "gate", conclusion: "success", pull_requests: [{ head: { ref: workRef } }] },
     });
     assert.equal(runtime.currentItem()?.state, "WaitingDeployYes");
-    assert.equal(runtime.modelId("engineer"), ladder[1]);
+    assert.equal(runtime.modelId("engineer"), pinned);
     await github("owner-no", {
       action: "submitted",
       review: { state: "changes_requested", body: "Please adjust the copy" },
       pull_request: { head: { ref: workRef } },
     });
     assert.equal(callsFor(bedrock, "engineer").length, 0);
-    assert.equal(runtime.modelId("engineer"), ladder[1]);
+    assert.equal(runtime.modelId("engineer"), pinned);
   } finally {
     await stopStatuses();
     runtime.stop();
