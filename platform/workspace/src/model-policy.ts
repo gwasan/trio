@@ -1,4 +1,14 @@
-import { costControlDir, modelUsageCost, readModelUsage, type ModelBudget, type ModelUsage } from "../../model-provider/src/cost-budget.ts";
+import {
+  budgetKey,
+  budgetReached,
+  costControlDir,
+  modelUsageCost,
+  readAttemptSelection,
+  readModelUsage,
+  writeAttemptSelection,
+  type ModelBudget,
+  type ModelUsage,
+} from "../../model-provider/src/cost-budget.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -21,7 +31,7 @@ export const MODEL_RATES: Readonly<Record<string, ModelRate>> = {
   "zai.glm-5.3": { id: "zai.glm-5.3", inputPerMillion: 1.68, outputPerMillion: 5.28, cachedInputPerMillion: 0.312, defaultCapUsd: 4 },
   "global.zai.glm-5.3": { id: "global.zai.glm-5.3", inputPerMillion: 1.68, outputPerMillion: 5.28, cachedInputPerMillion: 0.312, defaultCapUsd: 4 },
   "moonshotai.kimi-k3": { id: "moonshotai.kimi-k3", inputPerMillion: 3.0, outputPerMillion: 15.0, defaultCapUsd: 10 },
-  "global.moonshotai.kimi-k3": { id: "global.moonshotai.kimi-k3", inputPerMillion: 3.0, outputPerMillion: 15.0, defaultCapUsd: 10 },
+  "global.moonshotai.kimi-k3": { id: "global.moonshotai.kimi-k3", inputPerMillion: 3.0, outputPerMillion: 15.0, cachedInputPerMillion: 0.3, defaultCapUsd: 10 },
 };
 
 export function estimateAttemptCostUsd(usage: ModelUsage, modelId: string): number {
@@ -191,12 +201,45 @@ export function paidAttemptLaunchFromEnvironment(env: NodeJS.ProcessEnv = proces
   const previousModel = (env.TRIO_PREVIOUS_MODEL ?? "").trim();
   const failureKind = (env.TRIO_PREVIOUS_FAILURE_KIND ?? "").trim();
   const samePremise = Number(env.TRIO_SAME_PREMISE_FAILURES ?? "0");
-  return paidAttemptLaunch({
+  const overlappingPaidAttempt = existsSync(join(dir, "paid-attempt.lock"));
+  const previousKey = previousModel + "|" + failureKind;
+  const active = readAttemptSelection(dir, budget);
+  const resumable = !overlappingPaidAttempt && !(samePremise >= 2) && active !== undefined && active.previousKey === previousKey;
+  if (resumable && !budgetReached(recordedUsage, budget, active)) {
+    return {
+      allowed: true,
+      model: active.model,
+      reason: active.reason,
+      estimatedCostUsd: estimateAttemptCostUsd(recordedUsage, active.model),
+      attemptCapUsd: active.attemptCapUsd,
+    };
+  }
+  const launch = paidAttemptLaunch({
     budget,
     recordedUsage,
     configuredModel: (env.TRIO_MODEL ?? "").trim(),
     ...(previousModel === "" ? {} : { previous: { model: previousModel, outcome: "failed", failureKind: failureKind === "model" ? "model" : "plumbing" } }),
     ...(Number.isFinite(samePremise) && samePremise > 0 ? { samePremiseFailures: samePremise } : {}),
-    overlappingPaidAttempt: existsSync(join(dir, "paid-attempt.lock")),
+    overlappingPaidAttempt,
   });
+  if (!launch.allowed) return launch;
+  const rate = MODEL_RATES[launch.model];
+  if (rate === undefined) return { allowed: false, reason: "Fix: unknown model rate for " + launch.model };
+  try {
+    writeAttemptSelection(dir, {
+      model: launch.model,
+      reason: launch.reason,
+      attemptCapUsd: rate.defaultCapUsd,
+      totalCapUsd: TOTAL_BUILDER_BUDGET_USD,
+      inputPerMillion: rate.inputPerMillion,
+      outputPerMillion: rate.outputPerMillion,
+      ...(rate.cachedInputPerMillion === undefined ? {} : { cachedInputPerMillion: rate.cachedInputPerMillion }),
+      budgetKey: budgetKey(budget),
+      previousKey,
+      startUsage: recordedUsage,
+    });
+  } catch {
+    return { allowed: false, reason: "Fix: the model selection could not be recorded before launch, so its cost cap cannot be enforced." };
+  }
+  return launch;
 }
