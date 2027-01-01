@@ -183,3 +183,16 @@ test("PR 6 replay as-is fails lint, coverage, and the builder gate with untagged
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("a recorded criteria file that cannot be read or names no criterion fails coverage instead of passing silently", () => {
+  const root = mkdtempSync(join(tmpdir(), "trio-criteria-unreadable-"));
+  try {
+    assert.deepEqual(acceptanceCoverageProblems(root, root), []);
+    for (const text of ["{", "{}", JSON.stringify({ ids: [] }), JSON.stringify({ ids: ["first"] }), "null"]) {
+      writeFileSync(join(root, "trio-acceptance.json"), text);
+      assert.deepEqual(acceptanceCoverageProblems(root, root), ["Fix: the recorded acceptance criteria file is unreadable or names no criterion, so journeys cannot be checked."], text);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

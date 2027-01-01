@@ -236,7 +236,11 @@ export function recordedMappingProblems(checkout: string, gitDir: string): strin
 
 export function acceptanceCoverageProblems(checkout: string, gitDir: string): string[] {
   const recorded = readRecordedAcceptance(gitDir);
-  if (recorded.ids.length === 0) return [];
+  if (recorded.ids.length === 0) {
+    return existsSync(join(gitDir, "trio-acceptance.json"))
+      ? ["Fix: the recorded acceptance criteria file is unreadable or names no criterion, so journeys cannot be checked."]
+      : [];
+  }
   if (recordedBrowserApps(checkout, gitDir).length === 0) return [];
   return unmappedCriterionProblems(checkout, recorded.ids);
 }
