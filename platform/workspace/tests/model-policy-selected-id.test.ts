@@ -50,7 +50,7 @@ test("an allowed launch that selects another model records and runs the selected
     assert.equal(existsSync(recordPath), true, result.detail);
     const record = JSON.parse(readFileSync(recordPath, "utf8")) as { model?: string; modelReason?: string };
     assert.equal(record.model, "global.zai.glm-5.3");
-    assert.match(record.modelReason ?? "", /fallback to GLM 5\.3/);
+    assert.match(record.modelReason ?? "", /GLM 5\.3 first because the recorded-token estimate \$0\.44 is under \$4/);
     assert.equal(readFileSync(seen, "utf8").split("\n")[0], "global.zai.glm-5.3");
     assert.equal(process.env.TRIO_MODEL, "zai.glm-5");
   } finally {
