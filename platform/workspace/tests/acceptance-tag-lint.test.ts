@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -9,6 +8,7 @@ import { test } from "node:test";
 import { acceptanceCoverageProblems, journeyTagProblems } from "../src/journey-match.ts";
 import { attachProductGate } from "../src/product-gate.ts";
 import { ensurePlaywrightLintRules } from "../src/scaffold-prepare.ts";
+import { loadLintModule } from "./fixture-lint-modules.ts";
 
 function modules(name: string): string | undefined {
   const roots = [
@@ -61,11 +61,10 @@ test("PR 8 replay fails the acceptance tag lint and coverage checks, and a descr
 
     let lint: ((code: string) => LintMessage[]) | undefined;
     if (canLint) {
-      const require = createRequire(join(dirname(dirname(eslintPath)), "package.json"));
-      const eslint = require(eslintPath) as { Linter: new (options: { configType: string }) => LinterLike };
-      const pluginModule = require(pluginPath) as { default?: unknown; rules?: unknown };
+      const eslint = (await loadLintModule(eslintPath)) as { Linter: new (options: { configType: string }) => LinterLike };
+      const pluginModule = (await loadLintModule(pluginPath)) as { default?: unknown; rules?: unknown };
       const playwright = pluginModule.rules === undefined ? pluginModule.default : pluginModule;
-      const parserModule = require(parserPath) as { default?: unknown; parseForESLint?: unknown };
+      const parserModule = (await loadLintModule(parserPath)) as { default?: unknown; parseForESLint?: unknown };
       const parser = parserModule.parseForESLint === undefined ? parserModule.default : parserModule;
       const block = configText.slice(start + "export const trioPlaywrightLint = ".length, end + 2);
       const generated = new Function("playwright", "return (" + block + ");")(playwright) as Record<string, unknown>;

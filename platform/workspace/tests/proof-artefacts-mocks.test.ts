@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import { proofProblems } from "../src/delivery-proof.ts";
 import { journeyMockProblems } from "../src/journey-match.ts";
 import { ensurePlaywrightLintRules } from "../src/scaffold-prepare.ts";
+import { loadLintModule } from "./fixture-lint-modules.ts";
 
 function findModule(name: string): string {
   const roots = [
@@ -46,7 +46,7 @@ test("merge is refused when proof video, screenshots, or trace are missing", () 
   }
 });
 
-test("mocking routes in a proof journey fails both ESLint and the gate check", () => {
+test("mocking routes in a proof journey fails both ESLint and the gate check", async () => {
   const root = mkdtempSync(join(tmpdir(), "trio-route-mock-"));
   try {
     const extracted = spawnSync("tar", ["-xzf", join(import.meta.dirname, "fixtures/pr8-bc638e6.tar.gz"), "-C", root], { encoding: "utf8" });
@@ -76,11 +76,10 @@ test("mocking routes in a proof journey fails both ESLint and the gate check", (
     const pluginPath = findModule("eslint-plugin-playwright");
     const parserPath = findModule("@babel/eslint-parser");
     const presetPath = findModule("@babel/preset-typescript");
-    const require = createRequire(join(dirname(dirname(eslintPath)), "package.json"));
-    const eslint = require(eslintPath) as { Linter: new (options: { configType: string }) => { verify(code: string, config: unknown, options: { filename: string }): { ruleId: string | null; message: string }[] } };
-    const pluginModule = require(pluginPath) as { default?: unknown; rules?: unknown };
+    const eslint = (await loadLintModule(eslintPath)) as { Linter: new (options: { configType: string }) => { verify(code: string, config: unknown, options: { filename: string }): { ruleId: string | null; message: string }[] } };
+    const pluginModule = (await loadLintModule(pluginPath)) as { default?: unknown; rules?: unknown };
     const playwright = pluginModule.rules === undefined ? pluginModule.default : pluginModule;
-    const parserModule = require(parserPath) as { default?: unknown; parseForESLint?: unknown };
+    const parserModule = (await loadLintModule(parserPath)) as { default?: unknown; parseForESLint?: unknown };
     const parser = parserModule.parseForESLint === undefined ? parserModule.default : parserModule;
     const block = configText.slice(start + "export const trioPlaywrightLint = ".length, end + 2);
     const generated = new Function("playwright", "return (" + block + ");")(playwright) as Record<string, unknown>;
