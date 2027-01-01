@@ -667,7 +667,7 @@ async function parentCommitPassedCriteria(input: {
       const linked = linkPlaywright(parentDir);
       const config = writeConfig(runDir, parentDir, pBase);
       const args = [checkoutPlaywrightCli(parentDir, item.journey.file), "test", item.journey.file, "--config", config];
-      if (item.journey.title !== "") args.push("--grep", item.journey.title.replace(/[.*+?^${}()|[\]\\]/g, "\$&"));
+      if (item.journey.title !== "") args.push("--grep", item.journey.title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
       const ran = spawnSync(process.execPath, args, {
         cwd: parentDir,
         encoding: "utf8",
