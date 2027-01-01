@@ -2,7 +2,7 @@ import { classifyGateFailure, failureSignature, premiseReport, repeatedApproach,
 import { COST_CAP_MESSAGE, costCapReached, setCostPhase } from "./cost-control.ts";
 import { loopHealthTeamDir, recordLoopHealthAttempt } from "./loop-health.ts";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -17,6 +17,16 @@ export const OPENCODE_ATTEMPT_TIMEOUT_MS = 600_000;
 export const OPENCODE_OUTPUT_CAP = 32_000;
 const MAX_GATE_ATTEMPTS = 3;
 export const OPENCODE_EXIT_GRACE_MS = 250;
+const OPENCODE_PLUGIN_DIR = "/opt/opencode-plugin";
+
+function seedOpencodePlugin(configDir: string): void {
+  const source = (process.env.TRIO_OPENCODE_PLUGIN_DIR ?? OPENCODE_PLUGIN_DIR).trim() || OPENCODE_PLUGIN_DIR;
+  if (!existsSync(join(source, "node_modules", "@opencode-ai", "plugin"))) return;
+  for (const dest of [configDir, join(configDir, "xdg", "opencode")]) {
+    mkdirSync(dest, { recursive: true });
+    cpSync(source, dest, { recursive: true, verbatimSymlinks: true });
+  }
+}
 
 export type BuilderDriverName = "tool-loop" | "opencode";
 
@@ -318,6 +328,7 @@ export async function runOpencode(input: {
   writeFileSync(pluginPath, inLoopGatePlugin());
   config.plugin = [pluginPath];
   writeFileSync(configPath, JSON.stringify(config));
+  seedOpencodePlugin(configDir);
   const args = ["run", "--auto", "--dir", input.worktree, "--model", opencodeModel(env)];
   if (input.continuation) args.push("--continue");
   args.push(input.prompt);

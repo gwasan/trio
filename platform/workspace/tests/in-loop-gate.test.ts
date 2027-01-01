@@ -55,4 +55,6 @@ test("OpenCode is launched with only Trio's pinned config and plugin", () => {
   assert.equal(source.includes('OPENCODE_DISABLE_PROJECT_CONFIG: "1"'), true);
   assert.equal(source.includes("config.plugin = [pluginPath]"), true);
   assert.equal(source.includes("writeFileSync(pluginPath, inLoopGatePlugin())"), true);
+  assert.equal(source.includes("seedOpencodePlugin(configDir)"), true);
+  assert.equal(source.includes('join(configDir, "xdg", "opencode")'), true);
 });

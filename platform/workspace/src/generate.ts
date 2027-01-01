@@ -815,7 +815,7 @@ export function repairExternalBinSymlinks(root: string): number {
         if (idx < 0) continue;
         const suffix = absolute.slice(idx + marker.length);
         const local = join(modules, suffix);
-        if (!existsSync(local)) continue;
+        if (local === entry || !existsSync(local)) continue;
         let link = relative(dir, local);
         if (link === "") continue;
         if (!link.startsWith(".")) link = `./${link}`;
@@ -1369,6 +1369,18 @@ function appRouterDocumentProblems(
     }
   }
   return problems;
+}
+
+function linkPortalBrowserCheckers(root: string): void {
+  const sourceRoot = "/opt/playwright/node_modules";
+  if (!existsSync(join(sourceRoot, "playwright", "package.json"))) return;
+  for (const name of ["@playwright/test", "@axe-core/playwright", "playwright", "playwright-core", "axe-core"]) {
+    const source = join(sourceRoot, ...name.split("/"));
+    const target = join(root, "node_modules", ...name.split("/"));
+    if (!existsSync(join(source, "package.json")) || existsSync(target)) continue;
+    mkdirSync(dirname(target), { recursive: true });
+    symlinkSync(source, target, "dir");
+  }
 }
 
 function rememberOriginal(root: string, path: string, originals: Map<string, string | undefined>): void {
@@ -2043,6 +2055,10 @@ async function generateProductWithToolLoop(input: {
   }
   const ownershipContext = input.pathOwnership ? pathOwnershipReadOnlyContext(input.checkout, input.pathOwnership) : "";
   const siblingContracts = [prepareSiblingContracts(input.checkout, input.dataDir), ownershipContext].filter((part) => part !== "").join("\n\n");
+  const adapter = resolveStackAdapter(input.stack, input.checkout);
+  for (const file of attachProductGate(input.checkout, charterHints, adapter.id)) written.add(file);
+  linkPortalBrowserCheckers(input.checkout);
+  ensureNodeModulesIgnored(input.checkout);
   const baseline = checkoutFileSnapshot(input.checkout);
   const teamScope = loadTeamScope(input.team, [input.checkout, ...siblingScopeRoots(input.checkout, input.dataDir)], input.pathOwnership);
   const observedCalls: Call[] = [];
@@ -2076,7 +2092,6 @@ async function generateProductWithToolLoop(input: {
   };
 
   const requestedPaths = requestedFilePaths([input.title, input.plan ?? ""].join("\n"));
-  const adapter = resolveStackAdapter(input.stack, input.checkout);
   if (existsSync(join(input.checkout, "scripts/trio-product-gate.mjs"))) {
     const currentGate: [string, string][] = [
       ["scripts/trio-product-gate.mjs", productGateScript(adapter.id)],

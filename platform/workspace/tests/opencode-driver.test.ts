@@ -117,6 +117,22 @@ test("#265 repairs node_modules/.bin symlinks that point outside the checkout", 
   }
 });
 
+test("#319 keeps a package symlink that points outside the checkout", () => {
+  const root = mkdtempSync(join(tmpdir(), "trio-319-link-"));
+  const other = mkdtempSync(join(tmpdir(), "trio-319-link-src-"));
+  try {
+    mkdirSync(join(other, "node_modules/playwright"), { recursive: true });
+    writeFileSync(join(other, "node_modules/playwright/package.json"), "{\"name\":\"playwright\"}\n");
+    mkdirSync(join(root, "node_modules"), { recursive: true });
+    symlinkSync(join(other, "node_modules/playwright"), join(root, "node_modules/playwright"));
+    assert.equal(repairExternalBinSymlinks(root), 0);
+    assert.equal(readlinkSync(join(root, "node_modules/playwright")), join(other, "node_modules/playwright"));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(other, { recursive: true, force: true });
+  }
+});
+
 test("#265 repairs nested node_modules symlinks that point outside the checkout", () => {
   const root = mkdtempSync(join(tmpdir(), "trio-265-nested-"));
   const other = mkdtempSync(join(tmpdir(), "trio-265-nested-src-"));
