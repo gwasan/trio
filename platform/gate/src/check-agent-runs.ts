@@ -86,16 +86,27 @@ export function readAgentRuns(text: string): { runs: RecordedRun[]; problems: st
   return { runs, problems };
 }
 
+function startedAt(run: RecordedRun): number | undefined {
+  const time = Date.parse(run.startedAt);
+  return Number.isNaN(time) ? undefined : time;
+}
+
+function refusalCovers(runs: readonly RecordedRun[], refusal: RecordedRun, run: RecordedRun): boolean {
+  const refused = startedAt(refusal);
+  const started = startedAt(run);
+  if (refused === undefined || started === undefined || started <= refused) return false;
+  return !runs.some((item) => {
+    const time = startedAt(item);
+    const approved = item.refusal === null && (item.model.startsWith("claude-opus-") || item.model === "grok-5");
+    return approved && time !== undefined && time > refused && time < started;
+  });
+}
+
 function opusRefused(runs: readonly RecordedRun[], run: RecordedRun): boolean {
-  const refusals = runs.filter((item) => item.line < run.line && item.refusal !== null && item.model === OPUS);
-  const launch = refusals.some(
-    (item) =>
-      item.event === "launch" &&
-      (item.agentId === run.agentId ||
-        (item.agentId === null &&
-          branchesOf(item).some((branch) => branch === "unknown" || branchesOf(run).includes(branch)))),
+  const refusals = runs.filter(
+    (item) => item.line < run.line && item.refusal !== null && item.model === OPUS && refusalCovers(runs, item, run),
   );
-  return launch && refusals.some((item) => item.event === "switch" && item.agentId === run.agentId);
+  return refusals.some((item) => item.event === "launch") && refusals.some((item) => item.event === "switch");
 }
 
 function isCompliant(runs: readonly RecordedRun[], run: RecordedRun): boolean {

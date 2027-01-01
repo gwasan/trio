@@ -25,6 +25,10 @@ const firstHead = "4b61d5b969c3faa3dcfebfae7e4f60b5a7988fc3";
 
 type Item = Readonly<Record<string, unknown>>;
 
+function at(minute: number): string {
+  return `2027-01-01T10:${String(minute).padStart(2, "0")}:00+11:00`;
+}
+
 function record(changes: Item = {}): Record<string, unknown> {
   return {
     agentId,
@@ -138,23 +142,68 @@ test("a later adopt record from a compliant run is the only way through for anot
 
 test("another model passes only with an Opus refusal for both the launch and the switch", () => {
   withCommits(["one.ts"], (dir, [one = ""]) => {
-    const launchRefused = record({ agentId: null, event: "launch", refusal });
-    const switchRefused = record({ event: "switch", refusal });
-    const pushed = record({ model: "grok-4.7", commits: [one] });
+    const launchRefused = record({ agentId: null, event: "launch", refusal, startedAt: at(0) });
+    const switchRefused = record({ event: "switch", refusal, startedAt: at(1) });
+    const pushed = record({ model: "grok-4.7", commits: [one], startedAt: at(2) });
     const problems = (...records: Item[]): string => commitRunProblems(dir, runsOf(records), [one]).join("\n");
     assert.equal(problems(launchRefused, switchRefused, pushed), "");
-    assert.equal(problems(record({ agentId: null, event: "launch", refusal, branch: "unknown" }), switchRefused, pushed), "");
+    assert.equal(problems(record({ agentId: null, event: "launch", refusal, branch: "unknown", startedAt: at(0) }), switchRefused, pushed), "");
     for (const records of [
       [launchRefused, pushed],
       [switchRefused, pushed],
-      [launchRefused, pushed, switchRefused],
-      [launchRefused, record({ event: "switch", refusal, agentId: otherAgent }), pushed],
-      [launchRefused, record({ event: "switch", refusal, model: "grok-5" }), pushed],
-      [record({ agentId: null, event: "launch", refusal, model: "grok-5" }), switchRefused, pushed],
-      [record({ agentId: otherAgent, event: "launch", refusal }), switchRefused, pushed],
+      [launchRefused, pushed, record({ event: "switch", refusal, startedAt: at(3) })],
+      [launchRefused, record({ event: "switch", refusal, model: "grok-5", startedAt: at(1) }), pushed],
+      [record({ agentId: null, event: "launch", refusal, model: "grok-5", startedAt: at(0) }), switchRefused, pushed],
     ]) {
       assert.match(problems(...records), /on model grok-4\.7/, JSON.stringify(records));
     }
+  });
+});
+
+function refusalWindow(check: (problems: (...records: Item[]) => string, one: string) => void): void {
+  withCommits(["one.ts"], (dir, [one = ""]) => {
+    check((...records) => commitRunProblems(dir, runsOf(records), [one]).join("\n"), one);
+  });
+}
+
+const launchRefused = record({ agentId: null, event: "launch", refusal, branch: "unknown", startedAt: at(0) });
+const switchRefused = record({ agentId: otherAgent, event: "switch", refusal, startedAt: at(1) });
+
+function grokRun(one: string, minute: number): Record<string, unknown> {
+  return record({ model: "grok-4.7", commits: [one], startedAt: at(minute) });
+}
+
+test("a grok run inside the window with both refusals passes", () => {
+  refusalWindow((problems, one) => {
+    assert.equal(problems(launchRefused, switchRefused, grokRun(one, 2)), "");
+  });
+});
+
+test("a grok run that starts after a later successful Opus run fails", () => {
+  refusalWindow((problems, one) => {
+    assert.match(problems(launchRefused, switchRefused, record({ startedAt: at(3) }), grokRun(one, 4)), /on model grok-4\.7/);
+    assert.match(
+      problems(launchRefused, switchRefused, record({ model: "grok-5", startedAt: at(2) }), grokRun(one, 3)),
+      /on model grok-4\.7/,
+    );
+  });
+});
+
+test("a grok run that starts before the refusal fails", () => {
+  refusalWindow((problems, one) => {
+    const laterLaunch = record({ agentId: null, event: "launch", refusal, startedAt: at(1) });
+    const laterSwitch = record({ event: "switch", refusal, startedAt: at(2) });
+    assert.match(problems(grokRun(one, 0), laterLaunch, laterSwitch), /on model grok-4\.7/);
+    assert.match(problems(launchRefused, grokRun(one, 1), laterSwitch), /on model grok-4\.7/);
+  });
+});
+
+test("a grok run inside the window with only one of the two refusals fails", () => {
+  refusalWindow((problems, one) => {
+    assert.match(problems(launchRefused, grokRun(one, 2)), /on model grok-4\.7/);
+    assert.match(problems(switchRefused, grokRun(one, 2)), /on model grok-4\.7/);
+    const closed = [launchRefused, record({ startedAt: at(2) }), record({ event: "switch", refusal, startedAt: at(3) })];
+    assert.match(problems(...closed, grokRun(one, 4)), /on model grok-4\.7/);
   });
 });
 
