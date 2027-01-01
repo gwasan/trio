@@ -9,6 +9,7 @@
     "portal",
     "demo",
     "identities",
+    "pinned_model",
     "agents",
     "model_retry",
     "memory",
@@ -44,6 +45,16 @@
       "type": "array",
       "minItems": 1,
       "items": { "$ref": "#/$defs/identity" }
+    },
+    "pinned_model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "end_of_life", "end_of_life_source"],
+      "properties": {
+        "id": { "const": "global.zai.glm-5.3" },
+        "end_of_life": { "const": "2027-01-30" },
+        "end_of_life_source": { "const": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-zai-glm-5-3.html" }
+      }
     },
     "agents": {
       "type": "object",

@@ -107,7 +107,51 @@ function roleModelProblems(document: unknown, pinned: string | undefined): strin
   return problems;
 }
 
-export function pinnedModelProblems(root: string): string[] {
+const DAY_MS = 86_400_000;
+
+function utcDay(value: Date): number {
+  return Date.UTC(value.getUTCFullYear(), value.getUTCMonth(), value.getUTCDate());
+}
+
+function parseDay(value: string): number | undefined {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return undefined;
+  const year = Number(value.slice(0, 4));
+  const month = Number(value.slice(5, 7));
+  const day = Number(value.slice(8, 10));
+  const stamp = Date.UTC(year, month - 1, day);
+  const parsed = new Date(stamp);
+  if (parsed.getUTCFullYear() !== year || parsed.getUTCMonth() !== month - 1 || parsed.getUTCDate() !== day) return undefined;
+  return stamp;
+}
+
+export function pinnedModelLifecycle(root: string, today: Date = new Date()): { warnings: string[]; problems: string[] } {
+  const file = join(root, "config", "base.yaml");
+  if (!existsSync(file)) return { warnings: [], problems: [] };
+  let document: unknown;
+  try {
+    document = readYaml(file);
+  } catch {
+    return { warnings: [], problems: ["Fix: config/base.yaml could not be read for the pinned model end of life."] };
+  }
+  const pin = isRecord(document) && isRecord(document.pinned_model) ? document.pinned_model : undefined;
+  const id = pin !== undefined && typeof pin.id === "string" ? pin.id.trim() : "";
+  const end = pin !== undefined && typeof pin.end_of_life === "string" ? pin.end_of_life.trim() : "";
+  const source = pin !== undefined && typeof pin.end_of_life_source === "string" ? pin.end_of_life_source.trim() : "";
+  if (id === "" || end === "" || source === "") {
+    return { warnings: [], problems: ["Fix: config/base.yaml must record pinned_model id, end_of_life, and end_of_life_source."] };
+  }
+  const endDay = parseDay(end);
+  if (endDay === undefined) {
+    return { warnings: [], problems: ["Fix: pinned_model.end_of_life must be a date."] };
+  }
+  const days = (endDay - utcDay(today)) / DAY_MS;
+  const notice = "re-pin the builder model before " + id + " reaches end of life on " + end + ". See #311.";
+  if (days <= 14) return { warnings: [], problems: ["Fix: " + notice] };
+  if (days <= 30) return { warnings: ["Warning: " + notice], problems: [] };
+  return { warnings: [], problems: [] };
+}
+
+export function pinnedModelProblems(root: string, today: Date = new Date()): string[] {
   const problems: string[] = [];
   const roles: Array<{ role: string; ids: string[] }> = [];
   let pinned: string | undefined;
@@ -206,12 +250,15 @@ export function pinnedModelProblems(root: string): string[] {
     problems.push("Fix: the configured model id " + pinned + " is unpinned.");
   }
 
+  problems.push(...pinnedModelLifecycle(root, today).problems);
   return problems;
 }
 
 if (isDirectRun(import.meta.url)) {
   const requested = process.argv.slice(2).find((arg) => arg !== "--");
   const root = requested !== undefined && requested !== "" ? requested : repoRoot(import.meta.url);
+  const lifecycle = pinnedModelLifecycle(root);
+  for (const warning of lifecycle.warnings) console.error(warning);
   const problems = pinnedModelProblems(root);
   if (problems.length === 0) {
     console.log("pinned-model: ok");
