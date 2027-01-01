@@ -24,6 +24,7 @@ import {
 import { formatCharterContext, loadResolvedCharter, writeCharterSnapshot } from "./charter.ts";
 import { supportsToolCalling, type GateEvaluation } from "./builder-driver.ts";
 import { deliveryStampProblem } from "./gate-stamp.ts";
+import { loopHealthTeamDir, readLoopHealthRecords, recordLoopHealthAttempt } from "./loop-health.ts";
 import { COST_CAP_MESSAGE, costCapReached, setCostPhase } from "./cost-control.ts";
 import { paidAttemptLaunchFromEnvironment } from "./model-policy.ts";
 import { resolveBuilderDriver, selectBuilderDriver } from "./opencode-driver.ts";
@@ -2302,6 +2303,11 @@ async function generateProductWithToolLoop(input: {
     if (previousModel === undefined) delete process.env.TRIO_MODEL;
     else process.env.TRIO_MODEL = previousModel;
     const lastError = error instanceof Error ? error.message : "Fix: code generation failed.";
+    const healthDir = loopHealthTeamDir(input.checkout, input.teamDir);
+    if (healthDir !== undefined) {
+      const previous = readLoopHealthRecords(healthDir).at(-1)?.attempt ?? 0;
+      recordLoopHealthAttempt({ teamDir: healthDir, attempt: previous + 1, gateOk: false, aborted: true, output: lastError });
+    }
     if (credentialsUnavailable(error)) {
       return failGeneration({ ok: false, unavailable: true, detail: lastError, summary: "", files: [], testOutput: lastError });
     }
