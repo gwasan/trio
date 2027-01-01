@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, globSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, globSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 
 import { z } from "zod";
@@ -766,7 +766,46 @@ function dropStrayNpmLock(root: string, originallyPresent: boolean): void {
   if (existsSync(lock)) unlinkSync(lock);
 }
 
+function resolvesInside(root: string, entry: string): boolean {
+  try {
+    const resolved = realpathSync(entry);
+    const base = realpathSync(root);
+    return resolved === base || resolved.startsWith(base + "/");
+  } catch {
+    return false;
+  }
+}
+
+function removeExternalModuleSymlinks(root: string): void {
+  const modules = join(root, "node_modules");
+  if (!existsSync(modules)) return;
+  const removeIfExternal = (entry: string): void => {
+    try {
+      if (!lstatSync(entry).isSymbolicLink() || resolvesInside(root, entry)) return;
+      unlinkSync(entry);
+    } catch {
+      return;
+    }
+  };
+  for (const name of readdirSync(modules)) {
+    const entry = join(modules, name);
+    let stat;
+    try {
+      stat = lstatSync(entry);
+    } catch {
+      continue;
+    }
+    if (stat.isSymbolicLink()) {
+      removeIfExternal(entry);
+      continue;
+    }
+    if (!name.startsWith("@") || !stat.isDirectory()) continue;
+    for (const child of readdirSync(entry)) removeIfExternal(join(entry, child));
+  }
+}
+
 function installDependencies(root: string): { ok: boolean; out: string } {
+  removeExternalModuleSymlinks(root);
   const hadNpmLock = existsSync(join(root, "package-lock.json"));
   const bin = packageManagerBin(root);
   const args = bin === "pnpm" ? ["install", "--prod=false"] : ["install", "--include=dev", "--no-audit", "--no-fund"];
@@ -777,6 +816,7 @@ function installDependencies(root: string): { ok: boolean; out: string } {
     env: { ...childEnv(), NODE_ENV: "development" },
   });
   dropStrayNpmLock(root, hadNpmLock);
+  if (result.status === 0) linkPortalBrowserCheckers(root);
   const out = `${result.stdout ?? ""}${result.stderr ?? ""}`.trim();
   return { ok: result.status === 0, out: out === "" ? `exit ${result.status ?? "missing"}` : out };
 }

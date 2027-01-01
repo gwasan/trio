@@ -46,7 +46,7 @@ function installWrappers(): void {
   const dir = mkdtempSync(join(tmpdir(), "trio-fixture-browser-checkers-"));
   const linker = join(dir, "link.mjs");
   writeFileSync(linker, [
-    'import { existsSync, mkdirSync, realpathSync, symlinkSync } from "node:fs";',
+    'import { existsSync, lstatSync, mkdirSync, realpathSync, symlinkSync, unlinkSync } from "node:fs";',
     'import { dirname, join } from "node:path";',
     'if (process.env.TRIO_SKIP_BROWSER_CHECKERS === "1") process.exit(0);',
     'const root = process.argv[2] || process.cwd();',
@@ -56,6 +56,12 @@ function installWrappers(): void {
     '  const source = join(repoRoot, "node_modules", name);',
     '  if (!existsSync(join(source, "package.json"))) continue;',
     '  const target = join(root, "node_modules", name);',
+    '  if (process.argv[3] === "before") {',
+    '    try {',
+    '      if (lstatSync(target).isSymbolicLink() && realpathSync(target) === realpathSync(source)) unlinkSync(target);',
+    '    } catch {}',
+    '    continue;',
+    '  }',
     '  mkdirSync(dirname(target), { recursive: true });',
     '  if (existsSync(target)) continue;',
     '  try { symlinkSync(realpathSync(source), target, "dir"); } catch {}',
@@ -65,7 +71,18 @@ function installWrappers(): void {
   const call = JSON.stringify(process.execPath) + " " + JSON.stringify(linker) + ' "$PWD"';
   for (const { name, real } of binaries) {
     const path = join(dir, name);
-    writeFileSync(path, ["#!/bin/sh", JSON.stringify(real) + ' "$@"', "status=$?", call, "exit $status", ""].join("\n"));
+    writeFileSync(path, [
+      "#!/bin/sh",
+      'case "$1" in',
+      "  install|i|ci|add) " + call + " before ;;",
+      "  *) " + call + " ;;",
+      "esac",
+      JSON.stringify(real) + ' "$@"',
+      "status=$?",
+      call,
+      "exit $status",
+      "",
+    ].join("\n"));
     chmodSync(path, 0o755);
   }
   process.env.PATH = dir + delimiter + (process.env.PATH ?? "");
