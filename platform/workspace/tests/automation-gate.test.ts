@@ -31,3 +31,9 @@ test("all automation features pass at factory stage or with a dated decision rec
   const repoRoot = join(import.meta.dirname, "../../..");
   assert.deepEqual(automationGateProblems({ ...all, overrideDecisionRecord: "docs/decisions/0006-loop-health-thresholds.md" }, "low-trust", repoRoot), []);
 });
+
+test("a reviewer model is refused at low trust and allowed at high trust", () => {
+  const problems = automationGateProblems({ reviewerModel: true }, "low-trust");
+  assert.equal(problems.some((problem) => problem.includes("reviewerModel requires high-trust")), true, problems.join("\n"));
+  assert.deepEqual(automationGateProblems({ reviewerModel: true }, "high-trust"), []);
+});
