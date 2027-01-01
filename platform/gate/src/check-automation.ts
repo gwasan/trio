@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { parse } from "yaml";
@@ -17,20 +17,7 @@ export function automationConfigFrom(root: string): AutomationConfig {
 }
 
 export function loopHealthStageFor(root: string): TrustStage {
-  const candidates = [root, join(root, "data")];
-  const teams = join(root, "data", "teams");
-  if (existsSync(teams)) {
-    for (const name of readdirSync(teams).sort()) candidates.push(join(teams, name));
-  }
-  const stages: TrustStage[] = [];
-  for (const dir of candidates) {
-    if (!existsSync(join(dir, "loop-health"))) continue;
-    stages.push(summarizeLoopHealth(dir).stage);
-  }
-  if (stages.length === 0) return "low-trust";
-  if (stages.includes("low-trust")) return "low-trust";
-  if (stages.includes("high-trust")) return "high-trust";
-  return "factory";
+  return summarizeLoopHealth(root).stage;
 }
 
 export function automationCheckProblems(root: string): string[] {

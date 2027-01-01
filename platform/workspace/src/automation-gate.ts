@@ -9,6 +9,7 @@ export type AutomationConfig = {
   readonly candidates?: number;
   readonly playwrightHealer?: boolean;
   readonly criticModel?: boolean;
+  readonly reviewerModel?: boolean;
   readonly triggers?: boolean;
   readonly scheduledRuns?: boolean;
   readonly mergeQueueAutomation?: boolean;
@@ -27,15 +28,20 @@ function validOverride(repoRoot: string | undefined, recordPath: string | undefi
   return /## Date\s+\d{4}-\d{2}-\d{2}/m.test(text);
 }
 
+function enabled(value: unknown): boolean {
+  return value !== undefined && value !== null && value !== false;
+}
+
 export function automationGateProblems(config: AutomationConfig, stage: TrustStage, repoRoot?: string): string[] {
   if (validOverride(repoRoot, config.overrideDecisionRecord)) return [];
   const problems: string[] = [];
   const highTrustEnabled: string[] = [];
-  if (config.multipleCandidates === true || (typeof config.candidates === "number" && config.candidates > 1)) {
+  if (enabled(config.multipleCandidates) || (enabled(config.candidates) && !(Number(config.candidates) <= 1))) {
     highTrustEnabled.push("multipleCandidates");
   }
-  if (config.playwrightHealer === true) highTrustEnabled.push("playwrightHealer");
-  if (config.criticModel === true) highTrustEnabled.push("criticModel");
+  if (enabled(config.playwrightHealer)) highTrustEnabled.push("playwrightHealer");
+  if (enabled(config.criticModel)) highTrustEnabled.push("criticModel");
+  if (enabled(config.reviewerModel)) highTrustEnabled.push("reviewerModel");
 
   if (stage === "low-trust") {
     for (const feature of highTrustEnabled) {
@@ -44,10 +50,10 @@ export function automationGateProblems(config: AutomationConfig, stage: TrustSta
   }
 
   const factoryEnabled: string[] = [];
-  if (config.triggers === true) factoryEnabled.push("triggers");
-  if (config.scheduledRuns === true) factoryEnabled.push("scheduledRuns");
-  if (config.mergeQueueAutomation === true) factoryEnabled.push("mergeQueueAutomation");
-  if (config.autoMerge === true) factoryEnabled.push("autoMerge");
+  if (enabled(config.triggers)) factoryEnabled.push("triggers");
+  if (enabled(config.scheduledRuns)) factoryEnabled.push("scheduledRuns");
+  if (enabled(config.mergeQueueAutomation)) factoryEnabled.push("mergeQueueAutomation");
+  if (enabled(config.autoMerge)) factoryEnabled.push("autoMerge");
 
   if (stage !== "factory") {
     for (const feature of factoryEnabled) {
