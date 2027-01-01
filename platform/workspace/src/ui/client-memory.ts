@@ -15,7 +15,26 @@ function memoryParams() {
   return params.toString();
 }
 
+let memoryLoadWait = null;
+let memoryLoadKey = "";
+
 async function loadMemory() {
+  const key = memoryParams();
+  if (memoryLoadWait && memoryLoadKey === key) return memoryLoadWait;
+  const pending = loadMemoryPages();
+  memoryLoadKey = key;
+  memoryLoadWait = pending;
+  try {
+    return await pending;
+  } finally {
+    if (memoryLoadWait === pending) {
+      memoryLoadWait = null;
+      memoryLoadKey = "";
+    }
+  }
+}
+
+async function loadMemoryPages() {
   const generation = ++memoryLoadGeneration;
   const view = state.memoryView;
   const query = memoryParams();
@@ -1259,7 +1278,8 @@ async function boot() {
   await paint();
   setComposerEnabled(true);
   const source = new EventSource("/team/" + team + "/events");
-  source.onmessage = () => {
+  source.onmessage = (event) => {
+    if (event.data !== "refresh") return;
     void refreshWorkspace();
   };
 }

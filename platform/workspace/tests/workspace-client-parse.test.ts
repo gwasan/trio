@@ -16,6 +16,8 @@ test("the workspace client script parses", () => {
     const checked = spawnSync(process.execPath, ["--check", file], { encoding: "utf8" });
     assert.equal(checked.status, 0, checked.stderr);
     assert.match(source, /location\.pathname\.replace\(\/\\\/\$\/, ""\)/);
+    assert.match(source, /event\.data !== "refresh"/);
+    assert.match(source, /memoryLoadKey === key/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
