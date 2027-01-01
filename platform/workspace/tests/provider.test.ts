@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
 import { completeOrFallback, createWorkspaceProvider } from "../src/provider.ts";
@@ -106,6 +110,62 @@ test("the workspace provider falls back to the next configured model after a thr
       }
     },
   );
+});
+
+test("the workspace provider calls the policy-selected model after it was created", async () => {
+  const costDir = mkdtempSync(join(tmpdir(), "trio-provider-policy-"));
+  const database = join(costDir, "usage.db");
+  const db = new DatabaseSync(database);
+  db.exec("create table part (data text)");
+  db.prepare("insert into part(data) values (?)").run(JSON.stringify({ type: "step-finish", tokens: { input: 2_200_000, output: 150_000 } }));
+  db.close();
+  writeFileSync(join(costDir, "budget.json"), JSON.stringify({
+    attemptCapUsd: 4,
+    totalCapUsd: 42,
+    previousSpendUsd: 0,
+    inputPerMillion: 1.68,
+    outputPerMillion: 5.28,
+    database,
+    baselineRow: 0,
+  }) + "\n");
+  const calls: string[] = [];
+  const previousCost = process.env.TRIO_COST_CONTROL_DIR;
+  await withEnvAsync(
+    {
+      TRIO_PROVIDER: "bedrock",
+      TRIO_MODEL: "global.zai.glm-5.3",
+      AWS_REGION: "ap-southeast-2",
+      AWS_ACCESS_KEY_ID: "AKIDEXAMPLE",
+      AWS_SECRET_ACCESS_KEY: "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+    },
+    async () => {
+      const original = globalThis.fetch;
+      globalThis.fetch = (async (input) => {
+        calls.push(decodeURIComponent(String(input)));
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ output: { message: { content: [{ text: "policy model" }] } } }),
+        } as Response;
+      }) as typeof fetch;
+      try {
+        delete process.env.TRIO_COST_CONTROL_DIR;
+        const provider = createWorkspaceProvider();
+        assert.equal(provider?.modelId, "global.zai.glm-5.3");
+        process.env.TRIO_COST_CONTROL_DIR = costDir;
+        assert.equal(provider?.modelId, "global.moonshotai.kimi-k3");
+        const reply = await provider?.complete({ message: "Say hello" });
+        assert.equal(reply, "policy model");
+        assert.equal(calls.some((url) => url.includes("global.moonshotai.kimi-k3")), true);
+        assert.equal(calls.some((url) => url.includes("global.zai.glm-5.3")), false);
+      } finally {
+        globalThis.fetch = original;
+        if (previousCost === undefined) delete process.env.TRIO_COST_CONTROL_DIR;
+        else process.env.TRIO_COST_CONTROL_DIR = previousCost;
+      }
+    },
+  );
+  rmSync(costDir, { recursive: true, force: true });
 });
 
 async function withEnvAsync(values: Record<string, string | undefined>, body: () => Promise<void>): Promise<void> {
