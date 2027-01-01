@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "additionalProperties": false,
-  "required": ["agentId", "branch", "issues", "event", "model", "effort", "startedAt", "startedBy", "refusal"],
+  "required": ["agentId", "branch", "issues", "event", "model", "effort", "startedAt", "startedBy", "refusal", "commits"],
   "properties": {
     "agentId": { "type": ["string", "null"], "pattern": "^(bc-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|unknown)$" },
     "branch": {
@@ -17,7 +17,7 @@
         { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "integer", "minimum": 1 } }
       ]
     },
-    "event": { "enum": ["launch", "follow-up", "switch"] },
+    "event": { "enum": ["launch", "follow-up", "switch", "adopt", "unknown"] },
     "model": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$" },
     "effort": { "enum": ["none", "minimal", "low", "medium", "high", "xhigh", "max", "unknown"] },
     "startedAt": {
@@ -30,11 +30,36 @@
       "minLength": 1,
       "not": { "type": "string", "pattern": "^(unknown$|A steer only adds context)" }
     },
+    "commits": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/sha" } },
+    "adopts": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/sha" } },
+    "verdicts": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/sha" },
+      "additionalProperties": { "type": "string", "pattern": "^[^\\n]*\\S[^\\n]*$" }
+    },
     "note": { "type": "string", "minLength": 1 }
   },
-  "if": { "properties": { "agentId": { "type": "null" } } },
-  "then": { "properties": { "event": { "const": "launch" }, "refusal": { "type": "string" } } },
+  "allOf": [
+    {
+      "if": { "properties": { "agentId": { "type": "null" } } },
+      "then": { "properties": { "event": { "const": "launch" }, "refusal": { "type": "string" } } }
+    },
+    {
+      "if": { "properties": { "refusal": { "type": "string" } } },
+      "then": { "properties": { "commits": { "maxItems": 0 } } }
+    },
+    {
+      "if": { "properties": { "event": { "const": "unknown" } } },
+      "then": { "properties": { "model": { "const": "unknown" } } }
+    },
+    {
+      "if": { "properties": { "event": { "const": "adopt" } } },
+      "then": { "required": ["adopts", "verdicts"], "properties": { "refusal": { "type": "null" } } },
+      "else": { "properties": { "adopts": false, "verdicts": false } }
+    }
+  ],
   "$defs": {
+    "sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
     "branch": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$" }
   }
 }

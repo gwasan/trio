@@ -1,8 +1,10 @@
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { Ajv2020 } from "ajv/dist/2020.js";
 
+import { commitsInRange, commitTouchesCode } from "./check-attribution.ts";
 import { isDirectRun } from "./is-main.ts";
 import { headRef } from "./pr-diff.ts";
 import { repoRoot } from "./repo-root.ts";
@@ -14,10 +16,13 @@ const ALLOWED_MODELS: readonly string[] = [OPUS, "grok-5"];
 type AgentRun = {
   readonly agentId: string | null;
   readonly branch: string | readonly string[];
-  readonly event: "launch" | "follow-up" | "switch";
+  readonly event: "launch" | "follow-up" | "switch" | "adopt" | "unknown";
   readonly model: string;
   readonly startedAt: string;
   readonly refusal: string | null;
+  readonly commits: readonly string[];
+  readonly adopts?: readonly string[];
+  readonly verdicts?: Readonly<Record<string, string>>;
 };
 
 export type RecordedRun = AgentRun & { readonly line: number };
@@ -37,6 +42,7 @@ export function readAgentRuns(text: string): { runs: RecordedRun[]; problems: st
   const runs: RecordedRun[] = [];
   const problems: string[] = [];
   const latestStart = new Map<string, number>();
+  const tracedAt = new Map<string, number>();
   const body = text.replace(/\n$/, "");
   if (body === "") return { runs, problems: [`Fix: ${RECORD_FILE} has no run records.`] };
   for (const [index, source] of body.split("\n").entries()) {
@@ -67,63 +73,104 @@ export function readAgentRuns(text: string): { runs: RecordedRun[]; problems: st
         latestStart.set(branch, started);
       }
     }
+    for (const sha of value.commits) {
+      const earlier = tracedAt.get(sha);
+      if (earlier !== undefined) problems.push(`${where} lists commit ${sha}, which line ${earlier} already lists.`);
+      tracedAt.set(sha, line);
+    }
+    if ([...(value.adopts ?? [])].sort().join() !== Object.keys(value.verdicts ?? {}).sort().join()) {
+      problems.push(`${where} needs exactly one verdict for each adopted commit.`);
+    }
     runs.push({ ...value, line });
   }
   return { runs, problems };
 }
 
-export function latestRun(runs: readonly RecordedRun[], branch: string): RecordedRun | undefined {
-  return runs.filter((run) => run.refusal === null && branchesOf(run).includes(branch)).at(-1);
-}
-
-function opusRefused(runs: readonly RecordedRun[], branch: string, latest: RecordedRun): boolean {
-  const refusals = runs.filter((run) => run.line < latest.line && run.refusal !== null && run.model === OPUS);
+function opusRefused(runs: readonly RecordedRun[], run: RecordedRun): boolean {
+  const refusals = runs.filter((item) => item.line < run.line && item.refusal !== null && item.model === OPUS);
   const launch = refusals.some(
-    (run) =>
-      run.event === "launch" && (run.agentId === latest.agentId || (run.agentId === null && branchesOf(run).includes(branch))),
+    (item) =>
+      item.event === "launch" &&
+      (item.agentId === run.agentId ||
+        (item.agentId === null && branchesOf(item).some((branch) => branchesOf(run).includes(branch)))),
   );
-  return launch && refusals.some((run) => run.event === "switch" && run.agentId === latest.agentId);
+  return launch && refusals.some((item) => item.event === "switch" && item.agentId === run.agentId);
 }
 
-export function branchRunProblems(runs: readonly RecordedRun[], branch: string): string[] {
-  const latest = latestRun(runs, branch);
-  if (latest === undefined) return [`Fix: cloud-agent branch ${branch} has no run record in ${RECORD_FILE}.`];
-  if (ALLOWED_MODELS.includes(latest.model) || opusRefused(runs, branch, latest)) return [];
-  return [
-    `Fix: the latest run on ${branch} (${RECORD_FILE} line ${latest.line}) used ${latest.model}. Use ${ALLOWED_MODELS.join(" or ")}, or record the exact Opus refusal for both the launch and the model switch.`,
-  ];
+function isCompliant(runs: readonly RecordedRun[], run: RecordedRun): boolean {
+  return run.refusal === null && (ALLOWED_MODELS.includes(run.model) || opusRefused(runs, run));
 }
 
-function parseArgs(argv: readonly string[]): { branch?: string; asOf?: number } {
-  const parsed: { branch?: string; asOf?: number } = {};
-  for (let index = 0; index < argv.length; index += 2) {
-    const name = argv[index];
-    const value = argv[index + 1];
-    if (name === "--branch" && value !== undefined && value !== "") parsed.branch = value;
-    else if (name === "--as-of" && value !== undefined && !Number.isNaN(Date.parse(value))) parsed.asOf = Date.parse(value);
-    else throw new Error("Fix: use --branch NAME and --as-of ISO-8601-TIME.");
+export function commitRunProblems(root: string, runs: readonly RecordedRun[], shas: readonly string[]): string[] {
+  const problems: string[] = [];
+  for (const sha of shas) {
+    if (!commitTouchesCode(root, sha)) continue;
+    const traced = runs.find((run) => run.commits.includes(sha));
+    if (traced !== undefined && isCompliant(runs, traced)) continue;
+    const adopted = runs.some(
+      (run) => run.line > (traced?.line ?? 0) && run.adopts?.includes(sha) === true && isCompliant(runs, run),
+    );
+    if (adopted) continue;
+    const reason =
+      traced === undefined
+        ? `traces to no run in ${RECORD_FILE}`
+        : `traces to a run on model ${traced.model} (${RECORD_FILE} line ${traced.line})`;
+    problems.push(
+      `Fix: commit ${sha} ${reason}. Record the ${ALLOWED_MODELS.join(" or ")} run that pushed it, or have such a run review and adopt it.`,
+    );
   }
-  return parsed;
+  return problems;
+}
+
+function git(root: string, args: readonly string[]): string {
+  const result = spawnSync("git", ["-C", root, ...args], { encoding: "utf8" });
+  if (result.status !== 0) throw new Error(`Fix: git ${args[0]} failed. The agent run check fails closed.`);
+  return result.stdout.trim();
+}
+
+function nearestBase(root: string): string {
+  const names = git(root, ["for-each-ref", "--format=%(refname:lstrip=3)", "refs/remotes/origin"]).split("\n");
+  const bases = names
+    .filter((name) => name === "main" || (/^v\d/.test(name) && !isCloudAgentBranch(name)))
+    .map((name) => ({ name, ahead: Number(git(root, ["rev-list", "--count", `origin/${name}..HEAD`])) }))
+    .sort((left, right) => left.ahead - right.ahead);
+  const nearest = bases[0];
+  if (nearest === undefined) throw new Error("Fix: no base branch was found. Pass --range A..B.");
+  return `origin/${nearest.name}`;
+}
+
+function pullRequestRange(root: string): string {
+  const base = (process.env.BASE_SHA ?? "").trim();
+  const head = (process.env.HEAD_SHA ?? "").trim();
+  return `${base === "" ? nearestBase(root) : base}..${head === "" ? "HEAD" : head}`;
+}
+
+function parseRange(argv: readonly string[]): string | undefined {
+  if (argv.length === 0) return undefined;
+  const [name, value] = argv;
+  if (argv.length !== 2 || name !== "--range" || value === undefined || !value.includes("..")) {
+    throw new Error("Fix: use --range A..B.");
+  }
+  return value;
 }
 
 function main(): void {
   const root = repoRoot(import.meta.url);
-  const args = parseArgs(process.argv.slice(2));
+  const requested = parseRange(process.argv.slice(2));
   const file = join(root, RECORD_FILE);
   if (!existsSync(file)) throw new Error(`Fix: ${RECORD_FILE} is missing.`);
   const read = readAgentRuns(readFileSync(file, "utf8"));
   if (read.problems.length > 0) throw new Error(read.problems.join("\n"));
-  const branch = args.branch ?? headRef(root, process.env);
-  if (!isCloudAgentBranch(branch)) {
+  const branch = headRef(root, process.env);
+  if (requested === undefined && !isCloudAgentBranch(branch)) {
     console.log(`agent-runs: ok (${branch} is not a cloud-agent branch)`);
     return;
   }
-  const { asOf } = args;
-  const runs = asOf === undefined ? read.runs : read.runs.filter((run) => Date.parse(run.startedAt) <= asOf);
-  const problems = branchRunProblems(runs, branch);
+  const range = requested ?? pullRequestRange(root);
+  const commits = commitsInRange(root, range);
+  const problems = commitRunProblems(root, read.runs, commits);
   if (problems.length > 0) throw new Error(problems.join("\n"));
-  const latest = latestRun(runs, branch);
-  console.log(`agent-runs: ok (${branch}, line ${latest?.line}, ${latest?.model})`);
+  console.log(`agent-runs: ok (${commits.length} commits in ${range})`);
 }
 
 if (isDirectRun(import.meta.url)) {

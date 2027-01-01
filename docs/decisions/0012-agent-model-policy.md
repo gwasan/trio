@@ -1,4 +1,4 @@
-# Engineering agent model policy is checked against a run record
+# Every engineering commit traces to a run on an approved model
 
 ## Status
 
@@ -10,23 +10,27 @@ Accepted
 
 ## Context
 
-Engineering cloud agents are meant to run on an approved model. The choice was kept in chat and in memory. On 2027-01-01 a launch on the approved model was refused, and four agents then started on another model. No refusal of a later switch to the approved model was recorded, and nothing in the repository showed the difference.
+Engineering cloud agents are meant to run on an approved model. The choice was kept in chat and in memory. On 2027-01-01 a launch on the approved model was refused, and four agents then started on another model. No refusal of a later switch to the approved model was recorded, and nothing in the repository showed the difference. Checking only the latest run on a branch would hide that earlier work once an approved model took over.
 
 ## Decision
 
-Every cloud-agent run has one line in docs/agent-runs.jsonl. config/schema/agent-runs.schema.json defines the fields. Records are appended in order, and a field that is not known is the string unknown. A refused attempt is its own line with the exact refusal text, and it does not count as a run.
+Every cloud-agent run has one line in docs/agent-runs.jsonl, and config/schema/agent-runs.schema.json defines the fields. Records are appended in order. A field that is not known is the string unknown. A refused attempt is its own line with the exact refusal text and no commits.
 
-A pull request from a branch named v*-cloud* fails when that branch has no run record, or when its latest run used a model other than claude-opus-5-6 or grok-5. An unknown model fails. The one exception needs two recorded refusals of claude-opus-5-6 before that run: one for the launch and one for the model switch on the same agent. A launch refused before an agent exists has a null agentId and counts for the branch it names.
+Each record lists the full hashes of the commits that run pushed. A commit belongs to at most one record. When the run that pushed a commit is not clear, the commit goes in a record with the event unknown and the model unknown.
+
+On a pull request from a branch named v*-cloud*, every commit from base to head must trace to a compliant run. A compliant run used claude-opus-5-6 or grok-5. A run on another model is compliant only when two refusals of claude-opus-5-6 are recorded before it: one for the launch and one for the model switch on the same agent. A launch refused before an agent exists has a null agentId and counts for the branch it names.
+
+The only other way through is a later record with the event adopt, written by a compliant run. It names the full hash of each commit that run reviewed, with a one-line verdict for each. Commits that change only docs/ or recorded fixtures are exempt, by the same rule as decision 0010.
 
 A steering message that cannot change the model is a limit of steering. It is a note, not a refusal.
 
 ## Evidence
 
-The record is backfilled with the runs of 2027-01-01. All their times are approximate. They come from the operator's log, except the last run, which uses the timestamp of the message that started it. Replaying the record as of 14:25 +11:00 fails all four branches, because the latest run with a known start time used grok-4.7 and no switch refusal is recorded. A replay leaves out runs whose start time is unknown. The later run on claude-opus-5-6 passes.
+The record is backfilled with the runs of 2027-01-01. All their start times are approximate. They come from the operator's log, except where a note says otherwise. Commits are matched to runs by commit time, branch, and author where those are clear. Before any adopt record, the range bdbe463..4b61d5b fails and names f27f6bf and f6a5cdd, which trace to runs on grok-4.7.
 
 ## Consequences
 
-The attribution job in CI and the local gate both run platform/gate/src/check-agent-runs.ts. A new cloud-agent branch needs its run record before its pull request can pass. Only the latest run is judged, so earlier work on another model passes once an approved model has taken over the branch. The record is written by the people and agents it describes, so review still has to compare it with the run itself.
+The attribution job in CI and the local gate both run platform/gate/src/check-agent-runs.ts. Without a configured base, the local gate uses the nearest release branch. A commit cannot contain its own hash, so a run records its code commits in a later commit that changes only docs/. Rebasing or cherry-picking changes the hash, and the new commit needs its own record. A merge commit that brings in code is a commit like any other. The record is written by the people and agents it describes, so review still has to compare it with the run itself.
 
 ## Supersedes
 
