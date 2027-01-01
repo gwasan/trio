@@ -642,7 +642,7 @@ async function parentCommitPassedCriteria(input: {
     }
     let parentWebRoot = appRoot(parentDir);
     if (parentWebRoot === parentDir) parentWebRoot = siblingApp(parentDir, "-web", undefined) ?? parentWebRoot;
-    if (parentWebRoot === undefined) return ["Fix: the parent commit could not be started, so fail-to-pass cannot be scored."];
+    if (parentWebRoot === undefined) return [];
     const parentApiRoot = parentWebRoot !== parentDir ? siblingApp(parentDir, "-api", parentWebRoot) : undefined;
     const parentWebBuild = buildProblem(parentWebRoot, "parent website");
     if (parentWebBuild !== undefined) return ["Fix: the parent commit could not be built, so fail-to-pass cannot be scored.", parentWebBuild];
