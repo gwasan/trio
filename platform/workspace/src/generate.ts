@@ -2246,7 +2246,11 @@ async function generateProductWithToolLoop(input: {
     return failGeneration({ ok: false, unavailable: false, detail: launch.reason, summary: "", files: [], testOutput: "" });
   }
   const previousModelReason = process.env.TRIO_MODEL_REASON;
-  if (launch !== undefined && launch.allowed) process.env.TRIO_MODEL_REASON = launch.reason;
+  const previousModel = process.env.TRIO_MODEL;
+  if (launch !== undefined && launch.allowed) {
+    process.env.TRIO_MODEL = launch.model;
+    process.env.TRIO_MODEL_REASON = launch.reason;
+  }
   const previousTeamDir = process.env.TRIO_TEAM_DIR;
   try {
     if (input.teamDir !== undefined && input.teamDir !== "") process.env.TRIO_TEAM_DIR = input.teamDir;
@@ -2268,6 +2272,8 @@ async function generateProductWithToolLoop(input: {
     else process.env.TRIO_TEAM_DIR = previousTeamDir;
     if (previousModelReason === undefined) delete process.env.TRIO_MODEL_REASON;
     else process.env.TRIO_MODEL_REASON = previousModelReason;
+    if (previousModel === undefined) delete process.env.TRIO_MODEL;
+    else process.env.TRIO_MODEL = previousModel;
     if (result.ok) {
       setCostPhase("delivering", input.checkout);
       const files = [...written].sort();
@@ -2293,6 +2299,8 @@ async function generateProductWithToolLoop(input: {
     else process.env.TRIO_TEAM_DIR = previousTeamDir;
     if (previousModelReason === undefined) delete process.env.TRIO_MODEL_REASON;
     else process.env.TRIO_MODEL_REASON = previousModelReason;
+    if (previousModel === undefined) delete process.env.TRIO_MODEL;
+    else process.env.TRIO_MODEL = previousModel;
     const lastError = error instanceof Error ? error.message : "Fix: code generation failed.";
     if (credentialsUnavailable(error)) {
       return failGeneration({ ok: false, unavailable: true, detail: lastError, summary: "", files: [], testOutput: lastError });
