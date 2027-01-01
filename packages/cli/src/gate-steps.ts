@@ -25,6 +25,11 @@ export const gateSteps: readonly GateStep[] = [
     command: "node",
     args: ["--experimental-strip-types", "platform/gate/src/check-attribution.ts"],
   },
+  {
+    name: "agent-runs",
+    command: "node",
+    args: ["--experimental-strip-types", "platform/gate/src/check-agent-runs.ts"],
+  },
   { name: "imports", command: "node", args: ["--experimental-strip-types", "platform/gate/src/check-dynamic.ts"] },
   { name: "typecheck", command: "pnpm", args: ["typecheck"] },
   { name: "boundaries", command: "pnpm", args: ["boundaries"] },
