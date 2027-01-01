@@ -37,3 +37,10 @@ test("a reviewer model is refused at low trust and allowed at high trust", () =>
   assert.equal(problems.some((problem) => problem.includes("reviewerModel requires high-trust")), true, problems.join("\n"));
   assert.deepEqual(automationGateProblems({ reviewerModel: true }, "high-trust"), []);
 });
+
+test("a feature switched on with a value other than true is still refused at low trust", () => {
+  const config = { autoMerge: "yes", triggers: ["push"], scheduledRuns: { cron: "0 0 * * *" }, criticModel: "example-model", candidates: "3", reviewerModel: false } as unknown as Parameters<typeof automationGateProblems>[0];
+  const problems = automationGateProblems(config, "low-trust").join("\n");
+  for (const feature of ["autoMerge", "triggers", "scheduledRuns", "criticModel", "multipleCandidates"]) assert.match(problems, new RegExp("feature " + feature + " requires"));
+  assert.doesNotMatch(problems, /reviewerModel/);
+});
