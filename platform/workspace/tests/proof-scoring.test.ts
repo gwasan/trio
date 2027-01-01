@@ -28,11 +28,14 @@ function writeApp(checkout: string, heading: string): void {
   ].join("\n"));
 }
 
-function product(options: { baseHeading: string; headHeading: string; existingPasses: boolean; journeyPasses: boolean; journeyTitle?: string }): { teamDir: string; commit: string } {
+function product(options: { baseHeading: string; headHeading: string; existingPasses: boolean; journeyPasses: boolean; journeyTitle?: string; parentBuildFails?: boolean }): { teamDir: string; commit: string } {
   const teamDir = mkdtempSync(join(tmpdir(), "trio-scoring-"));
   const checkout = join(teamDir, "checkout", "example__web");
   mkdirSync(join(checkout, "tests"), { recursive: true });
   writeApp(checkout, options.baseHeading);
+  if (options.parentBuildFails === true) {
+    writeFileSync(join(checkout, "package.json"), JSON.stringify({ name: "web", private: true, type: "module", scripts: { start: "node server.mjs", build: "node -e \"process.exit(1)\"" } }));
+  }
   writeFileSync(join(checkout, "playwright.config.mjs"), "export default {}\n");
   writeFileSync(join(checkout, "tests", "existing.spec.ts"), [
     "import { expect, test } from '@playwright/test';",
@@ -48,6 +51,9 @@ function product(options: { baseHeading: string; headHeading: string; existingPa
   git(checkout, ["add", "."]);
   git(checkout, ["commit", "-q", "-m", "base"]);
   writeApp(checkout, options.headHeading);
+  if (options.parentBuildFails === true) {
+    writeFileSync(join(checkout, "package.json"), JSON.stringify({ name: "web", private: true, type: "module", scripts: { start: "node server.mjs", build: "node -e \"process.exit(0)\"" } }));
+  }
   writeFileSync(join(checkout, "tests", "journey.spec.ts"), [
     "import { expect, test } from '@playwright/test';",
     "test('" + (options.journeyTitle ?? "home page shows Ready") + "', { tag: '@AC1' }, async ({ page }) => {",
@@ -119,6 +125,17 @@ test("proof rejects a journey that already passes on the parent commit when its 
     assert.equal(result.ok, false, result.detail);
     assert.equal(result.manifest?.scoring?.failToPass.ok, false, JSON.stringify(result.manifest?.scoring));
     assert.match(result.detail, /already passed on the parent commit: AC1/);
+  } finally {
+    rmSync(built.teamDir, { recursive: true, force: true });
+  }
+});
+
+test("proof refuses a journey when the parent commit cannot be built", async () => {
+  const built = product({ baseHeading: "Ready", headHeading: "Ready", existingPasses: true, journeyPasses: true, parentBuildFails: true });
+  try {
+    const result = await captureDeliveryProof({ teamDir: built.teamDir, commit: built.commit, criteria: ["AC1"], repos: [repo] });
+    assert.equal(result.ok, false, result.detail);
+    assert.match(result.detail, /Fix: the parent commit could not be built/);
   } finally {
     rmSync(built.teamDir, { recursive: true, force: true });
   }
