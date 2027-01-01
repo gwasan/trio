@@ -75,12 +75,11 @@ export function commitTouchesCode(root: string, sha: string): boolean {
 function overrideAllows(root: string, sha: string): boolean {
   const dir = join(root, "docs", "decisions");
   if (!existsSync(dir)) return false;
-  const short = sha.slice(0, 7);
   for (const name of readdirSync(dir)) {
     if (!/^\d{4}-.+\.md$/.test(name)) continue;
     const text = readFileSync(join(dir, name), "utf8");
     if (!/^## Date\s*$/m.test(text)) continue;
-    if (text.includes("Attribution override: " + sha) || text.includes("Attribution override: " + short)) return true;
+    if (text.includes("Attribution override: " + sha)) return true;
   }
   return false;
 }
@@ -120,6 +119,23 @@ export function commitsInRange(root: string, range: string): string[] {
   return listed.out.split("\n").map((line) => line.trim()).filter((line) => line !== "");
 }
 
+function defaultRange(root: string): string | undefined {
+  const head = resolveCommit(root, "HEAD");
+  if (head === undefined) return undefined;
+  for (const baseRef of ["origin/main", "main"]) {
+    const base = resolveCommit(root, baseRef);
+    if (base !== undefined) return base + ".." + head;
+  }
+  return undefined;
+}
+
+function checkRoot(): string {
+  const cwd = process.cwd();
+  const inside = git(cwd, ["rev-parse", "--is-inside-work-tree"]);
+  if (inside.ok && inside.out === "true") return cwd;
+  return repoRoot(import.meta.url);
+}
+
 function parseArgs(argv: readonly string[]): { commits: string[]; range?: string } {
   const commits: string[] = [];
   let range: string | undefined;
@@ -146,21 +162,28 @@ function parseArgs(argv: readonly string[]): { commits: string[]; range?: string
 
 if (isDirectRun(import.meta.url)) {
   try {
-    const root = repoRoot(import.meta.url);
+    const root = checkRoot();
+    const configRoot = existsSync(join(root, "config", "cloud-agent-identities.json"))
+      ? root
+      : repoRoot(import.meta.url);
     const parsed = parseArgs(process.argv.slice(2));
     const commits = [...parsed.commits];
     if (parsed.range !== undefined) commits.push(...commitsInRange(root, parsed.range));
     if (commits.length === 0) {
-      const base = (process.env.BASE_SHA ?? "").trim();
-      const head = (process.env.HEAD_SHA ?? process.env.GITHUB_SHA ?? "").trim();
+      const base = (process.env.TRIO_ATTRIBUTION_BASE ?? process.env.BASE_SHA ?? "").trim();
+      const head = (process.env.TRIO_ATTRIBUTION_HEAD ?? process.env.HEAD_SHA ?? process.env.GITHUB_SHA ?? "").trim();
       if (base !== "" && head !== "") commits.push(...commitsInRange(root, base + ".." + head));
-      else if (head !== "") commits.push(head);
+      else if (head !== "" && base === "") commits.push(head);
+      else {
+        const range = defaultRange(root);
+        if (range !== undefined) commits.push(...commitsInRange(root, range));
+      }
     }
     if (commits.length === 0) {
       console.error("Fix: pass --commit SHA, --range A..B, or set BASE_SHA and HEAD_SHA.");
       process.exit(1);
     }
-    const problems = attributionProblems(root, commits);
+    const problems = attributionProblems(root, commits, configRoot);
     if (problems.length > 0) {
       for (const problem of problems) console.error(problem);
       process.exit(1);

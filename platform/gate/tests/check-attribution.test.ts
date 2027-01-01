@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { gateSteps } from "../../../packages/cli/src/gate-steps.ts";
 import { attributionProblems, commitTouchesCode } from "../src/check-attribution.ts";
 import { repoRoot } from "../src/repo-root.ts";
 
@@ -28,14 +29,40 @@ function git(cwd: string, args: readonly string[], env: NodeJS.ProcessEnv = {}):
   return String(result.stdout ?? "").trim();
 }
 
-test("hand-authored code commits from real history fail the attribution check", () => {
-  for (const sha of ["53cff5031a72e9d032a5f656514be305769e965a", "bdbe463d0cf3d3c0ed58e34b7db0b044fd84443d"]) {
-    const problems = attributionProblems(root, [sha]);
-    assert.equal(problems.length > 0, true, sha + " " + problems.join("\n"));
-    assert.equal(problems.some((line) => line.includes(sha.slice(0, 7))), true, problems.join("\n"));
-    const ran = run(["--commit", sha]);
+test("pre-rule commits from main to bdbe463 are named in the dated override and the range check passes", () => {
+  const listed = spawnSync("git", ["rev-list", "--reverse", "origin/main..bdbe463"], { cwd: root, encoding: "utf8" });
+  assert.equal(listed.status, 0, listed.stderr);
+  const shas = String(listed.stdout ?? "").trim().split("\n").filter(Boolean);
+  assert.equal(shas.length, 54, shas.join("\n"));
+  for (const sha of shas) {
+    assert.equal(sha.length, 40, sha);
+    assert.deepEqual(attributionProblems(root, [sha]), [], sha);
+  }
+  const base = git(root, ["rev-parse", "origin/main"]);
+  const head = git(root, ["rev-parse", "HEAD"]);
+  const ranged = run(["--range", base + ".." + head]);
+  assert.equal(ranged.status, 0, ranged.output);
+  assert.match(ranged.output, /attribution: ok/);
+});
+
+test("a new hand-authored code commit still fails the attribution check", () => {
+  const dir = mkdtempSync(join(tmpdir(), "trio-attr-hand-"));
+  try {
+    git(dir, ["init", "-q", "-b", "main"]);
+    git(dir, ["config", "user.name", "Local Writer"]);
+    git(dir, ["config", "user.email", "local@example.com"]);
+    writeFileSync(join(dir, "engine.ts"), "export const n = 1;\n");
+    git(dir, ["add", "engine.ts"]);
+    git(dir, ["commit", "-q", "-m", "hand authored"]);
+    const sha = git(dir, ["rev-parse", "HEAD"]);
+    const problems = attributionProblems(dir, [sha], root);
+    assert.equal(problems.length > 0, true, problems.join("\n"));
+    assert.match(problems.join("\n"), /lacks cloud-agent attribution/);
+    const ran = run(["--commit", sha], dir);
     assert.equal(ran.status, 1, ran.output);
     assert.match(ran.output, /lacks cloud-agent attribution/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
@@ -47,6 +74,80 @@ test("cloud-agent authored commits and squash merges with the agent trailer pass
   assert.match(authored.output, /attribution: ok/);
   const squash = run(["--commit", "2fedafd"]);
   assert.equal(squash.status, 0, squash.output);
+});
+
+test("a commit that touches both docs and code is not exempt", () => {
+  const dir = mkdtempSync(join(tmpdir(), "trio-attr-mixed-"));
+  try {
+    git(dir, ["init", "-q", "-b", "main"]);
+    git(dir, ["config", "user.name", "Local Writer"]);
+    git(dir, ["config", "user.email", "local@example.com"]);
+    mkdirSync(join(dir, "docs"), { recursive: true });
+    writeFileSync(join(dir, "docs", "note.md"), "note\n");
+    writeFileSync(join(dir, "engine.ts"), "export const n = 1;\n");
+    git(dir, ["add", "docs/note.md", "engine.ts"]);
+    git(dir, ["commit", "-q", "-m", "docs and code"]);
+    const sha = git(dir, ["rev-parse", "HEAD"]);
+    assert.equal(commitTouchesCode(dir, sha), true);
+    const problems = attributionProblems(dir, [sha], root);
+    assert.equal(problems.length > 0, true, problems.join("\n"));
+    assert.match(problems.join("\n"), /lacks cloud-agent attribution/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the local gate runs the attribution check over a configurable base to head range", () => {
+  assert.equal(
+    gateSteps.some((step) => step.name === "attribution" && step.args.includes("platform/gate/src/check-attribution.ts")),
+    true,
+  );
+  const base = git(root, ["rev-parse", "origin/main"]);
+  const head = git(root, ["rev-parse", "HEAD"]);
+  const passed = spawnSync(process.execPath, ["--experimental-strip-types", script], {
+    cwd: root,
+    encoding: "utf8",
+    env: { ...process.env, BASE_SHA: base, HEAD_SHA: head },
+  });
+  const passedOut = String(passed.stdout ?? "") + String(passed.stderr ?? "");
+  assert.equal(passed.status, 0, passedOut);
+  assert.match(passedOut, /attribution: ok/);
+  const overridden = spawnSync(process.execPath, ["--experimental-strip-types", script], {
+    cwd: root,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      TRIO_ATTRIBUTION_BASE: "53cff5031a72e9d032a5f656514be305769e965a^",
+      TRIO_ATTRIBUTION_HEAD: "53cff5031a72e9d032a5f656514be305769e965a",
+    },
+  });
+  const overriddenOut = String(overridden.stdout ?? "") + String(overridden.stderr ?? "");
+  assert.equal(overridden.status, 0, overriddenOut);
+  const dir = mkdtempSync(join(tmpdir(), "trio-attr-gate-"));
+  try {
+    git(dir, ["init", "-q", "-b", "main"]);
+    git(dir, ["config", "user.name", "Local Writer"]);
+    git(dir, ["config", "user.email", "local@example.com"]);
+    mkdirSync(join(dir, "docs"), { recursive: true });
+    writeFileSync(join(dir, "docs", "note.md"), "note\n");
+    git(dir, ["add", "docs/note.md"]);
+    git(dir, ["commit", "-q", "-m", "docs only"]);
+    const rangeBase = git(dir, ["rev-parse", "HEAD"]);
+    writeFileSync(join(dir, "engine.ts"), "export const n = 1;\n");
+    git(dir, ["add", "engine.ts"]);
+    git(dir, ["commit", "-q", "-m", "hand authored"]);
+    const rangeHead = git(dir, ["rev-parse", "HEAD"]);
+    const refused = spawnSync(process.execPath, ["--experimental-strip-types", script], {
+      cwd: dir,
+      encoding: "utf8",
+      env: { ...process.env, BASE_SHA: rangeBase, HEAD_SHA: rangeHead },
+    });
+    const refusedOut = String(refused.stdout ?? "") + String(refused.stderr ?? "");
+    assert.equal(refused.status, 1, refusedOut);
+    assert.match(refusedOut, /lacks cloud-agent attribution/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("a docs-only commit does not require cloud-agent attribution", () => {

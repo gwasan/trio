@@ -14,7 +14,7 @@ Engine changes to this repository are written by cloud coding agents. Human and 
 
 ## Decision
 
-Every commit that touches code must carry a cloud-agent identity. The accepted signal is the commit author name and email, or a Co-authored-by trailer with that same name and email. Those identities live in config/cloud-agent-identities.json. The current cloud coding agent authors commits as Cursor Agent <cursoragent@cursor.com>. Squash merges keep a human author and add Co-authored-by: Cursor Agent <cursoragent@cursor.com>, which the check accepts. Commits that change only docs/ or recorded fixtures do not need that attribution. An override needs a dated decision record that contains Attribution override: followed by the commit hash and the reason. Engine development uses cloud coding agents. Product building goes only through Trio team chats.
+Every commit that touches code must carry a cloud-agent identity. The accepted signal is the commit author name and email, or a Co-authored-by trailer with that same name and email. Those identities live in config/cloud-agent-identities.json. The current cloud coding agent authors commits as Cursor Agent <cursoragent@cursor.com>. Squash merges keep a human author and add Co-authored-by: Cursor Agent <cursoragent@cursor.com>, which the check accepts. Commits that change only docs/ or recorded fixtures do not need that attribution. An override needs a dated decision record that contains Attribution override: followed by the full 40-character commit hash and the reason. Short hashes, date cutoffs, and wildcards are not accepted. Engine development uses cloud coding agents. Product building goes only through Trio team chats.
 
 ## Evidence
 
