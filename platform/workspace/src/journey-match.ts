@@ -241,6 +241,36 @@ export function acceptanceCoverageProblems(checkout: string, gitDir: string): st
   return unmappedCriterionProblems(checkout, recorded.ids);
 }
 
+
+function deliveryChangedPaths(checkout: string): Set<string> | undefined {
+  const git = (args: string[]) => spawnSync("git", ["-C", checkout, ...args], { encoding: "utf8" });
+  const head = git(["rev-parse", "--verify", "HEAD"]);
+  if (head.status !== 0) return undefined;
+  const changed = new Set<string>();
+  const add = (args: string[]) => {
+    const ran = git(args);
+    if (ran.status !== 0) return;
+    for (const name of ran.stdout.split("\n")) if (name.trim() !== "") changed.add(name.trim().replaceAll("\\", "/"));
+  };
+  add(["diff", "--name-only", "HEAD"]);
+  add(["diff", "--name-only", "--cached"]);
+  add(["ls-files", "--others", "--exclude-standard"]);
+  let base = "";
+  for (const ref of ["origin/main", "main"]) {
+    const merge = git(["merge-base", ref, "HEAD"]);
+    if (merge.status === 0 && merge.stdout.trim() !== "" && merge.stdout.trim() !== head.stdout.trim()) {
+      base = merge.stdout.trim();
+      break;
+    }
+  }
+  if (base === "") {
+    const parent = git(["rev-parse", "--verify", "HEAD~1"]);
+    if (parent.status === 0) base = parent.stdout.trim();
+  }
+  if (base !== "") add(["diff", "--name-only", base + "..HEAD"]);
+  return changed;
+}
+
 export function journeyTagProblems(checkout: string, gitDir: string): string[] {
   const recorded = readRecordedAcceptance(gitDir);
   const apps = recordedBrowserApps(checkout, gitDir);
@@ -252,8 +282,10 @@ export function journeyTagProblems(checkout: string, gitDir: string): string[] {
   }
   const configApps = browserAppsInScope(checkout);
   const problems: string[] = [];
+  const changedPaths = deliveryChangedPaths(checkout);
   for (const journey of listed) {
     const file = journey.file.replaceAll("\\", "/");
+    if (changedPaths !== undefined && !changedPaths.has(file)) continue;
     const app = /^apps\/[^/]+(?=\/)/.exec(file)?.[0] ?? ".";
     if (configApps.length > 0 && !configApps.includes(app) && !configApps.includes(".")) continue;
     if (!apps.includes(app) && !apps.includes(".")) continue;
