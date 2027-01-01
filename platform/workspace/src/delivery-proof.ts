@@ -605,7 +605,7 @@ async function parentCommitPassedCriteria(input: {
   const added = spawnSync("git", ["-C", input.checkout, "worktree", "add", "--detach", parentDir, base], { encoding: "utf8" });
   if (added.status !== 0) {
     rmSync(tempRoot, { recursive: true, force: true });
-    return [];
+    return ["Fix: the parent commit could not be checked out, so fail-to-pass cannot be scored."];
   }
   let parentWebChild: ChildProcess | undefined;
   let parentApiChild: ChildProcess | undefined;
@@ -642,11 +642,13 @@ async function parentCommitPassedCriteria(input: {
     }
     let parentWebRoot = appRoot(parentDir);
     if (parentWebRoot === parentDir) parentWebRoot = siblingApp(parentDir, "-web", undefined) ?? parentWebRoot;
-    if (parentWebRoot === undefined) return [];
+    if (parentWebRoot === undefined) return ["Fix: the parent commit could not be started, so fail-to-pass cannot be scored."];
     const parentApiRoot = parentWebRoot !== parentDir ? siblingApp(parentDir, "-api", parentWebRoot) : undefined;
-    if (buildProblem(parentWebRoot, "parent website") !== undefined) return [];
+    const parentWebBuild = buildProblem(parentWebRoot, "parent website");
+    if (parentWebBuild !== undefined) return ["Fix: the parent commit could not be built, so fail-to-pass cannot be scored.", parentWebBuild];
     if (parentApiRoot !== undefined && packageRoot(parentApiRoot) !== packageRoot(parentWebRoot)) {
-      if (buildProblem(parentApiRoot, "parent data service") !== undefined) return [];
+      const parentApiBuild = buildProblem(parentApiRoot, "parent data service");
+      if (parentApiBuild !== undefined) return ["Fix: the parent commit could not be built, so fail-to-pass cannot be scored.", parentApiBuild];
     }
     const pWebPort = await freePort();
     const pApiPort = parentApiRoot === undefined ? undefined : await freePort();
@@ -658,7 +660,7 @@ async function parentCommitPassedCriteria(input: {
       await waitFor(pApiBase + "/health", 45_000);
     }
     const webReady = await waitFor(pBase + "/", 60_000);
-    if (!webReady) return [];
+    if (!webReady) return ["Fix: the parent commit could not be started, so fail-to-pass cannot be scored."];
     const byCriterion = new Map<string, boolean[]>();
     for (const [index, item] of input.journeys.entries()) {
       if (item.journey === undefined) continue;
