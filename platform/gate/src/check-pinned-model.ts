@@ -139,6 +139,40 @@ export function pinnedModelProblems(root: string): string[] {
     }
   }
 
+  const spikeFile = join(root, "spikes", "runtime", "config", "base.yaml");
+  if (existsSync(spikeFile)) {
+    try {
+      roles.push(...collectAgentRoles(readYaml(spikeFile), "spikes.runtime.agents."));
+    } catch {
+      problems.push("Fix: spikes/runtime/config/base.yaml could not be read for the pinned model check.");
+    }
+  }
+
+  const templateFile = join(root, "template", "app", "trio.config.yaml");
+  if (existsSync(templateFile)) {
+    try {
+      const fromModels = pinnedFromModels(readYaml(templateFile));
+      for (const problem of fromModels.problems) problems.push(problem.replace("models", "template/app/trio.config.yaml models"));
+      if (pinned !== undefined && fromModels.pinned !== undefined && fromModels.pinned !== pinned) {
+        problems.push("Fix: template/app/trio.config.yaml lists " + fromModels.pinned + ", which is not the pinned model id " + pinned + ".");
+      }
+    } catch {
+      problems.push("Fix: template/app/trio.config.yaml could not be read for the pinned model check.");
+    }
+  }
+
+  const helmFile = join(root, "deploy", "helm", "trio", "values.yaml");
+  if (existsSync(helmFile)) {
+    try {
+      const helm = readYaml(helmFile);
+      const model = isRecord(helm) && isRecord(helm.provider) && typeof helm.provider.model === "string" ? helm.provider.model.trim() : "";
+      if (model === "") problems.push("Fix: deploy/helm/trio/values.yaml does not name a pinned model id.");
+      else roles.push({ role: "deploy/helm/trio/values.yaml provider.model", ids: [model] });
+    } catch {
+      problems.push("Fix: deploy/helm/trio/values.yaml could not be read for the pinned model check.");
+    }
+  }
+
   const teamsDir = join(root, "config", "teams");
   if (existsSync(teamsDir)) {
     for (const team of readdirSync(teamsDir).sort()) {
@@ -163,7 +197,9 @@ export function pinnedModelProblems(root: string): string[] {
   }
 
   for (const entry of roles) {
-    problems.push(...roleProblem(entry.role, entry.ids, pinned));
+    for (const problem of roleProblem(entry.role, entry.ids, pinned)) {
+      problems.push(problem.includes("pinned model id") || pinned === undefined ? problem : problem.replace(/\.$/, " " + pinned + "."));
+    }
   }
 
   if (pinned !== undefined && !isPinnedModelId(pinned)) {

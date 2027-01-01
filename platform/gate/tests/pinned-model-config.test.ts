@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -110,5 +110,37 @@ test("a team overlay may repeat the pinned id and may not name another model", (
     const problems = withFile(overlay(rungs), overlayProblems);
     assert.equal(problems.length, 1, problems.join("\n"));
     assert.match(problems[0] ?? "", /model_ladders\.engineer/);
+  }
+});
+
+test("the spike runtime config and the Helm model use the same pinned id", () => {
+  const spike = parse(readFileSync(join(root, "spikes/runtime/config/base.yaml"), "utf8")) as {
+    agents: Record<string, { model_ladder: Rung[] }>;
+    bedrock: { prices: Record<string, { input_per_million: number; output_per_million: number }> };
+  };
+  for (const role of ROLES) assert.deepEqual(spike.agents[role]?.model_ladder, [pinnedRung], role);
+  assert.deepEqual(spike.bedrock.prices[PINNED], { input_per_million: 1.68, output_per_million: 5.28 });
+  const helm = parse(readFileSync(join(root, "deploy/helm/trio/values.yaml"), "utf8")) as { provider: { model: string } };
+  assert.equal(helm.provider.model, PINNED);
+  assert.deepEqual(pinnedModelProblems(root), []);
+});
+
+test("the pinned model check fails when the spike runtime config names another model", () => {
+  const dir = createTempDir("trio-pinned-spike-");
+  try {
+    mkdirSync(join(dir, "config"), { recursive: true });
+    mkdirSync(join(dir, "spikes/runtime/config"), { recursive: true });
+    cpSync(join(root, "trio.config.yaml"), join(dir, "trio.config.yaml"));
+    cpSync(join(root, "config/base.yaml"), join(dir, "config/base.yaml"));
+    writeFileSync(
+      join(dir, "spikes/runtime/config/base.yaml"),
+      "agents:\n  engineer:\n    model_ladder:\n      - provider: bedrock\n        name: " + OVERRIDE + "\n",
+    );
+    const problems = pinnedModelProblems(dir);
+    assert.equal(problems.length > 0, true, problems.join("\n"));
+    assert.match(problems.join("\n"), /spikes\.runtime\.agents\.engineer/);
+    assert.match(problems.join("\n"), /global\.zai\.glm-5\.3/);
+  } finally {
+    deleteTempDir(dir);
   }
 });
