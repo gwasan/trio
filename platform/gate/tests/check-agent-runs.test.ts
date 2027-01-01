@@ -263,9 +263,11 @@ test("the command reads the pull request range and fails closed on bad input", (
   const refused = run([], { HEAD_REF: branch, BASE_SHA: before, HEAD_SHA: release });
   assert.equal(refused.status, 1, refused.output);
   assert.match(refused.output, new RegExp(`commit ${release} traces to no run`));
-  const other = run([], { HEAD_REF: "main", BASE_SHA: before, HEAD_SHA: release });
-  assert.equal(other.status, 0, other.output);
-  assert.match(other.output, /main is not a cloud-agent branch/);
+  for (const head of ["main", "v0.5.11"]) {
+    const other = run([], { HEAD_REF: head, BASE_SHA: before, HEAD_SHA: release });
+    assert.equal(other.status, 1, other.output);
+    assert.match(other.output, new RegExp(`commit ${release} traces to no run`));
+  }
   assert.equal(run(["--range", `${before}..${release}`], { HEAD_REF: "main" }).status, 1);
   const empty = run(["--range", `${release}..${release}`]);
   assert.equal(empty.status, 0, empty.output);
@@ -294,3 +296,12 @@ test("the local gate and the one attribution job both run the check", () => {
   });
   for (const item of job?.steps ?? []) if (item.uses !== undefined) assert.match(item.uses, /@[0-9a-f]{40}$/);
 });
+
+test("a pull request from any branch is checked commit by commit", () => {
+  const traced = run([], { HEAD_REF: "v0.5.11", BASE_SHA: release, HEAD_SHA: firstHead });
+  assert.equal(traced.status, 0, traced.output);
+  assert.match(traced.output, /agent-runs: ok \(5 commits/);
+  const adopted = run([], { HEAD_REF: "main", BASE_SHA: "bdbe463d0cf3d3c0ed58e34b7db0b044fd84443d", HEAD_SHA: "HEAD" });
+  assert.equal(adopted.status, 0, adopted.output);
+});
+

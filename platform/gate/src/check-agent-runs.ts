@@ -6,7 +6,6 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 
 import { commitsInRange, commitTouchesCode } from "./check-attribution.ts";
 import { isDirectRun } from "./is-main.ts";
-import { headRef } from "./pr-diff.ts";
 import { repoRoot } from "./repo-root.ts";
 
 const RECORD_FILE = "docs/agent-runs.jsonl";
@@ -173,11 +172,6 @@ function main(): void {
   if (!existsSync(file)) throw new Error(`Fix: ${RECORD_FILE} is missing.`);
   const read = readAgentRuns(readFileSync(file, "utf8"));
   if (read.problems.length > 0) throw new Error(read.problems.join("\n"));
-  const branch = headRef(root, process.env);
-  if (requested === undefined && !isCloudAgentBranch(branch)) {
-    console.log(`agent-runs: ok (${branch} is not a cloud-agent branch)`);
-    return;
-  }
   const range = requested ?? pullRequestRange(root);
   const commits = commitsInRange(root, range);
   const problems = commitRunProblems(root, read.runs, commits);
