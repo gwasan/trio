@@ -124,3 +124,23 @@ test("a models list with two ids fails because the pin is not a single model", (
     deleteTempDir(root);
   }
 });
+
+test("a role with no model ladder fails the check", () => {
+  const root = createTempDir("trio-pinned-missing-");
+  try {
+    writePinnedRepo(root);
+    writeFileSync(join(root, "config", "base.yaml"), [
+      "agents:",
+      "  chief_of_staff:",
+      "    model_ladder:",
+      "      - provider: bedrock",
+      "        name: " + PINNED,
+      "  engineer:",
+      "    framework: openhands",
+      "",
+    ].join("\n"));
+    assert.deepEqual(pinnedModelProblems(root), ["Fix: role agents.engineer does not resolve to a pinned model id."]);
+  } finally {
+    deleteTempDir(root);
+  }
+});

@@ -57,8 +57,7 @@ function collectAgentRoles(document: unknown, prefix: string): Array<{ role: str
   if (agents !== undefined) {
     for (const [role, agent] of Object.entries(agents)) {
       if (!isRecord(agent)) continue;
-      const names = ladderNames(agent.model_ladder);
-      if (names !== undefined) found.push({ role: prefix + role, ids: names });
+      found.push({ role: prefix + role, ids: ladderNames(agent.model_ladder) ?? [] });
       const fallback = ladderNames(agent.fallback);
       if (fallback !== undefined && fallback.length > 0) found.push({ role: prefix + role + ".fallback", ids: fallback });
     }
@@ -66,8 +65,7 @@ function collectAgentRoles(document: unknown, prefix: string): Array<{ role: str
   const ladders = isRecord(document.model_ladders) ? document.model_ladders : undefined;
   if (ladders !== undefined) {
     for (const [role, ladder] of Object.entries(ladders)) {
-      const names = ladderNames(ladder);
-      if (names !== undefined) found.push({ role: prefix + "model_ladders." + role, ids: names });
+      found.push({ role: prefix + "model_ladders." + role, ids: ladderNames(ladder) ?? [] });
     }
   }
   return found;
