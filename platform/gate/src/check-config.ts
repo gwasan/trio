@@ -35,11 +35,7 @@ import { approvedTeams } from "./teams.ts";
 
 const overlayKeys = new Set(["team", "extra_checks", "tools", "model_ladders", "stack", "targetRepos"]);
 
-const defaultLadder = [
-  "openai.gpt-oss-20b-1:0",
-  "qwen.qwen3-coder-30b-a3b-v1:0",
-  "openai.gpt-oss-120b-1:0",
-] as const;
+const defaultLadder = ["global.zai.glm-5.3"] as const;
 
 export function checkJsonschemaBin(root: string): string {
   const local = join(root, ".venv/bin/check-jsonschema");
@@ -244,6 +240,9 @@ function ruleText(message: string, patterns: readonly string[], pointer = ""): s
   if (message.includes("Additional properties are not allowed")) return "must not include an unknown key";
   if (message.includes("less than or equal to the minimum")) return "must be greater than its minimum";
   if (message.includes("less than the minimum")) return "must be at least its minimum";
+  if (message.includes("is too long") && (pointer.includes("model_ladder") || pointer.includes("model_ladders"))) {
+    return "lists more than one model. Use only the pinned model id global.zai.glm-5.3";
+  }
   const required = /^'([^']*)' is a required property$/.exec(message);
   if (required?.[1] !== undefined && /^[A-Za-z0-9_.:-]+$/.test(required[1])) return `is missing ${required[1]}`;
   return "does not match its schema";
@@ -331,7 +330,7 @@ export function overlayProblems(file: string): string[] {
             path: `model_ladders.${agent}`,
             line: pos.line,
             column: pos.column,
-            rule: "an overlay may not reorder the ladder",
+            rule: "an overlay may not reorder the ladder. Use only the pinned model id global.zai.glm-5.3",
           }),
         );
       }

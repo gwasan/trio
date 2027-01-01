@@ -17,11 +17,7 @@ test("loads the spike configuration: Sydney, fake Bedrock, retry limit 2, per-ag
   assert.equal(payments.retryLimit, 2);
   assert.equal(payments.webhookSecretEnv, "TRIO_GITHUB_WEBHOOK_SECRET");
   assert.equal(payments.agents.chief_of_staff.framework, "google-adk");
-  const approved = [
-    "openai.gpt-oss-20b-1:0",
-    "qwen.qwen3-coder-30b-a3b-v1:0",
-    "openai.gpt-oss-120b-1:0",
-  ];
+  const approved = ["global.zai.glm-5.3"];
   assert.deepEqual(payments.agents.chief_of_staff.modelLadder.map((rung) => rung.name), approved);
   assert.deepEqual(payments.agents.engineer.modelLadder.map((rung) => rung.name), approved);
   assert.deepEqual(payments.agents.tester.modelLadder.map((rung) => rung.name), approved);
@@ -211,22 +207,19 @@ github: { webhook_secret: env:TRIO_GITHUB_WEBHOOK_SECRET }
   );
 });
 
-test("the spec gives every agent the approved ladder and allows the 480b id only as an overlay", () => {
+test("the spec gives every agent the one pinned model", () => {
   const spec = readFileSync(
     fileURLToPath(new URL("../../../../specs/platform/2026-12-16-prototype-design.md", import.meta.url)),
     "utf8",
   );
   const section7 = spec.split("## 8.")[0]?.split("## 7.")[1] ?? "";
   const section14 = spec.split("## 15.")[0]?.split("## 14.")[1] ?? "";
-  assert.match(
-    section7,
-    /Every agent uses the approved ladder: `openai\.gpt-oss-20b-1:0`, then `qwen\.qwen3-coder-30b-a3b-v1:0`, then `openai\.gpt-oss-120b-1:0`\./,
-  );
-  assert.match(
-    section14,
-    /Every agent uses one approved ladder, cheapest first: `openai\.gpt-oss-20b-1:0`, then `qwen\.qwen3-coder-30b-a3b-v1:0`, then `openai\.gpt-oss-120b-1:0`\./,
-  );
+  assert.match(section7, /Every agent uses the one pinned model `global\.zai\.glm-5\.3`\./);
+  assert.match(section14, /Every agent uses the one pinned model `global\.zai\.glm-5\.3`\./);
   for (const section of [section7, section14]) {
-    assert.match(section, /qwen\.qwen3-coder-480b-a35b-v1:0` is allowed only as an overlay/);
+    assert.match(section, /fallback is not written to configuration|It is not written to configuration/);
+    assert.equal(section.includes("openai.gpt-oss-20b-1:0"), false);
+    assert.equal(section.includes("qwen.qwen3-coder-30b-a3b-v1:0"), false);
+    assert.equal(section.includes("openai.gpt-oss-120b-1:0"), false);
   }
 });

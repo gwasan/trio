@@ -39,8 +39,8 @@ test("paid attempt launch estimates cost from recorded tokens, refuses over the 
     const allowed = paidAttemptLaunchFromEnvironment();
     assert.equal(allowed?.allowed, true, JSON.stringify(allowed));
     if (allowed?.allowed) {
-      assert.equal(allowed.model, "zai.glm-5");
-      assert.match(allowed.reason, /GLM 5/);
+      assert.equal(allowed.model, "global.zai.glm-5.3");
+      assert.match(allowed.reason, /GLM 5\.3/);
     }
 
     process.env.TRIO_COST_CONTROL_DIR = huge;
@@ -49,11 +49,11 @@ test("paid attempt launch estimates cost from recorded tokens, refuses over the 
     assert.match(refused?.reason ?? "", /exceeds cap/);
 
     process.env.TRIO_COST_CONTROL_DIR = small;
-    process.env.TRIO_PREVIOUS_MODEL = "zai.glm-5";
+    process.env.TRIO_PREVIOUS_MODEL = "global.zai.glm-5.3";
     process.env.TRIO_PREVIOUS_FAILURE_KIND = "model";
     const fallback = paidAttemptLaunchFromEnvironment();
     assert.equal(fallback?.allowed, true, JSON.stringify(fallback));
-    if (fallback?.allowed) assert.equal(fallback.model, "global.zai.glm-5.3");
+    if (fallback?.allowed) assert.equal(fallback.model, "global.moonshotai.kimi-k3");
 
     process.env.TRIO_SAME_PREMISE_FAILURES = "2";
     const stopped = paidAttemptLaunchFromEnvironment();

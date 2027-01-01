@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { parse } from "yaml";
 
 import type { BuilderDriver, BuilderRunInput, BuilderRunResult } from "./builder-driver.ts";
+import { paidAttemptLaunchFromEnvironment } from "./model-policy.ts";
 import { toolLoopDriver } from "./tool-loop-driver.ts";
 
 export const OPENCODE_ATTEMPT_TIMEOUT_MS = 600_000;
@@ -62,10 +63,21 @@ export function resolveBuilderDriver(
   return installed ? "opencode" : "tool-loop";
 }
 
+function bareOpencodeModel(id: string): string {
+  return id.replace(/^amazon-bedrock\//, "").replace(/^trio-openai\//, "");
+}
+
 export function opencodeModel(env: NodeJS.ProcessEnv = process.env): string {
+  const launch = paidAttemptLaunchFromEnvironment(env);
+  const selected = launch !== undefined && launch.allowed ? launch.model : "";
   const override = (env.TRIO_OPENCODE_MODEL ?? "").trim();
-  if (override !== "") return override;
-  const model = (env.TRIO_MODEL ?? "").split(",")[0]?.trim() ?? "";
+  if (override !== "") {
+    if (selected !== "" && bareOpencodeModel(override) !== selected) {
+      throw new Error("Fix: TRIO_OPENCODE_MODEL must be the policy-selected model " + selected + ".");
+    }
+    return override;
+  }
+  const model = selected !== "" ? selected : ((env.TRIO_MODEL ?? "").split(",")[0]?.trim() ?? "");
   const provider = (env.TRIO_PROVIDER ?? "").trim();
   if (provider === "openai-compatible" || provider === "litellm" || provider === "portkey") {
     return model.includes("/") ? model : `trio-openai/${model}`;
@@ -449,6 +461,16 @@ export function createOpencodeDriver(
         if (costCapReached()) {
           if (started) return { ok: false, attempts: attempt - 1, notes, lastFailure: COST_CAP_MESSAGE + "\n" + lastFailure, toolTurns: attempt - 1 };
           const gate = await input.evaluateGates(attempt);
+          const healthDir = loopHealthTeamDir(input.worktree, process.env.TRIO_TEAM_DIR);
+          if (healthDir !== undefined) {
+            recordLoopHealthAttempt({
+              teamDir: healthDir,
+              attempt,
+              gateOk: false,
+              aborted: true,
+              output: gate.ok ? COST_CAP_MESSAGE : COST_CAP_MESSAGE + "\n" + gate.output,
+            });
+          }
           return { ok: gate.ok, attempts: 0, notes, lastFailure: gate.ok ? "" : COST_CAP_MESSAGE + "\n" + gate.output, toolTurns: 0 };
         }
         setCostPhase("builder", input.worktree);

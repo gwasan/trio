@@ -119,7 +119,7 @@ test("the checked-in deploy shape stays a t4g.medium and the five demo teams", (
   assert.deepEqual(config.teams, teams);
   const inputs = readStackInputs(readFileSync(join(root, "trio.config.yaml"), "utf8"));
   assert.deepEqual(inputs.teams, teams);
-  assert.equal(inputs.models[0], "openai.gpt-oss-20b-1:0");
+  assert.deepEqual(inputs.models, ["global.zai.glm-5.3"]);
   const template = readStackInputs(readFileSync(join(root, "template/app/trio.config.yaml"), "utf8"));
   assert.deepEqual(template.teams, []);
   assert.deepEqual(
