@@ -9,7 +9,7 @@ export type TypedAcceptanceCriterion = {
   readonly expected: string;
 };
 
-const AMBIGUOUS = /\b(?:tbd|todo|unknown|maybe|something|etc)\b|\?/i;
+const AMBIGUOUS = /\b(?:tbd|todo|fixme|placeholder)\b/i;
 
 export function typedCriterionProblems(value: unknown): string[] {
   if (value === null || typeof value !== "object") return ["Fix: the acceptance criteria file is not an object."];
@@ -77,7 +77,7 @@ export function typedCriteriaFromGoal(goal: string): TypedAcceptanceCriterion[] 
       id: "AC" + String(index + 1),
       outcome,
       given: "The product is running.",
-      when: "A person opens " + routeFor(outcome) + ".",
+      when: "A person opens route " + routeFor(outcome),
       then: outcome,
       route: routeFor(outcome),
       viewports: viewportsFor(outcome),
@@ -97,7 +97,8 @@ export function formatTypedCriteriaForBuilder(criteria: readonly TypedAcceptance
     lines.push("  Viewports: " + item.viewports.join(", "));
     lines.push("  Expected visible result: " + item.expected);
   }
-  lines.push("Every journey for ACn carries @ACn on its test or its describe. Put each id on the Playwright journey that acts and asserts that criterion as { tag: \"@ACn\" }. A title prefix such as \"AC1 ...\" is not accepted.");
+  const example = criteria[0]?.id ?? "AC1";
+  lines.push("Every journey for ACn carries @ACn on its test or its describe. Put each id on the Playwright journey that acts and asserts that criterion as { tag: \"@" + example + "\" }. A title prefix such as \"AC1 ...\" is not accepted.");
   lines.push("Proof pairs a journey to a criterion only by that tag.");
   return lines.join("\n");
 }

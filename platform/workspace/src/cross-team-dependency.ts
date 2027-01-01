@@ -770,6 +770,7 @@ export function crossTeamDependencies(input: {
   }
   for (const match of text.matchAll(/(?:\b(GET|POST|PUT|PATCH|DELETE)\s+)?(\/[a-z0-9\-_/{}:.]+)/gi)) {
     const path = match[2]!.replace(/[.,;:]+$/, "");
+    if (path === "" || path === "/") continue;
     const method = (match[1] ?? "GET").toUpperCase();
     const slash = (match.index ?? 0) + match[0].indexOf(path);
     const before = slash > 0 ? text[slash - 1]! : "";

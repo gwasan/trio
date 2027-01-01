@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -49,12 +49,17 @@ test("a PR 6 fixture with @AC1 on every describe passes lint, the builder gate, 
     const extracted = spawnSync("tar", ["-xzf", join(import.meta.dirname, "fixtures/pr6-c5c71d0.tar.gz"), "--strip-components=1", "-C", checkout], { encoding: "utf8" });
     assert.equal(extracted.status, 0, extracted.stderr);
 
-    for (const rel of ["node_modules", "apps/truecontact-web/node_modules", "apps/truecontact-api/node_modules", "packages/eslint-config/node_modules"]) {
+    for (const rel of ["node_modules", "apps/truecontact-web/node_modules", "apps/truecontact-api/node_modules", "packages/eslint-config/node_modules", "packages/truecontact-contracts/node_modules", "packages/ui/node_modules"]) {
       const source = join(modulesRoot, rel);
       const target = join(checkout, rel);
       if (!existsSync(source) || existsSync(target)) continue;
       mkdirSync(dirname(target), { recursive: true });
-      cpSync(source, target, { recursive: true });
+      cpSync(source, target, { recursive: true, verbatimSymlinks: true });
+    }
+    for (const app of ["apps/truecontact-web", "apps/truecontact-api"]) {
+      const linkDir = join(checkout, app, "node_modules/@repo");
+      const linkPath = join(linkDir, "truecontact-contracts");
+      if (existsSync(linkDir) && !existsSync(linkPath)) symlinkSync("../../../../packages/truecontact-contracts", linkPath);
     }
 
     const file = join(checkout, "apps/truecontact-web/tests/home.spec.ts");
@@ -72,6 +77,8 @@ test("a PR 6 fixture with @AC1 on every describe passes lint, the builder gate, 
     assert.equal(spawnSync("git", ["-C", checkout, "config", "user.email", "proof@example.com"]).status, 0);
     assert.equal(spawnSync("git", ["-C", checkout, "config", "user.name", "Proof"]).status, 0);
     writeFileSync(join(checkout, ".git", "trio-acceptance.json"), JSON.stringify({ ids: ["AC1"], browserRequired: true }) + "\n");
+    const wsFile = join(checkout, "pnpm-workspace.yaml");
+    if (existsSync(wsFile)) writeFileSync(wsFile, readFileSync(wsFile, "utf8").trimEnd() + "\nverifyDepsBeforeRun: false\n");
     ensurePlaywrightLintRules(checkout);
     attachProductGate(checkout, "turborepo");
 
@@ -105,10 +112,10 @@ test("a PR 6 fixture with @AC1 on every describe passes lint, the builder gate, 
     assert.deepEqual(acceptanceCoverageProblems(checkout, join(checkout, ".git")), []);
     assert.deepEqual(journeyTagProblems(checkout, join(checkout, ".git")), []);
 
-    const env = { ...process.env, CI: "true" };
+    const env: NodeJS.ProcessEnv = { ...process.env, npm_config_verify_deps_before_run: "false", PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN: "false" };
     delete env.NODE_TEST_CONTEXT;
     delete env.TRIO_EVALUATOR;
-    const gate = spawnSync("pnpm", ["run", "gate"], { cwd: checkout, encoding: "utf8", env, timeout: 300000 });
+    const gate = spawnSync(process.execPath, ["scripts/trio-product-gate.mjs"], { cwd: checkout, encoding: "utf8", env, timeout: 300000 });
     const gateOutput = String(gate.stdout ?? "") + String(gate.stderr ?? "");
     assert.equal(gate.status, 0, gateOutput.slice(-3000));
 

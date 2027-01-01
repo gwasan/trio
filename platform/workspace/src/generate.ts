@@ -2089,7 +2089,8 @@ async function generateProductWithToolLoop(input: {
       }
     }
   }
-  if (isTurboAppsMonorepo(input.checkout) && browserAppsInScope(input.checkout).length > 0) {
+  const canEditLintConfig = input.pathOwnership === undefined || input.pathOwnership === null || pathOwnershipProblems(input.checkout, ["packages/eslint-config/next.js"], input.pathOwnership.team).length === 0;
+  if (canEditLintConfig && isTurboAppsMonorepo(input.checkout) && browserAppsInScope(input.checkout).length > 0) {
     const lintDirs = existsSync(join(input.checkout, "packages")) ? readdirSync(join(input.checkout, "packages")) : [];
     for (const name of lintDirs) {
       for (const file of ["package.json", "base.js", "next.js"]) {

@@ -200,7 +200,7 @@ test("#286 platform shell plan stays in scope and each context team receives and
                 path: "apps/web/tests/" + team + "/journey.spec.ts",
                 content:
                   'import { expect, test } from "@playwright/test";\n' +
-                  'test("' + team + ' page renders", async ({ page }) => {\n' +
+                  'test("' + team + ' page renders", { tag: "@AC1" }, async ({ page }) => {\n' +
                   '  await page.goto("/' + team + '");\n' +
                   '  await expect(page.getByRole("heading", { name: "' + team + ' page" })).toBeVisible();\n' +
                   "});\n",
@@ -394,7 +394,7 @@ test("#286 unrelated delivery does not close pending incoming cross-team request
             {
               path: "apps/web/tests/alpha/journey.spec.ts",
               content:
-                'import { expect, test } from "@playwright/test";\ntest("alpha", async ({ page }) => {\n  await page.goto("/alpha");\n  await expect(page.getByRole("heading", { name: "Alpha" })).toBeVisible();\n});\n',
+                'import { expect, test } from "@playwright/test";\ntest("alpha", { tag: "@AC1" }, async ({ page }) => {\n  await page.goto("/alpha");\n  await expect(page.getByRole("heading", { name: "Alpha" })).toBeVisible();\n});\n',
             },
           ],
         ],

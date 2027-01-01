@@ -128,6 +128,8 @@ test("PR 8 replay fails the acceptance tag lint and coverage checks, and a descr
       mkdirSync(evidence, { recursive: true });
       writeFileSync(join(evidence, "pr8-before.txt"), format("PR 8 replay bc638e69e40e, before", beforeLint, beforeCoverage, beforeTags));
       writeFileSync(join(evidence, "pr8-after.txt"), format("PR 8 fixed fixture with describe-level @AC1, after", afterLint, afterCoverage, afterTags));
+      const smokeLint = lint?.('const { test } = require("@playwright/test");\ntest("unrelated", { tag: "@smoke" }, () => {});\n');
+      writeFileSync(join(evidence, "smoke-tag-fail.txt"), format("@smoke-only test against brief AC ids [AC1]", smokeLint, [], []));
     }
 
     attachProductGate(checkout, "turborepo");
