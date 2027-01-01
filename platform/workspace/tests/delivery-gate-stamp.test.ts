@@ -8,8 +8,10 @@ import { generateProduct, verifyGeneratedProduct } from "../src/generate.ts";
 import { DELIVERY_STAMP_REFUSAL, deliveryStampProblem, readGateStamp, worktreeTreeHash, writeGateStamp } from "../src/gate-stamp.ts";
 import { applyReplay, command, fixtureDir, removeClone } from "../../../scripts/replay-builder.ts";
 import { createSixthBaseline } from "../../../scripts/replay-sixth-builder.ts";
+import { recordedCheckout, recordedCommits } from "./recorded-baseline.ts";
+import "./fixture-browser-checkers.ts";
 
-const baseline = process.env.TRIO_REPLAY_BASELINE ?? "/workspace/trio-v052-work/e2e-single/premise/prepared10";
+const baseline = recordedCheckout(recordedCommits.prepared10, true);
 const provider: ModelProvider = {
   id: "openai-compatible",
   modelId: "stub-engineer",
@@ -50,9 +52,7 @@ async function runBuilder(checkout: string, mode: "refuse" | "allow") {
   }
 }
 
-const skip = existsSync(baseline) ? false : "Set TRIO_REPLAY_BASELINE to a product monorepo.";
 before(() => {
-  if (skip) return;
   dir = createSixthBaseline(baseline);
   command(dir, "git", ["checkout", "-q", "-B", "trio/test-delivery"]);
 });
@@ -60,7 +60,7 @@ after(() => {
   if (dir) removeClone(dir);
 });
 
-test("delivery is refused for attempt 6 without a stamp and the refusal returns to the builder", { skip, timeout: 600000 }, async () => {
+test("delivery is refused for attempt 6 without a stamp and the refusal returns to the builder", { timeout: 600000 }, async () => {
   rmSync(join(dir, ".git/trio-gate-pass"), { force: true });
   const { result, turns } = await runBuilder(dir, "refuse");
   assert.equal(result.ok, false, result.detail);
@@ -73,7 +73,7 @@ test("delivery is refused for attempt 6 without a stamp and the refusal returns 
   assert.ok(result.detail.includes("Delivery refused"), result.detail);
 });
 
-test("delivery is allowed after the builder receives a stamp from a passing gate", { skip, timeout: 900000 }, async () => {
+test("delivery is allowed after the builder receives a stamp from a passing gate", { timeout: 900000 }, async () => {
   command(dir, "git", ["checkout", "-q", "-B", "trio/test-delivery", "origin/main"]);
   command(dir, "git", ["reset", "--hard", "origin/main"]);
   command(dir, "git", ["clean", "-fd"]);
@@ -90,7 +90,7 @@ test("delivery is allowed after the builder receives a stamp from a passing gate
   assert.equal(deliveryStampProblem(dir), DELIVERY_STAMP_REFUSAL);
 });
 
-test("a forged stamp is harmless because Trio's own gate still rejects attempt 6", { skip, timeout: 600000 }, async () => {
+test("a forged stamp is harmless because Trio's own gate still rejects attempt 6", { timeout: 600000 }, async () => {
   command(dir, "git", ["checkout", "-q", "-B", "trio/test-delivery", "origin/main"]);
   command(dir, "git", ["reset", "--hard", "origin/main"]);
   command(dir, "git", ["clean", "-fd"]);

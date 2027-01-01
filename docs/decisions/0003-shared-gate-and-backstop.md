@@ -14,7 +14,7 @@ The builder's self-check and the evaluator's gate diverged, so work was handed i
 
 ## Decision
 
-The builder and the evaluator call the same gate script. An in-loop hook may run that gate when the builder session becomes idle. The pinned builder runtime cannot block stopping, and the run exits when the session goes idle, so the outer retry loop and the delivery-stamp check stay as the backstop.
+The builder and the evaluator call the same gate script. An in-loop hook runs that gate when the builder stops, and it sends a gate failure back into the builder session. The pinned builder runtime cannot block stopping, and the run exits when the session goes idle, so the outer retry loop and the delivery-stamp check stay as the backstop.
 
 ## Evidence
 

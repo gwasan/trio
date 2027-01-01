@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 
-import { trioInLoopGatePlugin } from "../src/opencode-driver.ts";
+import { inLoopGatePlugin } from "../src/in-loop-gate-plugin.ts";
 
 test("the in-loop gate runs once per idle and not after each tool call", async () => {
   const root = mkdtempSync(join(tmpdir(), "trio-idle-gate-"));
@@ -22,7 +22,7 @@ test("the in-loop gate runs once per idle and not after each tool call", async (
     ].join("\n"));
     spawnSync("git", ["init", "-q"], { cwd: root });
     const pluginPath = join(root, "plugin.mjs");
-    writeFileSync(pluginPath, trioInLoopGatePlugin());
+    writeFileSync(pluginPath, inLoopGatePlugin());
     const loaded = await import(pathToFileURL(pluginPath).href) as { TrioInLoopGate: (input: { directory: string }) => Promise<{ event?: (input: { event: unknown }) => Promise<void>; "tool.execute.after"?: unknown }> };
     const hooks = await loaded.TrioInLoopGate({ directory: root });
     assert.equal(hooks["tool.execute.after"], undefined);
@@ -54,4 +54,7 @@ test("OpenCode is launched with only Trio's pinned config and plugin", () => {
   assert.equal(source.includes("XDG_CONFIG_HOME: join(configDir, \"xdg\")"), true);
   assert.equal(source.includes('OPENCODE_DISABLE_PROJECT_CONFIG: "1"'), true);
   assert.equal(source.includes("config.plugin = [pluginPath]"), true);
+  assert.equal(source.includes("writeFileSync(pluginPath, inLoopGatePlugin())"), true);
+  assert.equal(source.includes("seedOpencodePlugin(configDir)"), true);
+  assert.equal(source.includes('join(configDir, "xdg", "opencode")'), true);
 });

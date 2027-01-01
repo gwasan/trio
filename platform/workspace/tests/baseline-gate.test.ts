@@ -6,9 +6,11 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { preRunProductGate } from "../src/scaffold-prepare.ts";
+import { prepareRecordedBaseline, recordedCheckout, recordedCommits } from "./recorded-baseline.ts";
 
-const stock = "/workspace/trio-v052-work/e2e-single/premise/scaffold-f44f177";
-const prepared = "/workspace/trio-v052-work/e2e-single/premise/prepared6";
+const stock = recordedCheckout(recordedCommits.scaffold, true);
+const prepared = recordedCheckout(recordedCommits.prepared6, true);
+prepareRecordedBaseline(prepared);
 
 function copyRepo(source: string): string {
   const dest = mkdtempSync(join(process.env.TMPDIR || tmpdir(), "trio-baseline-gate-"));
@@ -31,7 +33,7 @@ test("prepared baseline follows the stock @repo/ui client Button and passes the 
     cwd: prepared,
     encoding: "utf8",
     timeout: 300000,
-    env: { ...process.env, TURBO_CONCURRENCY: "2", NODE_OPTIONS: "--max-old-space-size=1536", PATH: "/workspace/trio-v052-work/bin:" + (process.env.PATH ?? "") },
+    env: { ...process.env, TURBO_CONCURRENCY: "2", NODE_OPTIONS: "--max-old-space-size=1536" },
   });
   const out = String(ran.stdout ?? "") + String(ran.stderr ?? "");
   assert.equal(ran.status, 0, out);

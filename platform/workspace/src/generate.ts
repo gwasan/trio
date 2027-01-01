@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, globSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, globSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 
 import { z } from "zod";
@@ -24,6 +24,7 @@ import {
 import { formatCharterContext, loadResolvedCharter, writeCharterSnapshot } from "./charter.ts";
 import { supportsToolCalling, type GateEvaluation } from "./builder-driver.ts";
 import { deliveryStampProblem } from "./gate-stamp.ts";
+import { loopHealthTeamDir, readLoopHealthRecords, recordLoopHealthAttempt } from "./loop-health.ts";
 import { COST_CAP_MESSAGE, costCapReached, setCostPhase } from "./cost-control.ts";
 import { paidAttemptLaunchFromEnvironment } from "./model-policy.ts";
 import { resolveBuilderDriver, selectBuilderDriver } from "./opencode-driver.ts";
@@ -765,7 +766,46 @@ function dropStrayNpmLock(root: string, originallyPresent: boolean): void {
   if (existsSync(lock)) unlinkSync(lock);
 }
 
+function resolvesInside(root: string, entry: string): boolean {
+  try {
+    const resolved = realpathSync(entry);
+    const base = realpathSync(root);
+    return resolved === base || resolved.startsWith(base + "/");
+  } catch {
+    return false;
+  }
+}
+
+function removeExternalModuleSymlinks(root: string): void {
+  const modules = join(root, "node_modules");
+  if (!existsSync(modules)) return;
+  const removeIfExternal = (entry: string): void => {
+    try {
+      if (!lstatSync(entry).isSymbolicLink() || resolvesInside(root, entry)) return;
+      unlinkSync(entry);
+    } catch {
+      return;
+    }
+  };
+  for (const name of readdirSync(modules)) {
+    const entry = join(modules, name);
+    let stat;
+    try {
+      stat = lstatSync(entry);
+    } catch {
+      continue;
+    }
+    if (stat.isSymbolicLink()) {
+      removeIfExternal(entry);
+      continue;
+    }
+    if (!name.startsWith("@") || !stat.isDirectory()) continue;
+    for (const child of readdirSync(entry)) removeIfExternal(join(entry, child));
+  }
+}
+
 function installDependencies(root: string): { ok: boolean; out: string } {
+  removeExternalModuleSymlinks(root);
   const hadNpmLock = existsSync(join(root, "package-lock.json"));
   const bin = packageManagerBin(root);
   const args = bin === "pnpm" ? ["install", "--prod=false"] : ["install", "--include=dev", "--no-audit", "--no-fund"];
@@ -776,6 +816,7 @@ function installDependencies(root: string): { ok: boolean; out: string } {
     env: { ...childEnv(), NODE_ENV: "development" },
   });
   dropStrayNpmLock(root, hadNpmLock);
+  if (result.status === 0) linkPortalBrowserCheckers(root);
   const out = `${result.stdout ?? ""}${result.stderr ?? ""}`.trim();
   return { ok: result.status === 0, out: out === "" ? `exit ${result.status ?? "missing"}` : out };
 }
@@ -814,7 +855,7 @@ export function repairExternalBinSymlinks(root: string): number {
         if (idx < 0) continue;
         const suffix = absolute.slice(idx + marker.length);
         const local = join(modules, suffix);
-        if (!existsSync(local)) continue;
+        if (local === entry || !existsSync(local)) continue;
         let link = relative(dir, local);
         if (link === "") continue;
         if (!link.startsWith(".")) link = `./${link}`;
@@ -1368,6 +1409,18 @@ function appRouterDocumentProblems(
     }
   }
   return problems;
+}
+
+function linkPortalBrowserCheckers(root: string): void {
+  const sourceRoot = "/opt/playwright/node_modules";
+  if (!existsSync(join(sourceRoot, "playwright", "package.json"))) return;
+  for (const name of ["@playwright/test", "@axe-core/playwright", "playwright", "playwright-core", "axe-core"]) {
+    const source = join(sourceRoot, ...name.split("/"));
+    const target = join(root, "node_modules", ...name.split("/"));
+    if (!existsSync(join(source, "package.json")) || existsSync(target)) continue;
+    mkdirSync(dirname(target), { recursive: true });
+    cpSync(source, target, { recursive: true, dereference: true });
+  }
 }
 
 function rememberOriginal(root: string, path: string, originals: Map<string, string | undefined>): void {
@@ -2042,6 +2095,10 @@ async function generateProductWithToolLoop(input: {
   }
   const ownershipContext = input.pathOwnership ? pathOwnershipReadOnlyContext(input.checkout, input.pathOwnership) : "";
   const siblingContracts = [prepareSiblingContracts(input.checkout, input.dataDir), ownershipContext].filter((part) => part !== "").join("\n\n");
+  const adapter = resolveStackAdapter(input.stack, input.checkout);
+  for (const file of attachProductGate(input.checkout, charterHints, adapter.id)) written.add(file);
+  linkPortalBrowserCheckers(input.checkout);
+  ensureNodeModulesIgnored(input.checkout);
   const baseline = checkoutFileSnapshot(input.checkout);
   const teamScope = loadTeamScope(input.team, [input.checkout, ...siblingScopeRoots(input.checkout, input.dataDir)], input.pathOwnership);
   const observedCalls: Call[] = [];
@@ -2075,7 +2132,6 @@ async function generateProductWithToolLoop(input: {
   };
 
   const requestedPaths = requestedFilePaths([input.title, input.plan ?? ""].join("\n"));
-  const adapter = resolveStackAdapter(input.stack, input.checkout);
   if (existsSync(join(input.checkout, "scripts/trio-product-gate.mjs"))) {
     const currentGate: [string, string][] = [
       ["scripts/trio-product-gate.mjs", productGateScript(adapter.id)],
@@ -2246,7 +2302,11 @@ async function generateProductWithToolLoop(input: {
     return failGeneration({ ok: false, unavailable: false, detail: launch.reason, summary: "", files: [], testOutput: "" });
   }
   const previousModelReason = process.env.TRIO_MODEL_REASON;
-  if (launch !== undefined && launch.allowed) process.env.TRIO_MODEL_REASON = launch.reason;
+  const previousModel = process.env.TRIO_MODEL;
+  if (launch !== undefined && launch.allowed) {
+    process.env.TRIO_MODEL = launch.model;
+    process.env.TRIO_MODEL_REASON = launch.reason;
+  }
   const previousTeamDir = process.env.TRIO_TEAM_DIR;
   try {
     if (input.teamDir !== undefined && input.teamDir !== "") process.env.TRIO_TEAM_DIR = input.teamDir;
@@ -2268,6 +2328,8 @@ async function generateProductWithToolLoop(input: {
     else process.env.TRIO_TEAM_DIR = previousTeamDir;
     if (previousModelReason === undefined) delete process.env.TRIO_MODEL_REASON;
     else process.env.TRIO_MODEL_REASON = previousModelReason;
+    if (previousModel === undefined) delete process.env.TRIO_MODEL;
+    else process.env.TRIO_MODEL = previousModel;
     if (result.ok) {
       setCostPhase("delivering", input.checkout);
       const files = [...written].sort();
@@ -2293,7 +2355,14 @@ async function generateProductWithToolLoop(input: {
     else process.env.TRIO_TEAM_DIR = previousTeamDir;
     if (previousModelReason === undefined) delete process.env.TRIO_MODEL_REASON;
     else process.env.TRIO_MODEL_REASON = previousModelReason;
+    if (previousModel === undefined) delete process.env.TRIO_MODEL;
+    else process.env.TRIO_MODEL = previousModel;
     const lastError = error instanceof Error ? error.message : "Fix: code generation failed.";
+    const healthDir = loopHealthTeamDir(input.checkout, input.teamDir);
+    if (healthDir !== undefined) {
+      const previous = readLoopHealthRecords(healthDir).at(-1)?.attempt ?? 0;
+      recordLoopHealthAttempt({ teamDir: healthDir, attempt: previous + 1, gateOk: false, aborted: true, output: lastError });
+    }
     if (credentialsUnavailable(error)) {
       return failGeneration({ ok: false, unavailable: true, detail: lastError, summary: "", files: [], testOutput: lastError });
     }

@@ -11,6 +11,7 @@ import { start } from "../../portal/src/server.ts";
 import { handleChat } from "../src/engine.ts";
 import { generateProduct, requestedFilePaths } from "../src/generate.ts";
 import { optionCardSchema } from "../src/schema.ts";
+import "./fixture-browser-checkers.ts";
 
 process.env.TRIO_DELIVERY_MODE = "local";
 

@@ -327,7 +327,7 @@ function acceptanceTagRules(root: string): string[] {
   return [
     '    "playwright/require-tags": "error",',
     '    "playwright/valid-test-tags": ["error", { "allowedTags": ' + allowed + ' }],',
-    '    "no-restricted-syntax": ["error", { "selector": "CallExpression[callee.property.name=\'route\']", "message": "Proof journeys must hit the real backend; do not mock routes with .route()." }, { "selector": "CallExpression[callee.property.name=\'routeFromHAR\']", "message": "Proof journeys must hit the real backend; do not mock routes with .routeFromHAR()." }],',
+    '    "no-restricted-syntax": ["error", { "selector": "CallExpression[callee.property.name=\'route\']", "message": "Proof journeys must hit the real backend; do not mock routes with .route()." }, { "selector": "CallExpression[callee.property.name=\'routeFromHAR\']", "message": "Proof journeys must hit the real backend; do not mock routes with .routeFromHAR()." }, { "selector": "CallExpression[callee.property.name=\'routeWebSocket\']", "message": "Proof journeys must hit the real backend; do not mock sockets with .routeWebSocket()." }],',
   ];
 }
 

@@ -3,10 +3,9 @@ import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { createRecordedCheckout, failures, recordedSkip, runBuilderGate } from "./fixtures/recorded-gate.ts";
+import { createRecordedCheckout, failures, runBuilderGate } from "./fixtures/recorded-gate.ts";
 
 test("rendered navigation built from a list passes the gate on the recorded fourth attempt", {
-  skip: recordedSkip,
   timeout: 600000,
 }, () => {
   const dir = createRecordedCheckout();

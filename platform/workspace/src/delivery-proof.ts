@@ -592,6 +592,95 @@ function suiteResults(reportPath: string): SuiteResult[] {
 }
 
 
+function commandTail(ran: { stdout?: string | null; stderr?: string | null }): string {
+  return ((ran.stdout ?? "") + (ran.stderr ?? "")).trim().split("\n").slice(-8).join("\n");
+}
+
+function packageUsesNextOrTurbopack(dir: string): boolean {
+  for (const name of ["next.config.js", "next.config.mjs", "next.config.ts", "next.config.cjs"]) {
+    if (existsSync(join(dir, name))) return true;
+  }
+  try {
+    const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as {
+      dependencies?: Record<string, unknown>;
+      devDependencies?: Record<string, unknown>;
+      scripts?: Record<string, unknown>;
+    };
+    if (pkg.dependencies?.next !== undefined || pkg.devDependencies?.next !== undefined) return true;
+    for (const script of Object.values(pkg.scripts ?? {})) {
+      if (typeof script === "string" && (/(^|[\s/])next([\s/]|$)/.test(script) || script.includes("turbopack"))) return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+function parentRejectsLinkedModules(root: string): boolean {
+  if (packageUsesNextOrTurbopack(root)) return true;
+  for (const group of ["apps", "packages"]) {
+    const dir = join(root, group);
+    if (!existsSync(dir)) continue;
+    for (const name of readdirSync(dir)) {
+      if (packageUsesNextOrTurbopack(join(dir, name))) return true;
+    }
+  }
+  return false;
+}
+
+function linkParentModules(parentDir: string, checkout: string): void {
+  const linkDirs = ["node_modules"];
+  const appsDir = join(checkout, "apps");
+  if (existsSync(appsDir)) {
+    for (const name of readdirSync(appsDir)) linkDirs.push(join("apps", name, "node_modules"));
+  }
+  const pkgsDir = join(checkout, "packages");
+  if (existsSync(pkgsDir)) {
+    for (const name of readdirSync(pkgsDir)) linkDirs.push(join("packages", name, "node_modules"));
+  }
+  for (const rel of linkDirs) {
+    const src = join(checkout, rel);
+    const dst = join(parentDir, rel);
+    if (existsSync(src) && !existsSync(dst)) {
+      mkdirSync(dirname(dst), { recursive: true });
+      symlinkSync(src, dst, "dir");
+    }
+  }
+}
+
+function installParentDependencies(parentDir: string, checkout: string): string[] | undefined {
+  let command = "";
+  let args: string[] = [];
+  if (existsSync(join(parentDir, "pnpm-lock.yaml"))) {
+    command = "pnpm";
+    args = ["install", "--frozen-lockfile", "--offline"];
+  } else if (existsSync(join(parentDir, "package-lock.json"))) {
+    command = "npm";
+    args = ["ci", "--offline"];
+  } else if (existsSync(join(parentDir, "yarn.lock"))) {
+    command = "yarn";
+    const version = spawnSync("yarn", ["--version"], { cwd: parentDir, encoding: "utf8" });
+    const major = Number(String(version.stdout ?? "1").trim().split(".")[0]);
+    args = Number.isFinite(major) && major >= 2 ? ["install", "--immutable"] : ["install", "--frozen-lockfile", "--offline"];
+  }
+  if (command !== "") {
+    const ran = spawnSync(command, args, {
+      cwd: parentDir,
+      encoding: "utf8",
+      timeout: 300_000,
+      env: command === "yarn" && args.includes("--immutable") ? { ...process.env, YARN_ENABLE_NETWORK: "0" } : process.env,
+    });
+    if (ran.status === 0) return undefined;
+    const tail = commandTail(ran);
+    return ["Fix: the parent commit dependencies could not be installed, so fail-to-pass cannot be scored.", tail === "" ? command + " " + args.join(" ") + " exited (" + String(ran.status) + ")" : tail];
+  }
+  if (parentRejectsLinkedModules(parentDir)) {
+    return ["Fix: the parent commit has no lockfile, and a linked node_modules cannot be used for this project, so fail-to-pass cannot be scored."];
+  }
+  linkParentModules(parentDir, checkout);
+  return undefined;
+}
+
 async function parentCommitPassedCriteria(input: {
   checkout: string;
   commit: string;
@@ -605,28 +694,13 @@ async function parentCommitPassedCriteria(input: {
   const added = spawnSync("git", ["-C", input.checkout, "worktree", "add", "--detach", parentDir, base], { encoding: "utf8" });
   if (added.status !== 0) {
     rmSync(tempRoot, { recursive: true, force: true });
-    return [];
+    return ["Fix: the parent commit could not be checked out, so fail-to-pass cannot be scored."];
   }
   let parentWebChild: ChildProcess | undefined;
   let parentApiChild: ChildProcess | undefined;
   try {
-    const linkDirs = ["node_modules"];
-    const appsDir = join(input.checkout, "apps");
-    if (existsSync(appsDir)) {
-      for (const name of readdirSync(appsDir)) linkDirs.push(join("apps", name, "node_modules"));
-    }
-    const pkgsDir = join(input.checkout, "packages");
-    if (existsSync(pkgsDir)) {
-      for (const name of readdirSync(pkgsDir)) linkDirs.push(join("packages", name, "node_modules"));
-    }
-    for (const rel of linkDirs) {
-      const src = join(input.checkout, rel);
-      const dst = join(parentDir, rel);
-      if (existsSync(src) && !existsSync(dst)) {
-        mkdirSync(dirname(dst), { recursive: true });
-        symlinkSync(src, dst, "dir");
-      }
-    }
+    const installed = installParentDependencies(parentDir, input.checkout);
+    if (installed !== undefined) return installed;
     const copiedFiles = new Set<string>();
     for (const item of input.journeys) {
       if (item.journey === undefined) continue;
@@ -644,9 +718,11 @@ async function parentCommitPassedCriteria(input: {
     if (parentWebRoot === parentDir) parentWebRoot = siblingApp(parentDir, "-web", undefined) ?? parentWebRoot;
     if (parentWebRoot === undefined) return [];
     const parentApiRoot = parentWebRoot !== parentDir ? siblingApp(parentDir, "-api", parentWebRoot) : undefined;
-    if (buildProblem(parentWebRoot, "parent website") !== undefined) return [];
+    const parentWebBuild = buildProblem(parentWebRoot, "parent website");
+    if (parentWebBuild !== undefined) return ["Fix: the parent commit could not be built, so fail-to-pass cannot be scored.", parentWebBuild];
     if (parentApiRoot !== undefined && packageRoot(parentApiRoot) !== packageRoot(parentWebRoot)) {
-      if (buildProblem(parentApiRoot, "parent data service") !== undefined) return [];
+      const parentApiBuild = buildProblem(parentApiRoot, "parent data service");
+      if (parentApiBuild !== undefined) return ["Fix: the parent commit could not be built, so fail-to-pass cannot be scored.", parentApiBuild];
     }
     const pWebPort = await freePort();
     const pApiPort = parentApiRoot === undefined ? undefined : await freePort();
@@ -658,7 +734,7 @@ async function parentCommitPassedCriteria(input: {
       await waitFor(pApiBase + "/health", 45_000);
     }
     const webReady = await waitFor(pBase + "/", 60_000);
-    if (!webReady) return [];
+    if (!webReady) return ["Fix: the parent commit could not be started, so fail-to-pass cannot be scored."];
     const byCriterion = new Map<string, boolean[]>();
     for (const [index, item] of input.journeys.entries()) {
       if (item.journey === undefined) continue;
@@ -667,7 +743,7 @@ async function parentCommitPassedCriteria(input: {
       const linked = linkPlaywright(parentDir);
       const config = writeConfig(runDir, parentDir, pBase);
       const args = [checkoutPlaywrightCli(parentDir, item.journey.file), "test", item.journey.file, "--config", config];
-      if (item.journey.title !== "") args.push("--grep", item.journey.title.replace(/[.*+?^${}()|[\]\\]/g, "\$&"));
+      if (item.journey.title !== "") args.push("--grep", item.journey.title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
       const ran = spawnSync(process.execPath, args, {
         cwd: parentDir,
         encoding: "utf8",
@@ -755,17 +831,23 @@ async function captureDeliveryProofInner(input: {
   for (const checkout of checkouts) commits[checkout.repo.repo] = gitHead(checkout.dir);
 
   const acceptance = input.acceptance ?? acceptanceFromCriteria(input.criteria);
-  const recordedIds = checkouts.flatMap((item) => {
+  const recordedCriteria = checkouts.flatMap<{ id: string; text: string }>((item) => {
     const gitDir = spawnSync("git", ["-C", item.dir, "rev-parse", "--absolute-git-dir"], { encoding: "utf8" });
     if (gitDir.status !== 0) return [];
     try {
-      const parsed = JSON.parse(readFileSync(join(gitDir.stdout.trim(), "trio-acceptance.json"), "utf8")) as { ids?: unknown };
-      return Array.isArray(parsed.ids) ? parsed.ids.filter((id): id is string => typeof id === "string" && /^AC\d+$/.test(id)) : [];
+      const parsed = JSON.parse(readFileSync(join(gitDir.stdout.trim(), "trio-acceptance.json"), "utf8")) as { ids?: unknown; criteria?: unknown };
+      const ids = Array.isArray(parsed.ids) ? parsed.ids.filter((id): id is string => typeof id === "string" && /^AC\d+$/.test(id)) : [];
+      const typed = Array.isArray(parsed.criteria) ? parsed.criteria as ({ id?: unknown; outcome?: unknown } | null)[] : [];
+      return ids.map((id) => {
+        const outcome = typed.find((entry) => entry?.id === id)?.outcome;
+        return { id, text: typeof outcome === "string" ? outcome : acceptance.userFacing.find((entry) => entry.id === id)?.text ?? id };
+      });
     } catch {
       return [];
     }
   });
-  const criteria = recordedIds.length > 0 ? [...new Set(recordedIds)] : acceptance.userFacing.map((item) => item.id);
+  const required = recordedCriteria.length > 0 ? [...new Map(recordedCriteria.map((item) => [item.id, item])).values()] : acceptance.userFacing;
+  const criteria = required.map((item) => item.id);
   const excluded = excludedReport(acceptance);
   if (criteria.length === 0) {
     const detail = "Fix: the proof names no user-facing acceptance criterion.";
@@ -776,7 +858,7 @@ async function captureDeliveryProofInner(input: {
     return recordedBrowserApps(item.dir, gitDir.status === 0 ? gitDir.stdout.trim() : undefined).length > 0;
   });
   if (!browserRequired) {
-    const browserExcluded = acceptance.userFacing.map((item) => ({ criterion: item.id, text: item.text, reason: NO_BROWSER_APP_REASON }));
+    const browserExcluded = required.map((item) => ({ criterion: item.id, text: item.text, reason: NO_BROWSER_APP_REASON }));
     const dir = proofDirectory(input.teamDir, input.commit);
     rmSync(dir, { recursive: true, force: true });
     mkdirSync(dir, { recursive: true });

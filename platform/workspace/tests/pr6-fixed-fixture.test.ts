@@ -10,14 +10,15 @@ import { attachProductGate } from "../src/product-gate.ts";
 import { ensurePlaywrightLintRules } from "../src/scaffold-prepare.ts";
 import { captureDeliveryProof } from "../src/delivery-proof.ts";
 import type { TargetRepo } from "../src/schema.ts";
+import { linkBrowserCheckers } from "./fixture-browser-checkers.ts";
 import { loadLintModule } from "./fixture-lint-modules.ts";
+import { recordedCheckout, recordedCommits } from "./recorded-baseline.ts";
 
 function productModules(): string | undefined {
   const candidates = [
     process.env.TRIO_PRODUCT_MODULES ?? "",
     process.env.TRIO_LINT_MODULES === undefined ? "" : join(process.env.TRIO_LINT_MODULES, "../../.."),
-    "/workspace/trio-v052-work/tmp/gate-compare/full-new",
-    "/workspace/trio-v052-work/tmp/pr6-replay",
+    recordedCheckout(recordedCommits.prepared6, true),
   ];
   for (const root of candidates) {
     if (root !== "" && existsSync(join(root, "apps/truecontact-web/node_modules/next"))) return root;
@@ -56,6 +57,7 @@ test("a PR 6 fixture with @AC1 on every describe passes lint, the builder gate, 
       mkdirSync(dirname(target), { recursive: true });
       cpSync(source, target, { recursive: true, verbatimSymlinks: true });
     }
+    linkBrowserCheckers(join(checkout, "apps/truecontact-web"));
     for (const app of ["apps/truecontact-web", "apps/truecontact-api"]) {
       const linkDir = join(checkout, app, "node_modules/@repo");
       const linkPath = join(linkDir, "truecontact-contracts");
@@ -80,6 +82,11 @@ test("a PR 6 fixture with @AC1 on every describe passes lint, the builder gate, 
     const wsFile = join(checkout, "pnpm-workspace.yaml");
     if (existsSync(wsFile)) writeFileSync(wsFile, readFileSync(wsFile, "utf8").trimEnd() + "\nverifyDepsBeforeRun: false\n");
     ensurePlaywrightLintRules(checkout);
+    const pluginTarget = join(checkout, "packages/eslint-config/node_modules/eslint-plugin-playwright");
+    if (!existsSync(pluginTarget)) {
+      mkdirSync(dirname(pluginTarget), { recursive: true });
+      symlinkSync(join(import.meta.dirname, "../../../node_modules/eslint-plugin-playwright"), pluginTarget, "dir");
+    }
     attachProductGate(checkout, "turborepo");
 
     const configText = readFileSync(join(checkout, "packages/eslint-config/next.js"), "utf8");

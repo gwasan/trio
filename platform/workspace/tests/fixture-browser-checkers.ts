@@ -16,7 +16,7 @@ function installedPackage(name: string): string {
 
 export function linkBrowserCheckers(root: string): void {
   if (!existsSync(join(root, "package.json"))) return;
-  for (const name of ["@playwright/test", "@axe-core/playwright"]) {
+  for (const name of ["@playwright/test", "@axe-core/playwright", "playwright", "axe-core"]) {
     const target = join(root, "node_modules", name);
     mkdirSync(dirname(target), { recursive: true });
     if (existsSync(target)) continue;
@@ -45,13 +45,14 @@ function installWrappers(): void {
   const binaries = ["npm", "pnpm"].map((name) => ({ name, real: realBinary(name) }));
   const dir = mkdtempSync(join(tmpdir(), "trio-fixture-browser-checkers-"));
   const linker = join(dir, "link.mjs");
-  const linkerSource = [
-    'import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";',
+  writeFileSync(linker, [
+    'import { existsSync, lstatSync, mkdirSync, realpathSync, symlinkSync, unlinkSync } from "node:fs";',
     'import { dirname, join } from "node:path";',
+    'if (process.env.TRIO_SKIP_BROWSER_CHECKERS === "1") process.exit(0);',
     'const root = process.argv[2] || process.cwd();',
     "const repoRoot = " + JSON.stringify(repoRoot) + ";",
     'if (!existsSync(join(root, "package.json")) || realpathSync(root) === realpathSync(repoRoot)) process.exit(0);',
-    'for (const name of ["@playwright/test", "@axe-core/playwright"]) {',
+    'for (const name of ["@playwright/test", "@axe-core/playwright", "axe-core"]) {',
     '  const source = join(repoRoot, "node_modules", name);',
     '  if (!existsSync(join(source, "package.json"))) continue;',
     '  const target = join(root, "node_modules", name);',
@@ -63,22 +64,14 @@ function installWrappers(): void {
     '  }',
     '  mkdirSync(dirname(target), { recursive: true });',
     '  if (existsSync(target)) continue;',
-    '  try {',
-    '    symlinkSync(realpathSync(source), target, "dir");',
-    '    const exclude = join(root, ".git", "info", "exclude");',
-    '    if (existsSync(exclude)) {',
-    '      const entry = "/node_modules/" + name;',
-    '      const text = readFileSync(exclude, "utf8");',
-    '      if (!text.split(/\\r?\\n/).includes(entry)) writeFileSync(exclude, text + (text.endsWith("\\n") || text === "" ? "" : "\\n") + entry + "\\n");',
-    '    }',
-    '  } catch {}',
+    '  try { symlinkSync(realpathSync(source), target, "dir"); } catch {}',
     '}',
     '',
-  ].join("\n");
-  writeFileSync(linker, linkerSource);
+  ].join("\n"));
   const call = JSON.stringify(process.execPath) + " " + JSON.stringify(linker) + ' "$PWD"';
   for (const { name, real } of binaries) {
-    const script = [
+    const path = join(dir, name);
+    writeFileSync(path, [
       "#!/bin/sh",
       'case "$1" in',
       "  install|i|ci|add) " + call + " before ;;",
@@ -89,9 +82,7 @@ function installWrappers(): void {
       call,
       "exit $status",
       "",
-    ].join("\n");
-    const path = join(dir, name);
-    writeFileSync(path, script);
+    ].join("\n"));
     chmodSync(path, 0o755);
   }
   process.env.PATH = dir + delimiter + (process.env.PATH ?? "");

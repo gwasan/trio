@@ -10,6 +10,7 @@ import { CHARTER_SLOTS, writeCharterSlot } from "../src/charter.ts";
 import { githubIssueTitle } from "../src/delivery.ts";
 import { generateProduct, repairHints } from "../src/generate.ts";
 import { productCharterProblems, productGateScript } from "../src/product-gate.ts";
+import "./fixture-browser-checkers.ts";
 
 const PRODUCT_NAME = "Northwind Catalog";
 const PLAN_REQUEST = "Please put the plan for the stateless catalog lookup endpoint up so I can approve it.";

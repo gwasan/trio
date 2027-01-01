@@ -24,6 +24,7 @@ import {
   productsForTeam,
 } from "../src/product-config.ts";
 import type { ModelProvider } from "../../model-provider/src/index.ts";
+import "./fixture-browser-checkers.ts";
 
 function temp(prefix: string): string {
   return mkdtempSync(join(tmpdir(), prefix));

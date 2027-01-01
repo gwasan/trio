@@ -14,6 +14,7 @@ import {
 import { draftEngineeringBrief } from "../src/planning.ts";
 import { generatedTestProblems } from "../src/product-gate.ts";
 import { formatRepoIndex, indexRepository } from "../src/repo-index.ts";
+import "./fixture-browser-checkers.ts";
 
 function put(root: string, relativePath: string, content: string): void {
   const path = join(root, relativePath);

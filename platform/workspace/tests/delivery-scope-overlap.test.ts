@@ -88,7 +88,7 @@ async function withFixture(body: (fixture: {
   scratch: string;
   teamDir: string;
   checkout: string;
-  deliver: (kind: Kind, fail?: boolean) => ReturnType<typeof runEngineer>;
+  deliver: (kind: Kind, fail?: boolean, humanGoal?: string) => ReturnType<typeof runEngineer>;
   pulls: () => { number: number; state: string; comments: string[] }[];
   setCloseFailure: (value: boolean) => void;
   providerCalls: () => number;
@@ -160,7 +160,7 @@ async function withFixture(body: (fixture: {
       scratch,
       teamDir,
       checkout: checkoutPath(teamDir, repo),
-      deliver: async (kind, fail = false) => {
+      deliver: async (kind, fail = false, humanGoal = goal) => {
         const provider: ModelProvider = {
           id: "openai-compatible",
           modelId: "stub-engineer",
@@ -175,7 +175,7 @@ async function withFixture(body: (fixture: {
             });
           },
         };
-        return runEngineer({ team: "team-a", title: goal, humanGoal: goal, repos: [repo], teamDir, provider });
+        return runEngineer({ team: "team-a", title: humanGoal, humanGoal, repos: [repo], teamDir, provider });
       },
       pulls: () => JSON.parse(readFileSync(statePath, "utf8")) as { number: number; state: string; comments: string[] }[],
       setCloseFailure: (value) => {
@@ -357,5 +357,15 @@ test("closing with a reason closes the pull request and records the reason with 
     assert.equal(f.pulls().at(-1)?.state, "closed");
     assert.deepEqual(f.pulls().at(-1)?.comments, ["Closed with recorded reason: " + reason]);
     assert.deepEqual(readDeliveryGoals(f.teamDir), [{ goal, state: "closed", pullUrl: second.pullUrl, reason }]);
+  });
+});
+
+test("an incomplete acceptance criterion is refused before any builder model call", async () => {
+  await withFixture(async (f) => {
+    const refused = await f.deliver("backend", false, "Show the Ready heading. Show the result TBD.");
+    assert.deepEqual(refused.checks.map((check) => [check.name, check.ok]), [["acceptance-schema", false]]);
+    assert.match(refused.checks[0]?.detail ?? "", /AC2 has an ambiguous outcome/);
+    assert.equal(f.providerCalls(), 0);
+    assert.equal(f.pulls().length, 0);
   });
 });

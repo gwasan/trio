@@ -2,19 +2,31 @@ import { classifyGateFailure, failureSignature, premiseReport, repeatedApproach,
 import { COST_CAP_MESSAGE, costCapReached, setCostPhase } from "./cost-control.ts";
 import { loopHealthTeamDir, recordLoopHealthAttempt } from "./loop-health.ts";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { tmpdir } from "node:os";
 
 import { parse } from "yaml";
 
 import type { BuilderDriver, BuilderRunInput, BuilderRunResult } from "./builder-driver.ts";
+import { inLoopGatePlugin } from "./in-loop-gate-plugin.ts";
+import { paidAttemptLaunchFromEnvironment } from "./model-policy.ts";
 import { toolLoopDriver } from "./tool-loop-driver.ts";
 
 export const OPENCODE_ATTEMPT_TIMEOUT_MS = 600_000;
 export const OPENCODE_OUTPUT_CAP = 32_000;
 const MAX_GATE_ATTEMPTS = 3;
 export const OPENCODE_EXIT_GRACE_MS = 250;
+const OPENCODE_PLUGIN_DIR = "/opt/opencode-plugin";
+
+function seedOpencodePlugin(configDir: string): void {
+  const source = (process.env.TRIO_OPENCODE_PLUGIN_DIR ?? OPENCODE_PLUGIN_DIR).trim() || OPENCODE_PLUGIN_DIR;
+  if (!existsSync(join(source, "node_modules", "@opencode-ai", "plugin"))) return;
+  for (const dest of [configDir, join(configDir, "xdg", "opencode")]) {
+    mkdirSync(dest, { recursive: true });
+    cpSync(source, dest, { recursive: true, verbatimSymlinks: true });
+  }
+}
 
 export type BuilderDriverName = "tool-loop" | "opencode";
 
@@ -62,10 +74,21 @@ export function resolveBuilderDriver(
   return installed ? "opencode" : "tool-loop";
 }
 
+function bareOpencodeModel(id: string): string {
+  return id.replace(/^amazon-bedrock\//, "").replace(/^trio-openai\//, "");
+}
+
 export function opencodeModel(env: NodeJS.ProcessEnv = process.env): string {
+  const launch = paidAttemptLaunchFromEnvironment(env);
+  const selected = launch !== undefined && launch.allowed ? launch.model : "";
   const override = (env.TRIO_OPENCODE_MODEL ?? "").trim();
-  if (override !== "") return override;
-  const model = (env.TRIO_MODEL ?? "").split(",")[0]?.trim() ?? "";
+  if (override !== "") {
+    if (selected !== "" && bareOpencodeModel(override) !== selected) {
+      throw new Error("Fix: TRIO_OPENCODE_MODEL must be the policy-selected model " + selected + ".");
+    }
+    return override;
+  }
+  const model = selected !== "" ? selected : ((env.TRIO_MODEL ?? "").split(",")[0]?.trim() ?? "");
   const provider = (env.TRIO_PROVIDER ?? "").trim();
   if (provider === "openai-compatible" || provider === "litellm" || provider === "portkey") {
     return model.includes("/") ? model : `trio-openai/${model}`;
@@ -288,51 +311,6 @@ export type OpencodeRunResult = {
   readonly capReached?: boolean;
 };
 
-
-export function trioInLoopGatePlugin(): string {
-  return [
-    "import { spawnSync } from 'node:child_process';",
-    "import { appendFileSync, existsSync } from 'node:fs';",
-    "import { join } from 'node:path';",
-    "export const TrioInLoopGate = async ({ directory }) => {",
-    "  let idleRuns = 0;",
-    "  let busySinceIdle = true;",
-    "  const compact = (text, ok) => {",
-    "    const lines = String(text || '').split(/\\r?\\n/);",
-    "    const start = lines.findIndex((line) => line.trim() === 'trio-product-gate: summary');",
-    "    if (start >= 0) return lines.slice(start, start + 16).join('\\n');",
-    "    return ok ? 'trio-product-gate: summary\\npass' : 'trio-product-gate: summary\\nfail';",
-    "  };",
-    "  const runOnce = () => {",
-    "    const script = join(directory, 'scripts', 'trio-product-gate.mjs');",
-    "    if (!existsSync(script)) return;",
-    "    const env = { ...process.env };",
-    "    delete env.TRIO_EVALUATOR;",
-    "    delete env.NODE_TEST_CONTEXT;",
-    "    const ran = spawnSync(process.execPath, [script], { cwd: directory, encoding: 'utf8', timeout: 180000, env, maxBuffer: 8 * 1024 * 1024 });",
-    "    const text = String(ran.stdout || '') + String(ran.stderr || '');",
-    "    const summary = compact(text, ran.status === 0);",
-    "    const gitDir = spawnSync('git', ['-C', directory, 'rev-parse', '--absolute-git-dir'], { encoding: 'utf8' });",
-    "    if (gitDir.status === 0) {",
-    "      try { appendFileSync(join(gitDir.stdout.trim(), 'trio-in-loop-gate.jsonl'), JSON.stringify({ ok: ran.status === 0, summary }) + '\\n'); } catch {}",
-    "    }",
-    "  };",
-    "  return {",
-    "    event: async ({ event }) => {",
-    "      const idle = event?.type === 'session.idle' || (event?.type === 'session.status' && event?.properties?.status?.type === 'idle');",
-    "      const busy = event?.type === 'session.status' && event?.properties?.status?.type === 'busy';",
-    "      if (busy) { busySinceIdle = true; return; }",
-    "      if (!idle || !busySinceIdle) return;",
-    "      busySinceIdle = false;",
-    "      idleRuns += 1;",
-    "      runOnce();",
-    "    },",
-    "  };",
-    "};",
-    "",
-  ].join("\n");
-}
-
 export async function runOpencode(input: {
   readonly binary: string;
   readonly worktree: string;
@@ -347,9 +325,10 @@ export async function runOpencode(input: {
   const configPath = join(configDir, "opencode.json");
   const config = opencodeConfig(input.env ?? process.env);
   const pluginPath = join(configDir, "trio-in-loop-gate.mjs");
-  writeFileSync(pluginPath, trioInLoopGatePlugin());
+  writeFileSync(pluginPath, inLoopGatePlugin());
   config.plugin = [pluginPath];
   writeFileSync(configPath, JSON.stringify(config));
+  seedOpencodePlugin(configDir);
   const args = ["run", "--auto", "--dir", input.worktree, "--model", opencodeModel(env)];
   if (input.continuation) args.push("--continue");
   args.push(input.prompt);
@@ -449,6 +428,16 @@ export function createOpencodeDriver(
         if (costCapReached()) {
           if (started) return { ok: false, attempts: attempt - 1, notes, lastFailure: COST_CAP_MESSAGE + "\n" + lastFailure, toolTurns: attempt - 1 };
           const gate = await input.evaluateGates(attempt);
+          const healthDir = loopHealthTeamDir(input.worktree, process.env.TRIO_TEAM_DIR);
+          if (healthDir !== undefined) {
+            recordLoopHealthAttempt({
+              teamDir: healthDir,
+              attempt,
+              gateOk: false,
+              aborted: true,
+              output: gate.ok ? COST_CAP_MESSAGE : COST_CAP_MESSAGE + "\n" + gate.output,
+            });
+          }
           return { ok: gate.ok, attempts: 0, notes, lastFailure: gate.ok ? "" : COST_CAP_MESSAGE + "\n" + gate.output, toolTurns: 0 };
         }
         setCostPhase("builder", input.worktree);

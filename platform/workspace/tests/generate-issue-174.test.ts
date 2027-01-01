@@ -6,6 +6,7 @@ import { test } from "node:test";
 
 import type { ModelProvider } from "../../model-provider/src/index.ts";
 import { capTestFailure, capText, generateProduct, verifyGeneratedProduct } from "../src/generate.ts";
+import "./fixture-browser-checkers.ts";
 
 function stubProvider(script: (message: string) => string): ModelProvider {
   return {

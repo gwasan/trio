@@ -13,6 +13,7 @@ import { handleSelect } from "../src/engine.ts";
 import { generateProduct, repairHints } from "../src/generate.ts";
 import { productGateScript } from "../src/product-gate.ts";
 import { indexRepository } from "../src/repo-index.ts";
+import "./fixture-browser-checkers.ts";
 
 function writeFile(root: string, relativePath: string, content: string): void {
   const path = join(root, relativePath);

@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "repo": "example/web",
+  "teams": [
+    {
+      "team": "truecontact",
+      "paths": [
+        "**"
+      ]
+    }
+  ],
+  "sharedPaths": [],
+  "defaultOwner": "truecontact"
+}

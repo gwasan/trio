@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 import { productGateScript } from "../platform/workspace/src/product-gate.ts";
 import { prepareMonorepoBaseline } from "../platform/workspace/src/scaffold-prepare.ts";
 import { deliveryStampProblem, readGateStamp } from "../platform/workspace/src/gate-stamp.ts";
+import { tagRecordedJourneySpecs } from "../platform/workspace/tests/recorded-baseline.ts";
 import { applyReplay, cloneBaseline, command, commitChanges, fixtureDir, removeClone } from "./replay-builder.ts";
 
 export function sixthBuilderEnv(): NodeJS.ProcessEnv {
@@ -22,6 +23,7 @@ export function createSixthBaseline(baseline: string): string {
   const dir = cloneBaseline(baseline, hasOriginal ? "094cc77b9d14a48864c3bb4f06fb809795c377b0" : "HEAD");
   try {
     prepareMonorepoBaseline(dir);
+    tagRecordedJourneySpecs(dir);
     writeFileSync(join(dir, "scripts/trio-product-gate.mjs"), productGateScript("nextjs"));
     command(dir, "pnpm", ["install", "--lockfile-only", "--prefer-offline"]);
     command(dir, "pnpm", ["install", "--frozen-lockfile", "--prefer-offline"]);

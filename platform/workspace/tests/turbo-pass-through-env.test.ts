@@ -1,15 +1,16 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { ensureTurboPassThroughEnv, prepareMonorepoBaseline } from "../src/scaffold-prepare.ts";
+import { recordedCheckout, recordedCommits, recordedGateOutput } from "./recorded-baseline.ts";
 
-const baseline = process.env.TRIO_REPLAY_BASELINE ?? "/workspace/trio-v052-work/e2e-single/premise/prepared7";
-const turboBinary = process.env.TRIO_TURBO_BINARY ?? "/workspace/trio-v052-work/e2e-single/premise/prepared6/node_modules/.bin/turbo";
-const recordedFailure = "/workspace/trio-v052-work/e2e-single/final-run/diagnosis-shell-3/gate-output.txt";
+const baseline = recordedCheckout(recordedCommits.prepared7);
+const turboBinary = join(import.meta.dirname, "../../../node_modules/.bin/turbo");
+const recordedFailure = recordedGateOutput;
 
 function git(dir: string, ...args: string[]) {
   return spawnSync("git", args, { cwd: dir, encoding: "utf8" });
@@ -40,12 +41,8 @@ function workspace(): string {
   return dir;
 }
 
-test("prepare lets Turborepo pass the container browser path that the recorded pre-run failure lost", {
-  skip: existsSync(baseline) && existsSync(turboBinary) ? false : "Needs the prepared baseline and a Turborepo binary.",
-}, () => {
-  if (existsSync(recordedFailure)) {
-    assert.match(readFileSync(recordedFailure, "utf8"), /Executable doesn't exist at \/tmp\/\.cache\/ms-playwright\/chromium_headless_shell/);
-  }
+test("prepare lets Turborepo pass the container browser path that the recorded pre-run failure lost", () => {
+  assert.match(readFileSync(recordedFailure, "utf8"), /Executable doesn't exist at \/tmp\/\.cache\/ms-playwright\/chromium_headless_shell/);
   const dir = workspace();
   try {
     const before = probe(dir);
@@ -62,9 +59,7 @@ test("prepare lets Turborepo pass the container browser path that the recorded p
   }
 });
 
-test("prepare adds the toolchain pass-through list and keeps existing entries", {
-  skip: existsSync(baseline) ? false : "Needs the prepared baseline.",
-}, () => {
+test("prepare adds the toolchain pass-through list and keeps existing entries", () => {
   const dir = mkdtempSync(join(process.env.TMPDIR || tmpdir(), "trio-pass-through-prepare-"));
   try {
     spawnSync("git", ["clone", "-q", baseline, dir]);

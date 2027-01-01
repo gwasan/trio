@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 
 import { productGateScript } from "../platform/workspace/src/product-gate.ts";
 import { prepareMonorepoBaseline } from "../platform/workspace/src/scaffold-prepare.ts";
+import { tagRecordedJourneySpecs } from "../platform/workspace/tests/recorded-baseline.ts";
 import { applyReplay, cloneBaseline, command, commitChanges, fixtureDir, removeClone } from "./replay-builder.ts";
 
 export function replayFourthBuilder(baseline: string): { status: number; out: string } {
@@ -14,11 +15,13 @@ export function replayFourthBuilder(baseline: string): { status: number; out: st
   const dir = cloneBaseline(baseline);
   try {
     prepareMonorepoBaseline(dir);
+    command(dir, "git", ["checkout", "-q", "HEAD", "--", "apps/truecontact-web/tests/home.spec.ts"]);
     writeFileSync(join(dir, "scripts/trio-product-gate.mjs"), productGateScript("nextjs"));
     command(dir, "pnpm", ["install", "--lockfile-only", "--prefer-offline"]);
     const head = commitChanges(dir, "Prepare current gate for recorded fourth attempt");
     command(dir, "git", ["update-ref", "refs/remotes/origin/main", head]);
     applyReplay(dir, name);
+    tagRecordedJourneySpecs(dir);
     command(dir, "pnpm", ["install", "--frozen-lockfile", "--prefer-offline"]);
     const env: NodeJS.ProcessEnv = { ...process.env, CI: "", TURBO_CONCURRENCY: "2", TURBO_UI: "false", COREPACK_ENABLE_DOWNLOAD_PROMPT: "0" };
     delete env.NODE_PATH;

@@ -15,7 +15,7 @@ import { checkoutPath, loadWorkspaceTargetRepos } from "./config.ts";
 import { acceptancePlanFromStoredPlan } from "./acceptance-ids.ts";
 import { markDeliveryMerged, normalizeGoal, overlappingDeliveryProblem, readDeliveryGoals, recordOpenDelivery } from "./delivery-overlap.ts";
 import { captureDeliveryProof, proofProblems, readProofRecord, writeProofRecord } from "./delivery-proof.ts";
-import { recordLoopHealthProof } from "./loop-health.ts";
+import { recordLoopHealthOutcome, recordLoopHealthProof } from "./loop-health.ts";
 import { loadProductPolicyFile } from "./policy.ts";
 import { customBotCard, deployCard, handoffCard, handoffTargetCard, planCard, steppedCard } from "./cards.ts";
 import { changedSinceSnapshot, checkoutFileSnapshot, extractJsonObject } from "./generate.ts";
@@ -1136,6 +1136,7 @@ async function handleChatTurn(ctx: EngineContext, bot: string, message: string):
       for (const item of matching) {
         if (item.pullUrl === pullUrl) ctx.store.upsertTask({ ...item, status: "closed" });
       }
+      recordLoopHealthOutcome(teamDir, "reverted", [reason]);
     }
     reply(ctx, bot, result.detail, blocks({ kind: "status", payload: { state: result.ok ? "closed" : "blocked" } }));
     return { messages: ctx.store.listMessages(bot), snapshot: snapshot(ctx, bot) };
@@ -1567,7 +1568,10 @@ async function deliverAndReport(
     userFacing: acceptance.userFacing.filter((item) => !browserExcluded.some((entry) => entry.criterion === item.id)),
     excluded: [...acceptance.excluded, ...browserExcluded.map((item) => ({ text: item.criterion + ": " + item.text, reason: item.reason }))],
   };
-  writeProofRecord(teamDir, taskId, { commit: engineered.commit, criteria: acceptance.userFacing.map((item) => item.id), acceptance: reportedAcceptance });
+  const requiredCriteria = proof.manifest === undefined
+    ? acceptance.userFacing.map((item) => item.id)
+    : [...proof.manifest.criteria, ...browserExcluded.map((item) => item.criterion)];
+  writeProofRecord(teamDir, taskId, { commit: engineered.commit, criteria: requiredCriteria, acceptance: reportedAcceptance });
   recordLoopHealthProof(teamDir, proof.ok);
   const proofBlock: VisualBlock = {
     kind: "proof",
@@ -1681,6 +1685,7 @@ async function completeTask(ctx: EngineContext, taskId: string): Promise<void> {
     mergeSha = merged.sha;
   }
   markDeliveryMerged(proofTeamDir, pullUrl);
+  if (process.env.TRIO_DELIVERY_MODE !== "github") recordLoopHealthOutcome(proofTeamDir, "merged");
   ctx.store.upsertTask({ ...task, status: "deployed" });
   withWorkspaceMemory(ctx, (memory) => {
     refreshRepoMemory(memory, {

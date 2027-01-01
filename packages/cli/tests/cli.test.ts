@@ -841,9 +841,7 @@ test("trio check rejects an unregistered provider in defaults and in a team conf
   const roots: string[] = [];
   const apps: string[] = [];
   const ladder = (provider: string): string =>
-    `    - { provider: ${provider}, name: "openai.gpt-oss-20b-1:0" }
-    - { provider: bedrock, name: "qwen.qwen3-coder-30b-a3b-v1:0" }
-    - { provider: bedrock, name: "openai.gpt-oss-120b-1:0" }`;
+    `    - { provider: ${provider}, name: "global.zai.glm-5.3" }`;
   function app(passwords: string): string {
     const dir = tempDir();
     apps.push(dir);

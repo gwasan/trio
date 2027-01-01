@@ -6,10 +6,11 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 
 import { ensureBaselineJourney, preRunProductGate } from "../src/scaffold-prepare.ts";
+import { prepareRecordedBaseline, recordedCheckout, recordedCommits } from "./recorded-baseline.ts";
 
-const base = "/workspace/trio-v052-work/e2e-single/premise";
-const recorded = join(base, "prepared5");
-const fresh = join(base, "prepared6");
+const recorded = recordedCheckout(recordedCommits.prepared5, true);
+const fresh = recordedCheckout(recordedCommits.prepared6, true);
+prepareRecordedBaseline(fresh);
 
 let oldResult: { ok: boolean; findings: string[] };
 let newResult: { ok: boolean; findings: string[] };

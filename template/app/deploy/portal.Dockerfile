@@ -17,7 +17,12 @@ RUN apt-get update \
 
 COPY --from=0 /app/node_modules /app/node_modules
 
-RUN npm install -g opencode-ai@1.19.6 && opencode --version
+RUN npm install -g opencode-ai@1.19.6 && opencode --version \
+ && mkdir -p /opt/opencode-plugin /opt/playwright \
+ && npm install --prefix /opt/opencode-plugin --omit=dev @opencode-ai/plugin@1.19.6 \
+ && npm install --prefix /opt/playwright --omit=dev playwright@1.66.0 @playwright/test@1.66.0 @axe-core/playwright@4.14.1 axe-core@4.14.1 \
+ && /opt/playwright/node_modules/.bin/playwright install --with-deps chromium \
+ && chmod -R a+rX /opt/opencode-plugin /opt/playwright /root/.cache/ms-playwright
 
 ENV TRIO_BUILDER_DRIVER=opencode
 ENV NODE_ENV=production

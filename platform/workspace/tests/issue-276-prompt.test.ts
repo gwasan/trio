@@ -6,6 +6,7 @@ import { test } from "node:test";
 
 import type { ModelProvider } from "../../model-provider/src/index.ts";
 import { generateProduct, OPENCODE_BUILDER_RULES } from "../src/generate.ts";
+import "./fixture-browser-checkers.ts";
 
 const provider: ModelProvider = {
   id: "openai-compatible",

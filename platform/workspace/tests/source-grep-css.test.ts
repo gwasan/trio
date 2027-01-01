@@ -9,6 +9,8 @@ import type { ModelProvider } from "../../model-provider/src/index.ts";
 import { generateProduct } from "../src/generate.ts";
 import { generateProductRepo } from "../src/generate-products.ts";
 import { attachProductGate, generatedTestProblems } from "../src/product-gate.ts";
+import { readGateStamp, worktreeTreeHash, writeGateStamp } from "../src/gate-stamp.ts";
+import "./fixture-browser-checkers.ts";
 
 function git(cwd: string, args: readonly string[]): void {
   const ran = spawnSync("git", ["-C", cwd, ...args], {
@@ -93,6 +95,10 @@ test("a changed test that reads app/page.tsx and app/globals.css is rejected", a
             toolCalls: [{ id: "t", name: "write_file", input: { path: "apps/lookup/tests/home.test.js", content: mixedSourceGrep } }],
           };
         }
+        const tree = worktreeTreeHash(dir);
+        writeGateStamp(dir, tree);
+        assert.notEqual(tree, "");
+        assert.equal(readGateStamp(dir), tree);
         return { text: "done", toolCalls: [], stopReason: "end_turn" };
       },
     };
