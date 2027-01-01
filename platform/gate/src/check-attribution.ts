@@ -75,11 +75,12 @@ export function commitTouchesCode(root: string, sha: string): boolean {
 function overrideAllows(root: string, sha: string): boolean {
   const dir = join(root, "docs", "decisions");
   if (!existsSync(dir)) return false;
+  const override = new RegExp("^Attribution override: " + sha + "[ \\t]+\\S", "m");
   for (const name of readdirSync(dir)) {
     if (!/^\d{4}-.+\.md$/.test(name)) continue;
     const text = readFileSync(join(dir, name), "utf8");
-    if (!/^## Date\s*$/m.test(text)) continue;
-    if (text.includes("Attribution override: " + sha)) return true;
+    if (!/^## Date\s*\n\s*\d{4}-\d{2}-\d{2}\s*$/m.test(text)) continue;
+    if (override.test(text)) return true;
   }
   return false;
 }
@@ -172,8 +173,8 @@ if (isDirectRun(import.meta.url)) {
     if (commits.length === 0 && range === undefined) {
       const base = (process.env.TRIO_ATTRIBUTION_BASE ?? process.env.BASE_SHA ?? "").trim();
       const head = (process.env.TRIO_ATTRIBUTION_HEAD ?? process.env.HEAD_SHA ?? process.env.GITHUB_SHA ?? "").trim();
-      if (base !== "" && head !== "") range = base + ".." + head;
-      else if (head !== "" && base === "") commits.push(head);
+      if (base !== "") range = base + ".." + (head === "" ? "HEAD" : head);
+      else if (head !== "") commits.push(head);
       else range = defaultRange(root);
     }
     if (range !== undefined) commits.push(...commitsInRange(root, range));
