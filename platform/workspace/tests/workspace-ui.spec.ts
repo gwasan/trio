@@ -168,7 +168,7 @@ for (const viewport of [
   { width: 390, height: 844 },
   { width: 1280, height: 800 },
 ]) {
-  test(`workspace tabs, pagination, archive, and memory views fit ${viewport.width}x${viewport.height}`, async ({ page }) => {
+  test(`workspace tabs and pagination fit ${viewport.width}x${viewport.height}`, async ({ page }) => {
     const errors = watchErrors(page);
     await page.setViewportSize(viewport);
     await page.goto("/");
@@ -207,16 +207,6 @@ for (const viewport of [
     await page.locator("#chat-toolbar").getByRole("button", { name: "Load earlier" }).click();
     await expect(page.locator("#chat-overflow")).toBeHidden();
     await expect(page.locator("#chat-log .bubble").first()).toBeVisible();
-    const chatPick = page.locator("#chat-log").getByLabel("Select chat item").first();
-    await chatPick.check();
-    await openChatActions(page);
-    await page.locator("#chat-toolbar").getByRole("button", { name: "Archive selected" }).click();
-    await openChatActions(page);
-    await page.locator("#chat-toolbar").getByRole("button", { name: "Show archived" }).click();
-    await openChatActions(page);
-    await expect(page.locator("#chat-toolbar").getByRole("button", { name: "Hide archived" })).toBeVisible();
-    await expect(page.locator("#chat-log .bubble").first()).toBeVisible();
-    await page.locator("#chat-toolbar").getByRole("button", { name: "Hide archived" }).click();
     await assertNoOverflow(page);
 
     await goView(page, "Tasks");
@@ -247,24 +237,6 @@ for (const viewport of [
     await openViews(page);
     await expect(page.getByRole("button", { name: "Tasks", exact: true })).toHaveAttribute("aria-selected", "true");
     if (viewport.width < 768) await page.getByRole("button", { name: "Close menu" }).click();
-    await page.locator("#task-toolbar").getByLabel("Search tasks").fill("");
-    await page.locator("#task-toolbar").getByLabel("Search tasks").press("Enter");
-    await page.locator("#task-toolbar").getByRole("button", { name: "Select failed" }).click();
-    await expect(page.locator("#task-list").getByLabel("Select task").nth(0)).toBeVisible();
-    const failedTask = page.locator("#task-list [data-task='scale-task-2']");
-    if (await failedTask.count()) {
-      await expect(failedTask.getByLabel("Select task")).toBeChecked();
-    }
-    await page.locator("#task-list").getByLabel("Select task").first().check();
-    await page.locator("#task-toolbar").getByRole("button", { name: "Archive selected" }).click();
-    await page.locator("#task-toolbar").getByRole("button", { name: "Show archived" }).click();
-    await expect(page.locator("#task-toolbar").getByRole("button", { name: "Hide archived" })).toBeVisible();
-    await expect(page.locator("#task-list [data-task]").first()).toBeVisible();
-    page.once("dialog", (dialog) => dialog.accept());
-    await page.locator("#task-list").getByLabel("Select task").first().check();
-    await page.locator("#task-toolbar").getByRole("button", { name: "Purge selected" }).click();
-    await expect(page.locator("#task-toolbar").getByRole("button", { name: "Hide archived" })).toBeVisible();
-    await page.locator("#task-toolbar").getByRole("button", { name: "Hide archived" }).click();
     await assertNoOverflow(page);
 
     await goView(page, "Changes");
@@ -272,9 +244,6 @@ for (const viewport of [
     await expect(page.locator("#change-pager").getByLabel("Page size")).toBeVisible();
     await page.locator("#change-pager").getByRole("button", { name: "Next" }).click();
     await expect(page.locator("#change-pager")).toContainText("Showing");
-    await page.locator("#change-toolbar").getByRole("button", { name: "Show archived" }).click();
-    await expect(page.locator("#change-toolbar").getByRole("button", { name: "Hide archived" })).toBeVisible();
-    await page.locator("#change-toolbar").getByRole("button", { name: "Hide archived" }).click();
     await page.getByRole("button", { name: "Flow Graph", exact: true }).click();
     await expect(page.locator("[data-node='customer']")).toBeVisible();
     const canvas = page.locator("#graph-canvas");
@@ -299,6 +268,76 @@ for (const viewport of [
     await expect(page.locator("#inspector")).toBeHidden();
     await assertNoOverflow(page);
 
+    expect(errors.pageErrors).toEqual([]);
+    expect(errors.consoleErrors).toEqual([]);
+  });
+
+  test(`workspace archive and purge fit ${viewport.width}x${viewport.height}`, async ({ page }) => {
+    const errors = watchErrors(page);
+    await page.setViewportSize(viewport);
+    await page.goto("/");
+    await assertNoOverflow(page);
+    seedScale();
+    await signIn(page, "payments");
+    await expect(page.locator("#chat-log")).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "payments workspace" })).toBeVisible();
+    await openViews(page);
+    if (viewport.width < 768) await page.getByRole("button", { name: "Close menu" }).click();
+    await openChatActions(page);
+    await page.locator("#chat-toolbar").getByRole("button", { name: "Load earlier" }).click();
+    await expect(page.locator("#chat-log .bubble").first()).toBeVisible();
+    const chatPick = page.locator("#chat-log").getByLabel("Select chat item").first();
+    await chatPick.check();
+    await openChatActions(page);
+    await page.locator("#chat-toolbar").getByRole("button", { name: "Archive selected" }).click();
+    await openChatActions(page);
+    await page.locator("#chat-toolbar").getByRole("button", { name: "Show archived" }).click();
+    await openChatActions(page);
+    await expect(page.locator("#chat-toolbar").getByRole("button", { name: "Hide archived" })).toBeVisible();
+    await expect(page.locator("#chat-log .bubble").first()).toBeVisible();
+    await page.locator("#chat-toolbar").getByRole("button", { name: "Hide archived" }).click();
+    await assertNoOverflow(page);
+
+    await goView(page, "Tasks");
+    await page.locator("#task-toolbar").getByLabel("Search tasks").fill("");
+    await page.locator("#task-toolbar").getByLabel("Search tasks").press("Enter");
+    await page.locator("#task-toolbar").getByRole("button", { name: "Select failed" }).click();
+    await expect(page.locator("#task-list").getByLabel("Select task").nth(0)).toBeVisible();
+    const failedTask = page.locator("#task-list [data-task='scale-task-2']");
+    if (await failedTask.count()) {
+      await expect(failedTask.getByLabel("Select task")).toBeChecked();
+    }
+    await page.locator("#task-list").getByLabel("Select task").first().check();
+    await page.locator("#task-toolbar").getByRole("button", { name: "Archive selected" }).click();
+    await page.locator("#task-toolbar").getByRole("button", { name: "Show archived" }).click();
+    await expect(page.locator("#task-toolbar").getByRole("button", { name: "Hide archived" })).toBeVisible();
+    await expect(page.locator("#task-list [data-task]").first()).toBeVisible();
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.locator("#task-list").getByLabel("Select task").first().check();
+    await page.locator("#task-toolbar").getByRole("button", { name: "Purge selected" }).click();
+    await expect(page.locator("#task-toolbar").getByRole("button", { name: "Hide archived" })).toBeVisible();
+    await page.locator("#task-toolbar").getByRole("button", { name: "Hide archived" }).click();
+    await assertNoOverflow(page);
+
+    await goView(page, "Changes");
+    await page.locator("#change-toolbar").getByRole("button", { name: "Show archived" }).click();
+    await expect(page.locator("#change-toolbar").getByRole("button", { name: "Hide archived" })).toBeVisible();
+    await page.locator("#change-toolbar").getByRole("button", { name: "Hide archived" }).click();
+    await assertNoOverflow(page);
+
+    expect(errors.pageErrors).toEqual([]);
+    expect(errors.consoleErrors).toEqual([]);
+  });
+
+  test(`workspace memory views fit ${viewport.width}x${viewport.height}`, async ({ page }) => {
+    const errors = watchErrors(page);
+    await page.setViewportSize(viewport);
+    await page.goto("/");
+    await assertNoOverflow(page);
+    seedScale();
+    await signIn(page, "payments");
+    await expect(page.locator("#chat-log")).toBeVisible();
     await goView(page, "Memory & Bots");
     await expect(page.getByText("Team Roster")).toBeVisible();
     await expect(page.getByText("Connected Workspace Memory")).toBeVisible();

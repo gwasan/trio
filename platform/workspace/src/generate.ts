@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, globSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, globSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 
 import { z } from "zod";
@@ -1379,7 +1379,7 @@ function linkPortalBrowserCheckers(root: string): void {
     const target = join(root, "node_modules", ...name.split("/"));
     if (!existsSync(join(source, "package.json")) || existsSync(target)) continue;
     mkdirSync(dirname(target), { recursive: true });
-    symlinkSync(source, target, "dir");
+    cpSync(source, target, { recursive: true, dereference: true });
   }
 }
 
