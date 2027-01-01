@@ -9,6 +9,7 @@ export type AutomationConfig = {
   readonly candidates?: number;
   readonly playwrightHealer?: boolean;
   readonly criticModel?: boolean;
+  readonly reviewerModel?: boolean;
   readonly triggers?: boolean;
   readonly scheduledRuns?: boolean;
   readonly mergeQueueAutomation?: boolean;
@@ -36,6 +37,7 @@ export function automationGateProblems(config: AutomationConfig, stage: TrustSta
   }
   if (config.playwrightHealer === true) highTrustEnabled.push("playwrightHealer");
   if (config.criticModel === true) highTrustEnabled.push("criticModel");
+  if (config.reviewerModel === true) highTrustEnabled.push("reviewerModel");
 
   if (stage === "low-trust") {
     for (const feature of highTrustEnabled) {
