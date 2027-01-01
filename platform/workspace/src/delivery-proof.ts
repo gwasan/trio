@@ -755,17 +755,23 @@ async function captureDeliveryProofInner(input: {
   for (const checkout of checkouts) commits[checkout.repo.repo] = gitHead(checkout.dir);
 
   const acceptance = input.acceptance ?? acceptanceFromCriteria(input.criteria);
-  const recordedIds = checkouts.flatMap((item) => {
+  const recordedCriteria = checkouts.flatMap<{ id: string; text: string }>((item) => {
     const gitDir = spawnSync("git", ["-C", item.dir, "rev-parse", "--absolute-git-dir"], { encoding: "utf8" });
     if (gitDir.status !== 0) return [];
     try {
-      const parsed = JSON.parse(readFileSync(join(gitDir.stdout.trim(), "trio-acceptance.json"), "utf8")) as { ids?: unknown };
-      return Array.isArray(parsed.ids) ? parsed.ids.filter((id): id is string => typeof id === "string" && /^AC\d+$/.test(id)) : [];
+      const parsed = JSON.parse(readFileSync(join(gitDir.stdout.trim(), "trio-acceptance.json"), "utf8")) as { ids?: unknown; criteria?: unknown };
+      const ids = Array.isArray(parsed.ids) ? parsed.ids.filter((id): id is string => typeof id === "string" && /^AC\d+$/.test(id)) : [];
+      const typed = Array.isArray(parsed.criteria) ? parsed.criteria as ({ id?: unknown; outcome?: unknown } | null)[] : [];
+      return ids.map((id) => {
+        const outcome = typed.find((entry) => entry?.id === id)?.outcome;
+        return { id, text: typeof outcome === "string" ? outcome : acceptance.userFacing.find((entry) => entry.id === id)?.text ?? id };
+      });
     } catch {
       return [];
     }
   });
-  const criteria = recordedIds.length > 0 ? [...new Set(recordedIds)] : acceptance.userFacing.map((item) => item.id);
+  const required = recordedCriteria.length > 0 ? [...new Map(recordedCriteria.map((item) => [item.id, item])).values()] : acceptance.userFacing;
+  const criteria = required.map((item) => item.id);
   const excluded = excludedReport(acceptance);
   if (criteria.length === 0) {
     const detail = "Fix: the proof names no user-facing acceptance criterion.";
@@ -776,7 +782,7 @@ async function captureDeliveryProofInner(input: {
     return recordedBrowserApps(item.dir, gitDir.status === 0 ? gitDir.stdout.trim() : undefined).length > 0;
   });
   if (!browserRequired) {
-    const browserExcluded = acceptance.userFacing.map((item) => ({ criterion: item.id, text: item.text, reason: NO_BROWSER_APP_REASON }));
+    const browserExcluded = required.map((item) => ({ criterion: item.id, text: item.text, reason: NO_BROWSER_APP_REASON }));
     const dir = proofDirectory(input.teamDir, input.commit);
     rmSync(dir, { recursive: true, force: true });
     mkdirSync(dir, { recursive: true });

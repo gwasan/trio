@@ -1567,7 +1567,10 @@ async function deliverAndReport(
     userFacing: acceptance.userFacing.filter((item) => !browserExcluded.some((entry) => entry.criterion === item.id)),
     excluded: [...acceptance.excluded, ...browserExcluded.map((item) => ({ text: item.criterion + ": " + item.text, reason: item.reason }))],
   };
-  writeProofRecord(teamDir, taskId, { commit: engineered.commit, criteria: acceptance.userFacing.map((item) => item.id), acceptance: reportedAcceptance });
+  const requiredCriteria = proof.manifest === undefined
+    ? acceptance.userFacing.map((item) => item.id)
+    : [...proof.manifest.criteria, ...browserExcluded.map((item) => item.criterion)];
+  writeProofRecord(teamDir, taskId, { commit: engineered.commit, criteria: requiredCriteria, acceptance: reportedAcceptance });
   recordLoopHealthProof(teamDir, proof.ok);
   const proofBlock: VisualBlock = {
     kind: "proof",
