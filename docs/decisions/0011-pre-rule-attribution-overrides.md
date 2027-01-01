@@ -130,7 +130,7 @@ git rev-list --reverse origin/main..bdbe463 lists these 54 commits. Each one is 
 
 ## Consequences
 
-The attribution check skips only the named commits. A new hand-authored code commit still fails.
+The attribution check and the agent-runs check both skip only the named commits, through one shared loader. A new hand-authored code commit still fails.
 
 ## Supersedes
 

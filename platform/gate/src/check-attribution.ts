@@ -1,8 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { isDirectRun } from "./is-main.ts";
+import { preRuleOverrideAllows } from "./pre-rule-overrides.ts";
 import { repoRoot } from "./repo-root.ts";
 
 export type AgentIdentity = {
@@ -72,19 +73,6 @@ export function commitTouchesCode(root: string, sha: string): boolean {
   return files.some((file) => !exemptPath(file));
 }
 
-function overrideAllows(root: string, sha: string): boolean {
-  const dir = join(root, "docs", "decisions");
-  if (!existsSync(dir)) return false;
-  const override = new RegExp("^Attribution override: " + sha + "[ \\t]+\\S", "m");
-  for (const name of readdirSync(dir)) {
-    if (!/^\d{4}-.+\.md$/.test(name)) continue;
-    const text = readFileSync(join(dir, name), "utf8");
-    if (!/^## Date\s*\n\s*\d{4}-\d{2}-\d{2}\s*$/m.test(text)) continue;
-    if (override.test(text)) return true;
-  }
-  return false;
-}
-
 export function attributionProblems(root: string, revs: readonly string[], configRoot = root): string[] {
   const identities = loadAgentIdentities(configRoot);
   if (identities.length === 0) return ["Fix: config/cloud-agent-identities.json lists no cloud-agent identities."];
@@ -96,7 +84,7 @@ export function attributionProblems(root: string, revs: readonly string[], confi
       continue;
     }
     if (!commitTouchesCode(root, sha)) continue;
-    if (overrideAllows(root, sha)) continue;
+    if (preRuleOverrideAllows(root, sha)) continue;
     const author = git(root, ["show", "-s", "--format=%an%n%ae%n%B", sha]);
     if (!author.ok) {
       problems.push("Fix: commit " + sha + " could not be read.");

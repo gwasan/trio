@@ -260,15 +260,13 @@ test("the recorded grok-4.7 commits fail on real history until they are adopted"
 
 test("the command reads the pull request range and fails closed on bad input", () => {
   const before = `${release}^`;
-  const refused = run([], { HEAD_REF: branch, BASE_SHA: before, HEAD_SHA: release });
-  assert.equal(refused.status, 1, refused.output);
-  assert.match(refused.output, new RegExp(`commit ${release} traces to no run`));
+  const listed = run([], { HEAD_REF: branch, BASE_SHA: before, HEAD_SHA: release });
+  assert.equal(listed.status, 0, listed.output);
   for (const head of ["main", "v0.5.11"]) {
     const other = run([], { HEAD_REF: head, BASE_SHA: before, HEAD_SHA: release });
-    assert.equal(other.status, 1, other.output);
-    assert.match(other.output, new RegExp(`commit ${release} traces to no run`));
+    assert.equal(other.status, 0, other.output);
   }
-  assert.equal(run(["--range", `${before}..${release}`], { HEAD_REF: "main" }).status, 1);
+  assert.equal(run(["--range", `${before}..${release}`], { HEAD_REF: "main" }).status, 0);
   const empty = run(["--range", `${release}..${release}`]);
   assert.equal(empty.status, 0, empty.output);
   assert.match(empty.output, /agent-runs: ok \(0 commits/);
@@ -295,6 +293,34 @@ test("the local gate and the one attribution job both run the check", () => {
     HEAD_SHA: "${{ github.event.pull_request.head.sha }}",
   });
   for (const item of job?.steps ?? []) if (item.uses !== undefined) assert.match(item.uses, /@[0-9a-f]{40}$/);
+});
+
+test("a pre-rule commit named by the attribution override passes the run check", () => {
+  withCommits(["one.ts"], (dir, [one = ""]) => {
+    mkdirSync(join(dir, "docs", "decisions"), { recursive: true });
+    writeFileSync(
+      join(dir, "docs", "decisions", "0011-pre-rule-attribution-overrides.md"),
+      ["# Override", "", "## Date", "", "2027-01-01", "", "Attribution override: " + one + " authored before the cloud-agent rule of 2027-01-01.", ""].join("\n"),
+    );
+    assert.deepEqual(commitRunProblems(dir, runsOf([record()]), [one]), []);
+  });
+});
+
+test("a pre-rule commit missing from the attribution override fails the run check", () => {
+  withCommits(["one.ts"], (dir, [one = ""]) => {
+    mkdirSync(join(dir, "docs", "decisions"), { recursive: true });
+    writeFileSync(
+      join(dir, "docs", "decisions", "0011-pre-rule-attribution-overrides.md"),
+      ["# Override", "", "## Date", "", "2027-01-01", "", "Attribution override: " + "0".repeat(40) + " authored before the cloud-agent rule of 2027-01-01.", ""].join("\n"),
+    );
+    assert.match(commitRunProblems(dir, runsOf([record()]), [one]).join("\n"), new RegExp(`^Fix: commit ${one} traces to no run`));
+  });
+});
+
+test("a post-rule untraced commit still fails when the head branch is not a cloud branch", () => {
+  withCommits(["one.ts"], (dir, [one = ""]) => {
+    assert.match(commitRunProblems(dir, runsOf([record()]), [one]).join("\n"), new RegExp(`^Fix: commit ${one} traces to no run`));
+  });
 });
 
 test("a pull request from any branch is checked commit by commit", () => {

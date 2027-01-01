@@ -6,6 +6,7 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 
 import { commitsInRange, commitTouchesCode } from "./check-attribution.ts";
 import { isDirectRun } from "./is-main.ts";
+import { preRuleOverrideAllows } from "./pre-rule-overrides.ts";
 import { repoRoot } from "./repo-root.ts";
 
 const RECORD_FILE = "docs/agent-runs.jsonl";
@@ -116,6 +117,7 @@ export function commitRunProblems(root: string, runs: readonly RecordedRun[], sh
   const problems: string[] = [];
   for (const sha of shas) {
     if (!commitTouchesCode(root, sha)) continue;
+    if (preRuleOverrideAllows(root, sha)) continue;
     const traced = runs.find((run) => run.commits.includes(sha));
     if (traced !== undefined && isCompliant(runs, traced)) continue;
     const adopted = runs.some(
