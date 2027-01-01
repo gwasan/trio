@@ -163,7 +163,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           HEAD_REF: ${{ github.head_ref }}
           REPOSITORY: ${{ github.repository }}
-          TRIO_GATE_STEPS: counterexamples,secrets,openapi,ownership,evidence,acceptance,named-evidence,gitleaks,timers,specs
+          TRIO_GATE_STEPS: pinned-model,counterexamples,secrets,openapi,ownership,evidence,acceptance,named-evidence,gitleaks,timers,specs
         run: pnpm gate
 
   browser:
