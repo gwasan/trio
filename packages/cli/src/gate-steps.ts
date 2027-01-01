@@ -35,6 +35,11 @@ export const gateSteps: readonly GateStep[] = [
   { name: "boundaries", command: "pnpm", args: ["boundaries"] },
   { name: "tests", command: "pnpm", args: ["test"] },
   {
+    name: "test-shards",
+    command: "node",
+    args: ["--experimental-strip-types", "platform/gate/src/check-test-shards.ts"],
+  },
+  {
     name: "counterexamples",
     command: "node",
     args: ["--experimental-strip-types", "platform/gate/src/check-counterexamples.ts"],

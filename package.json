@@ -54,6 +54,8 @@
     "typecheck": "node --experimental-strip-types platform/gate/src/typecheck.ts",
     "boundaries": "depcruise --config platform/lint/dependency-cruiser.cjs --output-type err-long platform packages && node --experimental-strip-types platform/gate/src/check-dynamic.ts",
     "test": "node --experimental-strip-types platform/gate/src/run-tests.ts",
+    "test:shards": "node --experimental-strip-types platform/gate/src/run-test-shards.ts",
+    "test-shards": "node --experimental-strip-types platform/gate/src/check-test-shards.ts",
     "test:smoke": "node --experimental-strip-types platform/gate/src/run-playwright.ts",
     "measure:graphical": "node --experimental-strip-types platform/graphical-answers/src/measure.ts",
     "test:smoke:mcp": "node --experimental-strip-types platform/gate/src/run-mcp.ts",
