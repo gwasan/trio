@@ -214,7 +214,7 @@ test("the engineer task carries the model and the gate log tail", async () => {
     });
     assert.equal(requests.length, 2);
     const second = requests[1] as { model: string; lastFailure: string; repositoryUrl?: string };
-    assert.equal(second.model, "qwen.qwen3-coder-30b-a3b-v1:0");
+    assert.equal(second.model, "global.zai.glm-5.3");
     assert.match(second.lastFailure, /TYPECHECK FAILED$/);
     assert.equal(second.lastFailure.length <= 4000, true);
     assert.equal(second.repositoryUrl, "https://github.com/gwasan/trio");
