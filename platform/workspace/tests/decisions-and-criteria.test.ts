@@ -55,3 +55,9 @@ test("an incomplete criteria file is rejected", () => {
   const problems = typedCriterionProblems({ criteria: [{ id: "AC1", outcome: "Show the home page" }] });
   assert.equal(problems.some((problem) => problem.includes("missing given")), true, problems.join("\n"));
 });
+
+test("the cloud-agent rule stands on its own line in the operating method, which links its sources", () => {
+  const text = readFileSync(join(import.meta.dirname, "../../../docs/decisions/0001-operating-method.md"), "utf8");
+  assert.equal(text.split("\n").includes("Engine development may use cloud coding agents; product building may not."), true);
+  assert.match(text, /## Evidence[\s\S]*https:\/\/[\s\S]*## Consequences/);
+});
