@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { gateSteps } from "../../../packages/cli/src/gate-steps.ts";
 import { attributionProblems, commitTouchesCode } from "../src/check-attribution.ts";
 import { repoRoot } from "../src/repo-root.ts";
+import { createTempDir, deleteTempDir } from "../src/temp-dir.ts";
 
 const root = repoRoot(import.meta.url);
 const script = join(root, "platform/gate/src/check-attribution.ts");
@@ -46,7 +46,7 @@ test("pre-rule commits from main to bdbe463 are named in the dated override and 
 });
 
 test("a new hand-authored code commit still fails the attribution check", () => {
-  const dir = mkdtempSync(join(tmpdir(), "trio-attr-hand-"));
+  const dir = createTempDir("trio-attr-hand-");
   try {
     git(dir, ["init", "-q", "-b", "main"]);
     git(dir, ["config", "user.name", "Local Writer"]);
@@ -62,7 +62,7 @@ test("a new hand-authored code commit still fails the attribution check", () => 
     assert.equal(ran.status, 1, ran.output);
     assert.match(ran.output, /lacks cloud-agent attribution/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    deleteTempDir(dir);
   }
 });
 
@@ -77,7 +77,7 @@ test("cloud-agent authored commits and squash merges with the agent trailer pass
 });
 
 test("a commit that touches both docs and code is not exempt", () => {
-  const dir = mkdtempSync(join(tmpdir(), "trio-attr-mixed-"));
+  const dir = createTempDir("trio-attr-mixed-");
   try {
     git(dir, ["init", "-q", "-b", "main"]);
     git(dir, ["config", "user.name", "Local Writer"]);
@@ -93,7 +93,7 @@ test("a commit that touches both docs and code is not exempt", () => {
     assert.equal(problems.length > 0, true, problems.join("\n"));
     assert.match(problems.join("\n"), /lacks cloud-agent attribution/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    deleteTempDir(dir);
   }
 });
 
@@ -123,7 +123,7 @@ test("the local gate runs the attribution check over a configurable base to head
   });
   const overriddenOut = String(overridden.stdout ?? "") + String(overridden.stderr ?? "");
   assert.equal(overridden.status, 0, overriddenOut);
-  const dir = mkdtempSync(join(tmpdir(), "trio-attr-gate-"));
+  const dir = createTempDir("trio-attr-gate-");
   try {
     git(dir, ["init", "-q", "-b", "main"]);
     git(dir, ["config", "user.name", "Local Writer"]);
@@ -146,12 +146,12 @@ test("the local gate runs the attribution check over a configurable base to head
     assert.equal(refused.status, 1, refusedOut);
     assert.match(refusedOut, /lacks cloud-agent attribution/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    deleteTempDir(dir);
   }
 });
 
 test("a docs-only commit does not require cloud-agent attribution", () => {
-  const dir = mkdtempSync(join(tmpdir(), "trio-attr-docs-"));
+  const dir = createTempDir("trio-attr-docs-");
   try {
     git(dir, ["init", "-q", "-b", "main"]);
     git(dir, ["config", "user.name", "Local Writer"]);
@@ -164,12 +164,12 @@ test("a docs-only commit does not require cloud-agent attribution", () => {
     assert.equal(commitTouchesCode(dir, sha), false);
     assert.deepEqual(attributionProblems(dir, [sha], root), []);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    deleteTempDir(dir);
   }
 });
 
 test("a dated decision record can override a named hand-authored code commit", () => {
-  const dir = mkdtempSync(join(tmpdir(), "trio-attr-override-"));
+  const dir = createTempDir("trio-attr-override-");
   try {
     git(dir, ["init", "-q", "-b", "main"]);
     git(dir, ["config", "user.name", "Local Writer"]);
@@ -217,6 +217,6 @@ test("a dated decision record can override a named hand-authored code commit", (
     );
     assert.deepEqual(attributionProblems(dir, [sha], root), []);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    deleteTempDir(dir);
   }
 });
