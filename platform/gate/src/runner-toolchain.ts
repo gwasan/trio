@@ -24,10 +24,14 @@ export type ToolchainProbe = {
   readonly gitleaks: boolean;
   readonly playwrightChromium: boolean;
   readonly userNamespaces: boolean;
-  readonly fontPackages: boolean;
-  readonly systemUiFont: string;
-  readonly sansSerifFont: string;
-  readonly fontList: string;
+  readonly fonts: FontProbe;
+};
+
+export type FontProbe = {
+  readonly present: readonly string[];
+  readonly systemUi: string;
+  readonly sansSerif: string;
+  readonly listed: number;
 };
 
 function major(version: string): string {
@@ -78,36 +82,46 @@ export function preflightProblems(declaration: RunnerToolchain, probe: Toolchain
   if (declaration.userNamespaces && !probe.userNamespaces) {
     problems.push("Fix: unprivileged user namespaces are required.");
   }
-  if (declaration.fontPackages.length > 0 && !probe.fontPackages) {
-    problems.push(`Fix: declared font packages are missing: ${declaration.fontPackages.join(", ")}.`);
-  }
-  if (probe.systemUiFont === "") {
-    problems.push("Fix: fc-match system-ui resolved to nothing.");
-  }
-  if (probe.sansSerifFont === "") {
-    problems.push("Fix: fc-match sans-serif resolved to nothing.");
-  }
-  if (probe.fontList === "") {
-    problems.push("Fix: fc-list resolved to nothing.");
-  }
+  problems.push(...fontProblems(declaration, probe.fonts));
   return problems;
 }
 
-export function fontPackageInstalled(name: string): boolean {
-  const result = spawnSync("dpkg-query", ["-W", "-f=${Status}", name], { encoding: "utf8" });
-  return result.status === 0 && String(result.stdout ?? "").includes("install ok installed");
+export function fontProblems(declaration: RunnerToolchain, fonts: FontProbe): string[] {
+  const problems: string[] = [];
+  const missing = declaration.fontPackages.filter((name) => !fonts.present.includes(name));
+  if (missing.length > 0) {
+    problems.push(`Fix: declared font packages are missing: ${missing.join(", ")}. Run pnpm runner-toolchain:setup.`);
+  }
+  if (fonts.systemUi === "") problems.push("Fix: fc-match system-ui resolved to no font. Install fontconfig and the declared font packages.");
+  if (fonts.sansSerif === "") problems.push("Fix: fc-match sans-serif resolved to no font. Install fontconfig and the declared font packages.");
+  if (fonts.listed === 0) problems.push("Fix: fc-list found no fonts. Install fontconfig and the declared font packages.");
+  return problems;
 }
 
-function fontMatch(name: string): string {
-  const result = spawnSync("fc-match", [name], { encoding: "utf8" });
-  if (result.status !== 0) return "";
-  return String(result.stdout ?? "").trim();
+function fontCommand(command: string, args: readonly string[], env: NodeJS.ProcessEnv): string {
+  const result = spawnSync(command, [...args], { encoding: "utf8", env, maxBuffer: 64 * 1024 * 1024 });
+  return result.status === 0 ? String(result.stdout ?? "").trim() : "";
 }
 
-function fontListOutput(): string {
-  const result = spawnSync("fc-list", [], { encoding: "utf8" });
-  if (result.status !== 0) return "";
-  return String(result.stdout ?? "").trim();
+export function fontPackageInstalled(name: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  return fontCommand("dpkg-query", ["-W", "-f=${Status}", name], env).endsWith(" ok installed");
+}
+
+export function probeFonts(packages: readonly string[], env: NodeJS.ProcessEnv = process.env): FontProbe {
+  const listed = new Set(
+    fontCommand("fc-list", [], env)
+      .split("\n")
+      .map((line) => (line.split(": ")[0] ?? "").trim())
+      .filter((file) => file !== ""),
+  );
+  return {
+    present: packages.filter(
+      (name) => fontPackageInstalled(name, env) && fontCommand("dpkg-query", ["-L", name], env).split("\n").some((file) => listed.has(file.trim())),
+    ),
+    systemUi: fontCommand("fc-match", ["system-ui"], env),
+    sansSerif: fontCommand("fc-match", ["sans-serif"], env),
+    listed: listed.size,
+  };
 }
 
 export function userNamespacesAvailable(): boolean {
@@ -191,10 +205,7 @@ export function probeRunnerToolchain(root: string, declaration: RunnerToolchain,
     gitleaks: existsSync(gitleaks),
     playwrightChromium: playwrightChromiumPresent(),
     userNamespaces: userNamespacesAvailable(),
-    fontPackages: declaration.fontPackages.every((name) => fontPackageInstalled(name)),
-    systemUiFont: fontMatch("system-ui"),
-    sansSerifFont: fontMatch("sans-serif"),
-    fontList: fontListOutput(),
+    fonts: probeFonts(declaration.fontPackages, env),
   };
 }
 
@@ -324,12 +335,10 @@ export function ciDivergenceProblems(workflowText: string, declaration: RunnerTo
   if (declaration.docker && /docker:\s*false/.test(workflowText)) {
     problems.push("Fix: CI disables Docker, but the runner toolchain requires Docker.");
   }
-  const browser = jobNamed(workflowText, "browser");
-  if (!setupRunsBeforeGate(job)) {
-    problems.push("Fix: CI tests job does not run the runner toolchain setup before the gate.");
-  }
-  if (!setupRunsBeforeGate(browser)) {
-    problems.push("Fix: CI browser job does not run the runner toolchain setup before the gate.");
+  for (const name of ["tests", "browser"]) {
+    if (!setupRunsBeforeGate(jobNamed(workflowText, name))) {
+      problems.push(`Fix: CI ${name} job does not run the runner toolchain setup before the gate.`);
+    }
   }
   const cache = (job.steps ?? []).find((step) => String(step.with?.key ?? "").includes("ms-playwright") || String(step.with?.key ?? "").includes("playwrightCacheKey"));
   const cacheKey = String(cache?.with?.key ?? "");

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -35,10 +35,7 @@ function readyProbe(): ToolchainProbe {
     gitleaks: true,
     playwrightChromium: true,
     userNamespaces: true,
-    fontPackages: true,
-    systemUiFont: "Noto Sans",
-    sansSerifFont: "Noto Sans",
-    fontList: "Noto Sans",
+    fonts: { present: declaration.fontPackages, systemUi: "Noto Sans", sansSerif: "Noto Sans", listed: 3 },
   };
 }
 
@@ -52,10 +49,54 @@ test("a tool added to CI but not to the declaration fails", () => {
   assert.match(problems, /jq/);
 });
 
-test("a missing declared font fails the preflight with a clear Fix line", () => {
-  const problems = preflightProblems(declaration, { ...readyProbe(), fontPackages: false, sansSerifFont: "" });
-  assert.equal(problems.some((line) => line.startsWith("Fix: declared font packages are missing")), true, problems.join("\n"));
-  assert.equal(problems.some((line) => line.startsWith("Fix: fc-match sans-serif resolved to nothing")), true, problems.join("\n"));
+function preflightWith(env: NodeJS.ProcessEnv): { status: number | null; out: string } {
+  const ran = spawnSync(process.execPath, ["--experimental-strip-types", "platform/gate/src/check-runner-toolchain.ts"], {
+    cwd: root,
+    encoding: "utf8",
+    env: { ...process.env, AWS_REGION: declaration.awsRegion, ...env },
+  });
+  return { status: ran.status, out: `${ran.stdout ?? ""}${ran.stderr ?? ""}` };
+}
+
+test("a missing declared font package fails the preflight with a clear Fix line", () => {
+  assert.deepEqual(declaration.fontPackages, ["fonts-liberation", "fonts-dejavu-core", "fonts-noto-core"]);
+  const bin = createTempDir("trio-toolchain-fonts-");
+  try {
+    const stub = join(bin, "dpkg-query");
+    writeFileSync(stub, '#!/bin/sh\nfor arg in "$@"; do [ "$arg" = fonts-noto-core ] && exit 1; done\nexec /usr/bin/dpkg-query "$@"\n');
+    chmodSync(stub, 0o755);
+    const ran = preflightWith({ PATH: `${bin}:${process.env.PATH ?? ""}` });
+    assert.equal(ran.status, 1, ran.out);
+    assert.match(ran.out, /^Fix: declared font packages are missing: fonts-noto-core\./m);
+  } finally {
+    deleteTempDir(bin);
+  }
+});
+
+test("fonts that fontconfig cannot resolve fail the preflight with a clear Fix line", () => {
+  const dir = createTempDir("trio-toolchain-nofonts-");
+  try {
+    const config = join(dir, "fonts.conf");
+    writeFileSync(config, `<?xml version="1.0"?><fontconfig><dir>${join(dir, "none")}</dir><cachedir>${join(dir, "cache")}</cachedir></fontconfig>\n`);
+    const ran = preflightWith({ FONTCONFIG_FILE: config });
+    assert.equal(ran.status, 1, ran.out);
+    assert.match(ran.out, /^Fix: fc-match sans-serif resolved to no font/m);
+    assert.match(ran.out, /^Fix: fc-match system-ui resolved to no font/m);
+    assert.match(ran.out, /^Fix: fc-list found no fonts/m);
+    assert.match(ran.out, /^Fix: declared font packages are missing: fonts-liberation, fonts-dejavu-core, fonts-noto-core\./m);
+  } finally {
+    deleteTempDir(dir);
+  }
+});
+
+test("the font preflight runs before the tests in CI", () => {
+  const names = gateSteps.map((step) => step.name);
+  assert.ok(names.indexOf("runner-toolchain") >= 0 && names.indexOf("runner-toolchain") < names.indexOf("tests"));
+  const setup = "      - name: Set up runner toolchain\n        run: node --experimental-strip-types platform/gate/src/setup-runner-toolchain.ts\n";
+  const at = workflow.lastIndexOf(setup);
+  assert.ok(at > workflow.indexOf(setup));
+  const mutated = workflow.slice(0, at) + workflow.slice(at + setup.length);
+  assert.match(ciDivergenceProblems(mutated, declaration).join("\n"), /Fix: CI browser job does not run the runner toolchain setup before the gate/);
 });
 
 test("a missing user namespace fails the preflight with a clear Fix line", () => {

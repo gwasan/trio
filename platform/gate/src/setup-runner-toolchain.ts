@@ -6,7 +6,7 @@ import { oasdiffBin } from "./check-openapi.ts";
 import { gitleaksBinary } from "./check-secrets.ts";
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
-import { fontPackageInstalled, loadRunnerToolchain, userNamespacesAvailable } from "./runner-toolchain.ts";
+import { fontPackageInstalled, fontProblems, loadRunnerToolchain, probeFonts, userNamespacesAvailable } from "./runner-toolchain.ts";
 
 
 
@@ -57,15 +57,12 @@ function enableUserNamespaces(): void {
 }
 
 function installFontPackages(root: string, packages: readonly string[]): void {
-  const missing = packages.filter((name) => !fontPackageInstalled(name));
+  const missing = ["fontconfig", ...packages].filter((name) => !fontPackageInstalled(name));
   if (missing.length === 0) return;
   dropMicrosoftAptSources();
   run("sudo", ["apt-get", "update"], root);
-  run("sudo", ["apt-get", "install", "-y", ...missing], root);
-  const stillMissing = packages.filter((name) => !fontPackageInstalled(name));
-  if (stillMissing.length > 0) {
-    throw new Error(`Fix: declared font packages are missing: ${stillMissing.join(", ")}.`);
-  }
+  run("sudo", ["env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", ...missing], root);
+  run("fc-cache", [], root);
 }
 
 export function setupRunnerToolchain(root: string): void {
@@ -107,7 +104,11 @@ export function setupRunnerToolchain(root: string): void {
 
 if (isDirectRun(import.meta.url)) {
   try {
-    setupRunnerToolchain(repoRoot(import.meta.url));
+    const root = repoRoot(import.meta.url);
+    setupRunnerToolchain(root);
+    const declaration = loadRunnerToolchain(root);
+    const problems = fontProblems(declaration, probeFonts(declaration.fontPackages));
+    if (problems.length > 0) throw new Error(problems.join("\n"));
     console.log("runner-toolchain setup: ok");
   } catch (error) {
     console.error(error instanceof Error ? error.message : "Fix: runner toolchain setup failed.");
