@@ -13,3 +13,14 @@ packages/cli/tests
 template/fixtures
 **/*.test.ts
 **/*.spec.ts
+platform/gate/src/check-runner-toolchain.ts
+platform/gate/src/check-runner-toolchain-ci.ts
+platform/gate/src/check-test-shards.ts
+platform/gate/src/run-test-shards.ts
+platform/gate/src/runner-toolchain.ts
+platform/gate/src/setup-runner-toolchain.ts
+platform/gate/src/test-shard.ts
+platform/gate/src/export-runner-toolchain.mjs
+platform/gate/src/ablate-rules.ts
+platform/gate/src/check-pinned-model.ts
+platform/gate/src/readme-prereqs.ts

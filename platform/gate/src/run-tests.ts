@@ -14,6 +14,7 @@ import { isDeclaredBuildOutput } from "./stack-profile.ts";
 import { withSharedPnpmStore } from "./pnpm-store.ts";
 import { explainNodeTests, formatTestSelection } from "./select-tests.ts";
 import { nodeTestFiles, scaffoldingTestFiles, shardTestFiles, testShardFromEnv } from "./test-shard.ts";
+import { loadRunnerToolchain } from "./runner-toolchain-load.ts";
 
 // Longer than the README walkthrough (about 7 minutes on CI). A hung test fails by name.
 const testTimeoutMs = 900_000;
@@ -29,6 +30,14 @@ export function gateTestEnvironment(): NodeJS.ProcessEnv {
   }
   // packages/cli/src/gate-pack.ts reads this. Generated apps install a tarball of this commit.
   env.TRIO_GATE_PACK = "1";
+  const root = repoRoot(import.meta.url);
+  const declaration = loadRunnerToolchain(root);
+  if (env.AWS_REGION === undefined || env.AWS_REGION === "") env.AWS_REGION = declaration.awsRegion;
+  if (env.TRIO_LINT_MODULES === undefined || env.TRIO_LINT_MODULES === "") {
+    env.TRIO_LINT_MODULES = join(root, declaration.lintModules);
+  }
+  const bin = join(root, "node_modules", ".bin");
+  env.PATH = `${bin}${env.PATH === undefined || env.PATH === "" ? "" : `:${env.PATH}`}`;
   return withSharedPnpmStore(env);
 }
 

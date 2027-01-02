@@ -7,13 +7,24 @@ import { dirname, join } from "node:path";
 import { isDirectRun } from "./is-main.ts";
 import { diffPatch } from "./pr-diff.ts";
 import { repoRoot } from "./repo-root.ts";
+import { loadRunnerToolchain } from "./runner-toolchain-load.ts";
 import { createTempDir, deleteTempDir } from "./temp-dir.ts";
 
-export const GITLEAKS_VERSION = "8.30.1";
+function toolchainRoot(): string {
+  try {
+    return repoRoot(import.meta.url);
+  } catch {
+    return process.cwd();
+  }
+}
+
+const secretsToolchain = loadRunnerToolchain(toolchainRoot());
+
+export const GITLEAKS_VERSION = secretsToolchain.gitleaks.version;
 const VERSION = GITLEAKS_VERSION;
-const ARCHIVE = `gitleaks_${VERSION}_linux_x64.tar.gz`;
+const ARCHIVE = secretsToolchain.gitleaks.asset;
 const URL = `https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/${ARCHIVE}`;
-export const GITLEAKS_SHA256 = "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb";
+export const GITLEAKS_SHA256 = secretsToolchain.gitleaks.sha256;
 const SHA256 = GITLEAKS_SHA256;
 
 const ALLOWED_FINDINGS: ReadonlySet<string> = new Set([

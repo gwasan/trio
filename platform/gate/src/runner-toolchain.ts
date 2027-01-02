@@ -1,40 +1,13 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 
 import { parse } from "yaml";
 
-import { OASDIFF_ARCHIVES, OASDIFF_VERSION } from "./check-openapi.ts";
-import { GITLEAKS_SHA256, GITLEAKS_VERSION } from "./check-secrets.ts";
+import { DECLARATION_PATH, loadRunnerToolchain, type RunnerToolchain } from "./runner-toolchain-load.ts";
 
-export const DECLARATION_PATH = "config/runner-toolchain.json";
-
-export type RunnerToolchain = {
-  readonly node: string;
-  readonly pnpm: string;
-  readonly python: string;
-  readonly pythonVenvPackage: string;
-  readonly pythonRequirements: string;
-  readonly checkJsonschema: string;
-  readonly awsRegion: string;
-  readonly forbiddenEnv: readonly string[];
-  readonly docker: boolean;
-  readonly gitWritable: boolean;
-  readonly playwrightBrowser: string;
-  readonly playwrightVersion: string;
-  readonly setupScript: string;
-  readonly oasdiff: {
-    readonly version: string;
-    readonly "linux-x64": { readonly asset: string; readonly sha256: string };
-    readonly "linux-arm64": { readonly asset: string; readonly sha256: string };
-  };
-  readonly gitleaks: {
-    readonly version: string;
-    readonly asset: string;
-    readonly sha256: string;
-  };
-};
+export { DECLARATION_PATH, loadRunnerToolchain, type RunnerToolchain };
 
 export type ToolchainProbe = {
   readonly nodeVersion: string;
@@ -45,34 +18,12 @@ export type ToolchainProbe = {
   readonly credentialNames: readonly string[];
   readonly docker: boolean;
   readonly gitWritable: boolean;
+  readonly turbo: boolean;
+  readonly lintModules: boolean;
   readonly oasdiff: boolean;
   readonly gitleaks: boolean;
   readonly playwrightChromium: boolean;
 };
-
-export function loadRunnerToolchain(root: string): RunnerToolchain {
-  const path = join(root, DECLARATION_PATH);
-  if (!existsSync(path)) throw new Error(`Fix: ${DECLARATION_PATH} is missing.`);
-  return JSON.parse(readFileSync(path, "utf8")) as RunnerToolchain;
-}
-
-export function declarationPinProblems(declaration: RunnerToolchain): string[] {
-  const problems: string[] = [];
-  if (declaration.oasdiff.version !== OASDIFF_VERSION) {
-    problems.push(`Fix: ${DECLARATION_PATH} oasdiff version ${declaration.oasdiff.version} does not match the pinned ${OASDIFF_VERSION}.`);
-  }
-  for (const key of ["linux-x64", "linux-arm64"] as const) {
-    const declared = declaration.oasdiff[key];
-    const pinned = OASDIFF_ARCHIVES[key];
-    if (pinned === undefined || declared.sha256 !== pinned.sha256 || declared.asset !== pinned.asset) {
-      problems.push(`Fix: ${DECLARATION_PATH} oasdiff ${key} pin does not match the OpenAPI check.`);
-    }
-  }
-  if (declaration.gitleaks.version !== GITLEAKS_VERSION || declaration.gitleaks.sha256 !== GITLEAKS_SHA256) {
-    problems.push(`Fix: ${DECLARATION_PATH} gitleaks pin does not match the secrets check.`);
-  }
-  return problems;
-}
 
 function major(version: string): string {
   return version.replace(/^v/, "").split(".")[0] ?? "";
@@ -104,6 +55,12 @@ export function preflightProblems(declaration: RunnerToolchain, probe: Toolchain
   if (declaration.gitWritable && !probe.gitWritable) {
     problems.push("Fix: .git must be writable for the runner toolchain.");
   }
+  if (declaration.turbo && !probe.turbo) {
+    problems.push("Fix: turbo is missing. Install the repository dependencies so the runner toolchain matches CI.");
+  }
+  if (!probe.lintModules) {
+    problems.push(`Fix: lint modules are missing from ${declaration.lintModules}.`);
+  }
   if (!probe.oasdiff) {
     problems.push(`Fix: oasdiff ${declaration.oasdiff.version} is missing from the pinned tool cache.`);
   }
@@ -122,8 +79,25 @@ function commandVersion(command: string, args: readonly string[]): string | unde
   return String(result.stdout ?? "").trim();
 }
 
-function gitWritable(root: string): boolean {
-  const probe = join(root, ".git", ".trio-toolchain-write");
+export function resolveGitDir(root: string): string | undefined {
+  const parsed = spawnSync("git", ["-C", root, "rev-parse", "--git-dir"], { encoding: "utf8" });
+  if (parsed.status === 0) {
+    const value = String(parsed.stdout ?? "").trim();
+    if (value !== "") return isAbsolute(value) ? value : resolve(root, value);
+  }
+  const marker = join(root, ".git");
+  if (!existsSync(marker)) return undefined;
+  if (lstatSync(marker).isDirectory()) return marker;
+  const text = readFileSync(marker, "utf8").trim();
+  const match = /^gitdir:\s*(.+)$/.exec(text);
+  if (match === null || match[1] === undefined) return undefined;
+  return isAbsolute(match[1]) ? match[1] : resolve(root, match[1]);
+}
+
+export function gitWritable(root: string): boolean {
+  const gitDir = resolveGitDir(root);
+  if (gitDir === undefined || !existsSync(gitDir) || !statSync(gitDir).isDirectory()) return false;
+  const probe = join(gitDir, ".trio-toolchain-write");
   try {
     writeFileSync(probe, "ok\n");
     unlinkSync(probe);
@@ -139,6 +113,18 @@ function playwrightChromiumPresent(): boolean {
     : join(homedir(), ".cache", "ms-playwright");
   if (!existsSync(base)) return false;
   return readdirSync(base).some((name) => name.startsWith("chromium"));
+}
+
+function turboPresent(root: string): boolean {
+  if (commandVersion("turbo", ["--version"]) !== undefined) return true;
+  return existsSync(join(root, "node_modules", ".bin", "turbo")) || existsSync(join(root, "node_modules", "turbo", "package.json"));
+}
+
+function lintModulesPresent(root: string, declaration: RunnerToolchain, env: NodeJS.ProcessEnv): boolean {
+  const configured = env.TRIO_LINT_MODULES && env.TRIO_LINT_MODULES !== ""
+    ? env.TRIO_LINT_MODULES
+    : join(root, declaration.lintModules);
+  return existsSync(join(configured, "eslint", "package.json")) && existsSync(join(configured, "eslint-plugin-playwright", "package.json"));
 }
 
 export function probeRunnerToolchain(root: string, declaration: RunnerToolchain, env: NodeJS.ProcessEnv = process.env): ToolchainProbe {
@@ -157,6 +143,8 @@ export function probeRunnerToolchain(root: string, declaration: RunnerToolchain,
     credentialNames: declaration.forbiddenEnv.filter((name) => (env[name] ?? "") !== ""),
     docker: docker.status === 0,
     gitWritable: gitWritable(root),
+    turbo: turboPresent(root),
+    lintModules: lintModulesPresent(root, declaration, env),
     oasdiff: existsSync(oasdiffCache),
     gitleaks: existsSync(gitleaks),
     playwrightChromium: playwrightChromiumPresent(),
@@ -210,31 +198,51 @@ export function declaredSetupNames(declaration: RunnerToolchain): string[] {
   ].sort();
 }
 
+function matchesDeclared(value: string, declared: string, outputName: string): boolean {
+  if (value === declared) return true;
+  return value.includes(`steps.toolchain.outputs.${outputName}`);
+}
+
 export function ciDivergenceProblems(workflowText: string, declaration: RunnerToolchain): string[] {
-  const problems = declarationPinProblems(declaration);
+  const problems: string[] = [];
   const job = testsJob(workflowText);
   const text = stepText(job);
   const node = (job.steps ?? []).find((step) => (step.uses ?? "").includes("setup-node"));
   const pnpm = (job.steps ?? []).find((step) => (step.uses ?? "").includes("pnpm/action-setup"));
   const nodeVersion = String(node?.with?.["node-version"] ?? "");
   const pnpmVersion = String(pnpm?.with?.version ?? "");
-  if (nodeVersion !== declaration.node) {
+  if (!matchesDeclared(nodeVersion, declaration.node, "node")) {
     problems.push(`Fix: CI tests job Node ${nodeVersion || "missing"} does not match ${DECLARATION_PATH} Node ${declaration.node}.`);
   }
-  if (pnpmVersion !== declaration.pnpm) {
+  if (!matchesDeclared(pnpmVersion, declaration.pnpm, "pnpm")) {
     problems.push(`Fix: CI tests job pnpm ${pnpmVersion || "missing"} does not match ${DECLARATION_PATH} pnpm ${declaration.pnpm}.`);
   }
   if (!text.includes(declaration.setupScript) && !text.includes("setup-runner-toolchain")) {
     problems.push(`Fix: CI tests job does not run ${declaration.setupScript}.`);
   }
+  if (!text.includes("export-runner-toolchain")) {
+    problems.push(`Fix: CI tests job does not read ${DECLARATION_PATH}.`);
+  }
   const jobEnv = { ...(job.env ?? {}) };
   for (const step of job.steps ?? []) Object.assign(jobEnv, step.env ?? {});
-  if (String(jobEnv.AWS_REGION ?? "") !== declaration.awsRegion) {
+  const aws = String(jobEnv.AWS_REGION ?? "");
+  if (!matchesDeclared(aws, declaration.awsRegion, "awsRegion")) {
     problems.push(`Fix: CI tests job AWS_REGION does not match ${DECLARATION_PATH} (${declaration.awsRegion}).`);
   }
   for (const name of declaration.forbiddenEnv) {
     if (jobEnv[name] !== undefined && String(jobEnv[name]) !== "") {
       problems.push(`Fix: CI tests job sets ${name}. The runner toolchain declares no cloud credentials.`);
+    }
+  }
+  const declaredEnv = new Set(declaration.testsJobEnv);
+  for (const name of Object.keys(jobEnv)) {
+    if (!declaredEnv.has(name)) {
+      problems.push(`Fix: CI tests job sets ${name}, which ${DECLARATION_PATH} does not declare.`);
+    }
+  }
+  for (const name of declaration.testsJobEnv) {
+    if (jobEnv[name] === undefined) {
+      problems.push(`Fix: ${DECLARATION_PATH} declares ${name}, which the CI tests job does not set.`);
     }
   }
   const declared = new Set(declaredSetupNames(declaration));
@@ -255,6 +263,12 @@ export function ciDivergenceProblems(workflowText: string, declaration: RunnerTo
   }
   if (declaration.docker && /docker:\s*false/.test(workflowText)) {
     problems.push("Fix: CI disables Docker, but the runner toolchain requires Docker.");
+  }
+  const cache = (job.steps ?? []).find((step) => String(step.with?.key ?? "").includes("ms-playwright") || String(step.with?.key ?? "").includes("playwrightCacheKey"));
+  const cacheKey = String(cache?.with?.key ?? "");
+  const expectedKey = `ms-playwright-${declaration.playwrightBrowser}-${declaration.playwrightVersion}`;
+  if (cacheKey !== "" && !matchesDeclared(cacheKey, expectedKey, "playwrightCacheKey")) {
+    problems.push(`Fix: CI tests job Playwright cache key ${cacheKey} does not match ${DECLARATION_PATH}.`);
   }
   return problems;
 }

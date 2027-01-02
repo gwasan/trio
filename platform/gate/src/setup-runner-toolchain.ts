@@ -8,6 +8,8 @@ import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
 import { loadRunnerToolchain } from "./runner-toolchain.ts";
 
+
+
 function run(command: string, args: readonly string[], cwd: string): void {
   const result = spawnSync(command, [...args], { cwd, encoding: "utf8", stdio: "inherit" });
   if (result.status !== 0) {
@@ -52,6 +54,10 @@ export function setupRunnerToolchain(root: string): void {
   }
   oasdiffBin();
   gitleaksBinary();
+  const turbo = join(root, "node_modules", ".bin", "turbo");
+  if (declaration.turbo && !existsSync(turbo)) {
+    run("pnpm", ["install", "--frozen-lockfile"], root);
+  }
   const browsers = spawnSync("pnpm", ["exec", "playwright", "install", declaration.playwrightBrowser], {
     cwd: root,
     encoding: "utf8",

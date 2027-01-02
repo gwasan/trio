@@ -16,20 +16,25 @@ import { dirname, join, relative } from "node:path";
 import { externalRepoOnlyWorkspace } from "./external-workspace.ts";
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
+import { loadRunnerToolchain } from "./runner-toolchain-load.ts";
 import { createTempDir, deleteTempDir } from "./temp-dir.ts";
 import { approvedTeams } from "./teams.ts";
 
-export const OASDIFF_VERSION = "1.45.0";
+function toolchainRoot(): string {
+  try {
+    return repoRoot(import.meta.url);
+  } catch {
+    return process.cwd();
+  }
+}
+
+const openapiToolchain = loadRunnerToolchain(toolchainRoot());
+
+export const OASDIFF_VERSION = openapiToolchain.oasdiff.version;
 
 export const OASDIFF_ARCHIVES: Record<string, { readonly asset: string; readonly sha256: string }> = {
-  "linux-x64": {
-    asset: "oasdiff_1.45.0_linux_amd64.tar.gz",
-    sha256: "faf630348c2618d855cefa27ecb3b35dd72e3cc4b8d938b9bc3a6cc2689c7d38",
-  },
-  "linux-arm64": {
-    asset: "oasdiff_1.45.0_linux_arm64.tar.gz",
-    sha256: "9bbc15588478aedc5d3741b03700d2b681fa7d204b0bdd6d51cbecc99d0c83ed",
-  },
+  "linux-x64": openapiToolchain.oasdiff["linux-x64"],
+  "linux-arm64": openapiToolchain.oasdiff["linux-arm64"],
 };
 
 function spectralBin(root: string): string {

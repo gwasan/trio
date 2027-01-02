@@ -9,9 +9,26 @@
   "forbiddenEnv": ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_PROFILE"],
   "docker": true,
   "gitWritable": true,
+  "turbo": true,
+  "lintModules": "node_modules",
   "playwrightBrowser": "chromium",
   "playwrightVersion": "1.66.0",
   "setupScript": "platform/gate/src/setup-runner-toolchain.ts",
+  "testsJobEnv": [
+    "CI",
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "BASE_SHA",
+    "HEAD_SHA",
+    "HEAD_REF",
+    "REPOSITORY",
+    "AWS_REGION",
+    "TRIO_GATE_STEPS",
+    "TRIO_TEST_SHARD",
+    "TRIO_TEST_SHARDS",
+    "TRIO_PNPM_STORE",
+    "TRIO_LINT_MODULES"
+  ],
   "oasdiff": {
     "version": "1.45.0",
     "linux-x64": {

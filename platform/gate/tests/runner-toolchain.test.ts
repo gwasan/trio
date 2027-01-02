@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { gateSteps } from "../../../packages/cli/src/gate-steps.ts";
 import { repoRoot } from "../src/repo-root.ts";
+import { createTempDir, deleteTempDir } from "../src/temp-dir.ts";
 import {
   ciDivergenceProblems,
+  gitWritable,
   loadRunnerToolchain,
   preflightProblems,
   type ToolchainProbe,
@@ -27,6 +29,8 @@ function readyProbe(): ToolchainProbe {
     credentialNames: [],
     docker: true,
     gitWritable: true,
+    turbo: true,
+    lintModules: true,
     oasdiff: true,
     gitleaks: true,
     playwrightChromium: true,
@@ -63,6 +67,32 @@ test("the CI tests job and the declaration agree", () => {
   });
   assert.equal(ran.status, 0, `${ran.stdout ?? ""}${ran.stderr ?? ""}`);
   assert.match(`${ran.stdout ?? ""}`, /runner-toolchain-ci: ok/);
+});
+
+test("an env var CI sets that the declaration lacks fails", () => {
+  const mutated = workflow.replace(
+    "TRIO_PNPM_STORE: ${{ runner.temp }}/trio-pnpm-shared-store",
+    "TRIO_PNPM_STORE: ${{ runner.temp }}/trio-pnpm-shared-store\n          TRIO_UNDECLARED_TOOL: \"1\"",
+  );
+  const problems = ciDivergenceProblems(mutated, declaration).join("\n");
+  assert.match(problems, /Fix:/);
+  assert.match(problems, /TRIO_UNDECLARED_TOOL/);
+});
+
+test("a linked git worktree reports a writable git directory", () => {
+  const parent = createTempDir("trio-toolchain-git-");
+  const worktree = join(parent, "linked");
+  try {
+    assert.equal(spawnSync("git", ["init", "-q", "-b", "main"], { cwd: parent }).status, 0);
+    writeFileSync(join(parent, "README"), "seed\n");
+    assert.equal(spawnSync("git", ["-C", parent, "add", "README"]).status, 0);
+    assert.equal(spawnSync("git", ["-C", parent, "-c", "user.name=trio", "-c", "user.email=trio@localhost", "commit", "-q", "-m", "seed"]).status, 0);
+    assert.equal(spawnSync("git", ["-C", parent, "worktree", "add", "-q", worktree]).status, 0);
+    assert.equal(gitWritable(worktree), true);
+  } finally {
+    spawnSync("git", ["-C", parent, "worktree", "remove", "--force", worktree]);
+    deleteTempDir(parent);
+  }
 });
 
 test("the gate runs the runner toolchain checks", () => {

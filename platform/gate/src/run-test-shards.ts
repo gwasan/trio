@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { join } from "node:path";
 
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
@@ -80,6 +81,11 @@ function requireToolchain(root: string): void {
   if (process.env.AWS_REGION === undefined || process.env.AWS_REGION === "") {
     process.env.AWS_REGION = declaration.awsRegion;
   }
+  if (process.env.TRIO_LINT_MODULES === undefined || process.env.TRIO_LINT_MODULES === "") {
+    process.env.TRIO_LINT_MODULES = join(root, declaration.lintModules);
+  }
+  const bin = join(root, "node_modules", ".bin");
+  process.env.PATH = `${bin}${process.env.PATH === undefined || process.env.PATH === "" ? "" : `:${process.env.PATH}`}`;
   setupRunnerToolchain(root);
   const problems = preflightProblems(declaration, probeRunnerToolchain(root, declaration));
   if (problems.length > 0) {
