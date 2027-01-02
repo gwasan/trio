@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 
 import { deployableApps, ensureTurborepoTestSetup, isTurboAppsMonorepo } from "./monorepo-apps.ts";
-import { attachProductGate, bootProductHttp } from "./product-gate.ts";
+import { attachProductGate, bootProductHttp, withFontEvidence } from "./product-gate.ts";
 import { readRecordedCriterionIds } from "./journey-match.ts";
 
 type CommentSpan = { readonly start: number; readonly end: number; readonly raw: string };
@@ -751,6 +751,10 @@ export async function preRunProductGate(root: string): Promise<{ ok: boolean; fi
     const booted = await bootProductHttp(copy);
     if (!booted.ok) findings.push(booted.out);
     if (existsSync(join(copy, "scripts", "trio-product-gate.mjs"))) {
+      const gatePath = join(copy, "scripts", "trio-product-gate.mjs");
+      const gateSource = readFileSync(gatePath, "utf8");
+      const evidenced = withFontEvidence(gateSource);
+      if (evidenced !== gateSource) writeFileSync(gatePath, evidenced);
       const before = findings.length;
       if (typeof scripts.gate === "string" && String(scripts.gate).trim() !== "") run("pnpm", ["run", "gate"]);
       else run(process.execPath, ["scripts/trio-product-gate.mjs"]);
