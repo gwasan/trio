@@ -6,7 +6,7 @@ import { oasdiffBin } from "./check-openapi.ts";
 import { gitleaksBinary } from "./check-secrets.ts";
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
-import { loadRunnerToolchain, userNamespacesAvailable } from "./runner-toolchain.ts";
+import { fontPackageInstalled, loadRunnerToolchain, userNamespacesAvailable } from "./runner-toolchain.ts";
 
 
 
@@ -56,9 +56,22 @@ function enableUserNamespaces(): void {
   }
 }
 
+function installFontPackages(root: string, packages: readonly string[]): void {
+  const missing = packages.filter((name) => !fontPackageInstalled(name));
+  if (missing.length === 0) return;
+  dropMicrosoftAptSources();
+  run("sudo", ["apt-get", "update"], root);
+  run("sudo", ["apt-get", "install", "-y", ...missing], root);
+  const stillMissing = packages.filter((name) => !fontPackageInstalled(name));
+  if (stillMissing.length > 0) {
+    throw new Error(`Fix: declared font packages are missing: ${stillMissing.join(", ")}.`);
+  }
+}
+
 export function setupRunnerToolchain(root: string): void {
   const declaration = loadRunnerToolchain(root);
   if (declaration.userNamespaces) enableUserNamespaces();
+  installFontPackages(root, declaration.fontPackages);
   if (process.env.AWS_REGION === undefined || process.env.AWS_REGION === "") {
     process.env.AWS_REGION = declaration.awsRegion;
   }

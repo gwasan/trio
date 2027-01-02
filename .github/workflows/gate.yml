@@ -211,6 +211,9 @@ jobs:
       - name: Install Playwright
         run: pnpm exec playwright install --with-deps chromium
 
+      - name: Set up runner toolchain
+        run: node --experimental-strip-types platform/gate/src/setup-runner-toolchain.ts
+
       - name: Gate
         env:
           CI: "true"

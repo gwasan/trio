@@ -19,6 +19,7 @@ export type RunnerToolchain = {
   readonly playwrightBrowser: string;
   readonly playwrightVersion: string;
   readonly userNamespaces: boolean;
+  readonly fontPackages: readonly string[];
   readonly setupScript: string;
   readonly testsJobEnv: readonly string[];
   readonly oasdiff: {

@@ -35,6 +35,10 @@ function readyProbe(): ToolchainProbe {
     gitleaks: true,
     playwrightChromium: true,
     userNamespaces: true,
+    fontPackages: true,
+    systemUiFont: "Noto Sans",
+    sansSerifFont: "Noto Sans",
+    fontList: "Noto Sans",
   };
 }
 
@@ -46,6 +50,12 @@ test("a tool added to CI but not to the declaration fails", () => {
   const problems = ciDivergenceProblems(mutated, declaration).join("\n");
   assert.match(problems, /Fix:/);
   assert.match(problems, /jq/);
+});
+
+test("a missing declared font fails the preflight with a clear Fix line", () => {
+  const problems = preflightProblems(declaration, { ...readyProbe(), fontPackages: false, sansSerifFont: "" });
+  assert.equal(problems.some((line) => line.startsWith("Fix: declared font packages are missing")), true, problems.join("\n"));
+  assert.equal(problems.some((line) => line.startsWith("Fix: fc-match sans-serif resolved to nothing")), true, problems.join("\n"));
 });
 
 test("a missing user namespace fails the preflight with a clear Fix line", () => {

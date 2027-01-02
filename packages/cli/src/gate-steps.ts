@@ -33,12 +33,12 @@ export const gateSteps: readonly GateStep[] = [
   { name: "imports", command: "node", args: ["--experimental-strip-types", "platform/gate/src/check-dynamic.ts"] },
   { name: "typecheck", command: "pnpm", args: ["typecheck"] },
   { name: "boundaries", command: "pnpm", args: ["boundaries"] },
-  { name: "tests", command: "pnpm", args: ["test"] },
   {
     name: "runner-toolchain",
     command: "node",
     args: ["--experimental-strip-types", "platform/gate/src/check-runner-toolchain.ts"],
   },
+  { name: "tests", command: "pnpm", args: ["test"] },
   {
     name: "runner-toolchain-ci",
     command: "node",

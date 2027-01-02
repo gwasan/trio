@@ -24,6 +24,10 @@ export type ToolchainProbe = {
   readonly gitleaks: boolean;
   readonly playwrightChromium: boolean;
   readonly userNamespaces: boolean;
+  readonly fontPackages: boolean;
+  readonly systemUiFont: string;
+  readonly sansSerifFont: string;
+  readonly fontList: string;
 };
 
 function major(version: string): string {
@@ -74,7 +78,36 @@ export function preflightProblems(declaration: RunnerToolchain, probe: Toolchain
   if (declaration.userNamespaces && !probe.userNamespaces) {
     problems.push("Fix: unprivileged user namespaces are required.");
   }
+  if (declaration.fontPackages.length > 0 && !probe.fontPackages) {
+    problems.push(`Fix: declared font packages are missing: ${declaration.fontPackages.join(", ")}.`);
+  }
+  if (probe.systemUiFont === "") {
+    problems.push("Fix: fc-match system-ui resolved to nothing.");
+  }
+  if (probe.sansSerifFont === "") {
+    problems.push("Fix: fc-match sans-serif resolved to nothing.");
+  }
+  if (probe.fontList === "") {
+    problems.push("Fix: fc-list resolved to nothing.");
+  }
   return problems;
+}
+
+export function fontPackageInstalled(name: string): boolean {
+  const result = spawnSync("dpkg-query", ["-W", "-f=${Status}", name], { encoding: "utf8" });
+  return result.status === 0 && String(result.stdout ?? "").includes("install ok installed");
+}
+
+function fontMatch(name: string): string {
+  const result = spawnSync("fc-match", [name], { encoding: "utf8" });
+  if (result.status !== 0) return "";
+  return String(result.stdout ?? "").trim();
+}
+
+function fontListOutput(): string {
+  const result = spawnSync("fc-list", [], { encoding: "utf8" });
+  if (result.status !== 0) return "";
+  return String(result.stdout ?? "").trim();
 }
 
 export function userNamespacesAvailable(): boolean {
@@ -158,6 +191,10 @@ export function probeRunnerToolchain(root: string, declaration: RunnerToolchain,
     gitleaks: existsSync(gitleaks),
     playwrightChromium: playwrightChromiumPresent(),
     userNamespaces: userNamespacesAvailable(),
+    fontPackages: declaration.fontPackages.every((name) => fontPackageInstalled(name)),
+    systemUiFont: fontMatch("system-ui"),
+    sansSerifFont: fontMatch("sans-serif"),
+    fontList: fontListOutput(),
   };
 }
 
@@ -171,11 +208,22 @@ type WorkflowJob = {
   readonly env?: Record<string, unknown>;
 };
 
-function testsJob(workflowText: string): WorkflowJob {
+function jobNamed(workflowText: string, name: string): WorkflowJob {
   const parsed = parse(workflowText) as { jobs?: Record<string, WorkflowJob> };
-  const job = parsed.jobs?.tests;
-  if (job === undefined) throw new Error("Fix: .github/workflows/gate.yml has no tests job.");
+  const job = parsed.jobs?.[name];
+  if (job === undefined) throw new Error(`Fix: .github/workflows/gate.yml has no ${name} job.`);
   return job;
+}
+
+function testsJob(workflowText: string): WorkflowJob {
+  return jobNamed(workflowText, "tests");
+}
+
+function setupRunsBeforeGate(job: WorkflowJob): boolean {
+  const steps = job.steps ?? [];
+  const setup = steps.findIndex((step) => (step.run ?? "").includes("setup-runner-toolchain"));
+  const gate = steps.findIndex((step) => (step.run ?? "").trim() === "pnpm gate");
+  return setup >= 0 && gate >= 0 && setup < gate;
 }
 
 function stepText(job: WorkflowJob): string {
@@ -205,6 +253,7 @@ export function declaredSetupNames(declaration: RunnerToolchain): string[] {
     declaration.pythonRequirements,
     "playwright",
     "setup-runner-toolchain",
+    ...declaration.fontPackages,
   ].sort();
 }
 
@@ -268,11 +317,19 @@ export function ciDivergenceProblems(workflowText: string, declaration: RunnerTo
       if (name === "setup-runner-toolchain" && text.includes("setup-runner-toolchain")) continue;
       if (name === declaration.pythonRequirements && text.includes("setup-runner-toolchain")) continue;
       if (name === declaration.pythonVenvPackage && text.includes("setup-runner-toolchain")) continue;
+      if (declaration.fontPackages.includes(name) && text.includes("setup-runner-toolchain")) continue;
       problems.push(`Fix: ${DECLARATION_PATH} declares ${name}, which the CI tests job does not install.`);
     }
   }
   if (declaration.docker && /docker:\s*false/.test(workflowText)) {
     problems.push("Fix: CI disables Docker, but the runner toolchain requires Docker.");
+  }
+  const browser = jobNamed(workflowText, "browser");
+  if (!setupRunsBeforeGate(job)) {
+    problems.push("Fix: CI tests job does not run the runner toolchain setup before the gate.");
+  }
+  if (!setupRunsBeforeGate(browser)) {
+    problems.push("Fix: CI browser job does not run the runner toolchain setup before the gate.");
   }
   const cache = (job.steps ?? []).find((step) => String(step.with?.key ?? "").includes("ms-playwright") || String(step.with?.key ?? "").includes("playwrightCacheKey"));
   const cacheKey = String(cache?.with?.key ?? "");
