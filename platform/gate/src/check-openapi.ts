@@ -19,9 +19,9 @@ import { repoRoot } from "./repo-root.ts";
 import { createTempDir, deleteTempDir } from "./temp-dir.ts";
 import { approvedTeams } from "./teams.ts";
 
-const OASDIFF_VERSION = "1.45.0";
+export const OASDIFF_VERSION = "1.45.0";
 
-const OASDIFF_ARCHIVES: Record<string, { readonly asset: string; readonly sha256: string }> = {
+export const OASDIFF_ARCHIVES: Record<string, { readonly asset: string; readonly sha256: string }> = {
   "linux-x64": {
     asset: "oasdiff_1.45.0_linux_amd64.tar.gz",
     sha256: "faf630348c2618d855cefa27ecb3b35dd72e3cc4b8d938b9bc3a6cc2689c7d38",

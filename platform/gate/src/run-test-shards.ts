@@ -8,6 +8,8 @@ import {
   localShardFiles,
   nodeTestFiles,
 } from "./test-shard.ts";
+import { loadRunnerToolchain, preflightProblems, probeRunnerToolchain } from "./runner-toolchain.ts";
+import { setupRunnerToolchain } from "./setup-runner-toolchain.ts";
 
 function parseArgs(argv: readonly string[]): { list: boolean; shard: number | undefined } {
   let list = false;
@@ -73,6 +75,19 @@ function runShard(root: string, shard: number): number {
   return result.status ?? 1;
 }
 
+function requireToolchain(root: string): void {
+  const declaration = loadRunnerToolchain(root);
+  if (process.env.AWS_REGION === undefined || process.env.AWS_REGION === "") {
+    process.env.AWS_REGION = declaration.awsRegion;
+  }
+  setupRunnerToolchain(root);
+  const problems = preflightProblems(declaration, probeRunnerToolchain(root, declaration));
+  if (problems.length > 0) {
+    for (const problem of problems) console.error(problem);
+    throw new Error("Fix: the runner toolchain preflight failed. The shard run did not start.");
+  }
+}
+
 function main(): void {
   const root = repoRoot(import.meta.url);
   const parsed = parseArgs(process.argv.slice(2));
@@ -85,6 +100,7 @@ function main(): void {
     printCounts(root, parsed.shard);
     return;
   }
+  requireToolchain(root);
   const shards = parsed.shard === undefined ? range(TEST_SHARD_COUNT) : [parsed.shard];
   let status = 0;
   for (const shard of shards) {

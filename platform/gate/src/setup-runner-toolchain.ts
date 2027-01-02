@@ -1,0 +1,73 @@
+import { spawnSync } from "node:child_process";
+import { existsSync, readdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+
+import { oasdiffBin } from "./check-openapi.ts";
+import { gitleaksBinary } from "./check-secrets.ts";
+import { isDirectRun } from "./is-main.ts";
+import { repoRoot } from "./repo-root.ts";
+import { loadRunnerToolchain } from "./runner-toolchain.ts";
+
+function run(command: string, args: readonly string[], cwd: string): void {
+  const result = spawnSync(command, [...args], { cwd, encoding: "utf8", stdio: "inherit" });
+  if (result.status !== 0) {
+    throw new Error(`Fix: ${command} ${args.join(" ")} failed during runner toolchain setup.`);
+  }
+}
+
+function dropMicrosoftAptSources(): void {
+  const dir = "/etc/apt/sources.list.d";
+  if (!existsSync(dir)) return;
+  for (const name of readdirSync(dir)) {
+    const file = join(dir, name);
+    const text = spawnSync("grep", ["-q", "packages.microsoft.com", file], { encoding: "utf8" });
+    if (text.status === 0) run("sudo", ["rm", "-f", file], process.cwd());
+  }
+}
+
+function installPython(root: string, venvPackage: string): void {
+  dropMicrosoftAptSources();
+  run("sudo", ["apt-get", "update"], root);
+  run("sudo", ["apt-get", "install", "-y", "python3", venvPackage], root);
+}
+
+export function setupRunnerToolchain(root: string): void {
+  const declaration = loadRunnerToolchain(root);
+  if (process.env.AWS_REGION === undefined || process.env.AWS_REGION === "") {
+    process.env.AWS_REGION = declaration.awsRegion;
+  }
+  const schema = join(root, ".venv/bin/check-jsonschema");
+  if (!existsSync(schema)) {
+    const venv = join(root, ".venv");
+    const python = spawnSync("python3", ["--version"], { encoding: "utf8" });
+    const created = python.status === 0
+      ? spawnSync("python3", ["-m", "venv", venv], { cwd: root, encoding: "utf8" })
+      : python;
+    if (created.status !== 0) {
+      rmSync(venv, { recursive: true, force: true });
+      installPython(root, declaration.pythonVenvPackage);
+      run("python3", ["-m", "venv", venv], root);
+    }
+    run(join(root, ".venv/bin/pip"), ["install", "-r", join(root, declaration.pythonRequirements)], root);
+  }
+  oasdiffBin();
+  gitleaksBinary();
+  const browsers = spawnSync("pnpm", ["exec", "playwright", "install", declaration.playwrightBrowser], {
+    cwd: root,
+    encoding: "utf8",
+    stdio: "inherit",
+  });
+  if (browsers.status !== 0) {
+    throw new Error(`Fix: Playwright ${declaration.playwrightBrowser} install failed.`);
+  }
+}
+
+if (isDirectRun(import.meta.url)) {
+  try {
+    setupRunnerToolchain(repoRoot(import.meta.url));
+    console.log("runner-toolchain setup: ok");
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : "Fix: runner toolchain setup failed.");
+    process.exit(1);
+  }
+}

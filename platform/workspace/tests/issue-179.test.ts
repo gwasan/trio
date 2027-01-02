@@ -396,7 +396,9 @@ test("Next.js frontend renders live NestJS items and accepts POST /items", async
 
 test("product gate fails docker build when the image cannot be built", () => {
   const docker = spawnSync("docker", ["info"], { encoding: "utf8" });
-  if (docker.status !== 0) return;
+  if (docker.status !== 0) {
+    assert.fail("Fix: Docker is required for the product gate docker build case.");
+  }
   const checkout = temp("trio-179-docker-fail-");
   try {
     writeFileSync(join(checkout, "package.json"), `${JSON.stringify({ scripts: { test: "node --test", start: "node server.js" }, devDependencies: { "@playwright/test": "1.66.0", "@axe-core/playwright": "4.14.1" } }, null, 2)}\n`);

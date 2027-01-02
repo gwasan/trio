@@ -9,11 +9,12 @@ import { diffPatch } from "./pr-diff.ts";
 import { repoRoot } from "./repo-root.ts";
 import { createTempDir, deleteTempDir } from "./temp-dir.ts";
 
-const VERSION = "8.30.1";
+export const GITLEAKS_VERSION = "8.30.1";
+const VERSION = GITLEAKS_VERSION;
 const ARCHIVE = `gitleaks_${VERSION}_linux_x64.tar.gz`;
 const URL = `https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/${ARCHIVE}`;
-/** SHA-256 of the v8.30.1 linux x64 release archive. gitleaks is MIT. */
-const SHA256 = "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb";
+export const GITLEAKS_SHA256 = "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb";
+const SHA256 = GITLEAKS_SHA256;
 
 const ALLOWED_FINDINGS: ReadonlySet<string> = new Set([
   "platform/workspace/tests/fixtures/builder-replays/sixth-094cc77.patch:generic-api-key:114",
@@ -26,7 +27,7 @@ export function assertSha256(file: string, expected: string, label: string): voi
   }
 }
 
-function gitleaksBinary(): string {
+export function gitleaksBinary(): string {
   if (process.platform !== "linux" || process.arch !== "x64") {
     throw new Error("Fix: the secrets scan uses the pinned gitleaks linux x64 binary. This machine is not linux x64.");
   }

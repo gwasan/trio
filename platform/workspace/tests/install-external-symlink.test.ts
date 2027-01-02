@@ -104,10 +104,9 @@ test("a product install does not write through an external package symlink", () 
   }
 });
 
-test("a product install succeeds when an external package symlink is on a read-only mount", (t) => {
+test("a product install succeeds when an external package symlink is on a read-only mount", () => {
   if (!userNamespaceMountSupported()) {
-    t.skip("user namespaces are not available, so the read-only remount case cannot run");
-    return;
+    assert.fail("Fix: user namespaces are required for the read-only remount case.");
   }
   const prepared = prepareProduct();
   try {

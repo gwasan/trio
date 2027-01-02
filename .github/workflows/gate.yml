@@ -94,17 +94,8 @@ jobs:
       - name: Install Playwright Chromium
         run: pnpm exec playwright install --with-deps chromium
 
-      - name: Install check-jsonschema
-        run: |
-          for file in /etc/apt/sources.list.d/*; do
-            if [ -f "$file" ] && grep -q packages.microsoft.com "$file"; then
-              sudo rm -f "$file"
-            fi
-          done
-          sudo apt-get update
-          sudo apt-get install -y python3-venv
-          python3 -m venv .venv
-          .venv/bin/pip install -r platform/gate/requirements.txt
+      - name: Set up runner toolchain
+        run: node --experimental-strip-types platform/gate/src/setup-runner-toolchain.ts
 
       - name: Gate
         env:
@@ -115,7 +106,8 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           HEAD_REF: ${{ github.head_ref }}
           REPOSITORY: ${{ github.repository }}
-          TRIO_GATE_STEPS: tests
+          AWS_REGION: ap-southeast-2
+          TRIO_GATE_STEPS: runner-toolchain,tests
           TRIO_TEST_SHARD: ${{ matrix.shard }}
           TRIO_TEST_SHARDS: "4"
           TRIO_PNPM_STORE: ${{ runner.temp }}/trio-pnpm-shared-store
@@ -172,7 +164,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           HEAD_REF: ${{ github.head_ref }}
           REPOSITORY: ${{ github.repository }}
-          TRIO_GATE_STEPS: test-shards,counterexamples,secrets,openapi,ownership,evidence,acceptance,named-evidence,gitleaks,timers,specs
+          TRIO_GATE_STEPS: runner-toolchain-ci,test-shards,counterexamples,secrets,openapi,ownership,evidence,acceptance,named-evidence,gitleaks,timers,specs
         run: pnpm gate
 
   browser:
