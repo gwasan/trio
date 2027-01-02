@@ -8,19 +8,27 @@ const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(here, "../../..");
 const pinned = "1.66.0";
 
-function installedPackage(name: string): string {
-  const candidate = join(repoRoot, "node_modules", name);
-  if (!existsSync(join(candidate, "package.json"))) throw new Error("Test dependency is missing: " + name);
+export function fixtureCheckerSourceRoot(): string {
+  const injected = process.env.TRIO_CHECKER_SOURCE;
+  if (injected !== undefined && injected !== "") return injected;
+  return join(repoRoot, "node_modules");
+}
+
+function installedPackage(name: string): string | undefined {
+  const candidate = join(fixtureCheckerSourceRoot(), name);
+  if (!existsSync(join(candidate, "package.json"))) return undefined;
   return realpathSync(candidate);
 }
 
 export function linkBrowserCheckers(root: string): void {
   if (!existsSync(join(root, "package.json"))) return;
   for (const name of ["@playwright/test", "@axe-core/playwright", "playwright", "axe-core"]) {
+    const source = installedPackage(name);
+    if (source === undefined) continue;
     const target = join(root, "node_modules", name);
     mkdirSync(dirname(target), { recursive: true });
     if (existsSync(target)) continue;
-    symlinkSync(installedPackage(name), target, "dir");
+    symlinkSync(source, target, "dir");
   }
 }
 
@@ -49,27 +57,30 @@ function installWrappers(): void {
   writeFileSync(linker, [
     'import { existsSync, lstatSync, mkdirSync, realpathSync, symlinkSync, unlinkSync } from "node:fs";',
     'import { dirname, join } from "node:path";',
-    "import { productDeclaresBrowserChecker } from " + JSON.stringify(decision) + ";",
+    "import { browserCheckerLinkRoots, browserCheckersFor, checkerPresent, productCheckerInstalled, productDeclaresBrowserChecker } from " + JSON.stringify(decision) + ";",
     'if (process.env.TRIO_SKIP_BROWSER_CHECKERS === "1") process.exit(0);',
     'const root = process.argv[2] || process.cwd();',
     "const repoRoot = " + JSON.stringify(repoRoot) + ";",
+    'const sourceRoot = process.env.TRIO_CHECKER_SOURCE && process.env.TRIO_CHECKER_SOURCE !== "" ? process.env.TRIO_CHECKER_SOURCE : join(repoRoot, "node_modules");',
     'if (!existsSync(join(root, "package.json")) || realpathSync(root) === realpathSync(repoRoot)) process.exit(0);',
-    'for (const name of ["@playwright/test", "@axe-core/playwright", "axe-core"]) {',
-    "  if (!productDeclaresBrowserChecker(root, name)) continue;",
-    '  const source = join(repoRoot, "node_modules", name);',
-    '  if (!existsSync(join(source, "package.json"))) continue;',
-    '  const target = join(root, "node_modules", name);',
-    '  if (process.argv[3] === "before") {',
-    '    try {',
-    '      if (lstatSync(target).isSymbolicLink() && realpathSync(target) === realpathSync(source)) unlinkSync(target);',
-    '    } catch {}',
-    '    continue;',
-    '  }',
-    '  mkdirSync(dirname(target), { recursive: true });',
-    '  if (existsSync(target)) continue;',
-    '  try { symlinkSync(realpathSync(source), target, "dir"); } catch {}',
-    '}',
-    '',
+    "for (const linkRoot of browserCheckerLinkRoots(root)) {",
+    "  for (const name of browserCheckersFor(linkRoot, root)) {",
+    "    const source = join(sourceRoot, ...name.split('/'));",
+    '    if (!checkerPresent(sourceRoot, name)) continue;',
+    '    const target = join(linkRoot, "node_modules", ...name.split("/"));',
+    '    if (process.argv[3] === "before") {',
+    "      try {",
+    "        if (lstatSync(target).isSymbolicLink() && realpathSync(target) === realpathSync(source)) unlinkSync(target);",
+    "      } catch {}",
+    "      continue;",
+    "    }",
+    '    if (process.argv[3] === "declared" && !productDeclaresBrowserChecker(root, name)) continue;',
+    "    mkdirSync(dirname(target), { recursive: true });",
+    "    if (productCheckerInstalled(linkRoot, name)) continue;",
+    '    try { symlinkSync(realpathSync(source), target, "dir"); } catch {}',
+    "  }",
+    "}",
+    "",
   ].join("\n"));
   const call = JSON.stringify(process.execPath) + " --experimental-strip-types " + JSON.stringify(linker) + ' "$PWD"';
   for (const { name, real } of binaries) {
@@ -78,11 +89,13 @@ function installWrappers(): void {
       "#!/bin/sh",
       'case "$1" in',
       "  install|i|ci|add) " + call + " before ;;",
-      "  *) " + call + " ;;",
+      "  *) " + call + " declared ;;",
       "esac",
       JSON.stringify(real) + ' "$@"',
       "status=$?",
-      call,
+      'case "$1" in',
+      "  install|i|ci|add) " + call + " ;;",
+      "esac",
       "exit $status",
       "",
     ].join("\n"));

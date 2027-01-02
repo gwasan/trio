@@ -5,7 +5,7 @@ import { dirname, join, relative } from "node:path";
 import { z } from "zod";
 
 import type { ModelProvider } from "../../model-provider/src/index.ts";
-import { productDeclaresBrowserChecker } from "./browser-checker-link.ts";
+import { browserCheckerLinkRoots, browserCheckersFor, checkerPresent, productCheckerInstalled, resolvedCheckerSourceRoot } from "./browser-checker-link.ts";
 import { resolveStackAdapter } from "./adapters/index.ts";
 import { deployableApps, ensureTurborepoTestSetup, isTurboAppsMonorepo, monorepoDockerfileProblems } from "./monorepo-apps.ts";
 import { ensurePlaywrightLintRules, preRunProductGate } from "./scaffold-prepare.ts";
@@ -1412,15 +1412,17 @@ function appRouterDocumentProblems(
   return problems;
 }
 
-export function linkPortalBrowserCheckers(root: string, sourceRoot = "/opt/playwright/node_modules"): void {
-  if (!existsSync(join(sourceRoot, "playwright", "package.json"))) return;
-  for (const name of ["@playwright/test", "@axe-core/playwright", "playwright", "playwright-core", "axe-core"]) {
-    if (!productDeclaresBrowserChecker(root, name)) continue;
-    const source = join(sourceRoot, ...name.split("/"));
-    const target = join(root, "node_modules", ...name.split("/"));
-    if (!existsSync(join(source, "package.json")) || existsSync(target)) continue;
-    mkdirSync(dirname(target), { recursive: true });
-    cpSync(source, target, { recursive: true, dereference: true });
+export function linkPortalBrowserCheckers(root: string, sourceRoot = resolvedCheckerSourceRoot()): void {
+  const resolved = resolvedCheckerSourceRoot(sourceRoot);
+  if (!checkerPresent(resolved, "playwright") && !checkerPresent(resolved, "@playwright/test")) return;
+  for (const linkRoot of browserCheckerLinkRoots(root)) {
+    for (const name of browserCheckersFor(linkRoot, root)) {
+      if (!checkerPresent(resolved, name) || productCheckerInstalled(linkRoot, name)) continue;
+      const source = join(resolved, ...name.split("/"));
+      const target = join(linkRoot, "node_modules", ...name.split("/"));
+      mkdirSync(dirname(target), { recursive: true });
+      cpSync(source, target, { recursive: true, dereference: true });
+    }
   }
 }
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -25,10 +25,10 @@ function workspaceProduct(appDependencies: Record<string, string>): string {
   return root;
 }
 
-function fakeCheckerSource(): string {
+function fakeCheckerSource(version = "0.0.0"): string {
   const root = mkdtempSync(join(tmpdir(), "trio-checker-src-"));
   for (const name of ["playwright", "playwright-core", "@playwright/test", "@axe-core/playwright", "axe-core"]) {
-    put(root, join(name, "package.json"), JSON.stringify({ name, version: "0.0.0" }));
+    put(root, join(name, "package.json"), JSON.stringify({ name, version }));
   }
   return root;
 }
@@ -37,8 +37,12 @@ function linked(root: string, name: string): boolean {
   return existsSync(join(root, "node_modules", name, "package.json"));
 }
 
+function linkedVersion(root: string, name: string): string {
+  return JSON.parse(readFileSync(join(root, "node_modules", name, "package.json"), "utf8")).version as string;
+}
+
 function runWrapper(root: string): void {
-  const ran = spawnSync("npm", ["run", "start"], { cwd: root, encoding: "utf8" });
+  const ran = spawnSync("npm", ["install", "--ignore-scripts", "--no-audit", "--no-fund"], { cwd: root, encoding: "utf8" });
   assert.equal(ran.status, 0, String(ran.stdout ?? "") + String(ran.stderr ?? ""));
 }
 
@@ -83,11 +87,49 @@ test("a checker declared only in a workspace app is linked", () => {
   }
 });
 
-test("an undeclared checker is not linked and the gate fails closed", () => {
+test("an undeclared product gets Trio checkers linked", () => {
+  const root = workspaceProduct({});
+  const source = fakeCheckerSource();
+  const previous = process.env.TRIO_CHECKER_SOURCE;
+  try {
+    process.env.TRIO_CHECKER_SOURCE = source;
+    runWrapper(root);
+    assert.equal(linked(root, "@playwright/test"), true);
+    assert.equal(linked(root, "@axe-core/playwright"), true);
+    rmSync(join(root, "node_modules"), { recursive: true, force: true });
+    linkPortalBrowserCheckers(root, source);
+    assert.equal(linked(root, "@playwright/test"), true);
+    assert.equal(linked(root, "@axe-core/playwright"), true);
+  } finally {
+    if (previous === undefined) delete process.env.TRIO_CHECKER_SOURCE;
+    else process.env.TRIO_CHECKER_SOURCE = previous;
+    rmSync(root, { recursive: true, force: true });
+    rmSync(source, { recursive: true, force: true });
+  }
+});
+
+test("a product with its own declared checker keeps that copy", () => {
+  const root = workspaceProduct({ "@playwright/test": "9.9.9", "@axe-core/playwright": "9.9.9" });
+  const source = fakeCheckerSource("0.0.0");
+  try {
+    put(root, "node_modules/@playwright/test/package.json", JSON.stringify({ name: "@playwright/test", version: "9.9.9" }));
+    put(root, "node_modules/@axe-core/playwright/package.json", JSON.stringify({ name: "@axe-core/playwright", version: "9.9.9" }));
+    linkPortalBrowserCheckers(root, source);
+    assert.equal(linkedVersion(root, "@playwright/test"), "9.9.9");
+    assert.equal(linkedVersion(root, "@axe-core/playwright"), "9.9.9");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(source, { recursive: true, force: true });
+  }
+});
+
+test("a missing checker source makes the gate fail closed", () => {
   const root = workspaceProduct({});
   const closed = smallProduct();
-  const source = fakeCheckerSource();
+  const source = mkdtempSync(join(tmpdir(), "trio-checker-missing-"));
+  const previous = process.env.TRIO_CHECKER_SOURCE;
   try {
+    process.env.TRIO_CHECKER_SOURCE = source;
     runWrapper(root);
     assert.equal(linked(root, "@playwright/test"), false);
     assert.equal(linked(root, "@axe-core/playwright"), false);
@@ -101,12 +143,14 @@ test("an undeclared checker is not linked and the gate fails closed", () => {
       cwd: closed,
       encoding: "utf8",
       timeout: 120000,
-      env: { ...process.env, PATH: join(closed, "bin") + ":" + (process.env.PATH ?? ""), NODE_PATH: join(repoRoot, "node_modules") },
+      env: { ...process.env, PATH: join(closed, "bin") + ":" + (process.env.PATH ?? ""), NODE_PATH: join(repoRoot, "node_modules"), TRIO_CHECKER_SOURCE: source },
     });
     const out = String(gate.stdout ?? "") + String(gate.stderr ?? "");
     assert.equal(gate.status, 1, out);
     assert.match(out, /@axe-core\/playwright could not be loaded/);
   } finally {
+    if (previous === undefined) delete process.env.TRIO_CHECKER_SOURCE;
+    else process.env.TRIO_CHECKER_SOURCE = previous;
     rmSync(root, { recursive: true, force: true });
     rmSync(closed, { recursive: true, force: true });
     rmSync(source, { recursive: true, force: true });

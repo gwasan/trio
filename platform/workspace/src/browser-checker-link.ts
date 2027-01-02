@@ -1,6 +1,50 @@
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+export const BROWSER_CHECKERS = ["@playwright/test", "@axe-core/playwright", "playwright", "playwright-core", "axe-core"] as const;
+
+export function resolvedCheckerSourceRoot(explicit?: string): string {
+  if (explicit !== undefined && explicit !== "") return explicit;
+  const injected = process.env.TRIO_CHECKER_SOURCE;
+  if (injected !== undefined && injected !== "") return injected;
+  return "/opt/playwright/node_modules";
+}
+
+export function checkerPresent(sourceRoot: string, name: string): boolean {
+  return existsSync(join(sourceRoot, ...name.split("/"), "package.json"));
+}
+
+export function productCheckerInstalled(root: string, name: string): boolean {
+  return existsSync(join(root, "node_modules", ...name.split("/"), "package.json"));
+}
+
+export function browserCheckerLinkRoots(root: string): string[] {
+  const roots = [root];
+  for (const area of ["apps", "packages"]) {
+    const dir = join(root, area);
+    if (!existsSync(dir)) continue;
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.name === "node_modules") continue;
+      const child = join(dir, entry.name);
+      if (existsSync(join(child, "package.json"))) roots.push(child);
+    }
+  }
+  return roots;
+}
+
+export function browserCheckersFor(linkRoot: string, root: string): readonly string[] {
+  if (linkRoot === root && existsSync(join(root, "apps"))) {
+    return BROWSER_CHECKERS.filter((name) => name !== "playwright" && name !== "playwright-core");
+  }
+  return BROWSER_CHECKERS;
+}
+
 function declaredNames(dir: string): string[] {
   const pkgPath = join(dir, "package.json");
   if (!existsSync(pkgPath)) return [];
