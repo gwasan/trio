@@ -47,6 +47,7 @@ export const nodeAdapter: StackAdapter = {
             name: input.name,
             private: true,
             scripts: { test: "node --test", start: "node server.js", gate: "node scripts/trio-product-gate.mjs" },
+            devDependencies: { "@playwright/test": "1.66.0", "@axe-core/playwright": "4.14.1" },
           },
           null,
           2,

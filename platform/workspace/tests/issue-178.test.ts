@@ -37,7 +37,7 @@ function seedLookupCheckout(root: string): void {
   writeCheckoutFile(
     root,
     "package.json",
-    `${JSON.stringify({ name: "lookup-app", workspaces: ["packages/contacts"], scripts: { test: "node --test tests/lookup.test.js", start: "node server.js" } }, null, 2)}\n`,
+    `${JSON.stringify({ name: "lookup-app", workspaces: ["packages/contacts"], scripts: { test: "node --test tests/lookup.test.js", start: "node server.js" }, devDependencies: { "@playwright/test": "1.66.0", "@axe-core/playwright": "4.14.1" } }, null, 2)}\n`,
   );
   writeCheckoutFile(root, "packages/contacts/package.json", `${JSON.stringify({ name: "@lookup/contacts" }, null, 2)}\n`);
   writeCheckoutFile(root, "packages/contacts/index.js", "module.exports = { lookup() { return null; } };\n");
@@ -147,7 +147,7 @@ function lookupAppFiles(extra: { path: string; content: string }[] = []): { path
   return [
     {
       path: "package.json",
-      content: `${JSON.stringify({ scripts: { test: "node --test tests/lookup.test.js", start: "node server.js" } }, null, 2)}\n`,
+      content: `${JSON.stringify({ scripts: { test: "node --test tests/lookup.test.js", start: "node server.js" }, devDependencies: { "@playwright/test": "1.66.0", "@axe-core/playwright": "4.14.1" } }, null, 2)}\n`,
     },
     { path: "server.js", content: passingServer },
     {

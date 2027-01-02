@@ -33,6 +33,7 @@ function files(kind: Kind): { path: string; content: string }[] {
       content: JSON.stringify({
         type: "module",
         scripts: { test: "node --test tests/health.test.js", start: "node src/server.js" },
+        devDependencies: { "@playwright/test": "1.66.0", "@axe-core/playwright": "4.14.1" },
       }, null, 2) + "\n",
     },
     {

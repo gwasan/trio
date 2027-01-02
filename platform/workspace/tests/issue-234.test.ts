@@ -65,7 +65,7 @@ function manifest(files: readonly { path: string; content: string }[], summary: 
 }
 
 function packageJson(): string {
-  return `${JSON.stringify({ name: "lookup", scripts: { test: "node --test", start: "node server.js" } }, null, 2)}\n`;
+  return `${JSON.stringify({ name: "lookup", scripts: { test: "node --test", start: "node server.js" }, devDependencies: { "@playwright/test": "1.66.0", "@axe-core/playwright": "4.14.1" } }, null, 2)}\n`;
 }
 
 test("scaffoldManifestProblems rejects node:node-fetch before tests and accepts real built-ins", () => {

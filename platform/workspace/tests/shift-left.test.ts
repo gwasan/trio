@@ -66,7 +66,7 @@ describe("lookup http", () => {
 
 function passingFiles(overrides: Record<string, string> = {}): { path: string; content: string }[] {
   const files: Record<string, string> = {
-    "package.json": `${JSON.stringify({ scripts: { test: "node --test", start: "node server.js", gate: "npm test" } }, null, 2)}\n`,
+    "package.json": `${JSON.stringify({ scripts: { test: "node --test", start: "node server.js", gate: "npm test" }, devDependencies: { "@playwright/test": "1.66.0", "@axe-core/playwright": "4.14.1" } }, null, 2)}\n`,
     "server.js": passingServer,
     "tests/health.test.js": passingTest,
     Dockerfile: "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nEXPOSE 3000\nUSER node\nHEALTHCHECK CMD true\nCMD [\"node\", \"server.js\"]\n",

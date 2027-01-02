@@ -1412,8 +1412,7 @@ function appRouterDocumentProblems(
   return problems;
 }
 
-export function linkPortalBrowserCheckers(root: string): void {
-  const sourceRoot = "/opt/playwright/node_modules";
+export function linkPortalBrowserCheckers(root: string, sourceRoot = "/opt/playwright/node_modules"): void {
   if (!existsSync(join(sourceRoot, "playwright", "package.json"))) return;
   for (const name of ["@playwright/test", "@axe-core/playwright", "playwright", "playwright-core", "axe-core"]) {
     if (!productDeclaresBrowserChecker(root, name)) continue;

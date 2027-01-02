@@ -84,7 +84,7 @@ test("engineer prompt prefers Node built-ins and requires a customer-facing page
           files: [
             {
               path: "package.json",
-              content: `${JSON.stringify({ scripts: { test: "node --test tests/health.test.js", start: "node server.js" } }, null, 2)}\n`,
+              content: `${JSON.stringify({ scripts: { test: "node --test tests/health.test.js", start: "node server.js" }, devDependencies: { "@playwright/test": "1.66.0", "@axe-core/playwright": "4.14.1" } }, null, 2)}\n`,
             },
             { path: "server.js", content: passingServer },
             { path: "tests/health.test.js", content: passingNodeTest },
@@ -150,7 +150,7 @@ function passingManifest(summary: string): string {
     files: [
       {
         path: "package.json",
-        content: `${JSON.stringify({ scripts: { test: "node --test tests/health.test.js", start: "node server.js" } }, null, 2)}\n`,
+        content: `${JSON.stringify({ scripts: { test: "node --test tests/health.test.js", start: "node server.js" }, devDependencies: { "@playwright/test": "1.66.0", "@axe-core/playwright": "4.14.1" } }, null, 2)}\n`,
       },
       {
         path: "server.js",
@@ -216,7 +216,7 @@ test("generateProduct repairs an npm test failure on attempt 2 with stderr and f
             files: [
               {
                 path: "package.json",
-                content: `${JSON.stringify({ type: "module", scripts: { test: "node tests/health.test.js", start: "node server.js" } }, null, 2)}\n`,
+                content: `${JSON.stringify({ type: "module", scripts: { test: "node tests/health.test.js", start: "node server.js" }, devDependencies: { "@playwright/test": "1.66.0", "@axe-core/playwright": "4.14.1" } }, null, 2)}\n`,
               },
               {
                 path: "server.js",
@@ -308,7 +308,7 @@ test("generateProduct accepts a root test.js wired through package.json scripts.
           files: [
             {
               path: "package.json",
-              content: `${JSON.stringify({ scripts: { test: "node --test test.js", start: "node server.js" } }, null, 2)}\n`,
+              content: `${JSON.stringify({ scripts: { test: "node --test test.js", start: "node server.js" }, devDependencies: { "@playwright/test": "1.66.0", "@axe-core/playwright": "4.14.1" } }, null, 2)}\n`,
             },
             { path: "server.js", content: passingServer },
             { path: "test.js", content: passingNodeTest },
@@ -350,6 +350,7 @@ test("generateProduct installs declared dependencies before running tests and ig
                   type: "module",
                   dependencies: { tiny: "file:./vendor/tiny" },
                   scripts: { test: "node --test tests/dep.test.js", start: "node server.js" },
+                  devDependencies: { "@playwright/test": "1.66.0", "@axe-core/playwright": "4.14.1" },
                 },
                 null,
                 2,
@@ -451,7 +452,7 @@ test("generateProduct runs node --check and repairs a JavaScript syntax error", 
             files: [
               {
                 path: "package.json",
-                content: `${JSON.stringify({ scripts: { test: "node --test", start: "node server.js" } }, null, 2)}\n`,
+                content: `${JSON.stringify({ scripts: { test: "node --test", start: "node server.js" }, devDependencies: { "@playwright/test": "1.66.0", "@axe-core/playwright": "4.14.1" } }, null, 2)}\n`,
               },
               {
                 path: "server.js",
@@ -502,7 +503,7 @@ test("generateProduct keeps previously written files when a repair returns only 
             files: [
               {
                 path: "package.json",
-                content: `${JSON.stringify({ scripts: { test: "node --test tests/health.test.js", start: "node server.js" } }, null, 2)}\n`,
+                content: `${JSON.stringify({ scripts: { test: "node --test tests/health.test.js", start: "node server.js" }, devDependencies: { "@playwright/test": "1.66.0", "@axe-core/playwright": "4.14.1" } }, null, 2)}\n`,
               },
               {
                 path: "server.js",
@@ -702,7 +703,7 @@ test("generateProduct succeeds when the model returns a delimited manifest", asy
           [
             {
               path: "package.json",
-              content: `${JSON.stringify({ scripts: { test: "node --test tests/health.test.js", start: "node server.js" } }, null, 2)}\n`,
+              content: `${JSON.stringify({ scripts: { test: "node --test tests/health.test.js", start: "node server.js" }, devDependencies: { "@playwright/test": "1.66.0", "@axe-core/playwright": "4.14.1" } }, null, 2)}\n`,
             },
             { path: "server.js", content: passingServer },
             { path: "tests/health.test.js", content: passingNodeTest },
@@ -830,7 +831,7 @@ test("generateProduct fails npm run gate when generated server.js contains a com
           files: [
             {
               path: "package.json",
-              content: `${JSON.stringify({ scripts: { test: "node --test tests/health.test.js", start: "node server.js" } }, null, 2)}\n`,
+              content: `${JSON.stringify({ scripts: { test: "node --test tests/health.test.js", start: "node server.js" }, devDependencies: { "@playwright/test": "1.66.0", "@axe-core/playwright": "4.14.1" } }, null, 2)}\n`,
             },
             {
               path: "server.js",

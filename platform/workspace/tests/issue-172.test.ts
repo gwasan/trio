@@ -57,7 +57,7 @@ function gateEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
 
 function writeProduct(root: string, overrides: Record<string, string> = {}): void {
   const files: Record<string, string> = {
-    "package.json": `${JSON.stringify({ scripts: { test: "node --test", start: "node server.js" } }, null, 2)}\n`,
+    "package.json": `${JSON.stringify({ scripts: { test: "node --test", start: "node server.js" }, devDependencies: { "@playwright/test": "1.66.0", "@axe-core/playwright": "4.14.1" } }, null, 2)}\n`,
     "server.js": passingHtmlServer,
     "tests/health.test.js": passingTest,
     Dockerfile: passingDockerfile,
@@ -311,7 +311,7 @@ test("generateProduct refuses a Dockerfile that still runs as root", async () =>
           files: [
             {
               path: "package.json",
-              content: `${JSON.stringify({ scripts: { test: "node --test", start: "node server.js" } }, null, 2)}\n`,
+              content: `${JSON.stringify({ scripts: { test: "node --test", start: "node server.js" }, devDependencies: { "@playwright/test": "1.66.0", "@axe-core/playwright": "4.14.1" } }, null, 2)}\n`,
             },
             { path: "server.js", content: passingHtmlServer },
             { path: "tests/health.test.js", content: passingTest },

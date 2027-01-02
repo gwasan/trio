@@ -414,6 +414,8 @@ test("openapi.json matches the compiled API contract spec", () => {
                 [TURBOREPO_LAYOUT.typescriptConfigPackage]: "workspace:*",
                 "@nestjs/cli": "11.0.24",
                 "@types/node": "22.15.3",
+                "@playwright/test": "1.66.0",
+                "@axe-core/playwright": "4.14.1",
                 eslint: "9.25.0",
                 typescript: "5.8.3",
               },

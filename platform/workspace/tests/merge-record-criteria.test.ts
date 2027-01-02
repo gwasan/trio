@@ -39,7 +39,7 @@ const html = '<!doctype html><html lang=\\"en\\"><head><title>Ready</title><meta
 
 function files(browser: boolean): { path: string; content: string }[] {
   return [
-    { path: "package.json", content: JSON.stringify({ type: "module", scripts: { test: "node --test tests/health.test.js", start: "node src/server.js" }, ...(browser ? { devDependencies: { "@axe-core/playwright": "4.14.1", "@playwright/test": "1.66.0" } } : {}) }, null, 2) + "\n" },
+    { path: "package.json", content: JSON.stringify({ type: "module", scripts: { test: "node --test tests/health.test.js", start: "node src/server.js" }, devDependencies: { "@axe-core/playwright": "4.14.1", "@playwright/test": "1.66.0" } }, null, 2) + "\n" },
     { path: ".gitignore", content: "node_modules/\ntest-results/\nplaywright-report/\n" },
     {
       path: "src/server.js",

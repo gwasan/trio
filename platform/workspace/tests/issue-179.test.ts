@@ -399,7 +399,7 @@ test("product gate fails docker build when the image cannot be built", () => {
   if (docker.status !== 0) return;
   const checkout = temp("trio-179-docker-fail-");
   try {
-    writeFileSync(join(checkout, "package.json"), `${JSON.stringify({ scripts: { test: "node --test", start: "node server.js" } }, null, 2)}\n`);
+    writeFileSync(join(checkout, "package.json"), `${JSON.stringify({ scripts: { test: "node --test", start: "node server.js" }, devDependencies: { "@playwright/test": "1.66.0", "@axe-core/playwright": "4.14.1" } }, null, 2)}\n`);
     writeFileSync(
       join(checkout, "server.js"),
       `const { createServer } = require("node:http");
@@ -451,7 +451,7 @@ test("product gate fails loudly when Docker is required and missing", () => {
   const checkout = temp("trio-179-docker-missing-");
   const bin = pathWithoutDocker();
   try {
-    writeFileSync(join(checkout, "package.json"), `${JSON.stringify({ scripts: { test: "node --test", start: "node server.js" } }, null, 2)}\n`);
+    writeFileSync(join(checkout, "package.json"), `${JSON.stringify({ scripts: { test: "node --test", start: "node server.js" }, devDependencies: { "@playwright/test": "1.66.0", "@axe-core/playwright": "4.14.1" } }, null, 2)}\n`);
     writeFileSync(
       join(checkout, "server.js"),
       `const { createServer } = require("node:http");
@@ -562,7 +562,7 @@ test("frontend engineer prompt includes Next.js adapter guidance and active ApiC
     writeFileSync(join(checkout, "next.config.js"), "module.exports = {};\n");
     writeFileSync(
       join(checkout, "package.json"),
-      `${JSON.stringify({ scripts: { test: "node --test", start: "node server.js" } }, null, 2)}\n`,
+      `${JSON.stringify({ scripts: { test: "node --test", start: "node server.js" }, devDependencies: { "@playwright/test": "1.66.0", "@axe-core/playwright": "4.14.1" } }, null, 2)}\n`,
     );
     await generateProduct({
       checkout,

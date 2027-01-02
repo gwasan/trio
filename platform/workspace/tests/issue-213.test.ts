@@ -75,7 +75,7 @@ TEST_COMMAND: npm test
 DOCKERFILE_PATH: Dockerfile
 
 <<<FILE: package.json>>>
-${JSON.stringify({ scripts: { test: "node --test", start: "node server.js" } }, null, 2)}
+${JSON.stringify({ scripts: { test: "node --test", start: "node server.js" }, devDependencies: { "@playwright/test": "1.66.0", "@axe-core/playwright": "4.14.1" } }, null, 2)}
 <<<END_FILE>>>
 
 <<<FILE: server.js>>>
@@ -181,7 +181,7 @@ TEST_COMMAND: npm test
 DOCKERFILE_PATH: Dockerfile
 
 <<<FILE: package.json>>>
-${JSON.stringify({ scripts: { test: "node --test", start: "node server.js" } }, null, 2)}
+${JSON.stringify({ scripts: { test: "node --test", start: "node server.js" }, devDependencies: { "@playwright/test": "1.66.0", "@axe-core/playwright": "4.14.1" } }, null, 2)}
 <<<END_FILE>>>
 
 <<<FILE: server.js>>>

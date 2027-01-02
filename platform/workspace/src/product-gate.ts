@@ -2607,14 +2607,11 @@ export function attachProductGate(
   const pkgPath = join(root, "package.json");
   if (existsSync(pkgPath)) {
     try {
-      const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { scripts?: Record<string, string>; devDependencies?: Record<string, string> };
+      const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { scripts?: Record<string, string> };
       const scripts = { ...(pkg.scripts ?? {}) };
       if (typeof scripts.test !== "string" || scripts.test.trim() === "") scripts.test = isTurboAppsMonorepo(root) ? "turbo run test" : "node --test";
       scripts.gate = "node scripts/trio-product-gate.mjs";
-      const devDependencies = { ...(pkg.devDependencies ?? {}) };
-      if (devDependencies["@playwright/test"] === undefined && devDependencies.playwright === undefined) devDependencies["@playwright/test"] = "1.66.0";
-      if (devDependencies["@axe-core/playwright"] === undefined) devDependencies["@axe-core/playwright"] = "4.14.1";
-      writeIfDifferent(pkgPath, `${JSON.stringify({ ...pkg, scripts, devDependencies }, null, 2)}\n`);
+      writeIfDifferent(pkgPath, `${JSON.stringify({ ...pkg, scripts }, null, 2)}\n`);
       written.push("package.json");
     } catch {
       return written;

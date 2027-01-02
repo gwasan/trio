@@ -326,7 +326,7 @@ exit 1
           files: [
             {
               path: "package.json",
-              content: `${JSON.stringify({ name: "shop", packageManager: "pnpm@10.33.4", scripts: { test: "node --test tests/health.test.js", start: "node server.js" } }, null, 2)}\n`,
+              content: `${JSON.stringify({ name: "shop", packageManager: "pnpm@10.33.4", scripts: { test: "node --test tests/health.test.js", start: "node server.js" }, devDependencies: { "@playwright/test": "1.66.0", "@axe-core/playwright": "4.14.1" } }, null, 2)}\n`,
             },
             {
               path: "server.js",

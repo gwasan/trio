@@ -45,7 +45,7 @@ const generatedApp = {
   files: [
     {
       path: "package.json",
-      content: `${JSON.stringify({ type: "module", scripts: { test: "node --test tests/health.test.js", start: "node src/server.js" } }, null, 2)}\n`,
+      content: `${JSON.stringify({ type: "module", scripts: { test: "node --test tests/health.test.js", start: "node src/server.js" }, devDependencies: { "@playwright/test": "1.66.0", "@axe-core/playwright": "4.14.1" } }, null, 2)}\n`,
     },
     {
       path: "src/server.js",
@@ -366,6 +366,7 @@ test("GitHub delivery installs generated dependencies and never commits node_mod
                   type: "module",
                   dependencies: { tiny: "file:./vendor/tiny" },
                   scripts: { test: "node --test tests/dep.test.js", start: "node src/server.js" },
+                  devDependencies: { "@playwright/test": "1.66.0", "@axe-core/playwright": "4.14.1" },
                 },
                 null,
                 2,

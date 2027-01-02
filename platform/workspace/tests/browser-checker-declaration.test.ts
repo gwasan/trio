@@ -25,6 +25,14 @@ function workspaceProduct(appDependencies: Record<string, string>): string {
   return root;
 }
 
+function fakeCheckerSource(): string {
+  const root = mkdtempSync(join(tmpdir(), "trio-checker-src-"));
+  for (const name of ["playwright", "playwright-core", "@playwright/test", "@axe-core/playwright", "axe-core"]) {
+    put(root, join(name, "package.json"), JSON.stringify({ name, version: "0.0.0" }));
+  }
+  return root;
+}
+
 function linked(root: string, name: string): boolean {
   return existsSync(join(root, "node_modules", name, "package.json"));
 }
@@ -60,27 +68,30 @@ function smallProduct(): string {
 
 test("a checker declared only in a workspace app is linked", () => {
   const root = workspaceProduct({ "@playwright/test": "1.66.0", "@axe-core/playwright": "4.14.1" });
+  const source = fakeCheckerSource();
   try {
     runWrapper(root);
     assert.equal(linked(root, "@playwright/test"), true);
     assert.equal(linked(root, "@axe-core/playwright"), true);
     rmSync(join(root, "node_modules"), { recursive: true, force: true });
-    linkPortalBrowserCheckers(root);
+    linkPortalBrowserCheckers(root, source);
     assert.equal(linked(root, "@playwright/test"), true);
     assert.equal(linked(root, "@axe-core/playwright"), true);
   } finally {
     rmSync(root, { recursive: true, force: true });
+    rmSync(source, { recursive: true, force: true });
   }
 });
 
 test("an undeclared checker is not linked and the gate fails closed", () => {
   const root = workspaceProduct({});
   const closed = smallProduct();
+  const source = fakeCheckerSource();
   try {
     runWrapper(root);
     assert.equal(linked(root, "@playwright/test"), false);
     assert.equal(linked(root, "@axe-core/playwright"), false);
-    linkPortalBrowserCheckers(root);
+    linkPortalBrowserCheckers(root, source);
     assert.equal(linked(root, "@playwright/test"), false);
     assert.equal(linked(root, "@axe-core/playwright"), false);
     const prefixed = spawnSync("npm", ["prefix"], { cwd: closed, encoding: "utf8" });
@@ -98,18 +109,21 @@ test("an undeclared checker is not linked and the gate fails closed", () => {
   } finally {
     rmSync(root, { recursive: true, force: true });
     rmSync(closed, { recursive: true, force: true });
+    rmSync(source, { recursive: true, force: true });
   }
 });
 
 test("a playwright declaration links @playwright/test in both paths", () => {
   const root = workspaceProduct({ playwright: "1.66.0" });
+  const source = fakeCheckerSource();
   try {
     runWrapper(root);
     assert.equal(linked(root, "@playwright/test"), true);
     rmSync(join(root, "node_modules"), { recursive: true, force: true });
-    linkPortalBrowserCheckers(root);
+    linkPortalBrowserCheckers(root, source);
     assert.equal(linked(root, "@playwright/test"), true);
   } finally {
     rmSync(root, { recursive: true, force: true });
+    rmSync(source, { recursive: true, force: true });
   }
 });

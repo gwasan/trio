@@ -108,7 +108,7 @@ test("issue 257: max_tokens with 3 completed files and 1 truncated block preserv
     put(
       checkout,
       "package.json",
-      JSON.stringify({ name: "sample-app", version: "1.0.0", scripts: { test: "node --test", start: "node server.js" } }, null, 2),
+      JSON.stringify({ name: "sample-app", version: "1.0.0", scripts: { test: "node --test", start: "node server.js" }, devDependencies: { "@playwright/test": "1.66.0", "@axe-core/playwright": "4.14.1" } }, null, 2),
     );
     put(checkout, "Dockerfile", "FROM node:22-alpine\nWORKDIR /app\nCOPY package.json .\nCOPY . .\nHEALTHCHECK CMD node -e 'process.exit(0)'\nUSER node\nCMD [\"node\", \"server.js\"]\n");
 
@@ -210,7 +210,7 @@ test("issue 257: incremental repair after 1-file failure preserves unchanged val
     put(
       checkout,
       "package.json",
-      JSON.stringify({ name: "inc-app", version: "1.0.0", scripts: { test: "node --test", start: "node server.js" } }, null, 2),
+      JSON.stringify({ name: "inc-app", version: "1.0.0", scripts: { test: "node --test", start: "node server.js" }, devDependencies: { "@playwright/test": "1.66.0", "@axe-core/playwright": "4.14.1" } }, null, 2),
     );
     put(checkout, "Dockerfile", "FROM node:22-alpine\nWORKDIR /app\nCOPY package.json .\nCOPY . .\nHEALTHCHECK CMD node -e 'process.exit(0)'\nUSER node\nCMD [\"node\", \"server.js\"]\n");
 

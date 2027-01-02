@@ -44,7 +44,7 @@ test("a gate file attached by Trio on a failed attempt does not block the next d
             text: "",
             stopReason: "tool_use",
             toolCalls: [
-              { id: "p", name: "write_file", input: { path: "package.json", content: `${JSON.stringify({ name: "lookup", scripts: { test: "node --test tests/health.test.js", start: "node server.js" } }, null, 2)}\n` } },
+              { id: "p", name: "write_file", input: { path: "package.json", content: `${JSON.stringify({ name: "lookup", scripts: { test: "node --test tests/health.test.js", start: "node server.js" }, devDependencies: { "@playwright/test": "1.66.0", "@axe-core/playwright": "4.14.1" } }, null, 2)}\n` } },
               { id: "s", name: "write_file", input: { path: "server.js", content: server } },
               { id: "d", name: "write_file", input: { path: "Dockerfile", content: dockerfile } },
               {
