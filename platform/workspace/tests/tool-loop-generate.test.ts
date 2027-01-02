@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,6 +7,8 @@ import { test } from "node:test";
 
 import type { ModelProvider, ToolConversationRequest } from "../../model-provider/src/index.ts";
 import { generateProduct } from "../src/generate.ts";
+import { readGateStamp, worktreeTreeHash, writeGateStamp } from "../src/gate-stamp.ts";
+import "./fixture-browser-checkers.ts";
 
 const server = `const { createServer } = require("node:http");
 function start() {
@@ -40,6 +43,7 @@ const dockerfile = "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nEXPOSE 3000\nUS
 
 test("generateProduct uses the tool loop when the provider supports native tool calling", async () => {
   const checkout = mkdtempSync(join(tmpdir(), "trio-tool-generate-"));
+  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: checkout });
   try {
     let turns = 0;
     const seen: ToolConversationRequest[] = [];
@@ -62,7 +66,7 @@ test("generateProduct uses the tool loop when the provider supports native tool 
                 name: "write_file",
                 input: {
                   path: "package.json",
-                  content: `${JSON.stringify({ name: "lookup", scripts: { test: "node --test tests/health.test.js", start: "node server.js" } }, null, 2)}\n`,
+                  content: `${JSON.stringify({ name: "lookup", scripts: { test: "node --test tests/health.test.js", start: "node server.js" }, devDependencies: { "@playwright/test": "1.66.0", "@axe-core/playwright": "4.14.1" } }, null, 2)}\n`,
                 },
               },
               { id: "s", name: "write_file", input: { path: "server.js", content: server } },
@@ -71,6 +75,10 @@ test("generateProduct uses the tool loop when the provider supports native tool 
             ],
           };
         }
+        const tree = worktreeTreeHash(checkout);
+        writeGateStamp(checkout, tree);
+        assert.notEqual(tree, "");
+        assert.equal(readGateStamp(checkout), tree);
         return { text: "Implemented the lookup service.", toolCalls: [], stopReason: "end_turn" };
       },
     };

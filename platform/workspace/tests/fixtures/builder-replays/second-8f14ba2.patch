@@ -1,0 +1,906 @@
+diff --git a/.trio/charter.json b/.trio/charter.json
+index c280ede..0d064b5 100644
+--- a/.trio/charter.json
++++ b/.trio/charter.json
+@@ -1,5 +1,40 @@
+ {
+   "slots": [
++    {
++      "type": "DomainRule",
++      "title": "Team boundaries",
++      "content": "One team, truecontact, owns the website in apps/truecontact-web, the NestJS data service in apps/truecontact-api and the contract package in packages/truecontact-contracts, all in the same monorepo."
++    },
++    {
++      "type": "ProductCharter",
++      "title": "Repository roles",
++      "content": "apps/truecontact-web is the Next.js website, apps/truecontact-api is the NestJS data service, and packages/truecontact-contracts holds shared request and response shapes. Shared TypeScript and ESLint config packages support them."
++    },
++    {
++      "type": "ProductCharter",
++      "title": "Brand cues",
++      "content": "Clean, calm, accessible design with clear yes, no and unsure results, readable on phones at 390px and on desktop."
++    },
++    {
++      "type": "GlossaryTerm",
++      "title": "Domain glossary",
++      "content": "contact: a phone number, email address or website listed for an organisation. scam alert: a current warning about a known scam. verify a message: check whether a message really came from the organisation it names."
++    },
++    {
++      "type": "ProductCharter",
++      "title": "Target audience",
++      "content": "People in Australia who receive calls, emails, websites or messages and want to know if they really come from the organisation named."
++    },
++    {
++      "type": "ProductCharter",
++      "title": "Mission",
++      "content": "Help people check whether a phone number, email address, website or message sender really belongs to the organisation it claims to be, see current scam alerts, and verify a message."
++    },
++    {
++      "type": "ProductCharter",
++      "title": "Product name",
++      "content": "TrueContact"
++    },
+     {
+       "type": "DomainRule",
+       "title": "Turborepo layout (create-turbo@2.11.16)",
+diff --git a/.trio/path-ownership.json b/.trio/path-ownership.json
+new file mode 100644
+index 0000000..5728e83
+--- /dev/null
++++ b/.trio/path-ownership.json
+@@ -0,0 +1,53 @@
++{
++  "version": 1,
++  "repo": "gwasan/trio-demo-monorepo",
++  "teams": [
++    {
++      "team": "truecontact",
++      "paths": [
++        "apps/truecontact-*/**",
++        "packages/truecontact-*/**"
++      ]
++    }
++  ],
++  "sharedPaths": [
++    {
++      "path": ".github/**",
++      "owner": "truecontact"
++    },
++    {
++      "path": ".trio/**",
++      "owner": "truecontact"
++    },
++    {
++      "path": "package.json",
++      "owner": "truecontact"
++    },
++    {
++      "path": "packages/eslint-config/**",
++      "owner": "truecontact"
++    },
++    {
++      "path": "packages/typescript-config/**",
++      "owner": "truecontact"
++    },
++    {
++      "path": "packages/ui/**",
++      "owner": "truecontact"
++    },
++    {
++      "path": "pnpm-lock.yaml",
++      "owner": "truecontact"
++    },
++    {
++      "path": "pnpm-workspace.yaml",
++      "owner": "truecontact"
++    },
++    {
++      "path": "turbo.json",
++      "owner": "truecontact"
++    }
++  ],
++  "defaultBranch": "main",
++  "defaultOwner": "truecontact"
++}
+diff --git a/apps/truecontact-api/src/app.controller.spec.ts b/apps/truecontact-api/src/app.controller.spec.ts
+index 82ef017..c6a9732 100644
+--- a/apps/truecontact-api/src/app.controller.spec.ts
++++ b/apps/truecontact-api/src/app.controller.spec.ts
+@@ -1,3 +1,4 @@
++import { describe, it, expect } from 'vitest';
+ import { Test, TestingModule } from '@nestjs/testing';
+ import { AppController } from './app.controller.js';
+ import { AppService } from './app.service.js';
+@@ -19,4 +20,16 @@ describe('AppController', () => {
+       expect(appController.getHello()).toBe('Hello World!');
+     });
+   });
+-});
++
++  describe('health', () => {
++    it('should return health status', () => {
++      const health = appController.health();
++      expect(health).toEqual({
++        status: 'ok',
++        timestamp: expect.any(String),
++        service: 'truecontact-api'
++      });
++      expect(health.timestamp).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/);
++    });
++  });
++});
+\ No newline at end of file
+diff --git a/apps/truecontact-api/src/app.controller.ts b/apps/truecontact-api/src/app.controller.ts
+index 97db2b9..36bf6b8 100644
+--- a/apps/truecontact-api/src/app.controller.ts
++++ b/apps/truecontact-api/src/app.controller.ts
+@@ -12,6 +12,10 @@ export class AppController {
+ 
+   @Get('health')
+   health() {
+-    return { status: 'ok' };
++    return { 
++      status: 'ok',
++      timestamp: new Date().toISOString(),
++      service: 'truecontact-api'
++    };
+   }
+ }
+diff --git a/apps/truecontact-web/app/check-contact/page.tsx b/apps/truecontact-web/app/check-contact/page.tsx
+new file mode 100644
+index 0000000..3c0a56e
+--- /dev/null
++++ b/apps/truecontact-web/app/check-contact/page.tsx
+@@ -0,0 +1,109 @@
++import Link from "next/link";
++
++export default function CheckContactPage() {
++  return (
++    <div style={{ maxWidth: '800px', margin: '0 auto' }}>
++      <h1 style={{ fontSize: '2rem', marginBottom: '1.5rem' }}>Check a Contact</h1>
++      
++      <p style={{ fontSize: '1.1rem', marginBottom: '2rem', lineHeight: '1.6' }}>
++        Verify if a phone number, email address, or website belongs to the claimed organisation.
++      </p>
++      
++      <div style={{
++        backgroundColor: 'var(--gray-alpha-100)',
++        padding: '2rem',
++        borderRadius: '8px',
++        marginBottom: '2rem'
++      }}>
++        <h2 style={{ marginBottom: '1rem' }}>Enter Contact Details</h2>
++        <form style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
++          <div>
++            <label htmlFor="contact-type" style={{ display: 'block', marginBottom: '0.5rem' }}>
++              Contact Type
++            </label>
++            <select 
++              id="contact-type" 
++              style={{
++                width: '100%',
++                padding: '0.75rem',
++                borderRadius: '4px',
++                border: '1px solid var(--gray-alpha-200)',
++                backgroundColor: 'var(--background)'
++              }}
++            >
++              <option value="phone">Phone Number</option>
++              <option value="email">Email Address</option>
++              <option value="website">Website</option>
++            </select>
++          </div>
++          
++          <div>
++            <label htmlFor="contact-value" style={{ display: 'block', marginBottom: '0.5rem' }}>
++              Contact Value
++            </label>
++            <input
++              type="text"
++              id="contact-value"
++              placeholder="Enter phone number, email, or website"
++              style={{
++                width: '100%',
++                padding: '0.75rem',
++                borderRadius: '4px',
++                border: '1px solid var(--gray-alpha-200)',
++                backgroundColor: 'var(--background)'
++              }}
++            />
++          </div>
++          
++          <div>
++            <label htmlFor="organisation" style={{ display: 'block', marginBottom: '0.5rem' }}>
++              Organisation Name
++            </label>
++            <input
++              type="text"
++              id="organisation"
++              placeholder="Enter the organisation name"
++              style={{
++                width: '100%',
++                padding: '0.75rem',
++                borderRadius: '4px',
++                border: '1px solid var(--gray-alpha-200)',
++                backgroundColor: 'var(--background)'
++              }}
++            />
++          </div>
++          
++          <button
++            type="submit"
++            style={{
++              padding: '0.75rem 1.5rem',
++              backgroundColor: 'var(--foreground)',
++              color: 'var(--background)',
++              border: 'none',
++              borderRadius: '4px',
++              cursor: 'pointer',
++              fontWeight: 'bold',
++              fontSize: '1rem'
++            }}
++          >
++            Check Contact
++          </button>
++        </form>
++      </div>
++      
++      <div style={{ 
++        padding: '1.5rem', 
++        backgroundColor: 'var(--gray-alpha-100)', 
++        borderRadius: '8px' 
++      }}>
++        <h2 style={{ marginBottom: '1rem' }}>How It Works</h2>
++        <ul style={{ paddingLeft: '1.5rem' }}>
++          <li style={{ marginBottom: '0.5rem' }}>Enter the contact details you want to verify</li>
++          <li style={{ marginBottom: '0.5rem' }}>Provide the organisation name the contact claims to represent</li>
++          <li style={{ marginBottom: '0.5rem' }}>Our system cross-references the contact with verified organisational data</li>
++          <li>You'll receive a clear result indicating if the contact is verified, unverified, or uncertain</li>
++        </ul>
++      </div>
++    </div>
++  );
++}
+\ No newline at end of file
+diff --git a/apps/truecontact-web/app/globals.css b/apps/truecontact-web/app/globals.css
+index 6af7ecb..2679bca 100644
+--- a/apps/truecontact-web/app/globals.css
++++ b/apps/truecontact-web/app/globals.css
+@@ -1,12 +1,16 @@
+ :root {
+   --background: #ffffff;
+   --foreground: #171717;
++  --gray-alpha-200: rgba(0, 0, 0, 0.08);
++  --gray-alpha-100: rgba(0, 0, 0, 0.05);
+ }
+ 
+ @media (prefers-color-scheme: dark) {
+   :root {
+     --background: #0a0a0a;
+     --foreground: #ededed;
++    --gray-alpha-200: rgba(255, 255, 255, 0.145);
++    --gray-alpha-100: rgba(255, 255, 255, 0.06);
+   }
+ }
+ 
+@@ -14,6 +18,7 @@ html,
+ body {
+   max-width: 100vw;
+   overflow-x: hidden;
++  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, 'Open Sans', 'Helvetica Neue', sans-serif;
+ }
+ 
+ body {
+@@ -32,19 +37,61 @@ a {
+   text-decoration: none;
+ }
+ 
+-.imgDark {
+-  display: none;
++button {
++  cursor: pointer;
+ }
+ 
+-@media (prefers-color-scheme: dark) {
+-  html {
+-    color-scheme: dark;
++/* Responsive design for small screens */
++@media (max-width: 390px) {
++  body {
++    font-size: 14px;
++  }
++  
++  header nav {
++    flex-direction: column;
++    gap: 1rem;
++    text-align: center;
++  }
++  
++  .main {
++    padding: 1rem;
++  }
++  
++  h1 {
++    font-size: 1.8rem;
++  }
++  
++  h2 {
++    font-size: 1.4rem;
++  }
++  
++  form input,
++  form select,
++  form textarea,
++  form button {
++    padding: 0.6rem;
++    font-size: 0.9rem;
+   }
++}
+ 
+-  .imgLight {
+-    display: none;
++@media (min-width: 391px) and (max-width: 768px) {
++  body {
++    font-size: 16px;
++  }
++  
++  header nav {
++    flex-direction: column;
++    gap: 1rem;
++    text-align: center;
++  }
++  
++  .main {
++    padding: 1.5rem;
+   }
+-  .imgDark {
+-    display: unset;
++}
++
++@media (min-width: 769px) {
++  body {
++    font-size: 16px;
+   }
+ }
+diff --git a/apps/truecontact-web/app/layout.tsx b/apps/truecontact-web/app/layout.tsx
+index 8469537..1d0e806 100644
+--- a/apps/truecontact-web/app/layout.tsx
++++ b/apps/truecontact-web/app/layout.tsx
+@@ -1,6 +1,8 @@
+ import type { Metadata } from "next";
+ import localFont from "next/font/local";
+ import "./globals.css";
++import Link from "next/link";
++import { headers } from "next/headers";
+ 
+ const geistSans = localFont({
+   src: "./fonts/GeistVF.woff",
+@@ -12,8 +14,8 @@ const geistMono = localFont({
+ });
+ 
+ export const metadata: Metadata = {
+-  title: "Create Next App",
+-  description: "Generated by create next app",
++  title: "TrueContact - Verify Contacts and Messages",
++  description: "Check whether a phone number, email address, website or message sender really belongs to the organisation it claims to be",
+ };
+ 
+ export default function RootLayout({
+@@ -24,7 +26,68 @@ export default function RootLayout({
+   return (
+     <html lang="en">
+       <body className={`${geistSans.variable} ${geistMono.variable}`}>
+-        {children}
++        <header style={{
++          backgroundColor: 'var(--background)',
++          borderBottom: '1px solid var(--gray-alpha-200)',
++          padding: '1rem',
++          position: 'sticky',
++          top: 0,
++          zIndex: 100
++        }}>
++          <nav style={{
++            maxWidth: '1200px',
++            margin: '0 auto',
++            display: 'flex',
++            justifyContent: 'space-between',
++            alignItems: 'center'
++          }}>
++            <Link href="/" style={{
++              fontSize: '1.5rem',
++              fontWeight: 'bold',
++              color: 'var(--foreground)'
++            }}>
++              TrueContact
++            </Link>
++            <div style={{
++              display: 'flex',
++              gap: '1rem'
++            }}>
++              <Link href="/" style={{ color: 'var(--foreground)', textDecoration: 'none' }}>
++                Home
++              </Link>
++              <Link href="/check-contact" style={{ color: 'var(--foreground)', textDecoration: 'none' }}>
++                Check a Contact
++              </Link>
++              <Link href="/scam-alerts" style={{ color: 'var(--foreground)', textDecoration: 'none' }}>
++                Scam Alerts
++              </Link>
++              <Link href="/verify-message" style={{ color: 'var(--foreground)', textDecoration: 'none' }}>
++                Verify a Message
++              </Link>
++            </div>
++          </nav>
++        </header>
++        <main style={{ 
++          maxWidth: '1200px', 
++          margin: '0 auto', 
++          padding: '2rem 1rem',
++          minHeight: 'calc(100vh - 120px)'
++        }}>
++          {children}
++        </main>
++        <footer style={{
++          backgroundColor: 'var(--background)',
++          borderTop: '1px solid var(--gray-alpha-200)',
++          padding: '1rem',
++          textAlign: 'center'
++        }}>
++          <div style={{
++            maxWidth: '1200px',
++            margin: '0 auto'
++          }}>
++            © {new Date().getFullYear()} TrueContact - Helping Australians verify contacts and messages
++          </div>
++        </footer>
+       </body>
+     </html>
+   );
+diff --git a/apps/truecontact-web/app/page.tsx b/apps/truecontact-web/app/page.tsx
+index 593833b..63b5639 100644
+--- a/apps/truecontact-web/app/page.tsx
++++ b/apps/truecontact-web/app/page.tsx
+@@ -1,102 +1,138 @@
+-import Image, { type ImageProps } from "next/image";
++import Link from "next/link";
+ import { Button } from "@repo/ui/button";
+ import styles from "./page.module.css";
+ 
+-type Props = Omit<ImageProps, "src"> & {
+-  srcLight: string;
+-  srcDark: string;
+-};
++export const dynamic = 'force-dynamic';
+ 
+-const ThemeImage = (props: Props) => {
+-  const { srcLight, srcDark, ...rest } = props;
++export default async function Home() {
++  let apiStatus = "unknown";
++  let isApiHealthy = false;
++  
++  try {
++    const response = await fetch("http://localhost:3000/health", {
++      cache: "no-store"
++    });
++    const data = await response.json();
++    apiStatus = data.status;
++    isApiHealthy = data.status === "ok";
++  } catch (error) {
++    console.error("Failed to fetch API health:", error);
++    apiStatus = "unreachable";
++  }
+ 
+-  return (
+-    <>
+-      <Image {...rest} src={srcLight} className="imgLight" />
+-      <Image {...rest} src={srcDark} className="imgDark" />
+-    </>
+-  );
+-};
+-
+-export default function Home() {
+   return (
+     <div className={styles.page}>
+-      <main className={styles.main}>
+-        <ThemeImage
+-          className={styles.logo}
+-          srcLight="turborepo-dark.svg"
+-          srcDark="turborepo-light.svg"
+-          alt="Turborepo logo"
+-          width={180}
+-          height={38}
+-          priority
+-        />
+-        <ol>
+-          <li>
+-            Get started by editing <code>apps/web/app/page.tsx</code>
+-          </li>
+-          <li>Save and see your changes instantly.</li>
+-        </ol>
+-
+-        <div className={styles.ctas}>
+-          <a
+-            className={styles.primary}
+-            href="https://vercel.com/new/clone?demo-description=Learn+to+implement+a+monorepo+with+a+two+Next.js+sites+that+has+installed+three+local+packages.&demo-image=%2F%2Fimages.ctfassets.net%2Fe5382hct74si%2F4K8ZISWAzJ8X1504ca0zmC%2F0b21a1c6246add355e55816278ef54bc%2FBasic.png&demo-title=Monorepo+with+Turborepo&demo-url=https%3A%2F%2Fexamples-basic-web.vercel.sh%2F&from=templates&project-name=Monorepo+with+Turborepo&repository-name=monorepo-turborepo&repository-url=https%3A%2F%2Fgithub.com%2Fvercel%2Fturborepo%2Ftree%2Fmain%2Fexamples%2Fbasic&root-directory=apps%2Fdocs&skippable-integrations=1&teamSlug=vercel&utm_source=create-turbo"
+-            target="_blank"
+-            rel="noopener noreferrer"
+-          >
+-            <Image
+-              className={styles.logo}
+-              src="/vercel.svg"
+-              alt="Vercel logomark"
+-              width={20}
+-              height={20}
+-            />
+-            Deploy now
+-          </a>
+-          <a
+-            href="https://turborepo.dev/docs?utm_source"
+-            target="_blank"
+-            rel="noopener noreferrer"
+-            className={styles.secondary}
+-          >
+-            Read our docs
+-          </a>
++      <main className={styles.main} style={{ 
++        maxWidth: '800px', 
++        margin: '0 auto',
++        textAlign: 'center'
++      }}>
++        <h1 style={{ 
++          fontSize: '2.5rem', 
++          marginBottom: '1.5rem',
++          fontWeight: 'bold'
++        }}>
++          Welcome to TrueContact
++        </h1>
++        
++        <p style={{ 
++          fontSize: '1.2rem', 
++          marginBottom: '2rem',
++          lineHeight: '1.6'
++        }}>
++          Help people check whether a phone number, email address, website or message sender 
++          really belongs to the organisation it claims to be, see current scam alerts, and verify messages.
++        </p>
++        
++        <div style={{ 
++          backgroundColor: isApiHealthy ? '#d4edda' : '#f8d7da', 
++          border: `1px solid ${isApiHealthy ? '#c3e6cb' : '#f5c6cb'}`, 
++          borderRadius: '8px',
++          padding: '1rem',
++          marginBottom: '2rem',
++          color: isApiHealthy ? '#155724' : '#721c24'
++        }}>
++          <strong>API Status:</strong> {isApiHealthy ? 'Operational' : `Issues detected (${apiStatus})`}
++        </div>
++        
++        <div style={{
++          display: 'grid',
++          gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))',
++          gap: '1.5rem',
++          marginBottom: '2rem'
++        }}>
++          <Link href="/check-contact" style={{ 
++            textDecoration: 'none',
++            color: 'inherit'
++          }}>
++            <div style={{
++              border: '1px solid var(--gray-alpha-200)',
++              borderRadius: '8px',
++              padding: '1.5rem',
++              textAlign: 'center',
++              backgroundColor: 'var(--background)',
++              height: '100%'
++            }}>
++              <h2 style={{ marginBottom: '1rem' }}>Check a Contact</h2>
++              <p>Verify if a phone number, email address, or website belongs to the claimed organisation.</p>
++            </div>
++          </Link>
++          
++          <Link href="/scam-alerts" style={{ 
++            textDecoration: 'none',
++            color: 'inherit'
++          }}>
++            <div style={{
++              border: '1px solid var(--gray-alpha-200)',
++              borderRadius: '8px',
++              padding: '1.5rem',
++              textAlign: 'center',
++              backgroundColor: 'var(--background)',
++              height: '100%'
++            }}>
++              <h2 style={{ marginBottom: '1rem' }}>Scam Alerts</h2>
++              <p>See current warnings about known scams targeting Australians.</p>
++            </div>
++          </Link>
++          
++          <Link href="/verify-message" style={{ 
++            textDecoration: 'none',
++            color: 'inherit'
++          }}>
++            <div style={{
++              border: '1px solid var(--gray-alpha-200)',
++              borderRadius: '8px',
++              padding: '1.5rem',
++              textAlign: 'center',
++              backgroundColor: 'var(--background)',
++              height: '100%'
++            }}>
++              <h2 style={{ marginBottom: '1rem' }}>Verify a Message</h2>
++              <p>Check whether a message really came from the organisation it names.</p>
++            </div>
++          </Link>
++        </div>
++        
++        <div style={{ 
++          marginTop: '2rem',
++          padding: '1.5rem',
++          backgroundColor: 'var(--gray-alpha-100)',
++          borderRadius: '8px'
++        }}>
++          <h2 style={{ marginBottom: '1rem' }}>How TrueContact Works</h2>
++          <ol style={{ 
++            textAlign: 'left', 
++            maxWidth: '600px', 
++            margin: '0 auto',
++            paddingLeft: '1.5rem'
++          }}>
++            <li style={{ marginBottom: '0.5rem' }}>Enter a contact or message you want to verify</li>
++            <li style={{ marginBottom: '0.5rem' }}>Our system checks against verified organisational data</li>
++            <li style={{ marginBottom: '0.5rem' }}>We provide a clear indication: Verified, Unverified, or Uncertain</li>
++            <li>Make informed decisions about communications you receive</li>
++          </ol>
+         </div>
+-        <Button appName="web" className={styles.secondary}>
+-          Open alert
+-        </Button>
+       </main>
+-      <footer className={styles.footer}>
+-        <a
+-          href="https://vercel.com/templates?search=turborepo&utm_source=create-next-app&utm_medium=appdir-template&utm_campaign=create-next-app"
+-          target="_blank"
+-          rel="noopener noreferrer"
+-        >
+-          <Image
+-            aria-hidden
+-            src="/window.svg"
+-            alt="Window icon"
+-            width={16}
+-            height={16}
+-          />
+-          Examples
+-        </a>
+-        <a
+-          href="https://turborepo.dev?utm_source=create-turbo"
+-          target="_blank"
+-          rel="noopener noreferrer"
+-        >
+-          <Image
+-            aria-hidden
+-            src="/globe.svg"
+-            alt="Globe icon"
+-            width={16}
+-            height={16}
+-          />
+-          Go to turborepo.dev →
+-        </a>
+-      </footer>
+     </div>
+   );
+ }
+diff --git a/apps/truecontact-web/app/scam-alerts/page.tsx b/apps/truecontact-web/app/scam-alerts/page.tsx
+new file mode 100644
+index 0000000..c680894
+--- /dev/null
++++ b/apps/truecontact-web/app/scam-alerts/page.tsx
+@@ -0,0 +1,61 @@
++export default function ScamAlertsPage() {
++  return (
++    <div style={{ maxWidth: '800px', margin: '0 auto' }}>
++      <h1 style={{ fontSize: '2rem', marginBottom: '1.5rem' }}>Scam Alerts</h1>
++      
++      <p style={{ fontSize: '1.1rem', marginBottom: '2rem', lineHeight: '1.6' }}>
++        Current warnings about known scams targeting Australians.
++      </p>
++      
++      <div style={{
++        border: '1px solid var(--gray-alpha-200)',
++        borderRadius: '8px',
++        padding: '1.5rem',
++        marginBottom: '1.5rem',
++        backgroundColor: '#fff3cd',
++        borderColor: '#ffeaa7'
++      }}>
++        <h2 style={{ color: '#856404', marginBottom: '1rem' }}>⚠️ Urgent Alert: Fake Bank Calls</h2>
++        <p style={{ marginBottom: '1rem' }}>
++          Reports of scammers impersonating major banks and claiming there's suspicious activity 
++          on accounts. They ask for personal information or immediate payments to "secure" accounts.
++        </p>
++        <p style={{ fontWeight: 'bold' }}>
++          Banks will NEVER ask for full passwords or request immediate payments over the phone.
++        </p>
++      </div>
++      
++      <div style={{
++        border: '1px solid var(--gray-alpha-200)',
++        borderRadius: '8px',
++        padding: '1.5rem',
++        marginBottom: '1.5rem'
++      }}>
++        <h2 style={{ marginBottom: '1rem' }}>📧 Phishing Email Campaign</h2>
++        <p style={{ marginBottom: '1rem' }}>
++          Fake emails pretending to be from government agencies requesting personal documents. 
++          These emails often contain malware or lead to fake login pages designed to steal credentials.
++        </p>
++        <p>
++          Always go directly to official websites rather than clicking links in emails.
++        </p>
++      </div>
++      
++      <div style={{
++        border: '1px solid var(--gray-alpha-200)',
++        borderRadius: '8px',
++        padding: '1.5rem'
++      }}>
++        <h2 style={{ marginBottom: '1rem' }}>🔗 SMS Scams</h2>
++        <p style={{ marginBottom: '1rem' }}>
++          Text messages with shortened links claiming to be delivery notifications or account alerts. 
++          These links often lead to fake sites that collect personal information.
++        </p>
++        <p>
++          Legitimate organisations rarely send unsolicited texts with links. When in doubt, contact 
++          the organisation directly using official contact methods.
++        </p>
++      </div>
++    </div>
++  );
++}
+\ No newline at end of file
+diff --git a/apps/truecontact-web/app/verify-message/page.tsx b/apps/truecontact-web/app/verify-message/page.tsx
+new file mode 100644
+index 0000000..c163e23
+--- /dev/null
++++ b/apps/truecontact-web/app/verify-message/page.tsx
+@@ -0,0 +1,108 @@
++import Link from "next/link";
++
++export default function VerifyMessagePage() {
++  return (
++    <div style={{ maxWidth: '800px', margin: '0 auto' }}>
++      <h1 style={{ fontSize: '2rem', marginBottom: '1.5rem' }}>Verify a Message</h1>
++      
++      <p style={{ fontSize: '1.1rem', marginBottom: '2rem', lineHeight: '1.6' }}>
++        Check whether a message really came from the organisation it names.
++      </p>
++      
++      <div style={{
++        backgroundColor: 'var(--gray-alpha-100)',
++        padding: '2rem',
++        borderRadius: '8px',
++        marginBottom: '2rem'
++      }}>
++        <h2 style={{ marginBottom: '1rem' }}>Enter Message Details</h2>
++        <form style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
++          <div>
++            <label htmlFor="message-content" style={{ display: 'block', marginBottom: '0.5rem' }}>
++              Message Content
++            </label>
++            <textarea
++              id="message-content"
++              rows={6}
++              placeholder="Paste the message content here..."
++              style={{
++                width: '100%',
++                padding: '0.75rem',
++                borderRadius: '4px',
++                border: '1px solid var(--gray-alpha-200)',
++                backgroundColor: 'var(--background)',
++                fontFamily: 'inherit'
++              }}
++            />
++          </div>
++          
++          <div>
++            <label htmlFor="sender" style={{ display: 'block', marginBottom: '0.5rem' }}>
++              Sender Information
++            </label>
++            <input
++              type="text"
++              id="sender"
++              placeholder="Enter sender name, number, or email"
++              style={{
++                width: '100%',
++                padding: '0.75rem',
++                borderRadius: '4px',
++                border: '1px solid var(--gray-alpha-200)',
++                backgroundColor: 'var(--background)'
++              }}
++            />
++          </div>
++          
++          <div>
++            <label htmlFor="organisation" style={{ display: 'block', marginBottom: '0.5rem' }}>
++              Claimed Organisation
++            </label>
++            <input
++              type="text"
++              id="organisation"
++              placeholder="Enter the organisation the message claims to be from"
++              style={{
++                width: '100%',
++                padding: '0.75rem',
++                borderRadius: '4px',
++                border: '1px solid var(--gray-alpha-200)',
++                backgroundColor: 'var(--background)'
++              }}
++            />
++          </div>
++          
++          <button
++            type="submit"
++            style={{
++              padding: '0.75rem 1.5rem',
++              backgroundColor: 'var(--foreground)',
++              color: 'var(--background)',
++              border: 'none',
++              borderRadius: '4px',
++              cursor: 'pointer',
++              fontWeight: 'bold',
++              fontSize: '1rem'
++            }}
++          >
++            Verify Message
++          </button>
++        </form>
++      </div>
++      
++      <div style={{ 
++        padding: '1.5rem', 
++        backgroundColor: 'var(--gray-alpha-100)', 
++        borderRadius: '8px' 
++      }}>
++        <h2 style={{ marginBottom: '1rem' }}>What We Check</h2>
++        <ul style={{ paddingLeft: '1.5rem' }}>
++          <li style={{ marginBottom: '0.5rem' }}>Sender authenticity against verified organisational records</li>
++          <li style={{ marginBottom: '0.5rem' }}>Message content for known scam patterns</li>
++          <li style={{ marginBottom: '0.5rem' }}>Links in the message for malicious destinations</li>
++          <li>Overall risk assessment based on multiple factors</li>
++        </ul>
++      </div>
++    </div>
++  );
++}
+\ No newline at end of file
+diff --git a/apps/truecontact-web/test-results/.last-run.json b/apps/truecontact-web/test-results/.last-run.json
+new file mode 100644
+index 0000000..5fca3f8
+--- /dev/null
++++ b/apps/truecontact-web/test-results/.last-run.json
+@@ -0,0 +1,4 @@
++{
++  "status": "failed",
++  "failedTests": []
++}
+\ No newline at end of file
+diff --git a/apps/truecontact-web/tests/home.journey.ts b/apps/truecontact-web/tests/home.journey.ts
+deleted file mode 100644
+index 3d2f81a..0000000
+--- a/apps/truecontact-web/tests/home.journey.ts
++++ /dev/null
+@@ -1,15 +0,0 @@
+-import { expect, test } from "@playwright/test";
+-
+-test("home page shows the main landmark without scrolling on mobile viewport", async ({ page }) => {
+-  await page.setViewportSize({ width: 390, height: 844 });
+-  await page.goto("/");
+-  const result = page.locator("main").first();
+-  await expect(result).toBeVisible();
+-  const box = await result.boundingBox();
+-  const viewport = page.viewportSize();
+-  expect(box).not.toBeNull();
+-  expect(viewport).not.toBeNull();
+-  if (box && viewport) {
+-    expect(box.y).toBeLessThan(viewport.height);
+-  }
+-});

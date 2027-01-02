@@ -1,5 +1,6 @@
-import { spawnSync } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { join } from "node:path";
 
 import { isDirectRun } from "./is-main.ts";
@@ -19,7 +20,9 @@ function packageConfigs(root: string): string[] {
   return projects;
 }
 
-export function typecheckProjects(root: string): number {
+type ProjectCheck = { readonly status: number; readonly stdout: string; readonly stderr: string };
+
+export async function typecheckProjects(root: string): Promise<number> {
   const projects = [
     join(root, "tsconfig.json"),
     join(root, "platform/agent-runtime/tsconfig.json"),
@@ -36,17 +39,49 @@ export function typecheckProjects(root: string): number {
     ]),
     ...packageConfigs(join(root, "template/fixtures/demo")),
   ];
-  for (const project of projects) {
-    console.log(`typecheck ${project.slice(root.length + 1)}`);
-    const result = spawnSync("pnpm", ["exec", "tsc", "--noEmit", "-p", project], {
-      cwd: root,
-      stdio: "inherit",
+  const tsc = join(root, "node_modules/typescript/bin/tsc");
+  const running = new Set<ChildProcess>();
+  const check = (project: string): Promise<ProjectCheck> =>
+    new Promise((done) => {
+      const args = [tsc, "--noEmit", ...(process.stdout.isTTY ? ["--pretty"] : []), "-p", project];
+      const child = spawn(process.execPath, args, { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
+      let stdout = "";
+      let stderr = "";
+      running.add(child);
+      child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
+      child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
+      child.on("close", (status) => {
+        running.delete(child);
+        done({ status: status ?? 1, stdout, stderr });
+      });
     });
-    if (result.status !== 0) return result.status ?? 1;
+
+  const checks: Promise<ProjectCheck>[] = [];
+  const startNext = (): void => {
+    const project = projects[checks.length];
+    if (project === undefined) return;
+    const started = check(project);
+    checks.push(started);
+    void started.then((result) => {
+      if (result.status === 0) startNext();
+    });
+  };
+  for (let slot = 0; slot < availableParallelism(); slot += 1) startNext();
+
+  for (const [index, project] of projects.entries()) {
+    console.log(`typecheck ${project.slice(root.length + 1)}`);
+    const result = await checks[index];
+    if (result === undefined) return 1;
+    process.stdout.write(result.stdout);
+    process.stderr.write(result.stderr);
+    if (result.status !== 0) {
+      for (const child of running) child.kill();
+      return result.status;
+    }
   }
   return 0;
 }
 
 if (isDirectRun(import.meta.url)) {
-  process.exit(typecheckProjects(repoRoot(import.meta.url)));
+  process.exitCode = await typecheckProjects(repoRoot(import.meta.url));
 }

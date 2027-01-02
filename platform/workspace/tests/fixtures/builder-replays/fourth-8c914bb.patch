@@ -1,0 +1,1130 @@
+diff --git a/.trio/charter.json b/.trio/charter.json
+index c280ede..0d064b5 100644
+--- a/.trio/charter.json
++++ b/.trio/charter.json
+@@ -1,5 +1,40 @@
+ {
+   "slots": [
++    {
++      "type": "DomainRule",
++      "title": "Team boundaries",
++      "content": "One team, truecontact, owns the website in apps/truecontact-web, the NestJS data service in apps/truecontact-api and the contract package in packages/truecontact-contracts, all in the same monorepo."
++    },
++    {
++      "type": "ProductCharter",
++      "title": "Repository roles",
++      "content": "apps/truecontact-web is the Next.js website, apps/truecontact-api is the NestJS data service, and packages/truecontact-contracts holds shared request and response shapes. Shared TypeScript and ESLint config packages support them."
++    },
++    {
++      "type": "ProductCharter",
++      "title": "Brand cues",
++      "content": "Clean, calm, accessible design with clear yes, no and unsure results, readable on phones at 390px and on desktop."
++    },
++    {
++      "type": "GlossaryTerm",
++      "title": "Domain glossary",
++      "content": "contact: a phone number, email address or website listed for an organisation. scam alert: a current warning about a known scam. verify a message: check whether a message really came from the organisation it names."
++    },
++    {
++      "type": "ProductCharter",
++      "title": "Target audience",
++      "content": "People in Australia who receive calls, emails, websites or messages and want to know if they really come from the organisation named."
++    },
++    {
++      "type": "ProductCharter",
++      "title": "Mission",
++      "content": "Help people check whether a phone number, email address, website or message sender really belongs to the organisation it claims to be, see current scam alerts, and verify a message."
++    },
++    {
++      "type": "ProductCharter",
++      "title": "Product name",
++      "content": "TrueContact"
++    },
+     {
+       "type": "DomainRule",
+       "title": "Turborepo layout (create-turbo@2.11.16)",
+diff --git a/.trio/path-ownership.json b/.trio/path-ownership.json
+new file mode 100644
+index 0000000..5728e83
+--- /dev/null
++++ b/.trio/path-ownership.json
+@@ -0,0 +1,53 @@
++{
++  "version": 1,
++  "repo": "gwasan/trio-demo-monorepo",
++  "teams": [
++    {
++      "team": "truecontact",
++      "paths": [
++        "apps/truecontact-*/**",
++        "packages/truecontact-*/**"
++      ]
++    }
++  ],
++  "sharedPaths": [
++    {
++      "path": ".github/**",
++      "owner": "truecontact"
++    },
++    {
++      "path": ".trio/**",
++      "owner": "truecontact"
++    },
++    {
++      "path": "package.json",
++      "owner": "truecontact"
++    },
++    {
++      "path": "packages/eslint-config/**",
++      "owner": "truecontact"
++    },
++    {
++      "path": "packages/typescript-config/**",
++      "owner": "truecontact"
++    },
++    {
++      "path": "packages/ui/**",
++      "owner": "truecontact"
++    },
++    {
++      "path": "pnpm-lock.yaml",
++      "owner": "truecontact"
++    },
++    {
++      "path": "pnpm-workspace.yaml",
++      "owner": "truecontact"
++    },
++    {
++      "path": "turbo.json",
++      "owner": "truecontact"
++    }
++  ],
++  "defaultBranch": "main",
++  "defaultOwner": "truecontact"
++}
+diff --git a/apps/truecontact-api/test/health.e2e-spec.ts b/apps/truecontact-api/test/health.e2e-spec.ts
+new file mode 100644
+index 0000000..d6c1b18
+--- /dev/null
++++ b/apps/truecontact-api/test/health.e2e-spec.ts
+@@ -0,0 +1,34 @@
++import { describe, it, expect, beforeAll, afterAll } from 'vitest';
++import { spawn, ChildProcess } from 'node:child_process';
++import { promisify } from 'node:util';
++import { exec as execCallback } from 'node:child_process';
++
++const exec = promisify(execCallback);
++
++describe('API Health Endpoint', () => {
++  let apiProcess: ChildProcess;
++
++  beforeAll(async () => {
++    apiProcess = spawn('pnpm', ['run', 'start:dev'], {
++      cwd: './apps/truecontact-api',
++      stdio: 'inherit',
++      env: { ...process.env, PORT: '3001' }
++    });
++
++    await new Promise(resolve => setTimeout(resolve, 3000));
++  }, 10000);
++
++  afterAll(() => {
++    if (apiProcess) {
++      apiProcess.kill();
++    }
++  });
++
++  it('should return status ok from health endpoint', async () => {
++    const response = await fetch('http://localhost:3001/health');
++    expect(response.status).toBe(200);
++    
++    const data = await response.json();
++    expect(data).toEqual({ status: 'ok' });
++  });
++});
+\ No newline at end of file
+diff --git a/apps/truecontact-web/app/check-contact/page.tsx b/apps/truecontact-web/app/check-contact/page.tsx
+new file mode 100644
+index 0000000..2da9ad5
+--- /dev/null
++++ b/apps/truecontact-web/app/check-contact/page.tsx
+@@ -0,0 +1,34 @@
++import styles from '../page.module.css';
++
++export default function CheckContactPage() {
++  return (
++    <div className={styles.page}>
++      <main className={styles.main}>
++        <h1>Check a Contact</h1>
++        <p>Verify if a phone number, email address or website belongs to the organisation it claims to represent.</p>
++        
++        <div className={styles.formContainer}>
++          <div className={styles.inputGroup}>
++            <label htmlFor="contact">Enter contact details:</label>
++            <input 
++              type="text" 
++              id="contact" 
++              placeholder="Phone number, email or website"
++              className={styles.input}
++            />
++          </div>
++          <button className={styles.button}>Check Contact</button>
++        </div>
++        
++        <div className={styles.infoBox}>
++          <h2>How it works</h2>
++          <ul>
++            <li>Enter a phone number, email address or website URL</li>
++            <li>We check our database of verified organisations</li>
++            <li>Get an instant result showing if the contact is verified</li>
++          </ul>
++        </div>
++      </main>
++    </div>
++  );
++}
+\ No newline at end of file
+diff --git a/apps/truecontact-web/app/components/navigation.module.css b/apps/truecontact-web/app/components/navigation.module.css
+new file mode 100644
+index 0000000..f429b59
+--- /dev/null
++++ b/apps/truecontact-web/app/components/navigation.module.css
+@@ -0,0 +1,47 @@
++.nav {
++  padding: 1rem 0;
++  border-bottom: 1px solid var(--gray-alpha-200);
++}
++
++.navList {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 1rem;
++  list-style: none;
++  padding: 0;
++  margin: 0;
++  justify-content: center;
++}
++
++.navItem {
++  margin: 0;
++}
++
++.navLink {
++  display: block;
++  padding: 0.5rem 1rem;
++  text-decoration: none;
++  border-radius: 4px;
++  transition: background-color 0.2s, color 0.2s;
++  font-weight: 500;
++}
++
++.navLink:hover {
++  background-color: var(--gray-alpha-100);
++}
++
++.navLink.active {
++  background-color: var(--foreground);
++  color: var(--background);
++}
++
++@media (max-width: 600px) {
++  .navList {
++    gap: 0.5rem;
++  }
++  
++  .navLink {
++    padding: 0.5rem;
++    font-size: 0.9rem;
++  }
++}
+\ No newline at end of file
+diff --git a/apps/truecontact-web/app/components/navigation.tsx b/apps/truecontact-web/app/components/navigation.tsx
+new file mode 100644
+index 0000000..a21893a
+--- /dev/null
++++ b/apps/truecontact-web/app/components/navigation.tsx
+@@ -0,0 +1,34 @@
++'use client';
++
++import Link from 'next/link';
++import { usePathname } from 'next/navigation';
++import styles from './navigation.module.css';
++
++export function Navigation() {
++  const pathname = usePathname();
++  
++  const navItems = [
++    { href: '/', label: 'Home' },
++    { href: '/check-contact', label: 'Check a contact' },
++    { href: '/scam-alerts', label: 'Scam alerts' },
++    { href: '/verify-message', label: 'Verify a message' },
++  ];
++
++  return (
++    <nav className={styles.nav} role="navigation">
++      <ul className={styles.navList}>
++        {navItems.map((item) => (
++          <li key={item.href} className={styles.navItem}>
++            <Link 
++              href={item.href} 
++              className={`${styles.navLink} ${pathname === item.href ? styles.active : ''}`}
++              aria-current={pathname === item.href ? 'page' : undefined}
++            >
++              {item.label}
++            </Link>
++          </li>
++        ))}
++      </ul>
++    </nav>
++  );
++}
+\ No newline at end of file
+diff --git a/apps/truecontact-web/app/components/shared-layout.module.css b/apps/truecontact-web/app/components/shared-layout.module.css
+new file mode 100644
+index 0000000..a4dd6bd
+--- /dev/null
++++ b/apps/truecontact-web/app/components/shared-layout.module.css
+@@ -0,0 +1,33 @@
++.header {
++  position: sticky;
++  top: 0;
++  background-color: var(--background);
++  z-index: 100;
++  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
++}
++
++.main {
++  min-height: calc(100vh - 120px);
++  padding: 2rem 1rem;
++  max-width: 1200px;
++  margin: 0 auto;
++}
++
++.footer {
++  text-align: center;
++  padding: 2rem 1rem;
++  border-top: 1px solid var(--gray-alpha-200);
++  color: var(--gray-alpha-200);
++  font-size: 0.9rem;
++}
++
++@media (max-width: 600px) {
++  .main {
++    padding: 1rem 0.5rem;
++    min-height: calc(100vh - 100px);
++  }
++  
++  .footer {
++    padding: 1rem 0.5rem;
++  }
++}
+\ No newline at end of file
+diff --git a/apps/truecontact-web/app/components/shared-layout.tsx b/apps/truecontact-web/app/components/shared-layout.tsx
+new file mode 100644
+index 0000000..cf09c52
+--- /dev/null
++++ b/apps/truecontact-web/app/components/shared-layout.tsx
+@@ -0,0 +1,16 @@
++import { Navigation } from './navigation';
++import styles from './shared-layout.module.css';
++
++export function SharedLayout({ children }: { children: React.ReactNode }) {
++  return (
++    <>
++      <header className={styles.header}>
++        <Navigation />
++      </header>
++      <main className={styles.main}>{children}</main>
++      <footer className={styles.footer}>
++        <p>© {new Date().getFullYear()} TrueContact. Helping Australians verify contacts and avoid scams.</p>
++      </footer>
++    </>
++  );
++}
+\ No newline at end of file
+diff --git a/apps/truecontact-web/app/layout.tsx b/apps/truecontact-web/app/layout.tsx
+index 8469537..64f0af9 100644
+--- a/apps/truecontact-web/app/layout.tsx
++++ b/apps/truecontact-web/app/layout.tsx
+@@ -1,6 +1,7 @@
+ import type { Metadata } from "next";
+ import localFont from "next/font/local";
+ import "./globals.css";
++import { SharedLayout } from "./components/shared-layout";
+ 
+ const geistSans = localFont({
+   src: "./fonts/GeistVF.woff",
+@@ -12,8 +13,8 @@ const geistMono = localFont({
+ });
+ 
+ export const metadata: Metadata = {
+-  title: "Create Next App",
+-  description: "Generated by create next app",
++  title: "TrueContact - Verify Contacts and Scam Alerts",
++  description: "Check whether a phone number, email address, website or message sender really belongs to the organisation it claims to be",
+ };
+ 
+ export default function RootLayout({
+@@ -24,7 +25,7 @@ export default function RootLayout({
+   return (
+     <html lang="en">
+       <body className={`${geistSans.variable} ${geistMono.variable}`}>
+-        {children}
++        <SharedLayout>{children}</SharedLayout>
+       </body>
+     </html>
+   );
+diff --git a/apps/truecontact-web/app/page.module.css b/apps/truecontact-web/app/page.module.css
+index 6108b60..3a5ef8c 100644
+--- a/apps/truecontact-web/app/page.module.css
++++ b/apps/truecontact-web/app/page.module.css
+@@ -11,8 +11,8 @@
+   align-items: center;
+   justify-items: center;
+   min-height: 100svh;
+-  padding: 80px;
+-  gap: 64px;
++  padding: 20px;
++  gap: 32px;
+   font-synthesis: none;
+ }
+ 
+@@ -32,64 +32,160 @@
+   flex-direction: column;
+   gap: 32px;
+   grid-row-start: 2;
++  width: 100%;
++  max-width: 800px;
+ }
+ 
+-.main ol {
+-  font-family: var(--font-geist-mono);
+-  padding-left: 0;
+-  margin: 0;
+-  font-size: 14px;
+-  line-height: 24px;
+-  letter-spacing: -0.01em;
+-  list-style-position: inside;
++.hero {
++  text-align: center;
++  padding: 2rem 0;
+ }
+ 
+-.main li:not(:last-of-type) {
+-  margin-bottom: 8px;
++.title {
++  font-size: 2.5rem;
++  font-weight: 700;
++  margin-bottom: 1rem;
++  background: linear-gradient(45deg, #171717, #555);
++  -webkit-background-clip: text;
++  background-clip: text;
++  color: transparent;
+ }
+ 
+-.main code {
+-  font-family: inherit;
+-  background: var(--gray-alpha-100);
+-  padding: 2px 4px;
+-  border-radius: 4px;
+-  font-weight: 600;
++@media (prefers-color-scheme: dark) {
++  .title {
++    background: linear-gradient(45deg, #ededed, #aaa);
++  }
+ }
+ 
+-.ctas {
+-  display: flex;
+-  gap: 16px;
++.description {
++  font-size: 1.2rem;
++  color: var(--gray-alpha-200);
++  max-width: 600px;
++  margin: 0 auto;
++  line-height: 1.6;
+ }
+ 
+-.ctas a {
+-  appearance: none;
+-  border-radius: 128px;
+-  height: 48px;
+-  padding: 0 20px;
+-  font-family: var(--font-geist-sans);
+-  border: 1px solid transparent;
+-  transition: background 0.2s, color 0.2s, border-color 0.2s;
+-  cursor: pointer;
+-  display: flex;
++.statusContainer {
++  background-color: var(--gray-alpha-100);
++  border-radius: 8px;
++  padding: 1.5rem;
++  text-align: center;
++}
++
++.statusContainer h2 {
++  margin-top: 0;
++  margin-bottom: 1rem;
++}
++
++.statusIndicator {
++  display: inline-flex;
+   align-items: center;
+   justify-content: center;
+-  font-size: 16px;
+-  line-height: 20px;
++  padding: 0.5rem 1rem;
++  border-radius: 20px;
+   font-weight: 500;
+ }
+ 
+-a.primary {
+-  background: var(--foreground);
++.statusOk {
++  background-color: #e8f5e9;
++  color: #2e7d32;
++}
++
++.statusError {
++  background-color: #ffebee;
++  color: #c62828;
++}
++
++.statusLoading {
++  background-color: #fff8e1;
++  color: #f57f17;
++}
++
++.features {
++  display: grid;
++  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
++  gap: 2rem;
++  margin-top: 2rem;
++}
++
++.featureCard {
++  background-color: var(--gray-alpha-100);
++  border-radius: 8px;
++  padding: 1.5rem;
++  text-align: center;
++  transition: transform 0.2s, box-shadow 0.2s;
++}
++
++.featureCard:hover {
++  transform: translateY(-4px);
++  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
++}
++
++.featureCard h3 {
++  margin-top: 0;
++  margin-bottom: 1rem;
++  font-size: 1.3rem;
++}
++
++.featureCard p {
++  color: var(--gray-alpha-200);
++  margin-bottom: 1.5rem;
++  line-height: 1.5;
++}
++
++.featureLink {
++  display: inline-block;
++  padding: 0.5rem 1rem;
++  background-color: var(--foreground);
+   color: var(--background);
+-  gap: 8px;
++  border-radius: 4px;
++  text-decoration: none;
++  font-weight: 500;
++  transition: background-color 0.2s;
++}
++
++.featureLink:hover {
++  background-color: var(--button-primary-hover);
+ }
+ 
+-a.secondary {
+-  border-color: var(--gray-alpha-200);
+-  min-width: 180px;
++.formContainer {
++  background-color: var(--gray-alpha-100);
++  border-radius: 8px;
++  padding: 2rem;
++  margin: 2rem 0;
+ }
+ 
+-button.secondary {
++.inputGroup {
++  margin-bottom: 1.5rem;
++}
++
++.inputGroup label {
++  display: block;
++  margin-bottom: 0.5rem;
++  font-weight: 500;
++}
++
++.input, .textarea {
++  width: 100%;
++  padding: 0.75rem;
++  border: 1px solid var(--gray-alpha-200);
++  border-radius: 4px;
++  background-color: var(--background);
++  font-family: var(--font-geist-sans);
++  font-size: 1rem;
++}
++
++.input:focus, .textarea:focus {
++  outline: none;
++  border-color: var(--foreground);
++}
++
++.textarea {
++  resize: vertical;
++  min-height: 120px;
++}
++
++.button {
+   appearance: none;
+   border-radius: 128px;
+   height: 48px;
+@@ -104,83 +200,100 @@ button.secondary {
+   font-size: 16px;
+   line-height: 20px;
+   font-weight: 500;
+-  background: transparent;
+-  border-color: var(--gray-alpha-200);
+-  min-width: 180px;
++  background: var(--foreground);
++  color: var(--background);
++  gap: 8px;
++  width: 100%;
+ }
+ 
+-.footer {
+-  font-family: var(--font-geist-sans);
+-  grid-row-start: 3;
+-  display: flex;
+-  gap: 24px;
++.button:hover {
++  background: var(--button-primary-hover);
++  border-color: transparent;
++}
++
++.infoBox {
++  background-color: var(--gray-alpha-100);
++  border-radius: 8px;
++  padding: 1.5rem;
++  margin-top: 2rem;
++}
++
++.infoBox h2 {
++  margin-top: 0;
++}
++
++.infoBox ul {
++  padding-left: 1.5rem;
+ }
+ 
+-.footer a {
++.infoBox li {
++  margin-bottom: 0.5rem;
++}
++
++.alertsContainer {
++  margin-top: 2rem;
+   display: flex;
+-  align-items: center;
+-  gap: 8px;
++  flex-direction: column;
++  gap: 1.5rem;
+ }
+ 
+-.footer img {
+-  flex-shrink: 0;
++.alertCard {
++  background-color: var(--gray-alpha-100);
++  border-radius: 8px;
++  padding: 1.5rem;
++  border-left: 4px solid #c62828;
+ }
+ 
+-/* Enable hover only on non-touch devices */
+-@media (hover: hover) and (pointer: fine) {
+-  a.primary:hover {
+-    background: var(--button-primary-hover);
+-    border-color: transparent;
+-  }
++.alertDate {
++  color: var(--gray-alpha-200);
++  font-size: 0.9rem;
++  margin-bottom: 1rem;
++}
+ 
+-  a.secondary:hover {
+-    background: var(--button-secondary-hover);
+-    border-color: transparent;
+-  }
++.alertWarning {
++  background-color: #fff8e1;
++  border-radius: 4px;
++  padding: 1rem;
++  margin-top: 1rem;
++  font-weight: 500;
++  color: #f57f17;
++}
+ 
+-  .footer a:hover {
+-    text-decoration: underline;
+-    text-underline-offset: 4px;
++@media (prefers-color-scheme: dark) {
++  .alertWarning {
++    background-color: #333;
++    color: #f9a825;
+   }
+ }
+ 
+ @media (max-width: 600px) {
+   .page {
+-    padding: 32px;
+-    padding-bottom: 80px;
++    padding: 16px;
++    gap: 24px;
+   }
+ 
+   .main {
+-    align-items: center;
+-  }
+-
+-  .main ol {
+-    text-align: center;
++    gap: 24px;
+   }
+ 
+-  .ctas {
+-    flex-direction: column;
++  .title {
++    font-size: 2rem;
+   }
+ 
+-  .ctas a {
+-    font-size: 14px;
+-    height: 40px;
+-    padding: 0 16px;
++  .description {
++    font-size: 1rem;
+   }
+ 
+-  a.secondary {
+-    min-width: auto;
++  .features {
++    grid-template-columns: 1fr;
++    gap: 1.5rem;
+   }
+ 
+-  .footer {
+-    flex-wrap: wrap;
+-    align-items: center;
+-    justify-content: center;
++  .featureCard {
++    padding: 1rem;
+   }
+-}
+-
+-@media (prefers-color-scheme: dark) {
+-  .logo {
+-    filter: invert();
++  
++  .formContainer {
++    padding: 1.5rem;
+   }
+-}
++}
+\ No newline at end of file
+diff --git a/apps/truecontact-web/app/page.tsx b/apps/truecontact-web/app/page.tsx
+index 593833b..61bef21 100644
+--- a/apps/truecontact-web/app/page.tsx
++++ b/apps/truecontact-web/app/page.tsx
+@@ -1,102 +1,83 @@
+-import Image, { type ImageProps } from "next/image";
+-import { Button } from "@repo/ui/button";
+-import styles from "./page.module.css";
++'use client';
+ 
+-type Props = Omit<ImageProps, "src"> & {
+-  srcLight: string;
+-  srcDark: string;
+-};
++import { useState, useEffect } from 'react';
++import styles from './page.module.css';
+ 
+-const ThemeImage = (props: Props) => {
+-  const { srcLight, srcDark, ...rest } = props;
++export default function Home() {
++  const [apiStatus, setApiStatus] = useState<{ status: string; timestamp: string } | null>(null);
++  const [isLoading, setIsLoading] = useState(true);
+ 
+-  return (
+-    <>
+-      <Image {...rest} src={srcLight} className="imgLight" />
+-      <Image {...rest} src={srcDark} className="imgDark" />
+-    </>
+-  );
+-};
++  useEffect(() => {
++    const fetchApiStatus = async () => {
++      try {
++        const response = await fetch('http://localhost:3001/health');
++        const data = await response.json();
++        setApiStatus({
++          status: data.status,
++          timestamp: new Date().toISOString(),
++        });
++      } catch (error) {
++        console.error('Failed to fetch API status:', error);
++        setApiStatus({
++          status: 'unreachable',
++          timestamp: new Date().toISOString(),
++        });
++      } finally {
++        setIsLoading(false);
++      }
++    };
++
++    fetchApiStatus();
++    
++    const interval = setInterval(fetchApiStatus, 30000);
++    return () => clearInterval(interval);
++  }, []);
++
++  const getStatusColor = () => {
++    if (isLoading) return styles.statusLoading;
++    if (apiStatus?.status === 'ok') return styles.statusOk;
++    return styles.statusError;
++  };
+ 
+-export default function Home() {
+   return (
+     <div className={styles.page}>
+       <main className={styles.main}>
+-        <ThemeImage
+-          className={styles.logo}
+-          srcLight="turborepo-dark.svg"
+-          srcDark="turborepo-light.svg"
+-          alt="Turborepo logo"
+-          width={180}
+-          height={38}
+-          priority
+-        />
+-        <ol>
+-          <li>
+-            Get started by editing <code>apps/web/app/page.tsx</code>
+-          </li>
+-          <li>Save and see your changes instantly.</li>
+-        </ol>
++        <div className={styles.hero}>
++          <h1 className={styles.title}>TrueContact</h1>
++          <p className={styles.description}>
++            Verify phone numbers, email addresses, websites and message senders to protect yourself from scams
++          </p>
++        </div>
++
++        <div className={styles.statusContainer}>
++          <h2>Service Status</h2>
++          <div className={`${styles.statusIndicator} ${getStatusColor()}`}>
++            <span className={styles.statusText}>
++              {isLoading ? 'Checking...' : apiStatus?.status === 'ok' ? 'Operational' : 'Service Unavailable'}
++            </span>
++          </div>
++        </div>
+ 
+-        <div className={styles.ctas}>
+-          <a
+-            className={styles.primary}
+-            href="https://vercel.com/new/clone?demo-description=Learn+to+implement+a+monorepo+with+a+two+Next.js+sites+that+has+installed+three+local+packages.&demo-image=%2F%2Fimages.ctfassets.net%2Fe5382hct74si%2F4K8ZISWAzJ8X1504ca0zmC%2F0b21a1c6246add355e55816278ef54bc%2FBasic.png&demo-title=Monorepo+with+Turborepo&demo-url=https%3A%2F%2Fexamples-basic-web.vercel.sh%2F&from=templates&project-name=Monorepo+with+Turborepo&repository-name=monorepo-turborepo&repository-url=https%3A%2F%2Fgithub.com%2Fvercel%2Fturborepo%2Ftree%2Fmain%2Fexamples%2Fbasic&root-directory=apps%2Fdocs&skippable-integrations=1&teamSlug=vercel&utm_source=create-turbo"
+-            target="_blank"
+-            rel="noopener noreferrer"
+-          >
+-            <Image
+-              className={styles.logo}
+-              src="/vercel.svg"
+-              alt="Vercel logomark"
+-              width={20}
+-              height={20}
+-            />
+-            Deploy now
+-          </a>
+-          <a
+-            href="https://turborepo.dev/docs?utm_source"
+-            target="_blank"
+-            rel="noopener noreferrer"
+-            className={styles.secondary}
+-          >
+-            Read our docs
+-          </a>
++        <div className={styles.features}>
++          <div className={styles.featureCard}>
++            <h3>Check a Contact</h3>
++            <p>Verify if a phone number, email address or website belongs to the organisation it claims to represent</p>
++            <a href="/check-contact" className={styles.featureLink}>Check now</a>
++          </div>
++          
++          <div className={styles.featureCard}>
++            <h3>Scam Alerts</h3>
++            <p>View current warnings about known scams targeting Australians</p>
++            <a href="/scam-alerts" className={styles.featureLink}>View alerts</a>
++          </div>
++          
++          <div className={styles.featureCard}>
++            <h3>Verify a Message</h3>
++            <p>Check whether a text message or email really came from the organisation it names</p>
++            <a href="/verify-message" className={styles.featureLink}>Verify message</a>
++          </div>
+         </div>
+-        <Button appName="web" className={styles.secondary}>
+-          Open alert
+-        </Button>
+       </main>
+-      <footer className={styles.footer}>
+-        <a
+-          href="https://vercel.com/templates?search=turborepo&utm_source=create-next-app&utm_medium=appdir-template&utm_campaign=create-next-app"
+-          target="_blank"
+-          rel="noopener noreferrer"
+-        >
+-          <Image
+-            aria-hidden
+-            src="/window.svg"
+-            alt="Window icon"
+-            width={16}
+-            height={16}
+-          />
+-          Examples
+-        </a>
+-        <a
+-          href="https://turborepo.dev?utm_source=create-turbo"
+-          target="_blank"
+-          rel="noopener noreferrer"
+-        >
+-          <Image
+-            aria-hidden
+-            src="/globe.svg"
+-            alt="Globe icon"
+-            width={16}
+-            height={16}
+-          />
+-          Go to turborepo.dev →
+-        </a>
+-      </footer>
+     </div>
+   );
+ }
+diff --git a/apps/truecontact-web/app/scam-alerts/page.tsx b/apps/truecontact-web/app/scam-alerts/page.tsx
+new file mode 100644
+index 0000000..2b253c2
+--- /dev/null
++++ b/apps/truecontact-web/app/scam-alerts/page.tsx
+@@ -0,0 +1,35 @@
++import styles from '../page.module.css';
++
++export default function ScamAlertsPage() {
++  return (
++    <div className={styles.page}>
++      <main className={styles.main}>
++        <h1>Scam Alerts</h1>
++        <p>Current warnings about known scams targeting Australians.</p>
++        
++        <div className={styles.alertsContainer}>
++          <div className={styles.alertCard}>
++            <h3>Phishing Email Scam</h3>
++            <p className={styles.alertDate}>Posted: 15 Dec 2026</p>
++            <p>Scammers are sending fake emails pretending to be from major banks. They ask recipients to click links to update account details.</p>
++            <p className={styles.alertWarning}>Do not click any links or provide personal information.</p>
++          </div>
++          
++          <div className={styles.alertCard}>
++            <h3>Imposter Phone Calls</h3>
++            <p className={styles.alertDate}>Posted: 10 Dec 2026</p>
++            <p>Fraudsters are impersonating government officials and demanding immediate payment for fake debts.</p>
++            <p className={styles.alertWarning}>Government departments will never demand immediate payment over the phone.</p>
++          </div>
++          
++          <div className={styles.alertCard}>
++            <h3>SMS Premium Service Fraud</h3>
++            <p className={styles.alertDate}>Posted: 5 Dec 2026</p>
++            <p>Victims are tricked into replying to SMS messages that then subscribe them to expensive premium services.</p>
++            <p className={styles.alertWarning}>Never reply to unsolicited SMS messages asking for confirmation.</p>
++          </div>
++        </div>
++      </main>
++    </div>
++  );
++}
+\ No newline at end of file
+diff --git a/apps/truecontact-web/app/verify-message/page.tsx b/apps/truecontact-web/app/verify-message/page.tsx
+new file mode 100644
+index 0000000..c22294d
+--- /dev/null
++++ b/apps/truecontact-web/app/verify-message/page.tsx
+@@ -0,0 +1,35 @@
++import styles from '../page.module.css';
++
++export default function VerifyMessagePage() {
++  return (
++    <div className={styles.page}>
++      <main className={styles.main}>
++        <h1>Verify a Message</h1>
++        <p>Check whether a text message or email really came from the organisation it names.</p>
++        
++        <div className={styles.formContainer}>
++          <div className={styles.inputGroup}>
++            <label htmlFor="message">Paste your message:</label>
++            <textarea 
++              id="message" 
++              placeholder="Paste the message you want to verify..."
++              rows={6}
++              className={styles.textarea}
++            ></textarea>
++          </div>
++          <button className={styles.button}>Verify Message</button>
++        </div>
++        
++        <div className={styles.infoBox}>
++          <h2>What we check</h2>
++          <ul>
++            <li>Sender information and domain authenticity</li>
++            <li>Message content for known scam patterns</li>
++            <li>Links for malicious destinations</li>
++            <li>Digital signatures and security headers</li>
++          </ul>
++        </div>
++      </main>
++    </div>
++  );
++}
+\ No newline at end of file
+diff --git a/apps/truecontact-web/tests/home.spec.ts b/apps/truecontact-web/tests/home.spec.ts
+index 3d2f81a..fc004a7 100644
+--- a/apps/truecontact-web/tests/home.spec.ts
++++ b/apps/truecontact-web/tests/home.spec.ts
+@@ -1,15 +1,109 @@
+-import { expect, test } from "@playwright/test";
++import { test, expect } from '@playwright/test';
+ 
+-test("home page shows the main landmark without scrolling on mobile viewport", async ({ page }) => {
++test('homepage has TrueContact title and shows operational status', async ({ page }) => {
++  await page.goto('/');
++  
++  await expect(page).toHaveTitle(/TrueContact/);
++  
++  await expect(page.getByText('Service Status')).toBeVisible();
++  
++  await expect(page.getByRole('heading', { name: 'Check a Contact' })).toBeVisible();
++  await expect(page.getByRole('heading', { name: 'Scam alerts' }).first()).toBeVisible();
++  await expect(page.getByRole('heading', { name: 'Verify a message' }).first()).toBeVisible();
++});
++
++test('navigation works correctly', async ({ page }) => {
++  await page.goto('/');
++  
++  await page.click('a[href="/check-contact"]');
++  await expect(page).toHaveURL('/check-contact');
++  await expect(page.getByRole('heading', { name: 'Check a Contact' })).toBeVisible();
++  
++  await page.click('a[href="/scam-alerts"]');
++  await expect(page).toHaveURL('/scam-alerts');
++  await expect(page.getByRole('heading', { name: 'Scam Alerts' })).toBeVisible();
++  
++  await page.click('a[href="/verify-message"]');
++  await expect(page).toHaveURL('/verify-message');
++  await expect(page.getByRole('heading', { name: 'Verify a Message' })).toBeVisible();
++});
++
++test('mobile navigation works', async ({ page }) => {
+   await page.setViewportSize({ width: 390, height: 844 });
+-  await page.goto("/");
+-  const result = page.locator("main").first();
+-  await expect(result).toBeVisible();
+-  const box = await result.boundingBox();
+-  const viewport = page.viewportSize();
+-  expect(box).not.toBeNull();
+-  expect(viewport).not.toBeNull();
+-  if (box && viewport) {
+-    expect(box.y).toBeLessThan(viewport.height);
++  
++  await page.goto('/');
++  
++  await expect(page.getByRole('link', { name: 'Home' })).toBeVisible();
++  await expect(page.getByRole('link', { name: 'Check a contact' })).toBeVisible();
++  
++  await page.click('a[href="/scam-alerts"]');
++  await expect(page).toHaveURL('/scam-alerts');
++});
++
++test('small mobile navigation works', async ({ page }) => {
++  await page.setViewportSize({ width: 360, height: 740 });
++  
++  await page.goto('/');
++  
++  await expect(page.getByRole('link', { name: 'Home' })).toBeVisible();
++  await expect(page.getByRole('link', { name: 'Check a contact' })).toBeVisible();
++  
++  await expect(page.getByRole('heading', { name: 'TrueContact' })).toBeVisible();
++  
++  const boundingBox = await page.getByRole('heading', { name: 'TrueContact' }).boundingBox();
++  expect(boundingBox).toBeDefined();
++  if (boundingBox) {
++    expect(boundingBox.y).toBeGreaterThanOrEqual(0);
+   }
+ });
++
++test('check contact page works', async ({ page }) => {
++  await page.goto('/check-contact');
++  
++  await expect(page).toHaveTitle(/TrueContact/);
++  await expect(page.getByRole('heading', { name: 'Check a Contact' })).toBeVisible();
++  
++  await page.setViewportSize({ width: 390, height: 844 });
++  const heading = await page.getByRole('heading', { name: 'Check a Contact' });
++  await expect(heading).toBeVisible();
++  
++  const boundingBox = await heading.boundingBox();
++  expect(boundingBox).toBeDefined();
++  if (boundingBox) {
++    expect(boundingBox.y).toBeGreaterThanOrEqual(0);
++  }
++});
++
++test('scam alerts page works', async ({ page }) => {
++  await page.goto('/scam-alerts');
++  
++  await expect(page).toHaveTitle(/TrueContact/);
++  await expect(page.getByRole('heading', { name: 'Scam Alerts' })).toBeVisible();
++  
++  await page.setViewportSize({ width: 390, height: 844 });
++  const heading = await page.getByRole('heading', { name: 'Scam Alerts' });
++  await expect(heading).toBeVisible();
++  
++  const boundingBox = await heading.boundingBox();
++  expect(boundingBox).toBeDefined();
++  if (boundingBox) {
++    expect(boundingBox.y).toBeGreaterThanOrEqual(0);
++  }
++});
++
++test('verify message page works', async ({ page }) => {
++  await page.goto('/verify-message');
++  
++  await expect(page).toHaveTitle(/TrueContact/);
++  await expect(page.getByRole('heading', { name: 'Verify a Message' })).toBeVisible();
++  
++  await page.setViewportSize({ width: 390, height: 844 });
++  const heading = await page.getByRole('heading', { name: 'Verify a Message' });
++  await expect(heading).toBeVisible();
++  
++  const boundingBox = await heading.boundingBox();
++  expect(boundingBox).toBeDefined();
++  if (boundingBox) {
++    expect(boundingBox.y).toBeGreaterThanOrEqual(0);
++  }
++});
+\ No newline at end of file

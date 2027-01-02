@@ -11,6 +11,8 @@ import { proposeCustomBot } from "../src/intent.ts";
 import { optionCardSchema } from "../src/schema.ts";
 import { openTeamStore } from "../../team-store/src/index.ts";
 import type { ModelProvider } from "../../model-provider/src/index.ts";
+import { linkBrowserCheckers } from "./fixture-browser-checkers.ts";
+import "./fixture-browser-checkers.ts";
 import {
   attachProductGate,
   bootProductHttp,
@@ -55,7 +57,7 @@ function gateEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
 
 function writeProduct(root: string, overrides: Record<string, string> = {}): void {
   const files: Record<string, string> = {
-    "package.json": `${JSON.stringify({ scripts: { test: "node --test", start: "node server.js" } }, null, 2)}\n`,
+    "package.json": `${JSON.stringify({ scripts: { test: "node --test", start: "node server.js" }, devDependencies: { "@playwright/test": "1.66.0", "@axe-core/playwright": "4.14.1" } }, null, 2)}\n`,
     "server.js": passingHtmlServer,
     "tests/health.test.js": passingTest,
     Dockerfile: passingDockerfile,
@@ -225,6 +227,7 @@ test("the attached product gate passes a committed source change that updates a 
     );
     gitIn(checkout, ["add", "server.js", "tests/health.test.js"]);
     gitIn(checkout, ["commit", "-m", "source and test"]);
+    linkBrowserCheckers(checkout);
     const ran = spawnSync(process.execPath, ["scripts/trio-product-gate.mjs"], {
       cwd: checkout,
       encoding: "utf8",
@@ -247,7 +250,7 @@ test("the attached product gate fails in CI when Playwright is unavailable", () 
       cwd: checkout,
       encoding: "utf8",
       timeout: 30_000,
-      env: gateEnv({ CI: "true", NODE_PATH: "" }),
+      env: gateEnv({ CI: "true", NODE_PATH: "", TRIO_SKIP_BROWSER_CHECKERS: "1" }),
     });
     assert.notEqual(ran.status, 0);
     assert.match(`${ran.stdout}\n${ran.stderr}`, /Playwright|browser/i);
@@ -261,6 +264,7 @@ test("the attached product gate skips evidence on an untracked checkout", () => 
   try {
     writeProduct(checkout);
     attachProductGate(checkout);
+    linkBrowserCheckers(checkout);
     const ran = spawnSync(process.execPath, ["scripts/trio-product-gate.mjs"], {
       cwd: checkout,
       encoding: "utf8",
@@ -307,7 +311,7 @@ test("generateProduct refuses a Dockerfile that still runs as root", async () =>
           files: [
             {
               path: "package.json",
-              content: `${JSON.stringify({ scripts: { test: "node --test", start: "node server.js" } }, null, 2)}\n`,
+              content: `${JSON.stringify({ scripts: { test: "node --test", start: "node server.js" }, devDependencies: { "@playwright/test": "1.66.0", "@axe-core/playwright": "4.14.1" } }, null, 2)}\n`,
             },
             { path: "server.js", content: passingHtmlServer },
             { path: "tests/health.test.js", content: passingTest },

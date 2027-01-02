@@ -32,7 +32,7 @@ function claimWithoutFile(): ConverseResponse {
   };
 }
 
-test("a model that claims a spec without a file is not success and steps the ladder", async () => {
+test("a model that claims a spec without a file is not success and stops on the pinned model", async () => {
   const workRoot = mkdtempSync(path.join(tmpdir(), "trio-missing-spec-"));
   const memory = new SqliteTeamMemory(path.join(workRoot, "memory.db"));
   const bedrock = new ScriptedBedrockClient(claimWithoutFile);
@@ -63,9 +63,8 @@ test("a model that claims a spec without a file is not success and steps the lad
     assert.ok(item);
     assert.equal(specFileReady(workRoot, item.team, item.identifier), false);
     const models = bedrock.calls.map((call) => call.modelId);
-    assert.ok(models.includes("openai.gpt-oss-20b-1:0"));
-    assert.ok(models.includes("qwen.qwen3-coder-30b-a3b-v1:0"));
-    assert.ok(models.includes("openai.gpt-oss-120b-1:0"));
+    assert.ok(models.length >= 1);
+    assert.deepEqual([...new Set(models)], ["global.zai.glm-5.3"]);
     assert.ok(bedrock.calls.every((call) => call.provider === "bedrock"));
     assert.ok(runtime.spentUsd() > 0);
   } finally {
@@ -191,7 +190,7 @@ test("a ValidationException is the Fix line, with spend, and leaves no spec", as
   assert.deepEqual(files, []);
 });
 
-const firstModel = "openai.gpt-oss-20b-1:0";
+const firstModel = "global.zai.glm-5.3";
 const secondModel = "qwen.qwen3-coder-30b-a3b-v1:0";
 const thirdModel = "openai.gpt-oss-120b-1:0";
 
@@ -230,7 +229,7 @@ function pythonThenNext(request: ConverseRequest): ConverseResponse {
   return chiefDraftResponse(request);
 }
 
-test("a .py check steps to the next model, which writes a .test.ts spec", async () => {
+test("a .py check is refused and does not move to a second model", async () => {
   const workRoot = mkdtempSync(path.join(tmpdir(), "trio-run-py-"));
   const bedrock = new ScriptedBedrockClient(pythonThenNext);
   const result = await runLocalWorkItem({
@@ -244,16 +243,13 @@ test("a .py check steps to the next model, which writes a .test.ts spec", async 
       throw new Error("the engineer must not start");
     },
   });
-  assert.equal(result.ok, true);
-  assert.equal(result.state, "WaitingOwnerYes");
-  assert.ok(result.specPath);
-  const spec = readFileSync(result.specPath, "utf8");
-  assert.match(spec, /\.test\.ts/);
-  assert.equal(spec.includes(".py"), false);
+  assert.equal(result.ok, false);
+  assert.notEqual(result.state, "WaitingOwnerYes");
+  assert.equal(result.specPath, undefined);
   const models = bedrock.calls.map((call) => call.modelId);
   assert.equal(models[0], firstModel);
-  assert.ok(models.includes(secondModel));
-  assert.equal(models.includes(thirdModel), false);
+  assert.deepEqual([...new Set(models)], [firstModel]);
+  assert.equal(models.some((model) => model === secondModel || model === thirdModel), false);
   const told = JSON.stringify(bedrock.calls[0]);
   assert.match(told, /apps\/payments\/api\/tests\/<name>\.test\.ts/);
   assert.match(told, /apps\/<team>\/api\/tests\/<name>\.test\.ts/);

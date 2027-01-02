@@ -34,10 +34,14 @@ jobs:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
+      - name: Read runner toolchain
+        id: toolchain
+        run: node platform/gate/src/export-runner-toolchain.mjs
+
       - name: Set up pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 10.33.4
+          version: ${{ steps.toolchain.outputs.pnpm }}
 
       - name: Set up Node
         uses: actions/setup-node@v4
@@ -71,10 +75,14 @@ jobs:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
+      - name: Read runner toolchain
+        id: toolchain
+        run: node platform/gate/src/export-runner-toolchain.mjs
+
       - name: Set up pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 10.33.4
+          version: ${{ steps.toolchain.outputs.pnpm }}
 
       - name: Set up Node
         uses: actions/setup-node@v4
@@ -85,17 +93,17 @@ jobs:
       - name: Install JavaScript dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Install check-jsonschema
-        run: |
-          for file in /etc/apt/sources.list.d/*; do
-            if [ -f "$file" ] && grep -q packages.microsoft.com "$file"; then
-              sudo rm -f "$file"
-            fi
-          done
-          sudo apt-get update
-          sudo apt-get install -y python3-venv
-          python3 -m venv .venv
-          .venv/bin/pip install -r platform/gate/requirements.txt
+      - name: Cache Playwright browsers
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ steps.toolchain.outputs.playwrightCacheKey }}
+
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Set up runner toolchain
+        run: node --experimental-strip-types platform/gate/src/setup-runner-toolchain.ts
 
       - name: Gate
         env:
@@ -106,10 +114,12 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           HEAD_REF: ${{ github.head_ref }}
           REPOSITORY: ${{ github.repository }}
-          TRIO_GATE_STEPS: tests
+          AWS_REGION: ${{ steps.toolchain.outputs.awsRegion }}
+          TRIO_GATE_STEPS: runner-toolchain,tests
           TRIO_TEST_SHARD: ${{ matrix.shard }}
           TRIO_TEST_SHARDS: "4"
           TRIO_PNPM_STORE: ${{ runner.temp }}/trio-pnpm-shared-store
+          TRIO_LINT_MODULES: ${{ github.workspace }}/${{ steps.toolchain.outputs.lintModules }}
         run: pnpm gate
 
   checks:
@@ -122,10 +132,14 @@ jobs:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
+      - name: Read runner toolchain
+        id: toolchain
+        run: node platform/gate/src/export-runner-toolchain.mjs
+
       - name: Set up pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 10.33.4
+          version: ${{ steps.toolchain.outputs.pnpm }}
 
       - name: Set up Node
         uses: actions/setup-node@v4
@@ -163,7 +177,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           HEAD_REF: ${{ github.head_ref }}
           REPOSITORY: ${{ github.repository }}
-          TRIO_GATE_STEPS: counterexamples,secrets,openapi,ownership,evidence,acceptance,named-evidence,gitleaks,timers,specs
+          TRIO_GATE_STEPS: runner-toolchain-ci,test-shards,counterexamples,secrets,openapi,ownership,evidence,acceptance,named-evidence,gitleaks,timers,specs
         run: pnpm gate
 
   browser:
@@ -176,10 +190,14 @@ jobs:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
+      - name: Read runner toolchain
+        id: toolchain
+        run: node platform/gate/src/export-runner-toolchain.mjs
+
       - name: Set up pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 10.33.4
+          version: ${{ steps.toolchain.outputs.pnpm }}
 
       - name: Set up Node
         uses: actions/setup-node@v4
@@ -217,10 +235,14 @@ jobs:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
+      - name: Read runner toolchain
+        id: toolchain
+        run: node platform/gate/src/export-runner-toolchain.mjs
+
       - name: Set up pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 10.33.4
+          version: ${{ steps.toolchain.outputs.pnpm }}
 
       - name: Set up Node
         uses: actions/setup-node@v4
@@ -253,10 +275,14 @@ jobs:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
+      - name: Read runner toolchain
+        id: toolchain
+        run: node platform/gate/src/export-runner-toolchain.mjs
+
       - name: Set up pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 10.33.4
+          version: ${{ steps.toolchain.outputs.pnpm }}
 
       - name: Set up Node
         uses: actions/setup-node@v4
@@ -289,10 +315,14 @@ jobs:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
+      - name: Read runner toolchain
+        id: toolchain
+        run: node platform/gate/src/export-runner-toolchain.mjs
+
       - name: Set up pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 10.33.4
+          version: ${{ steps.toolchain.outputs.pnpm }}
 
       - name: Set up Node
         uses: actions/setup-node@v4
@@ -319,10 +349,14 @@ jobs:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
+      - name: Read runner toolchain
+        id: toolchain
+        run: node platform/gate/src/export-runner-toolchain.mjs
+
       - name: Set up pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 10.33.4
+          version: ${{ steps.toolchain.outputs.pnpm }}
 
       - name: Set up Node
         uses: actions/setup-node@v4
@@ -367,10 +401,14 @@ jobs:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
+      - name: Read runner toolchain
+        id: toolchain
+        run: node platform/gate/src/export-runner-toolchain.mjs
+
       - name: Set up pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 10.33.4
+          version: ${{ steps.toolchain.outputs.pnpm }}
 
       - name: Set up Node
         uses: actions/setup-node@v4
@@ -399,10 +437,14 @@ jobs:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
+      - name: Read runner toolchain
+        id: toolchain
+        run: node platform/gate/src/export-runner-toolchain.mjs
+
       - name: Set up pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 10.33.4
+          version: ${{ steps.toolchain.outputs.pnpm }}
 
       - name: Set up Node
         uses: actions/setup-node@v4
@@ -461,10 +503,14 @@ jobs:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
+      - name: Read runner toolchain
+        id: toolchain
+        run: node platform/gate/src/export-runner-toolchain.mjs
+
       - name: Set up pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 10.33.4
+          version: ${{ steps.toolchain.outputs.pnpm }}
 
       - name: Set up Node
         uses: actions/setup-node@v4

@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { githubIssueTitle } from "../src/delivery.ts";
 import { runTests } from "../src/generate.ts";
 import { attachProductGate, bootProductHttp } from "../src/product-gate.ts";
+import { linkBrowserCheckers } from "./fixture-browser-checkers.ts";
 
 const passingDockerfile =
   'FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nUSER node\nHEALTHCHECK CMD node -e "fetch(\'http://127.0.0.1:\'+(process.env.PORT||3000)+\'/health\').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"\nCMD ["node", "server.js"]\n';
@@ -54,7 +55,7 @@ function writeFakeDocker(dir: string, ok: boolean): string {
 function writeProduct(root: string): void {
   writeFileSync(
     join(root, "package.json"),
-    `${JSON.stringify({ scripts: { test: "node --test", start: "node server.js", gate: "npm test && node scripts/trio-product-gate.mjs" } }, null, 2)}\n`,
+    `${JSON.stringify({ scripts: { test: "node --test", start: "node server.js", gate: "node scripts/trio-product-gate.mjs" } }, null, 2)}\n`,
   );
   writeFileSync(join(root, "server.js"), passingHtmlServer);
   mkdirSync(join(root, "tests"), { recursive: true });
@@ -104,6 +105,7 @@ test("npm run gate passes inside a container without Docker even when CI was set
   try {
     writeProduct(checkout);
     attachProductGate(checkout);
+    linkBrowserCheckers(checkout);
     process.env.CI = "1";
     delete process.env.GITHUB_ACTIONS;
     process.env.PATH = `${process.env.PATH ?? ""}`;

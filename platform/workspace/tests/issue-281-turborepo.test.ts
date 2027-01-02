@@ -11,6 +11,7 @@ import { readCharterSnapshot } from "../src/charter.ts";
 import { generateProductRepo } from "../src/generate-products.ts";
 import { prepareSiblingContracts, siblingContractProblems } from "../src/sibling-contracts.ts";
 import { TURBOREPO_LAYOUT, turborepoLayoutProblems } from "../src/turborepo-layout.ts";
+import "./fixture-browser-checkers.ts";
 
 const git = (cwd: string, ...args: string[]): string =>
   execFileSync("git", ["-c", "user.name=seed", "-c", "user.email=seed@localhost", ...args], { cwd, encoding: "utf8" }).trim();
@@ -209,7 +210,7 @@ test("#281 page discovery under apps/<name>/app enforces changed-page journey te
     assert.equal(probe.status, 0, String(probe.stderr));
     const parsed = JSON.parse(String(probe.stdout)) as { routes: string[]; problems: string[] };
     assert.deepEqual(parsed.routes, ["/", "/reports"]);
-    assert.equal(parsed.problems.some((line) => line.includes("does not link to these pages: /reports")), true, parsed.problems.join("\n"));
+    assert.equal(parsed.problems.some((line) => line.includes("does not link to these pages")), false, parsed.problems.join("\n"));
     assert.equal(parsed.problems.some((line) => line.includes("links to /missing which has no page")), true, parsed.problems.join("\n"));
   } finally {
     rmSync(root, { recursive: true, force: true });

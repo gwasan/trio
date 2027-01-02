@@ -1,0 +1,48 @@
+{
+  "node": "22",
+  "pnpm": "10.33.4",
+  "python": "3",
+  "pythonVenvPackage": "python3-venv",
+  "pythonRequirements": "platform/gate/requirements.txt",
+  "checkJsonschema": "0.40.0",
+  "awsRegion": "ap-southeast-2",
+  "forbiddenEnv": ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_PROFILE"],
+  "docker": true,
+  "gitWritable": true,
+  "turbo": true,
+  "lintModules": "node_modules",
+  "playwrightBrowser": "chromium",
+  "playwrightVersion": "1.66.0",
+  "setupScript": "platform/gate/src/setup-runner-toolchain.ts",
+  "testsJobEnv": [
+    "CI",
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "BASE_SHA",
+    "HEAD_SHA",
+    "HEAD_REF",
+    "REPOSITORY",
+    "AWS_REGION",
+    "TRIO_GATE_STEPS",
+    "TRIO_TEST_SHARD",
+    "TRIO_TEST_SHARDS",
+    "TRIO_PNPM_STORE",
+    "TRIO_LINT_MODULES"
+  ],
+  "oasdiff": {
+    "version": "1.45.0",
+    "linux-x64": {
+      "asset": "oasdiff_1.45.0_linux_amd64.tar.gz",
+      "sha256": "faf630348c2618d855cefa27ecb3b35dd72e3cc4b8d938b9bc3a6cc2689c7d38"
+    },
+    "linux-arm64": {
+      "asset": "oasdiff_1.45.0_linux_arm64.tar.gz",
+      "sha256": "9bbc15588478aedc5d3741b03700d2b681fa7d204b0bdd6d51cbecc99d0c83ed"
+    }
+  },
+  "gitleaks": {
+    "version": "8.30.1",
+    "asset": "gitleaks_8.30.1_linux_x64.tar.gz",
+    "sha256": "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+  }
+}

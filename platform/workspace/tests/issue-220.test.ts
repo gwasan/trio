@@ -9,6 +9,7 @@ import { nestjsAdapter } from "../src/adapters/nestjs.ts";
 import { githubIssueTitle } from "../src/delivery.ts";
 import { generateProduct, repairHints } from "../src/generate.ts";
 import { resolvePlanTarget, selectDeliveryRepos } from "../src/product-config.ts";
+import "./fixture-browser-checkers.ts";
 
 const dualRepos = [
   {

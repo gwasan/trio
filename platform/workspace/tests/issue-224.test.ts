@@ -9,6 +9,7 @@ import { openWorkspaceMemory } from "../../team-store/src/workspace-memory.ts";
 import { runEngineer } from "../src/delivery.ts";
 import { generateProduct, parseManifest, repairHints, scaffoldManifestProblems } from "../src/generate.ts";
 import { refreshRepoMemory } from "../src/memory-refresh.ts";
+import "./fixture-browser-checkers.ts";
 
 process.env.TRIO_DELIVERY_MODE = "local";
 

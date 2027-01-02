@@ -94,6 +94,10 @@ export async function workspaceBootProblems(appRoot: string, trioRoot: string): 
       console.log("scripted chat turn: not run, graphical answers are on");
       return [];
     }
+    if (teams.length < 2) {
+      console.log("scripted chat turn: not run, the app has one team and no other team to hand off to");
+      return [];
+    }
     const team = teams[0] ?? "";
     const id = `team-${team}-password=`;
     const password = readFileSync(secretsFile, "utf8").split("\n").find((line) => line.startsWith(id))?.slice(id.length) ?? "";

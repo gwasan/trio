@@ -10,6 +10,7 @@ import { resolveStackAdapter } from "./adapters/index.ts";
 import { journeyLocationsSource } from "./journey-locations.ts";
 import { turborepoCharterEntries } from "./turborepo-layout.ts";
 import { loadProductPolicyFile, type QualityTools } from "./policy.ts";
+import { affectedDeployableApps, isTurboAppsMonorepo } from "./monorepo-apps.ts";
 
 const HARDCODED_PORT = /(?:listen\s*\(\s*(?:3000|8080)\b)|(?::(?:3000|8080)\b)|(?:PORT\s*(?:\|\||\?\?|=)\s*(?:3000|8080)\b)/;
 const HARDCODED_PORT_3002 = /(?:listen\s*\(\s*3002\b)|(?::3002\b)|(?:PORT\s*(?:\|\||\?\?|=)\s*['"]?3002\b)|(?:['"]-p['"]\s*,\s*['"]?3002\b)|(?:-p\s+3002\b)/;
@@ -344,6 +345,12 @@ function generatedTestChanged(root: string, rel: string): boolean {
 export function generatedTestProblems(root: string): string[] {
   const files: string[] = [];
   walkFiles(root, files);
+  const listed = spawnSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "-z"], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  if (listed.status === 0) {
+    const visible = new Set(String(listed.stdout).split(String.fromCharCode(0)).filter(Boolean));
+    const kept = files.filter((file) => visible.has(relative(root, file).split(String.fromCharCode(92)).join("/")));
+    files.splice(0, files.length, ...kept);
+  }
   const problems: string[] = [];
   const moduleType = packageUsesModuleType(root);
   const nextjs = isNextjsRepo(root);
@@ -524,6 +531,21 @@ function startCommand(root: string): { bin: string; args: string[] } | undefined
   for (const file of ["server.js", "src/server.js", "index.js", "src/index.js"]) {
     if (existsSync(join(root, file))) return { bin: "node", args: [file] };
   }
+  const apps = join(root, "apps");
+  if (existsSync(join(root, "turbo.json")) && existsSync(apps)) {
+    const names = readdirSync(apps).sort();
+    const ordered = [...names.filter((name) => name === "web" || name.endsWith("-web")), ...names.filter((name) => name !== "web" && !name.endsWith("-web"))];
+    for (const name of ordered) {
+      const appPkg = join(apps, name, "package.json");
+      if (!existsSync(appPkg)) continue;
+      try {
+        const pkg = JSON.parse(readFileSync(appPkg, "utf8")) as { scripts?: { start?: unknown } };
+        if (typeof pkg.scripts?.start === "string" && pkg.scripts.start.trim() !== "") return { bin: "npm", args: ["--prefix", join(apps, name), "start"] };
+      } catch {
+        continue;
+      }
+    }
+  }
   return undefined;
 }
 
@@ -543,7 +565,104 @@ async function waitForHttp(url: string, timeoutMs: number, stopped: () => boolea
   return last;
 }
 
+
+async function healthJsonOk(port: number): Promise<boolean> {
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/health`, { redirect: "manual" });
+    if (response.status !== 200) return false;
+    const body = (await response.json()) as { status?: unknown };
+    return typeof body.status === "string" && body.status !== "";
+  } catch {
+    return false;
+  }
+}
+
+async function bootOneProduct(root: string, label: string): Promise<{ ok: boolean; out: string }> {
+  const command = startCommand(root);
+  if (command === undefined) return { ok: false, out: `Fix: ${label} has no start script or server module to boot.` };
+  const port = await freePort();
+  const bootEnv: NodeJS.ProcessEnv = { ...childEnv(), PORT: String(port) };
+  delete bootEnv.NODE_ENV;
+  const child = spawn(command.bin, command.args, {
+    cwd: root,
+    env: bootEnv,
+    stdio: ["ignore", "pipe", "pipe"],
+    detached: process.platform !== "win32",
+  });
+  const spawnState: { message?: string } = {};
+  child.on("error", (error) => {
+    spawnState.message = error.message;
+  });
+  const stop = (): void => {
+    if (child.pid === undefined) return;
+    try {
+      process.kill(-child.pid, "SIGTERM");
+    } catch {
+      try {
+        child.kill("SIGTERM");
+      } catch {
+        return;
+      }
+    }
+  };
+  try {
+    const home = await waitForHttp(`http://127.0.0.1:${port}/`, 30_000, () => spawnState.message !== undefined);
+    if (spawnState.message !== undefined) {
+      return { ok: false, out: `Fix: failed to start ${label}: ${spawnState.message}` };
+    }
+    const health = await waitForHttp(`http://127.0.0.1:${port}/health`, 5_000, () => spawnState.message !== undefined);
+    const homeResponse = home === 0 ? undefined : await fetch(`http://127.0.0.1:${port}/`, { redirect: "manual" });
+    const homeType = homeResponse?.headers.get("content-type") ?? "";
+    const homeBody = homeResponse === undefined ? "" : await homeResponse.text();
+    const htmlHome = home === 200 && (/text\/html/i.test(homeType) || /<!doctype html|<html[\s>]/i.test(homeBody));
+    const jsonHealth = await healthJsonOk(port);
+    if (!jsonHealth && !htmlHome) {
+      return { ok: false, out: `Fix: ${label} live boot expected GET /health JSON with a status string, or HTTP 200 HTML on GET / for a web app. Got GET / ${home} and GET /health ${health}.` };
+    }
+    const webApp = label === "apps/web" || label.endsWith("-web") || label.endsWith("/web");
+    if (htmlHome && webApp) {
+      const icon = await fetch(`http://127.0.0.1:${port}/favicon.ico`, { redirect: "manual" });
+      if (icon.status >= 400) {
+        return { ok: false, out: "Fix: Serve HTTP 204 for GET /favicon.ico" };
+      }
+      if (!/<meta\s+name=["']viewport["']\s+content=["']width=device-width,\s*initial-scale=1["']/i.test(homeBody)) {
+        return { ok: false, out: 'Fix: HTML products must include <meta name="viewport" content="width=device-width, initial-scale=1">.' };
+      }
+    }
+    if (jsonHealth) return { ok: true, out: `${label}: GET /health HTTP 200 JSON` };
+    if (!webApp) {
+      return { ok: false, out: `Fix: ${label} is an API app and must expose GET /health JSON with a status string.` };
+    }
+    return { ok: true, out: `${label}: GET / HTTP 200 HTML` };
+  } finally {
+    stop();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    if (child.pid !== undefined) {
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch {
+        try {
+          child.kill("SIGKILL");
+        } catch {
+        }
+      }
+    }
+  }
+}
+
 export async function bootProductHttp(root: string): Promise<{ ok: boolean; out: string }> {
+  const apps = affectedDeployableApps(root);
+  if (apps.length > 0) {
+    const outputs: string[] = [
+      "Health rule: GET /health must return HTTP 200 JSON with a status string. A web app whose GET / returns HTTP 200 HTML may use that page when /health is missing. An API app must expose GET /health.",
+    ];
+    for (const app of apps) {
+      const booted = await bootOneProduct(join(root, app.dir), app.dir);
+      if (!booted.ok) return booted;
+      outputs.push(booted.out);
+    }
+    return { ok: true, out: outputs.join("\n") };
+  }
   const command = startCommand(root);
   if (command === undefined) return { ok: false, out: "Fix: no start script or server module is available to boot." };
   const port = await freePort();
@@ -625,10 +744,15 @@ export async function bootProductHttp(root: string): Promise<{ ok: boolean; out:
 export function productGateScript(stack = "node"): string {
   return stampGateScript(
     productGateScriptBody(stack)
+      .replace("/*TRIO_MONOREPO_APPS*/", () => monorepoAppsSource())
       .replace("/*TRIO_CONTRACT_ANALYSIS*/", () => contractAnalysisSource())
       .replace("/*TRIO_TURBOREPO_LAYOUT*/", () => (stack === "nextjs" || stack === "nestjs" ? turborepoLayoutSource() : ""))
-      .replace("/*TRIO_PATH_OWNERSHIP*/", () => journeyLocationsSource() + "\n" + policySource() + "\n" + workflowSource() + "\n" + pathOwnershipSource()),
+      .replace("/*TRIO_PATH_OWNERSHIP*/", () => journeyLocationsSource() + "\n" + policySource() + "\n" + workflowSource() + "\n" + pathOwnershipSource() + "\n" + journeyMatchSource()),
   );
+}
+
+function monorepoAppsSource(): string {
+  return inlineModule("monorepo-apps");
 }
 
 function contractAnalysisSource(): string {
@@ -671,6 +795,15 @@ function workflowSource(): string {
   return js.slice(from, to).replace(/^export /gm, "");
 }
 
+function journeyMatchSource(): string {
+  const sourceUrl = new URL("./journey-match.ts", import.meta.url);
+  const compiled = !existsSync(sourceUrl);
+  const source = readFileSync(compiled ? new URL("./journey-match.js", import.meta.url) : sourceUrl, "utf8");
+  const js = compiled ? source : ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, removeComments: true } }).outputText;
+  const body = js.replace(/^export\s+/gm, "").replace(/^import\s[^;]*;\s*$/gm, "");
+  return "const { recordedMappingProblems, recordedBrowserApps, readRecordedCriterionIds } = (() => {\n" + body + "\nreturn { recordedMappingProblems, recordedBrowserApps, readRecordedCriterionIds };\n})();";
+}
+
 function pathOwnershipSource(): string {
   const sourceUrl = new URL("./path-ownership.ts", import.meta.url);
   const compiled = !existsSync(sourceUrl);
@@ -695,7 +828,7 @@ function productGateScriptBody(stack = "node"): string {
   const skipUnused = adapter.id === "nextjs" || adapter.id === "nestjs";
   return `import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -703,6 +836,7 @@ import { pathToFileURL } from "node:url";
 /*TRIO_CONTRACT_ANALYSIS*/
 /*TRIO_TURBOREPO_LAYOUT*/
 /*TRIO_PATH_OWNERSHIP*/
+/*TRIO_MONOREPO_APPS*/
 
 const TRIO_GATE_SHA256 = "";
 
@@ -801,18 +935,300 @@ function commentAllowed(raw) {
   return false;
 }
 
+var trioNetworkMonitor = function (context, origin, report) {
+  if (context.__trioNetworkMonitored) return context;
+  Object.defineProperty(context, "__trioNetworkMonitored", { value: true });
+  const inspect = (url, pageUrl) => {
+    if (url.startsWith("data:") || url.startsWith("blob:")) return;
+    let same = false;
+    try { same = new URL(url).origin === origin; } catch {}
+    if (!same) {
+      let route = pageUrl || "";
+      try { route = new URL(pageUrl).pathname; } catch {}
+      report("Fix: browser request to " + url + (route ? " from " + route : "") + " is not same-origin with the app under test. Call the API on the server or through a route of the web app itself.");
+    }
+  };
+  context.on("request", (request) => {
+    let pageUrl = "";
+    try { pageUrl = request.frame().url(); } catch {}
+    inspect(request.url(), pageUrl);
+  });
+  const watchSockets = (page) => page.on("websocket", (socket) => inspect(socket.url(), page.url()));
+  context.on("page", watchSockets);
+  for (const page of context.pages()) watchSockets(page);
+  return context;
+};
+
+function trioInstallJourneyNetworkMonitor() {
+  const fs = require("node:fs");
+  const Module = require("node:module");
+  const origin = process.env.TRIO_NETWORK_ORIGIN;
+  const log = process.env.TRIO_NETWORK_LOG;
+  const ready = process.env.TRIO_NETWORK_READY;
+  const record = (message) => fs.appendFileSync(log, message + String.fromCharCode(10));
+  const patched = new WeakSet();
+  const attach = (context) => {
+    monitor(context, origin, record);
+    fs.appendFileSync(ready, "context" + String.fromCharCode(10));
+    return context;
+  };
+  const patchBrowser = (browser) => {
+    const proto = Object.getPrototypeOf(browser);
+    if (patched.has(proto)) return;
+    patched.add(proto);
+    const create = proto._innerNewContext;
+    if (typeof create !== "function") throw new Error("Fix: Playwright network monitor could not attach to the browser context.");
+    proto._innerNewContext = async function (...args) {
+      return attach(await create.apply(this, args));
+    };
+  };
+  const patch = (loaded) => {
+    if (!loaded || !loaded.chromium) return;
+    for (const name of ["chromium", "firefox", "webkit"]) {
+      const type = loaded[name];
+      if (!type) continue;
+      const proto = Object.getPrototypeOf(type);
+      if (!proto || patched.has(proto)) continue;
+      patched.add(proto);
+      for (const method of ["launch", "connect", "connectOverCDP"]) {
+        if (typeof proto[method] !== "function") continue;
+        const original = proto[method];
+        proto[method] = async function (...args) {
+          const browser = await original.apply(this, args);
+          patchBrowser(browser);
+          return browser;
+        };
+      }
+      const persistent = proto.launchPersistentContext;
+      if (typeof persistent === "function") {
+        proto.launchPersistentContext = async function (...args) {
+          return attach(await persistent.apply(this, args));
+        };
+      }
+    }
+  };
+  if (process.env.TRIO_NETWORK_ACTIVE !== "1") return;
+  const wanted = process.env.TRIO_NETWORK_PLAYWRIGHT;
+  const originalLoad = Module._load;
+  Module._load = function (...args) {
+    const loaded = originalLoad.apply(this, args);
+    const name = String(args[0] || "");
+    if (name === wanted || name.includes("playwright")) patch(loaded);
+    return loaded;
+  };
+  try {
+    patch(require(wanted));
+  } catch (error) {
+    record("Fix: Playwright network monitor could not be loaded: " + String(error));
+    throw error;
+  }
+}
+
+
+const trioGatePlan = ["tests", "syntax", "comments", "dockerfiles", "gate-files", "lockfile", "ownership", "test-change", "typecheck", "lint", "build", "docker", "boot", "browser"];
+const trioGateResults = new Map();
+let trioGateCurrent = "tests";
+function trioGateBegin(name) {
+  trioGateCurrent = name;
+}
+function trioGateMark(name, status) {
+  trioGateResults.set(name, status);
+  trioGateCurrent = name;
+}
+function trioGateLogFile() {
+  const dir = trioGitDirectory();
+  if (dir === undefined) return "";
+  return join(dir, "trio-gate-full.log");
+}
+function trioWriteGateLog(text) {
+  const file = trioGateLogFile();
+  if (file === "") return "";
+  try {
+    writeFileSync(file, text);
+    return file;
+  } catch {
+    return "";
+  }
+}
+function trioFailingItems(message) {
+  const lines = String(message).split(/\\r?\\n/);
+  const kept = [];
+  const interesting = /not ok |✖|× |\\bFAIL\\b|Error:|error TS|Fix:|AssertionError|ELIFECYCLE|failed|\\berror\\b|Locator:/i;
+  const located = /\\.(?:[cm]?[jt]sx?|css)(?::|\\()\\d+/;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (interesting.test(line) || (located.test(line) && !line.includes("✓"))) {
+      kept.push(line.trimEnd());
+      const next = lines[i + 1];
+      if (next !== undefined && /^\\s+\\S/.test(next) && !interesting.test(next)) kept.push(next.trimEnd());
+    }
+  }
+  const unique = [...new Set(kept.length > 0 ? kept : lines.map((line) => line.trimEnd()).filter(Boolean))];
+  let text = unique.join(String.fromCharCode(10));
+  if (text.length <= 1500) return text;
+  const head = unique[0] ?? "";
+  const budget = 1500 - head.length - 20;
+  let rest = unique.slice(1).join(String.fromCharCode(10));
+  if (rest.length > budget) rest = rest.slice(0, Math.max(0, budget)) + String.fromCharCode(10) + "…[truncated]…";
+  return (head + String.fromCharCode(10) + rest).slice(0, 1500);
+}
+function trioGateSummary(failedStep, message) {
+  const lines = ["trio-product-gate: summary"];
+  let seenFailure = false;
+  for (const name of trioGatePlan) {
+    let status = trioGateResults.get(name);
+    if (failedStep !== undefined && name === failedStep) status = "fail";
+    if (status === undefined) status = seenFailure ? "not run" : "pass";
+    if (status === "fail") seenFailure = true;
+    lines.push(status + " " + name);
+  }
+  if (failedStep !== undefined) {
+    lines.push("failing items:");
+    lines.push(trioFailingItems(message));
+    const file = trioWriteGateLog(String(message));
+    if (file !== "") lines.push("full log: " + file);
+  }
+  return lines.join(String.fromCharCode(10));
+}
+
 function fail(message) {
-  console.error(message);
-  if (typeof trioVisualProblems !== "undefined" && trioVisualProblems.length > 0 && !trioVisualProblems.some((problem) => message.includes(problem))) {
-    console.error([...new Set(trioVisualProblems)].join("\\n"));
+  let text = String(message);
+  if (typeof trioVisualProblems !== "undefined" && trioVisualProblems.length > 0 && !trioVisualProblems.some((problem) => text.includes(problem))) {
+    text = text + String.fromCharCode(10) + [...new Set(trioVisualProblems)].join(String.fromCharCode(10));
     trioVisualProblems.length = 0;
   }
+  console.error(trioGateSummary(trioGateCurrent, text));
   process.exit(1);
 }
 
+
+delete process.env.NODE_PATH;
 const root = process.cwd();
+function trioGitDirectory() {
+  const marker = join(root, ".git");
+  if (!existsSync(marker)) return undefined;
+  if (statSync(marker).isDirectory()) return marker;
+  const text = readFileSync(marker, "utf8").trim();
+  const match = /^gitdir:\s*(.+)$/.exec(text);
+  if (match === null) return undefined;
+  const target = match[1];
+  return target.startsWith("/") ? target : join(root, target);
+}
+function trioWorktreeHash() {
+  const gitDir = trioGitDirectory();
+  if (gitDir === undefined) return "";
+  const index = join(gitDir, "trio-gate-index");
+  rmSync(index, { force: true });
+  const env = { ...process.env, GIT_INDEX_FILE: index };
+  const added = spawnSync("git", ["add", "-A", "--", "."], { cwd: root, env, encoding: "utf8" });
+  if (added.status !== 0) {
+    rmSync(index, { force: true });
+    return "";
+  }
+  const tree = spawnSync("git", ["write-tree"], { cwd: root, env, encoding: "utf8" });
+  rmSync(index, { force: true });
+  return tree.status === 0 ? String(tree.stdout || "").trim() : "";
+}
+function trioGateStampPath() {
+  const gitDir = trioGitDirectory();
+  return gitDir === undefined ? undefined : join(gitDir, "trio-gate-pass");
+}
+const trioBuilderSide = process.env.TRIO_EVALUATOR !== "1";
+const trioStampAtStart = trioGateStampPath();
+if (trioBuilderSide && trioStampAtStart !== undefined) rmSync(trioStampAtStart, { force: true });
+const trioStaticProblems = [];
+
+
+if (isGitRepo()) {
+  const trioEarlyHead = gitOut(["rev-parse", "--verify", "HEAD"]);
+  if (trioEarlyHead.status === 0) {
+    const trioEarlyChanged = new Set();
+    addGitNames(trioEarlyChanged, ["diff", "--name-only", "HEAD"]);
+    addGitNames(trioEarlyChanged, ["diff", "--name-only", "--cached"]);
+    addGitNames(trioEarlyChanged, ["ls-files", "--others", "--exclude-standard"]);
+    const trioEarlyBase = resolveBaseRef();
+    let trioEarlyCompared = false;
+    if (trioEarlyBase !== "") {
+      const trioEarlyMerge = gitOut(["merge-base", trioEarlyBase, "HEAD"]);
+      if (trioEarlyMerge.status === 0) {
+        const trioEarlyMergeBase = String(trioEarlyMerge.stdout).trim();
+        const trioEarlyHeadSha = String(trioEarlyHead.stdout).trim();
+        if (trioEarlyMergeBase !== "" && trioEarlyMergeBase !== trioEarlyHeadSha) {
+          addGitNames(trioEarlyChanged, ["diff", "--name-only", trioEarlyMergeBase + "..HEAD"]);
+          trioEarlyCompared = true;
+        }
+      }
+    }
+    if (!trioEarlyCompared && trioEarlyBase === "") {
+      const trioEarlyParent = gitOut(["rev-parse", "--verify", "HEAD~1"]);
+      if (trioEarlyParent.status === 0) addGitNames(trioEarlyChanged, ["diff", "--name-only", "HEAD~1..HEAD"]);
+    }
+    const trioEarlyProductDiff = [...trioEarlyChanged].filter((rel) => rel !== ".trio" && !rel.startsWith(".trio/") && rel !== ".trio-delivery" && !rel.startsWith(".trio-delivery/"));
+    const trioEarlySourceChanged = trioEarlyProductDiff.some((rel) => isSourcePath(rel));
+    const trioEarlyTestChanged = trioEarlyProductDiff.some((rel) => isTestPath(rel));
+    const trioEarlyRefactor = [...trioEarlyChanged].some((rel) => {
+      if (!rel.startsWith(".trio-delivery/") || !rel.endsWith(".json")) return false;
+      try {
+        return JSON.parse(readFileSync(join(root, rel), "utf8")).refactorOnly === true;
+      } catch {
+        return false;
+      }
+    });
+    const trioEarlyOwnershipProblems = pathOwnershipProblems(root);
+    trioStaticProblems.push(...trioEarlyOwnershipProblems);
+    if (process.env.TRIO_REFACTOR_ONLY !== "1" && !trioEarlyRefactor && trioEarlySourceChanged && !trioEarlyTestChanged) {
+      trioStaticProblems.push("Fix: product source changed without adding or updating an automated test under tests/.");
+    }
+  }
+}
+
+const trioAcceptanceDir = trioGitDirectory();
+if (trioAcceptanceDir !== undefined) {
+  const trioCriterionIds = readRecordedCriterionIds(trioAcceptanceDir);
+  if (trioCriterionIds.length > 0) {
+    const trioMappingProblems = recordedMappingProblems(root, trioAcceptanceDir);
+    if (trioMappingProblems.length === 0 && recordedBrowserApps(root, trioAcceptanceDir).length === 0) {
+      for (const trioCriterionId of trioCriterionIds) console.log("Excluded from journey proof: " + trioCriterionId + ". Reason: no browser app in delivery scope");
+    }
+    trioStaticProblems.push(...trioMappingProblems);
+  }
+}
+
+
+
+
+if (trioStaticProblems.length > 0) fail([...new Set(trioStaticProblems)].join("\\n"));
+
+{
+  const earlyPkgPath = join(root, "package.json");
+  if (existsSync(earlyPkgPath)) {
+    try {
+      const earlyPkg = JSON.parse(readFileSync(earlyPkgPath, "utf8"));
+      if (earlyPkg.scripts && typeof earlyPkg.scripts.test === "string" && earlyPkg.scripts.test.trim() !== "") {
+        const tested = spawnSync("npm", ["test"], { cwd: root, encoding: "utf8", env: process.env, timeout: 300000, maxBuffer: 64 * 1024 * 1024 });
+        if (tested.status !== 0) {
+          trioGateCurrent = "tests";
+          fail("Fix: npm test failed.\\n" + String(tested.stdout || "") + String(tested.stderr || ""));
+        }
+      }
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+  }
+}
+trioGateMark("tests", "pass");
+trioGateBegin("syntax");
+
 const files = [];
 walk(root, files);
+{
+  const listed = spawnSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "-z"], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  if (listed.status === 0) {
+    const visible = new Set(String(listed.stdout).split(String.fromCharCode(0)).filter(Boolean));
+    const kept = files.filter((file) => visible.has(relative(root, file).replaceAll(String.fromCharCode(92), "/")));
+    files.splice(0, files.length, ...kept);
+  }
+}
 
 for (const file of files) {
   if (!/\\.(?:js|mjs|cjs)$/i.test(file)) continue;
@@ -820,6 +1236,7 @@ for (const file of files) {
   if (checked.status !== 0) fail("Fix: " + relative(root, file) + " failed node --check.");
 }
 
+const commentProblems = [];
 for (const file of files) {
   if (!/\\.(?:js|mjs|cjs|ts|tsx)$/i.test(file)) continue;
   const rel = relative(root, file).replaceAll("\\\\", "/");
@@ -827,20 +1244,55 @@ for (const file of files) {
   if (SECRET.test(text)) fail("Fix: " + rel + " contains a hardcoded secret.");
   if (rel === "next-env.d.ts" || rel.endsWith("/next-env.d.ts")) continue;
   const comments = commentsIn(text);
+  let searchFrom = 0;
   for (const raw of comments) {
-    if (!commentAllowed(raw)) fail("Fix: " + rel + " has a comment. Only an external http:// or https:// URL may stay.");
+    const at = text.indexOf(raw, searchFrom);
+    if (at >= 0) searchFrom = at + raw.length;
+    if (!commentAllowed(raw)) {
+      const line = at < 0 ? 1 : text.slice(0, at).split(String.fromCharCode(10)).length;
+      const snippet = raw.replace(/\\s+/g, " ").trim().slice(0, 120);
+      commentProblems.push("Fix: " + rel + ":" + line + " has a comment: " + snippet + ". Remove this comment. Only an external http:// or https:// URL may stay.");
+    }
   }
 }
+trioGateMark("syntax", "pass");
+trioGateBegin("comments");
+if (commentProblems.length > 0) fail(commentProblems.join(String.fromCharCode(10)));
 
-const docker = join(root, "Dockerfile");
-if (!existsSync(docker)) fail("Fix: Dockerfile is missing.");
-const dockerText = readFileSync(docker, "utf8");
-if (!/^\\s*FROM\\s+\\S+/m.test(dockerText) || !/^\\s*(?:CMD|ENTRYPOINT)\\s+/m.test(dockerText)) {
-  fail("Fix: Dockerfile must contain FROM and CMD or ENTRYPOINT.");
+function checkDockerfileText(rel, text) {
+  if (!/^\\s*FROM\\s+\\S+/m.test(text) || !/^\\s*(?:CMD|ENTRYPOINT)\\s+/m.test(text)) {
+    fail("Fix: " + rel + " must contain FROM and CMD or ENTRYPOINT.");
+  }
+  const dockerUser = /^\\s*USER\\s+(\\S+)/im.exec(text)?.[1] ?? "";
+  if (dockerUser === "" || /^(?:root|0)$/i.test(dockerUser)) fail("Fix: " + rel + " must switch to a non-root USER.");
+  if (!/^\\s*HEALTHCHECK\\s+/im.test(text)) fail("Fix: " + rel + " must contain HEALTHCHECK.");
 }
-const dockerUser = /^\\s*USER\\s+(\\S+)/im.exec(dockerText)?.[1] ?? "";
-if (dockerUser === "" || /^(?:root|0)$/i.test(dockerUser)) fail("Fix: Dockerfile must switch to a non-root USER.");
-if (!/^\\s*HEALTHCHECK\\s+/im.test(dockerText)) fail("Fix: Dockerfile must contain HEALTHCHECK.");
+
+trioGateMark("comments", "pass");
+trioGateBegin("dockerfiles");
+const monorepoDeployables = deployableApps(root);
+if (monorepoDeployables.length > 0) {
+  for (const app of monorepoDeployables) {
+    const appDocker = join(root, app.dockerfile);
+    if (!existsSync(appDocker)) fail("Fix: " + app.dockerfile + " is missing. This repository is a Turborepo with apps/*. Put a Dockerfile in each deployable app, using turbo prune " + app.packageName + " --docker, and build it from the repository root with docker build -f " + app.dockerfile + " . Do not add a root Dockerfile.");
+    const appDockerText = readFileSync(appDocker, "utf8");
+    for (const dockerLine of appDockerText.split(String.fromCharCode(10))) {
+      if (dockerLine.trim().startsWith('#')) continue;
+      const words = dockerLine.trim().split(' ').map((word) => word.trim()).filter(Boolean);
+      const turboAt = words.findIndex((word) => word === 'turbo' || word.startsWith('turbo@'));
+      if (turboAt >= 0 && words[turboAt + 1] === 'prune' && words[turboAt + 2] && !words[turboAt + 2].includes('$')) {
+        const target = words[turboAt + 2].replaceAll(String.fromCharCode(34), '').replaceAll(String.fromCharCode(39), '');
+        if (target !== app.packageName) fail('Fix: ' + app.dockerfile + ' runs turbo prune ' + target + ', but ' + app.dir + '/package.json names the package ' + app.packageName + '. Use turbo prune ' + app.packageName + ' --docker.');
+      }
+    }
+    checkDockerfileText(app.dockerfile, appDockerText);
+    if (!/turbo\\s+prune\\s+/.test(appDockerText)) fail("Fix: " + app.dockerfile + " must use turbo prune " + app.packageName + " --docker, as in the Turborepo with-docker example.");
+  }
+} else {
+  const docker = join(root, "Dockerfile");
+  if (!existsSync(docker)) fail("Fix: Dockerfile is missing.");
+  checkDockerfileText("Dockerfile", readFileSync(docker, "utf8"));
+}
 
 function gitOut(args) {
   return spawnSync("git", args, { cwd: root, encoding: "utf8" });
@@ -861,6 +1313,7 @@ function isGatePath(rel) {
 
 function isSourcePath(rel) {
   if (isTestPath(rel) || isGatePath(rel)) return false;
+  if (/\\.tsbuildinfo$/i.test(rel) || /(^|\\/)\\.next\\//.test(rel)) return false;
   return new RegExp("\\\\.(?:js|mjs|cjs|ts|tsx|html|css|json)$", "i").test(rel) || rel === "Dockerfile";
 }
 
@@ -902,6 +1355,8 @@ function taskBaseRefs() {
   return refs;
 }
 
+trioGateMark("dockerfiles", "pass");
+trioGateBegin("gate-files");
 const gateSelfPath = "scripts/trio-product-gate.mjs";
 if (!existsSync(join(root, gateSelfPath))) fail("Fix: restore " + gateSelfPath + ". Do not delete the Trio gate file.");
 const gateSelf = readFileSync(join(root, gateSelfPath), "utf8");
@@ -1023,6 +1478,8 @@ if (isGitRepo()) {
   }
 }
 
+trioGateMark("gate-files", "pass");
+trioGateBegin("lockfile");
 if (existsSync(join(root, "pnpm-workspace.yaml"))) {
   if (!existsSync(join(root, "pnpm-lock.yaml"))) {
     fail("Fix: pnpm-lock.yaml is missing. Run pnpm install --lockfile-only and commit pnpm-lock.yaml.");
@@ -1054,20 +1511,33 @@ if (isGitRepo()) {
         }
       }
     }
-    if (!compared) {
+    if (!compared && base === "") {
       const parent = gitOut(["rev-parse", "--verify", "HEAD~1"]);
       if (parent.status === 0) addGitNames(changed, ["diff", "--name-only", "HEAD~1..HEAD"]);
     }
     const productDiff = [...changed].filter((rel) => rel !== ".trio" && !rel.startsWith(".trio/") && rel !== ".trio-delivery" && !rel.startsWith(".trio-delivery/"));
     const sourceChanged = productDiff.some((rel) => isSourcePath(rel));
     const testChanged = productDiff.some((rel) => isTestPath(rel));
+    trioGateMark("lockfile", "pass");
+    trioGateBegin("ownership");
     const ownershipProblems = pathOwnershipProblems(root);
     if (ownershipProblems.length > 0) fail(ownershipProblems.join("\\n"));
-    if (sourceChanged && !testChanged) {
+    trioGateMark("ownership", "pass");
+    trioGateBegin("test-change");
+    const recordedRefactor = [...changed].some((rel) => {
+      if (!rel.startsWith(".trio-delivery/") || !rel.endsWith(".json")) return false;
+      try {
+        return JSON.parse(readFileSync(join(root, rel), "utf8")).refactorOnly === true;
+      } catch {
+        return false;
+      }
+    });
+    if (process.env.TRIO_REFACTOR_ONLY !== "1" && !recordedRefactor && sourceChanged && !testChanged) {
       fail("Fix: product source changed without adding or updating an automated test under tests/.");
     }
   }
 }
+
 
 {
   const siblingPath = join(root, ".trio/sibling-contracts.json");
@@ -1269,10 +1739,6 @@ if (trioNextAppDirs.length > 0) {
       navHrefs.add(raw.split(/[?#]/)[0].replace(/\\/$/, "") || "/");
     }
   }
-  if (trioPageRoutes.length > 1) {
-    const missing = trioPageRoutes.map((page) => page.route).filter((route) => !navHrefs.has(route));
-    if (missing.length > 0) visualFail("Fix: the shared <nav> does not link to these pages: " + missing.join(", ") + ". Add every page to the shared navigation in app/layout.tsx.");
-  }
   const layoutNavHrefs = extractSharedHrefs(layoutText);
   const coveredByDynamic = (route) => trioDynamicPrefixes.some((prefix) => route.startsWith(prefix));
   for (const href of layoutNavHrefs) {
@@ -1302,19 +1768,12 @@ function stubScript(script) {
   return /process\\.exit\\(\\s*0\\s*\\)/.test(script) || /process\\.exit\\(\\s*0\\s*,/.test(script);
 }
 
-function nodePathDirs() {
-  return String(process.env.NODE_PATH || "").split(":").filter((dir) => dir !== "");
-}
-
 function resolveTsc() {
   const candidates = [join(root, "node_modules/typescript/bin/tsc")];
-  for (const dir of nodePathDirs()) {
-    candidates.push(join(dir, "typescript/bin/tsc"));
-    candidates.push(join(dir, ".bin/tsc"));
-  }
   return candidates.find((path) => existsSync(path));
 }
 
+trioGateBegin("typecheck");
 const pkgPath = join(root, "package.json");
 let scripts = {};
 if (existsSync(pkgPath)) {
@@ -1345,22 +1804,40 @@ if (existsSync(join(root, "tsconfig.json"))) {
 const checkEnv = { ...process.env };
 delete checkEnv.NODE_ENV;
 for (const name of ["typecheck", "lint", "build"]) {
+  trioGateBegin(name);
   if (typeof scripts[name] === "string" && scripts[name].trim() !== "") {
-    const ran = spawnSync("npm", ["run", name], { cwd: root, encoding: "utf8", env: checkEnv, timeout: 180000 });
+    const turboTask = existsSync(join(root, "turbo.json")) && /\\bturbo\\b/.test(scripts[name]) && existsSync(join(root, "node_modules", ".bin", "turbo"));
+    const ran = turboTask
+      ? spawnSync(join(root, "node_modules", ".bin", "turbo"), turboCanUseAffected(root) ? ["run", name, "--affected"] : ["run", name], { cwd: root, encoding: "utf8", env: checkEnv, timeout: 180000 })
+      : spawnSync("npm", ["run", name], { cwd: root, encoding: "utf8", env: checkEnv, timeout: 180000 });
+    if (turboTask) console.log("trio-product-gate: turbo run " + name + (turboCanUseAffected(root) ? " --affected" : ""));
     if (ran.status !== 0) fail("Fix: npm run " + name + " failed.\\n" + String(ran.stdout || "") + String(ran.stderr || ""));
   }
+  trioGateMark(name, "pass");
 }
 
+trioGateMark("build", "pass");
+trioGateBegin("docker");
 const requireDocker = process.env.CI === "true" || process.env.CI === "1" || process.argv.includes("--require-docker");
 const dockerInfo = spawnSync("docker", ["info"], { encoding: "utf8" });
 const dockerReady = dockerInfo.status === 0;
 if (!dockerReady) {
   if (requireDocker) fail("Fix: Docker is required for the container build check.");
 } else {
-  const tag = "trio-product-gate:" + Date.now();
-  const built = spawnSync("docker", ["build", "-t", tag, "."], { cwd: root, encoding: "utf8", timeout: 300000 });
-  if (built.status !== 0) fail("Fix: docker build failed.\\n" + String(built.stdout || "") + String(built.stderr || ""));
-  spawnSync("docker", ["rmi", "-f", tag], { encoding: "utf8" });
+  const dockerApps = affectedDeployableApps(root);
+  if (dockerApps.length > 0) {
+    for (const app of dockerApps) {
+      const tag = "trio-product-gate:" + Date.now() + "-" + app.packageName.replace(/[^a-z0-9_.-]/gi, "-");
+      const built = spawnSync("docker", ["build", "-f", app.dockerfile, "-t", tag, "."], { cwd: root, encoding: "utf8", timeout: 300000 });
+      if (built.status !== 0) fail("Fix: docker build -f " + app.dockerfile + " failed.\\n" + String(built.stdout || "") + String(built.stderr || ""));
+      spawnSync("docker", ["rmi", "-f", tag], { encoding: "utf8" });
+    }
+  } else {
+    const tag = "trio-product-gate:" + Date.now();
+    const built = spawnSync("docker", ["build", "-t", tag, "."], { cwd: root, encoding: "utf8", timeout: 300000 });
+    if (built.status !== 0) fail("Fix: docker build failed.\\n" + String(built.stdout || "") + String(built.stderr || ""));
+    spawnSync("docker", ["rmi", "-f", tag], { encoding: "utf8" });
+  }
 }
 
 function freePort() {
@@ -1387,17 +1864,84 @@ async function waitFor(url) {
   return 0;
 }
 
+async function waitForApp(base) {
+  const started = Date.now();
+  let homeAt = 0;
+  while (Date.now() < (homeAt === 0 ? started + 60000 : homeAt + 30000)) {
+    let home = 0;
+    try {
+      const page = await fetch(base + "/");
+      home = page.status;
+      const body = await page.text();
+      if (home === 200 && (/text\\/html/i.test(page.headers.get("content-type") ?? "") || /<!doctype html|<html[\\s>]/i.test(body))) return { html: true, json: false };
+      if (home === 200 && homeAt === 0) homeAt = Date.now();
+    } catch {}
+    try {
+      const health = await fetch(base + "/health");
+      const homeSettled = home === 200 || (home >= 400 && home < 500) || Date.now() - started >= 30000;
+      if (health.status === 200 && homeSettled) {
+        const body = await health.json();
+        if (typeof body.status === "string" && body.status !== "") return { html: false, json: true };
+      }
+    } catch {}
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return { html: false, json: false };
+}
+
 const port = await freePort();
+let liveRoot = root;
+trioGateMark("docker", "pass");
+trioGateBegin("boot");
+const bootApps = affectedDeployableApps(root);
+const healthRule = "Health rule: GET /health must return HTTP 200 JSON with a status string. A web app whose GET / returns HTTP 200 HTML may use that page when /health is missing. An API app must expose GET /health.";
+if (bootApps.length > 0) {
+  console.log("trio-product-gate: " + healthRule);
+  const ordered = [...bootApps.filter((app) => app.dir === "apps/web" || app.dir.endsWith("-web")), ...bootApps.filter((app) => app.dir !== "apps/web" && !app.dir.endsWith("-web"))];
+  const primary = ordered[0];
+  if (primary === undefined) fail("Fix: no deployable app is available to boot.");
+  liveRoot = join(root, primary.dir);
+  const primaryPkg = JSON.parse(readFileSync(join(liveRoot, "package.json"), "utf8"));
+  if (!primaryPkg.scripts || typeof primaryPkg.scripts.start !== "string" || primaryPkg.scripts.start.trim() === "") {
+    fail("Fix: " + primary.dir + " has no start script.");
+  }
+} else {
+  try {
+    const rootPkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+    if (!rootPkg.scripts || typeof rootPkg.scripts.start !== "string" || rootPkg.scripts.start.trim() === "") {
+      if (existsSync(join(root, "turbo.json")) && existsSync(join(root, "apps"))) {
+        const names = readdirSync(join(root, "apps")).sort();
+        const ordered = [...names.filter((name) => name === "web" || name.endsWith("-web")), ...names.filter((name) => name !== "web" && !name.endsWith("-web"))];
+        for (const name of ordered) {
+          const appPkg = join(root, "apps", name, "package.json");
+          if (!existsSync(appPkg)) continue;
+          const app = JSON.parse(readFileSync(appPkg, "utf8"));
+          if (app.scripts && typeof app.scripts.start === "string" && app.scripts.start.trim() !== "") {
+            liveRoot = join(root, "apps", name);
+            break;
+          }
+        }
+      }
+    }
+  } catch {}
+}
 const child = spawn("npm", ["start"], {
-  cwd: root,
+  cwd: liveRoot,
   env: { ...process.env, PORT: String(port) },
   stdio: "ignore",
   detached: true,
 });
 try {
-  const home = await waitFor("http://127.0.0.1:" + port + "/");
-  const health = await waitFor("http://127.0.0.1:" + port + "/health");
-  if (home !== 200 || health !== 200) fail("Fix: live boot expected HTTP 200 on GET / and GET /health.");
+  let primaryHtml = false;
+  if (bootApps.length > 0) {
+    const booted = await waitForApp("http://127.0.0.1:" + port);
+    primaryHtml = booted.html;
+    if (!booted.json && !booted.html) fail("Fix: live boot expected GET /health JSON with a status string, or HTTP 200 HTML on GET / for a web app. " + healthRule);
+  } else {
+    const home = await waitFor("http://127.0.0.1:" + port + "/");
+    const health = await waitFor("http://127.0.0.1:" + port + "/health");
+    if (home !== 200 || health !== 200) fail("Fix: live boot expected HTTP 200 on GET / and GET /health.");
+  }
   const homeResponse = await fetch("http://127.0.0.1:" + port + "/");
   const homeType = homeResponse.headers.get("content-type") ?? "";
   const homeBody = await homeResponse.text();
@@ -1420,14 +1964,91 @@ try {
     }
     return undefined;
   };
+  const resolveWorkspaceImport = (fromFile, spec) => {
+    if (spec.startsWith(".") || spec.startsWith("@/") || spec.startsWith("node:")) return undefined;
+    const parts = spec.split("/");
+    const pkgName = spec.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0];
+    if (pkgName === "") return undefined;
+    const sub = spec === pkgName ? "" : spec.slice(pkgName.length + 1);
+    let dir = dirname(fromFile);
+    let owner;
+    while (true) {
+      const pkgPath = join(dir, "package.json");
+      if (existsSync(pkgPath)) {
+        try { owner = JSON.parse(readFileSync(pkgPath, "utf8")); } catch { owner = undefined; }
+        break;
+      }
+      if (dir === root) break;
+      const parent = dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+    if (owner === undefined) return undefined;
+    const deps = Object.assign({}, owner.dependencies || {}, owner.devDependencies || {});
+    if (deps[pkgName] === undefined) return undefined;
+    const locations = [join(dir, "node_modules", pkgName), join(root, "node_modules", pkgName)];
+    if (existsSync(join(root, "packages"))) {
+      for (const name of readdirSync(join(root, "packages"))) locations.push(join(root, "packages", name));
+    }
+    let pkgDir;
+    for (const location of locations) {
+      const manifest = join(location, "package.json");
+      if (!existsSync(manifest)) continue;
+      try {
+        const parsed = JSON.parse(readFileSync(manifest, "utf8"));
+        if (parsed.name === pkgName) { pkgDir = location; break; }
+      } catch {}
+    }
+    if (pkgDir === undefined) return undefined;
+    let manifest;
+    try { manifest = JSON.parse(readFileSync(join(pkgDir, "package.json"), "utf8")); } catch { return undefined; }
+    const pick = (value) => {
+      if (typeof value === "string") return value;
+      if (value && typeof value === "object") return pick(value.import || value.default || value.require || value.node);
+      return undefined;
+    };
+    let target;
+    const exportsField = manifest.exports;
+    if (typeof exportsField === "string" && sub === "") target = exportsField;
+    else if (exportsField && typeof exportsField === "object" && !Array.isArray(exportsField)) {
+      const key = sub === "" ? "." : "./" + sub;
+      if (exportsField[key] !== undefined) target = pick(exportsField[key]);
+      else {
+        for (const pattern of Object.keys(exportsField)) {
+          if (!pattern.includes("*")) continue;
+          const star = pattern.indexOf("*");
+          const prefix = pattern.slice(0, star);
+          const suffix = pattern.slice(star + 1);
+          if (key.startsWith(prefix) && key.endsWith(suffix) && key.length >= prefix.length + suffix.length) {
+            const mapped = pick(exportsField[pattern]);
+            if (typeof mapped === "string") target = mapped.replace("*", key.slice(prefix.length, key.length - suffix.length));
+            break;
+          }
+        }
+      }
+    }
+    if (target === undefined && sub === "" && typeof manifest.main === "string") target = manifest.main;
+    if (target === undefined && sub !== "") target = "./" + sub;
+    if (typeof target !== "string") return undefined;
+    const base = join(pkgDir, target);
+    for (const candidate of [base, base + ".tsx", base + ".ts", base + ".jsx", base + ".js", join(base, "index.tsx"), join(base, "index.ts")]) {
+      if (existsSync(candidate)) return candidate;
+    }
+    return undefined;
+  };
   const fileHasUseClient = (filePath, seen) => {
-    if (!filePath || !existsSync(filePath) || seen.has(filePath)) return false;
+    if (!filePath || !existsSync(filePath) || seen.has(filePath) || !statSync(filePath).isFile()) return false;
     seen.add(filePath);
     const text = readFileSync(filePath, "utf8");
     if (/^\\s*["']use client["']\\s*;?/m.test(text.slice(0, 400))) return true;
     const dir = dirname(filePath);
-    for (const match of text.matchAll(/(?:from|import)\\s+["'](\\.[^"']+|@\\/[^"']+)["']/g)) {
+    for (const match of text.matchAll(/(?:from|import)\\s+["']([^"']+)["']/g)) {
       const spec = match[1];
+      if (!spec.startsWith(".") && !spec.startsWith("@/")) {
+        const resolved = resolveWorkspaceImport(filePath, spec);
+        if (resolved !== undefined && fileHasUseClient(resolved, seen)) return true;
+        continue;
+      }
       const base = spec.startsWith("@/") ? join(root, spec.slice(2)) : join(dir, spec);
       for (const candidate of [base, base + ".tsx", base + ".ts", base + ".jsx", base + ".js", join(base, "index.tsx"), join(base, "index.ts"), join(base, "index.jsx"), join(base, "index.js")]) {
         if (existsSync(candidate) && fileHasUseClient(candidate, seen)) return true;
@@ -1583,15 +2204,17 @@ try {
     }
   }
   if (wiringProblems.length > 0) fail([...new Set(wiringProblems)].join("\\n"));
-  const healthResponse = await fetch("http://127.0.0.1:" + port + "/health");
-  let healthJson;
-  try {
-    healthJson = await healthResponse.json();
-  } catch {
-    fail("Fix: GET /health must return JSON with a status string.");
-  }
-  if (typeof healthJson.status !== "string" || healthJson.status === "") {
-    fail("Fix: GET /health must return JSON with a status string.");
+  if (!(bootApps.length > 0 && primaryHtml)) {
+    const healthResponse = await fetch("http://127.0.0.1:" + port + "/health");
+    let healthJson;
+    try {
+      healthJson = await healthResponse.json();
+    } catch {
+      fail("Fix: GET /health must return JSON with a status string.");
+    }
+    if (typeof healthJson.status !== "string" || healthJson.status === "") {
+      fail("Fix: GET /health must return JSON with a status string.");
+    }
   }
   const contractPath = join(root, "api-contract.json");
   if (existsSync(contractPath)) {
@@ -1605,36 +2228,88 @@ try {
       }
     }
   }
-  const requireBrowser = process.env.CI === "true" || process.env.CI === "1" || process.argv.includes("--require-browser");
-  let playwright;
-  const playwrightHrefs = ["playwright"];
-  for (const dir of [join(root, "node_modules"), ...(process.env.NODE_PATH ?? "").split(":")]) {
-    if (dir === "") continue;
-    playwrightHrefs.push(pathToFileURL(join(dir, "playwright/index.mjs")).href);
-    playwrightHrefs.push(pathToFileURL(join(dir, "playwright/index.js")).href);
-  }
-  for (const href of playwrightHrefs) {
+  const { createRequire: createPlaywrightRequire } = process.getBuiltinModule("node:module");
+  trioGateMark("boot", "pass");
+  trioGateBegin("browser");
+  const playwrightRoots = [...new Set([liveRoot, ...(typeof trioNextAppDirs !== "undefined" ? trioNextAppDirs : []), root])];
+  const checkerEntry = (dir, name) => {
+    const packageDir = join(dir, "node_modules", name);
+    if (!existsSync(join(packageDir, "package.json"))) return undefined;
+    const metadata = JSON.parse(readFileSync(join(packageDir, "package.json"), "utf8"));
+    const { realpathSync } = process.getBuiltinModule("node:fs");
+    const real = realpathSync(packageDir);
     try {
-      playwright = await import(href);
-      break;
+      const requirePackage = createPlaywrightRequire(join(real, "package.json"));
+      return pathToFileURL(requirePackage.resolve(metadata.name)).href;
     } catch {
-      playwright = undefined;
+      return pathToFileURL(join(real, metadata.main ?? "index.js")).href;
+    }
+  };
+  let playwright;
+  for (const appRoot of playwrightRoots) {
+    for (const name of ["@playwright/test", "playwright"]) {
+      const href = checkerEntry(appRoot, name);
+      if (href === undefined) continue;
+      try {
+        const loaded = await import(href);
+        const candidate = loaded.chromium ? loaded : loaded.default;
+        if (candidate && candidate.chromium) {
+          playwright = candidate;
+          break;
+        }
+      } catch {}
+    }
+    if (playwright !== undefined) break;
+  }
+  if (playwright === undefined) fail("Fix: Playwright could not be loaded from the application. Add @playwright/test and run pnpm install; the browser checks cannot be skipped.");
+  let TrioAxeBuilder;
+  const axeRoots = typeof trioNextAppDirs !== "undefined" && trioNextAppDirs.length > 0 ? trioNextAppDirs : [liveRoot];
+  if (htmlHome || (typeof trioPageRoutes !== "undefined" && trioPageRoutes.length > 0)) {
+    for (const appRoot of axeRoots) {
+      try {
+        const href = checkerEntry(appRoot, "@axe-core/playwright");
+        if (href === undefined) throw new Error("package is not installed");
+        const loaded = await import(href);
+        const candidate = typeof loaded.AxeBuilder === "function" ? loaded.AxeBuilder : (typeof loaded.default === "function" ? loaded.default : loaded.default?.default);
+        if (typeof candidate !== "function") throw new Error("AxeBuilder export is missing");
+        TrioAxeBuilder = candidate;
+      } catch (error) {
+        fail("Fix: @axe-core/playwright could not be loaded from " + (relative(root, appRoot) || ".") + ": " + String(error) + ". Add the pinned devDependency @axe-core/playwright and run pnpm install; the accessibility checks cannot be skipped.");
+      }
     }
   }
-  if (playwright === undefined && requireBrowser) fail("Fix: Playwright is required for the browser check.");
+  const trioAccessibility = async (page, route) => {
+    if (typeof TrioAxeBuilder !== "function") fail("Fix: @axe-core/playwright could not be loaded; the accessibility checks cannot be skipped.");
+    let result;
+    try {
+      result = await new TrioAxeBuilder({ page }).analyze();
+    } catch (error) {
+      fail("Fix: @axe-core/playwright failed to check " + route + ": " + String(error));
+    }
+    if (!result || !Array.isArray(result.violations)) fail("Fix: @axe-core/playwright returned no accessibility result for " + route + ".");
+    const landmarkRules = ["landmark-no-duplicate-main", "landmark-main-is-top-level", "landmark-one-main"];
+    const serious = result.violations.filter((item) => item.impact === "serious" || item.impact === "critical" || item.id === "color-contrast" || landmarkRules.includes(item.id));
+    for (const item of serious) {
+      const details = (item.nodes || []).slice(0, 5).map((node) => (node.target || []).join(" ") + ": " + String(node.failureSummary || "").split(String.fromCharCode(10)).filter(Boolean).slice(-1).join(" ")).join(" | ");
+      trioVisualProblems.push("Fix: axe-core found serious accessibility violations on " + route + ": " + item.id + "." + (details ? " " + details : ""));
+    }
+  };
   if (playwright !== undefined) {
     let browser;
+    let launchError = "";
     try {
       browser = await playwright.chromium.launch({ headless: true });
-    } catch {
+    } catch (error) {
       browser = undefined;
+      launchError = String(error);
     }
-    if (browser === undefined && requireBrowser) fail("Fix: Chromium is required for the browser check.");
+    if (browser === undefined) fail("Fix: Chromium could not be launched for the browser checks. " + launchError);
     if (browser !== undefined) {
       if (typeof trioPageRoutes !== "undefined" && trioPageRoutes.length > 0) {
         const liveProblems = [];
         const liveFail = (message) => { liveProblems.push(message); };
-        const mobile = await browser.newPage({ viewport: { width: 390, height: 844 } });
+        const mobile = await (await browser.newContext({ viewport: { width: 390, height: 844 } })).newPage();
+        trioNetworkMonitor(mobile.context(), "http://127.0.0.1:" + port, (message) => trioVisualProblems.push(message));
         for (const target of trioPageRoutes) {
           const response = await mobile.goto("http://127.0.0.1:" + port + target.route, { waitUntil: "networkidle" });
           if (response === null || response.status() !== 200) liveFail("Fix: GET " + target.route + " did not return HTTP 200.");
@@ -1669,16 +2344,18 @@ try {
           if (/times new roman/i.test(look.font)) liveFail("Fix: " + target.route + " renders in the browser default font Times New Roman. Load app/globals.css with system-ui, -apple-system, sans-serif.");
           if (look.small.length > 0) liveFail("Fix: " + target.route + " has controls shorter than 44px at 390px mobile width: " + look.small.join(", ") + ".");
           if (look.overflow) liveFail("Fix: " + target.route + " overflows horizontally at 390px.");
+          await trioAccessibility(mobile, target.route);
           if (trioPageRoutes.length > 1) {
             const missing = trioPageRoutes.map((page) => page.route).filter((route) => !look.navLinks.includes(route));
-            if (missing.length > 0) liveFail("Fix: the shared <nav> on " + target.route + " does not link to: " + missing.join(", ") + ".");
+            if (missing.length > 0) liveFail("Fix: the shared <nav> on " + target.route + " does not link to these pages: " + missing.join(", ") + ". Link every page from the shared navigation rendered by app/layout.tsx.");
           }
         }
-        await mobile.close();
+        await mobile.context().close();
         trioVisualProblems.push(...liveProblems);
       }
       for (const viewport of ${viewports}) {
-        const page = await browser.newPage({ viewport });
+        const page = await (await browser.newContext({ viewport })).newPage();
+        trioNetworkMonitor(page.context(), "http://127.0.0.1:" + port, (message) => trioVisualProblems.push(message));
         const problems = [];
         page.on("console", (msg) => {
           if (msg.type() === "error") problems.push(msg.text());
@@ -1719,34 +2396,10 @@ try {
             const focused = await page.evaluate(() => document.activeElement && document.activeElement !== document.body);
             if (!focused) fail("Fix: primary controls must be keyboard focusable.");
           }
-          let axe;
-          const axeHrefs = ["axe-core"];
-          for (const dir of [join(root, "node_modules"), ...(process.env.NODE_PATH ?? "").split(":")]) {
-            if (dir === "") continue;
-            axeHrefs.push(pathToFileURL(join(dir, "axe-core/axe.js")).href);
-          }
-          for (const href of axeHrefs) {
-            try {
-              axe = await import(href);
-              break;
-            } catch {
-              axe = undefined;
-            }
-          }
-          if (axe === undefined && requireBrowser) fail("Fix: axe-core is required for the accessibility check.");
-          if (axe !== undefined) {
-            const source = axe.source ?? axe.default?.source;
-            if ((source === undefined || source === "") && requireBrowser) fail("Fix: axe-core is required for the accessibility check.");
-            if (source !== undefined && source !== "") {
-              await page.addScriptTag({ content: source });
-              const axeResult = await page.evaluate(async () => await window.axe.run());
-              const serious = (axeResult.violations || []).filter((item) => item.impact === "serious" || item.impact === "critical");
-              if (serious.length > 0) fail("Fix: axe-core found serious accessibility violations: " + serious.map((item) => item.id).join(", ") + ".");
-            }
-          }
+          await trioAccessibility(page, "/");
         }
-        if (problems.length > 0) fail("Fix: browser errors: " + problems.join("; "));
-        await page.close();
+        if (problems.length > 0) trioVisualProblems.push("Fix: browser errors: " + problems.join("; "));
+        await page.context().close();
       }
 
       await browser.close();
@@ -1755,7 +2408,7 @@ try {
   if (existsSync(join(root, "pnpm-workspace.yaml")) && existsSync(join(root, "apps"))) {
     const strayJourneySpecs = files
       .map((file) => relative(root, file).replaceAll("\\\\", "/"))
-      .filter((rel) => trioIsAnyJourneySpecPath(rel) && !trioIsRunJourneySpecPath(rel, true));
+      .filter((rel) => trioIsAnyJourneySpecPath(rel) && !trioIsRunJourneySpecPath(rel, true) && /@playwright\\/test/.test(readFileSync(join(root, rel), "utf8")));
     if (strayJourneySpecs.length > 0) {
       fail("Fix: journey spec outside the Playwright run locations (apps/<app>/{" + TRIO_JOURNEY_SPEC_DIRS.join(",") + "}/**/*.{spec,journey}.{ts,tsx,js,mjs}): " + strayJourneySpecs.join(", ") + ". Move it into a run location so the gate executes it.");
     }
@@ -1777,8 +2430,40 @@ try {
         const specs = journeySpecs.filter((file) => relative(root, file).replaceAll("\\\\", "/").startsWith(appRel + "/"));
         const configRequire = existsSync(join(appDir, "node_modules/@playwright/test")) ? join(appDir, "node_modules/@playwright/test") : join(root, "node_modules/@playwright/test");
         writeFileSync(configPath, "const { defineConfig } = require(" + JSON.stringify(configRequire) + ");\\nmodule.exports = defineConfig({\\n  testDir: " + JSON.stringify(appDir) + ",\\n  testMatch: " + JSON.stringify(trioJourneyTestMatchPatterns()) + ",\\n  reporter: [[\\"list\\"]],\\n  outputDir: " + JSON.stringify(join(process.env.TMPDIR || "/tmp", "trio-playwright-results-" + process.pid)) + ",\\n  projects: [{ name: \\"mobile-390\\", use: { viewport: { width: 390, height: 844 } } }],\\n  use: { baseURL: \\"http://127.0.0.1:" + port + "\\" },\\n});\\n");
-        const ran = spawnSync(process.execPath, [cli, "test", "--config", configPath], { cwd: appDir, encoding: "utf8", timeout: 300000, env: { ...process.env, CI: "1" } });
+        const networkFs = process.getBuiltinModule("node:fs");
+        const networkGuard = join(process.env.TMPDIR || "/tmp", "trio-network-guard-" + process.pid);
+        const networkLog = networkGuard + ".log";
+        const networkReady = networkGuard + ".ready";
+        const networkPreload = networkGuard + ".cjs";
+        writeFileSync(networkLog, "");
+        writeFileSync(networkReady, "");
+        writeFileSync(networkPreload, [
+          "(() => {",
+          "const monitor = " + trioNetworkMonitor.toString() + ";",
+          "(" + trioInstallJourneyNetworkMonitor.toString() + ")();",
+          "})();",
+        ].join(String.fromCharCode(10)));
+        const ran = spawnSync(process.execPath, [cli, "test", "--config", configPath], {
+          cwd: appDir,
+          encoding: "utf8",
+          timeout: 300000,
+          env: {
+            ...process.env,
+            CI: "1",
+            NODE_OPTIONS: [process.env.NODE_OPTIONS || "", "--require=" + JSON.stringify(networkPreload)].filter(Boolean).join(" "),
+            TRIO_NETWORK_ACTIVE: "1",
+            TRIO_NETWORK_ORIGIN: "http://127.0.0.1:" + port,
+            TRIO_NETWORK_PLAYWRIGHT: configRequire,
+            TRIO_NETWORK_LOG: networkLog,
+            TRIO_NETWORK_READY: networkReady,
+          },
+        });
         const output = String(ran.stdout || "") + String(ran.stderr || "");
+        const networkProblems = readFileSync(networkLog, "utf8").split(String.fromCharCode(10)).filter(Boolean);
+        const networkMonitored = readFileSync(networkReady, "utf8").length > 0;
+        for (const temporary of [networkLog, networkReady, networkPreload]) networkFs.rmSync(temporary, { force: true });
+        trioVisualProblems.push(...networkProblems);
+        if (ran.status === 0 && !networkMonitored) trioVisualProblems.push("Fix: Playwright network monitor did not observe any browser context during the journey tests for " + appRel + ".");
         if (ran.status !== 0) {
           if (/Executable doesn't exist|browserType\\.launch.*(?:install|executable)/i.test(output)) {
             fail("Fix: the Playwright Chromium browser is missing. Run pnpm --filter ./" + appRel + " exec playwright install chromium.\\n" + output);
@@ -1789,14 +2474,46 @@ try {
       }
     }
   }
+  if (bootApps.length > 1) {
+    const orderedBoot = [...bootApps.filter((app) => app.dir === "apps/web" || app.dir.endsWith("-web")), ...bootApps.filter((app) => app.dir !== "apps/web" && !app.dir.endsWith("-web"))];
+    for (const app of orderedBoot.slice(1)) {
+      const appDir = join(root, app.dir);
+      const appPkg = JSON.parse(readFileSync(join(appDir, "package.json"), "utf8"));
+      if (!appPkg.scripts || typeof appPkg.scripts.start !== "string" || appPkg.scripts.start.trim() === "") fail("Fix: " + app.dir + " has no start script.");
+      const appPort = await freePort();
+      const appChild = spawn("npm", ["start"], { cwd: appDir, env: { ...process.env, PORT: String(appPort) }, stdio: "ignore", detached: true });
+      try {
+        const booted = await waitForApp("http://127.0.0.1:" + appPort);
+        if (!booted.json && !booted.html) fail("Fix: " + app.dir + " live boot expected GET /health JSON with a status string, or HTTP 200 HTML on GET / for a web app. " + healthRule);
+        console.log("trio-product-gate: booted " + app.dir);
+      } finally {
+        if (appChild.pid) {
+          try { process.kill(-appChild.pid, "SIGTERM"); } catch { try { appChild.kill("SIGTERM"); } catch {} }
+        }
+      }
+    }
+  }
 } finally {
   if (child.pid) {
     try { process.kill(-child.pid, "SIGTERM"); } catch { try { child.kill("SIGTERM"); } catch {} }
   }
 }
 
+trioGateMark("browser", "pass");
 if (trioVisualProblems.length > 0) fail([...new Set(trioVisualProblems)].join("\\n"));
 
+{
+  const trioFinalAcceptanceDir = trioGitDirectory();
+  if (trioFinalAcceptanceDir !== undefined) {
+    const trioFinalMappingProblems = recordedMappingProblems(root, trioFinalAcceptanceDir);
+    if (trioFinalMappingProblems.length > 0) fail(trioFinalMappingProblems.join(String.fromCharCode(10)));
+  }
+}
+
+const trioPassedHash = trioWorktreeHash();
+const trioPassedStamp = trioGateStampPath();
+if (trioBuilderSide && trioPassedStamp !== undefined && trioPassedHash !== "") writeFileSync(trioPassedStamp, trioPassedHash + String.fromCharCode(10));
+console.log(trioGateSummary(undefined, ""));
 console.log("trio-product-gate: ok");
 `;
 }
@@ -1846,9 +2563,9 @@ jobs:
         with:
           node-version: 22
       - name: install
-        run: if [ -f pnpm-lock.yaml ]; then corepack enable && pnpm install --frozen-lockfile && pnpm -r exec playwright install --with-deps chromium; npm install --no-save axe-core; else npm install --no-audit --no-fund && npm install --no-save playwright axe-core && npx playwright install --with-deps chromium; fi
+        run: if [ -f pnpm-lock.yaml ]; then corepack enable && pnpm install --frozen-lockfile && pnpm -r exec playwright install --with-deps chromium; else npm install --no-audit --no-fund && npx playwright install --with-deps chromium; fi
       - name: tests
-        run: npm test
+        run: if [ -f turbo.json ] && grep -q '"test": "turbo' package.json && [ -x node_modules/.bin/turbo ]; then if git rev-parse --is-inside-work-tree >/dev/null 2>&1 && { git rev-parse --verify origin/main >/dev/null 2>&1 || git rev-parse --verify main >/dev/null 2>&1; }; then node_modules/.bin/turbo run test --affected; else node_modules/.bin/turbo run test; fi; else npm test; fi
       - name: product-gate
         run: npm run gate
       - name: health
@@ -1892,8 +2609,8 @@ export function attachProductGate(
     try {
       const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { scripts?: Record<string, string> };
       const scripts = { ...(pkg.scripts ?? {}) };
-      if (typeof scripts.test !== "string" || scripts.test.trim() === "") scripts.test = "node --test";
-      scripts.gate = "npm test && node scripts/trio-product-gate.mjs";
+      if (typeof scripts.test !== "string" || scripts.test.trim() === "") scripts.test = isTurboAppsMonorepo(root) ? "turbo run test" : "node --test";
+      scripts.gate = "node scripts/trio-product-gate.mjs";
       writeIfDifferent(pkgPath, `${JSON.stringify({ ...pkg, scripts }, null, 2)}\n`);
       written.push("package.json");
     } catch {

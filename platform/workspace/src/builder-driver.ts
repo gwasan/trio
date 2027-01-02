@@ -8,6 +8,7 @@ export type GateEvaluation = {
   readonly ok: boolean;
   readonly output: string;
   readonly stop?: boolean;
+  readonly feedback?: boolean;
 };
 
 export type BuilderRunInput = {

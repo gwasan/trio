@@ -13,19 +13,12 @@ import { repoRoot } from "./repo-root.ts";
 import { isDeclaredBuildOutput } from "./stack-profile.ts";
 import { withSharedPnpmStore } from "./pnpm-store.ts";
 import { explainNodeTests, formatTestSelection } from "./select-tests.ts";
-import { scaffoldingTestFiles, shardTestFiles, testShardFromEnv } from "./test-shard.ts";
+import { nodeTestFiles, scaffoldingTestFiles, shardTestFiles, testShardFromEnv } from "./test-shard.ts";
+import { loadRunnerToolchain } from "./runner-toolchain-load.ts";
 
 // Longer than the README walkthrough (about 7 minutes on CI). A hung test fails by name.
 const testTimeoutMs = 900_000;
 
-const nodeTestGlobs = [
-  "apps/**/api/tests/**/*.test.ts",
-  "apps/**/web/tests/**/*.test.ts",
-  "platform/**/tests/**/*.test.ts",
-  "packages/**/tests/**/*.test.ts",
-  "template/fixtures/demo/apps/**/api/tests/**/*.test.ts",
-  "template/fixtures/demo/apps/**/web/tests/**/*.test.ts",
-];
 const testLike = /\.(?:test|spec)\.(?:ts|tsx|mts|cts|js|mjs|cjs)$/;
 const allowedTestFolder =
   /^apps\/[a-z0-9-]+\/(?:api|web)\/tests\/|^platform\/(?:.+\/)?tests\/|^packages\/(?:.+\/)?tests\/|^template\/fixtures\/demo\/apps\/[a-z0-9-]+\/(?:api|web)\/tests\//;
@@ -37,15 +30,19 @@ export function gateTestEnvironment(): NodeJS.ProcessEnv {
   }
   // packages/cli/src/gate-pack.ts reads this. Generated apps install a tarball of this commit.
   env.TRIO_GATE_PACK = "1";
+  const root = repoRoot(import.meta.url);
+  const declaration = loadRunnerToolchain(root);
+  if (env.AWS_REGION === undefined || env.AWS_REGION === "") env.AWS_REGION = declaration.awsRegion;
+  if (env.TRIO_LINT_MODULES === undefined || env.TRIO_LINT_MODULES === "") {
+    env.TRIO_LINT_MODULES = join(root, declaration.lintModules);
+  }
+  const bin = join(root, "node_modules", ".bin");
+  env.PATH = `${bin}${env.PATH === undefined || env.PATH === "" ? "" : `:${env.PATH}`}`;
   return withSharedPnpmStore(env);
 }
 
 function testEnv(): NodeJS.ProcessEnv {
   return gateTestEnvironment();
-}
-
-function nodeTestFiles(root: string): string[] {
-  return globSync(nodeTestGlobs, { cwd: root }).sort();
 }
 
 export function gateTestFiles(root: string): string[] {
@@ -515,7 +512,11 @@ function warmReadmeStore(root: string): number {
 
 async function runGate(): Promise<void> {
   const root = repoRoot(import.meta.url);
-  const selection = explainNodeTests(nodeTestFiles(root), changedPaths(root, process.env));
+  const discovered = nodeTestFiles(root);
+  const full = process.env.TRIO_TEST_FULL === "1";
+  const selection = full
+    ? { files: discovered, reason: "the full shard list runs" }
+    : explainNodeTests(discovered, changedPaths(root, process.env));
   writeFully(2, formatTestSelection(selection));
   const shard = testShardFromEnv(process.env);
   const selected = shard === undefined ? selection.files : shardTestFiles(selection.files, shard.shard, shard.shards);

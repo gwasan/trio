@@ -124,7 +124,7 @@ test("chief drafts a spec, hands it to the engineer and tester over A2A, and dri
     );
     assert.equal(chat.status, 202);
     assert.equal(chat.body.state, "WaitingOwnerYes");
-    const chiefCalls = bedrock.calls.filter((call) => call.modelId === "openai.gpt-oss-20b-1:0");
+    const chiefCalls = bedrock.calls.filter((call) => call.modelId === "global.zai.glm-5.3");
     assert.ok(chiefCalls.length >= 1);
     assert.ok(chiefCalls.some((call) => call.tools?.some((tool) => tool.name === "write_work_item")));
     assert.ok(chiefCalls.every((call) => call.region === "ap-southeast-2"));
@@ -153,7 +153,7 @@ test("chief drafts a spec, hands it to the engineer and tester over A2A, and dri
       {},
     );
     assert.equal(duplicate.body.duplicate, true);
-    assert.equal(bedrock.calls.filter((call) => call.modelId === "openai.gpt-oss-20b-1:0").length, chiefCalls.length);
+    assert.equal(bedrock.calls.filter((call) => call.modelId === "global.zai.glm-5.3").length, chiefCalls.length);
 
     const merged = await github("spec-merged", {
       action: "closed",
@@ -186,8 +186,8 @@ test("chief drafts a spec, hands it to the engineer and tester over A2A, and dri
     assert.equal(runtime.currentItem()?.retryCount, 1);
     assert.equal(runtime.currentItem()?.state, "GateChecks");
     assert.equal(engineerRequests.length, 2);
-    assert.equal(runtime.modelId("engineer"), "qwen.qwen3-coder-30b-a3b-v1:0");
-    assert.equal(runtime.modelId("chief_of_staff"), "openai.gpt-oss-20b-1:0");
+    assert.equal(runtime.modelId("engineer"), "global.zai.glm-5.3");
+    assert.equal(runtime.modelId("chief_of_staff"), "global.zai.glm-5.3");
     assert.equal(bedrock.calls.filter((call) => call.system === "Role: engineer" || call.system === "Role: tester").length, 0);
 
     await github("gate-fail-2", {
@@ -204,7 +204,7 @@ test("chief drafts a spec, hands it to the engineer and tester over A2A, and dri
     assert.equal(runtime.currentItem()?.state, "Escalated");
     assert.equal(runtime.currentItem()?.retryCount, 2);
     assert.equal(engineerRequests.length, 3);
-    assert.equal(runtime.modelId("engineer"), "openai.gpt-oss-120b-1:0");
+    assert.equal(runtime.modelId("engineer"), "global.zai.glm-5.3");
 
     await github("send-back-1", {
       action: "submitted",
@@ -226,7 +226,7 @@ test("chief drafts a spec, hands it to the engineer and tester over A2A, and dri
     assert.equal(testerTask.checks[0]?.says, item.checks[0]?.says);
     assert.equal(runtime.currentItem()?.retryCount, 1);
     assert.equal(runtime.currentItem()?.state, "GateChecks");
-    assert.equal(runtime.modelId("tester"), "qwen.qwen3-coder-30b-a3b-v1:0");
+    assert.equal(runtime.modelId("tester"), "global.zai.glm-5.3");
     assert.equal(engineerRequests.length, 5);
     assert.match(runtime.journal.join("\n"), /GateChecks -> Testing/);
     assert.match(runtime.journal.join("\n"), /Testing -> Building/);
@@ -250,7 +250,7 @@ test("chief drafts a spec, hands it to the engineer and tester over A2A, and dri
     });
     assert.equal(runtime.currentItem()?.retryCount, retryBeforeOwnerNo);
     assert.equal(runtime.currentItem()?.state, "GateChecks");
-    assert.equal(runtime.modelId("engineer"), "openai.gpt-oss-120b-1:0");
+    assert.equal(runtime.modelId("engineer"), "global.zai.glm-5.3");
 
     await github("gate-pass-3", {
       action: "completed",
@@ -274,7 +274,7 @@ test("chief drafts a spec, hands it to the engineer and tester over A2A, and dri
     });
     assert.equal(runtime.currentItem()?.state, "Escalated");
     assert.equal(runtime.currentItem()?.retryCount, retryBeforeOwnerNo);
-    assert.equal(runtime.modelId("tester"), "qwen.qwen3-coder-30b-a3b-v1:0");
+    assert.equal(runtime.modelId("tester"), "global.zai.glm-5.3");
 
     await github("send-back-2", {
       action: "submitted",
@@ -327,7 +327,7 @@ test("chief drafts a spec, hands it to the engineer and tester over A2A, and dri
     const drafts = (calls: typeof bedrock.calls) =>
       calls.filter((call) => call.tools?.some((tool) => tool.name === "write_work_item"));
     assert.equal(drafts(bedrock.calls).length, drafts(chiefCalls).length);
-    assert.ok(drafts(bedrock.calls).every((call) => call.modelId === "openai.gpt-oss-20b-1:0"));
+    assert.ok(drafts(bedrock.calls).every((call) => call.modelId === "global.zai.glm-5.3"));
   } finally {
     await stopStatuses();
     runtime.stop();
@@ -429,7 +429,7 @@ test("a model outage stalls the item in place and does not step the ladder", { t
     assert.equal(result.stalled, true);
     assert.equal(result.state, "Requested");
     assert.equal(runtime.currentItem()?.stalled, true);
-    assert.equal(runtime.modelId("chief_of_staff"), "openai.gpt-oss-20b-1:0");
+    assert.equal(runtime.modelId("chief_of_staff"), "global.zai.glm-5.3");
     assert.ok(bedrock.calls.length >= 3);
     assert.ok(sleeps.length >= 2);
     assert.ok(sleeps[1]! > sleeps[0]!);

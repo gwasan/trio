@@ -7,6 +7,7 @@ import { devPortsFile, packagesFromApp, planDev, portalPort, readDevPorts, spend
 
 import { addTeam, type AreaStacks } from "./add-team.ts";
 import { check } from "./check.ts";
+import { summarizeLoopHealth } from "../../../platform/workspace/src/loop-health.ts";
 import { generateWorkspaceProducts } from "../../../platform/workspace/src/generate-products.ts";
 import { resetProductRepo } from "../../../platform/workspace/src/reset-product.ts";
 import { initWorkspace } from "./init.ts";
@@ -212,6 +213,18 @@ export async function main(argv: readonly string[]): Promise<number> {
     });
   }
   if (command === "check" || command === "gate") return check(directory(rest));
+  if (command === "loop-health") {
+    const dir = directory(rest);
+    const cleaned = withoutDir(rest);
+    const teamFlag = cleaned.indexOf("--team");
+    const team = teamFlag >= 0 && cleaned[teamFlag + 1] ? cleaned[teamFlag + 1] : undefined;
+    const windowFlag = cleaned.indexOf("--window");
+    const windowSize = windowFlag >= 0 && cleaned[windowFlag + 1] ? Number(cleaned[windowFlag + 1]) : 20;
+    const teamDir = team === undefined ? dir : join(dir, "teams", team);
+    const summary = summarizeLoopHealth(teamDir, Number.isFinite(windowSize) && windowSize > 0 ? windowSize : 20);
+    console.log(JSON.stringify(summary, null, 2));
+    return 0;
+  }
   if (command === "upgrade") return upgrade(withoutDir(rest)[0], directory(rest));
   if (command === "deploy" || command === "destroy") return runAws(command, rest);
   if (command === "dev") {

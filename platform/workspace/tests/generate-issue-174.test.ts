@@ -6,6 +6,7 @@ import { test } from "node:test";
 
 import type { ModelProvider } from "../../model-provider/src/index.ts";
 import { capTestFailure, capText, generateProduct, verifyGeneratedProduct } from "../src/generate.ts";
+import "./fixture-browser-checkers.ts";
 
 function stubProvider(script: (message: string) => string): ModelProvider {
   return {
@@ -96,7 +97,7 @@ test("generateProduct retry prompt keeps the failing assertion at the tail of lo
             files: [
               {
                 path: "package.json",
-                content: `${JSON.stringify({ scripts: { test: "node --test tests/health.test.js", start: "node server.js" } }, null, 2)}\n`,
+                content: `${JSON.stringify({ scripts: { test: "node --test tests/health.test.js", start: "node server.js" }, devDependencies: { "@playwright/test": "1.66.0", "@axe-core/playwright": "4.14.1" } }, null, 2)}\n`,
               },
               {
                 path: "server.js",
@@ -145,7 +146,7 @@ test("failing tail assertion", () => {
           files: [
             {
               path: "package.json",
-              content: `${JSON.stringify({ scripts: { test: "node --test tests/health.test.js", start: "node server.js" } }, null, 2)}\n`,
+              content: `${JSON.stringify({ scripts: { test: "node --test tests/health.test.js", start: "node server.js" }, devDependencies: { "@playwright/test": "1.66.0", "@axe-core/playwright": "4.14.1" } }, null, 2)}\n`,
             },
             {
               path: "server.js",

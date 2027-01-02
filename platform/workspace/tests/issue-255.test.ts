@@ -13,6 +13,7 @@ import { handleSelect } from "../src/engine.ts";
 import { generateProduct, repairHints } from "../src/generate.ts";
 import { productGateScript } from "../src/product-gate.ts";
 import { indexRepository } from "../src/repo-index.ts";
+import "./fixture-browser-checkers.ts";
 
 function writeFile(root: string, relativePath: string, content: string): void {
   const path = join(root, relativePath);
@@ -140,7 +141,7 @@ test("product gate flags missing stylesheet, missing nav links, and the untouche
   try {
     const out = runGate(root);
     assert.match(out, /no stylesheet is loaded/);
-    assert.match(out, /shared <nav> does not link to these pages: .*\/lookup/);
+    assert.doesNotMatch(out, /shared <nav> does not link to these pages/);
     assert.match(out, /untouched Items starter/);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -195,6 +196,24 @@ test("merge without a deploy URL reports Merged to main, and with one reports li
         text: "Quality Assurance passed.",
         blocks: [{ kind: "option-card", payload: card }],
       });
+      const commit = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2";
+      const teamDir = join(dataDir, "teams", "team-a");
+      const proofDir = join(teamDir, "proof", commit);
+      mkdirSync(proofDir, { recursive: true });
+      const criterion = "The lookup page shows the result";
+      writeFileSync(join(proofDir, "journey.webm"), Buffer.from([0x1a, 0x45, 0xdf, 0xa3, ...Buffer.alloc(120, 2)]));
+      writeFileSync(join(proofDir, "ac1-desktop.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...Buffer.alloc(120, 1)]));
+      writeFileSync(join(proofDir, "ac1-390.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...Buffer.alloc(120, 1)]));
+      writeFileSync(join(proofDir, "ac1-trace.zip"), Buffer.from([0x50, 0x4b, 0x03, 0x04, ...Buffer.alloc(120, 3)]));
+      writeFileSync(join(proofDir, "manifest.json"), JSON.stringify({
+        commit,
+        commits: {},
+        criteria: [criterion],
+        recording: "journey.webm",
+        shots: [{ criterion, journey: "tests/lookup.spec.ts", passed: true, desktop: "ac1-desktop.png", mobile: "ac1-390.png", trace: "ac1-trace.zip" }],
+        files: {},
+      }));
+      writeFileSync(join(teamDir, "proof", "task-" + taskId + ".json"), JSON.stringify({ commit, criteria: [criterion] }));
       const repo = deployed
         ? { name: "shop", repo: "example/shop", defaultBranch: "main", deployUrl: "https://shop.example.com" }
         : { name: "shop", repo: "example/shop", defaultBranch: "main" };

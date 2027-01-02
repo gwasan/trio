@@ -1,17 +1,32 @@
+import { classifyGateFailure, failureSignature, premiseReport, repeatedApproach, type GateFailureClass } from "./premise.ts";
+import { COST_CAP_MESSAGE, costCapReached, setCostPhase } from "./cost-control.ts";
+import { loopHealthTeamDir, recordLoopHealthAttempt } from "./loop-health.ts";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { tmpdir } from "node:os";
 
 import { parse } from "yaml";
 
 import type { BuilderDriver, BuilderRunInput, BuilderRunResult } from "./builder-driver.ts";
+import { inLoopGatePlugin } from "./in-loop-gate-plugin.ts";
+import { paidAttemptLaunchFromEnvironment } from "./model-policy.ts";
 import { toolLoopDriver } from "./tool-loop-driver.ts";
 
 export const OPENCODE_ATTEMPT_TIMEOUT_MS = 600_000;
 export const OPENCODE_OUTPUT_CAP = 32_000;
 const MAX_GATE_ATTEMPTS = 3;
 export const OPENCODE_EXIT_GRACE_MS = 250;
+const OPENCODE_PLUGIN_DIR = "/opt/opencode-plugin";
+
+function seedOpencodePlugin(configDir: string): void {
+  const source = (process.env.TRIO_OPENCODE_PLUGIN_DIR ?? OPENCODE_PLUGIN_DIR).trim() || OPENCODE_PLUGIN_DIR;
+  if (!existsSync(join(source, "node_modules", "@opencode-ai", "plugin"))) return;
+  for (const dest of [configDir, join(configDir, "xdg", "opencode")]) {
+    mkdirSync(dest, { recursive: true });
+    cpSync(source, dest, { recursive: true, verbatimSymlinks: true });
+  }
+}
 
 export type BuilderDriverName = "tool-loop" | "opencode";
 
@@ -59,10 +74,21 @@ export function resolveBuilderDriver(
   return installed ? "opencode" : "tool-loop";
 }
 
+function bareOpencodeModel(id: string): string {
+  return id.replace(/^amazon-bedrock\//, "").replace(/^trio-openai\//, "");
+}
+
 export function opencodeModel(env: NodeJS.ProcessEnv = process.env): string {
+  const launch = paidAttemptLaunchFromEnvironment(env);
+  const selected = launch !== undefined && launch.allowed ? launch.model : "";
   const override = (env.TRIO_OPENCODE_MODEL ?? "").trim();
-  if (override !== "") return override;
-  const model = (env.TRIO_MODEL ?? "").split(",")[0]?.trim() ?? "";
+  if (override !== "") {
+    if (selected !== "" && bareOpencodeModel(override) !== selected) {
+      throw new Error("Fix: TRIO_OPENCODE_MODEL must be the policy-selected model " + selected + ".");
+    }
+    return override;
+  }
+  const model = selected !== "" ? selected : ((env.TRIO_MODEL ?? "").split(",")[0]?.trim() ?? "");
   const provider = (env.TRIO_PROVIDER ?? "").trim();
   if (provider === "openai-compatible" || provider === "litellm" || provider === "portkey") {
     return model.includes("/") ? model : `trio-openai/${model}`;
@@ -260,6 +286,13 @@ async function credentialsFromInstanceMetadata(env: NodeJS.ProcessEnv): Promise<
 export async function opencodeChildEnv(env: NodeJS.ProcessEnv): Promise<NodeJS.ProcessEnv> {
   const childEnv: NodeJS.ProcessEnv = { ...env };
   delete childEnv.PORT;
+  childEnv.TURBO_CONCURRENCY = childEnv.TURBO_CONCURRENCY || "2";
+  childEnv.VITEST_MAX_WORKERS = childEnv.VITEST_MAX_WORKERS || "2";
+  childEnv.VITEST_MIN_WORKERS = childEnv.VITEST_MIN_WORKERS || "1";
+  const nodeOptions = childEnv.NODE_OPTIONS ?? "";
+  if (!nodeOptions.includes("max-old-space-size")) {
+    childEnv.NODE_OPTIONS = (nodeOptions + " --max-old-space-size=1536").trim();
+  }
   if (!opencodeNeedsRoleCredentials(childEnv)) return childEnv;
   const credentials = (await credentialsFromContainerEndpoint(childEnv)) ?? (await credentialsFromInstanceMetadata(childEnv));
   if (credentials === undefined) return childEnv;
@@ -275,6 +308,7 @@ export type OpencodeRunResult = {
   readonly ok: boolean;
   readonly output: string;
   readonly timedOut: boolean;
+  readonly capReached?: boolean;
 };
 
 export async function runOpencode(input: {
@@ -289,8 +323,13 @@ export async function runOpencode(input: {
   const timeoutMs = input.timeoutMs ?? OPENCODE_ATTEMPT_TIMEOUT_MS;
   const configDir = mkdtempSync(join(tmpdir(), "trio-opencode-"));
   const configPath = join(configDir, "opencode.json");
-  writeFileSync(configPath, JSON.stringify(opencodeConfig(input.env ?? process.env)));
-  const args = ["run", "--auto", "--pure", "--dir", input.worktree, "--model", opencodeModel(env)];
+  const config = opencodeConfig(input.env ?? process.env);
+  const pluginPath = join(configDir, "trio-in-loop-gate.mjs");
+  writeFileSync(pluginPath, inLoopGatePlugin());
+  config.plugin = [pluginPath];
+  writeFileSync(configPath, JSON.stringify(config));
+  seedOpencodePlugin(configDir);
+  const args = ["run", "--auto", "--dir", input.worktree, "--model", opencodeModel(env)];
   if (input.continuation) args.push("--continue");
   args.push(input.prompt);
   return new Promise((resolvePromise) => {
@@ -299,6 +338,9 @@ export async function runOpencode(input: {
       env: {
         ...env,
         OPENCODE_CONFIG: configPath,
+        OPENCODE_CONFIG_DIR: configDir,
+        XDG_CONFIG_HOME: join(configDir, "xdg"),
+        OPENCODE_DISABLE_PROJECT_CONFIG: "1",
         OPENCODE_DISABLE_AUTOUPDATE: "1",
       },
       detached: process.platform !== "win32",
@@ -324,6 +366,14 @@ export async function runOpencode(input: {
         child.kill("SIGKILL");
       }
     };
+    let capReached = false;
+    const capTimer = setInterval(() => {
+      if (!capReached && costCapReached()) {
+        capReached = true;
+        setCostPhase("evaluating", input.worktree);
+        stop();
+      }
+    }, 200);
     const timer = setTimeout(() => {
       timedOut = true;
       stop();
@@ -333,12 +383,13 @@ export async function runOpencode(input: {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      clearInterval(capTimer);
       stop();
       terminateWorktreeProcesses(input.worktree);
       rmSync(configDir, { recursive: true, force: true });
       child.stdout?.destroy();
       child.stderr?.destroy();
-      resolvePromise({ ok, output: `${output}${extra}`.trim(), timedOut });
+      resolvePromise({ ...(capReached ? { capReached: true } : {}), ok, output: `${output}${extra}`.trim(), timedOut });
     };
     const settleAfterExit = (code: number | null): void => {
       setTimeout(() => finish(code === 0 && !timedOut, timedOut ? `\nFix: OpenCode was killed after ${Math.round(timeoutMs / 1000)} seconds.` : ""), OPENCODE_EXIT_GRACE_MS);
@@ -370,29 +421,69 @@ export function createOpencodeDriver(
       const notes: string[] = ["Builder driver: opencode"];
       let lastFailure = "Fix: the builder did not run.";
       let started = false;
+      let previousClass: { failureClass: GateFailureClass; signature: string } | undefined;
+      let lastFeedback = false;
+      let feedbackCount = 0;
       for (let attempt = 1; attempt <= maxGateAttempts; attempt += 1) {
+        if (costCapReached()) {
+          if (started) return { ok: false, attempts: attempt - 1, notes, lastFailure: COST_CAP_MESSAGE + "\n" + lastFailure, toolTurns: attempt - 1 };
+          const gate = await input.evaluateGates(attempt);
+          const healthDir = loopHealthTeamDir(input.worktree, process.env.TRIO_TEAM_DIR);
+          if (healthDir !== undefined) {
+            recordLoopHealthAttempt({
+              teamDir: healthDir,
+              attempt,
+              gateOk: false,
+              aborted: true,
+              output: gate.ok ? COST_CAP_MESSAGE : COST_CAP_MESSAGE + "\n" + gate.output,
+            });
+          }
+          return { ok: gate.ok, attempts: 0, notes, lastFailure: gate.ok ? "" : COST_CAP_MESSAGE + "\n" + gate.output, toolTurns: 0 };
+        }
+        setCostPhase("builder", input.worktree);
         const prompt =
-          attempt === 1 || !started
+          !started
             ? `${input.system}\n\n${input.brief}`
-            : `The deterministic gates failed. Read the raw failure output below, inspect the relevant files, and fix the cause.\n\n${lastFailure}`;
+            : lastFeedback
+              ? lastFailure
+              : `The deterministic gates failed. Read the raw failure output below, inspect the relevant files, and fix the cause.\n\n${lastFailure}`;
         const result = await runner({
           binary: executable,
           worktree: input.worktree,
           prompt,
           continuation: started,
         });
+        setCostPhase("evaluating", input.worktree);
         started = true;
-        if (!result.ok) notes.push(`OpenCode attempt ${attempt}/${maxGateAttempts} exited with an error: ${result.output.slice(-1500)}`);
+        if (result.capReached) notes.push(COST_CAP_MESSAGE);
+        else if (!result.ok) notes.push(`OpenCode attempt ${attempt}/${maxGateAttempts} exited with an error: ${result.output.slice(-1500)}`);
         const gate = await input.evaluateGates(attempt);
+        const healthDir = loopHealthTeamDir(input.worktree, process.env.TRIO_TEAM_DIR);
+        if (healthDir !== undefined) recordLoopHealthAttempt({ teamDir: healthDir, attempt, gateOk: gate.ok, aborted: result.capReached === true || result.timedOut === true, output: result.output });
         if (gate.ok) {
           notes.push(`Attempt ${attempt}/${maxGateAttempts} succeeded.`);
           return { ok: true, attempts: attempt, notes, lastFailure: "", toolTurns: attempt };
         }
         lastFailure = gate.output;
-        notes.push(`Attempt ${attempt}/${maxGateAttempts} failed: ${gate.output.slice(0, 2500)}`);
+        lastFeedback = gate.feedback === true;
+        notes.push(lastFeedback ? `Attempt ${attempt}/${maxGateAttempts} was refused before delivery: ${gate.output.slice(0, 2500)}` : `Attempt ${attempt}/${maxGateAttempts} failed: ${gate.output.slice(0, 2500)}`);
         if (gate.stop === true) {
           return { ok: false, attempts: attempt, notes, lastFailure, toolTurns: attempt };
         }
+        if (lastFeedback) {
+          feedbackCount += 1;
+          if (feedbackCount > 3) return { ok: false, attempts: attempt, notes, lastFailure, toolTurns: attempt };
+          attempt -= 1;
+          continue;
+        }
+        const failureClass = classifyGateFailure(gate.output);
+        const current = { failureClass, signature: failureSignature(gate.output) };
+        if (repeatedApproach(previousClass, current)) {
+          const report = premiseReport(failureClass, gate.output);
+          notes.push(report);
+          return { ok: false, attempts: attempt, notes, lastFailure: report + "\n" + lastFailure, toolTurns: attempt };
+        }
+        previousClass = current;
       }
       return { ok: false, attempts: maxGateAttempts, notes, lastFailure, toolTurns: maxGateAttempts };
     },

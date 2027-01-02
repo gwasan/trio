@@ -1,3 +1,6 @@
+import { classifyGateFailure, failureSignature, premiseReport, repeatedApproach, type GateFailureClass } from "./premise.ts";
+import { COST_CAP_MESSAGE, costCapReached, setCostPhase } from "./cost-control.ts";
+import { loopHealthTeamDir, recordLoopHealthAttempt } from "./loop-health.ts";
 import { spawn } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -407,8 +410,21 @@ export const toolLoopDriver: BuilderDriver = {
     const notes: string[] = ["Builder driver: tool-loop"];
     let lastFailure = "Fix: the builder did not run.";
     let toolTurns = 0;
+    let previousClass: { failureClass: GateFailureClass; signature: string } | undefined;
+    let feedbackCount = 0;
     for (let attempt = 1; attempt <= maxGateAttempts; attempt += 1) {
+      if (attempt > 1 && costCapReached()) {
+        const cappedDir = loopHealthTeamDir(input.worktree, process.env.TRIO_TEAM_DIR);
+        if (cappedDir !== undefined) recordLoopHealthAttempt({ teamDir: cappedDir, attempt, gateOk: false, aborted: true, output: COST_CAP_MESSAGE });
+        return { ok: false, attempts: attempt - 1, notes, lastFailure: COST_CAP_MESSAGE + "\n" + lastFailure, toolTurns };
+      }
+      setCostPhase("builder", input.worktree);
+      let capped = false;
       for (let turn = 1; turn <= maxToolTurns; turn += 1) {
+        if (costCapReached()) {
+          capped = true;
+          break;
+        }
         const response = await input.converse({
           system: input.system,
           messages,
@@ -427,16 +443,35 @@ export const toolLoopDriver: BuilderDriver = {
         for (const call of response.toolCalls) results.push(await executeTool(input.worktree, call));
         messages.push({ role: "user", toolResults: results });
       }
+      setCostPhase("evaluating", input.worktree);
       const gate = await input.evaluateGates(attempt);
+      const healthDir = loopHealthTeamDir(input.worktree, process.env.TRIO_TEAM_DIR);
+      if (healthDir !== undefined) recordLoopHealthAttempt({ teamDir: healthDir, attempt, gateOk: gate.ok, aborted: capped || costCapReached(), output: capped || costCapReached() ? COST_CAP_MESSAGE + "\n" + gate.output : gate.output });
       if (gate.ok) {
         notes.push(`Attempt ${attempt}/${maxGateAttempts} succeeded.`);
         return { ok: true, attempts: attempt, notes, lastFailure: "", toolTurns };
       }
       lastFailure = gate.output;
+      if (gate.feedback === true) {
+        notes.push("Delivery refused before the gate: " + gate.output);
+        feedbackCount += 1;
+        if (gate.stop === true || feedbackCount > 3) return { ok: false, attempts: attempt, notes, lastFailure, toolTurns };
+        messages.push({ role: "user", text: gate.output });
+        attempt -= 1;
+        continue;
+      }
       notes.push(`Attempt ${attempt}/${maxGateAttempts} failed: ${gate.output.slice(0, 2500)}`);
       if (gate.stop === true) {
         return { ok: false, attempts: attempt, notes, lastFailure, toolTurns };
       }
+      const failureClass = classifyGateFailure(gate.output);
+        const current = { failureClass, signature: failureSignature(gate.output) };
+      if (repeatedApproach(previousClass, current)) {
+        const report = premiseReport(failureClass, gate.output);
+        notes.push(report);
+        return { ok: false, attempts: attempt, notes, lastFailure: report + "\n" + lastFailure, toolTurns };
+      }
+      previousClass = current;
       if (attempt < maxGateAttempts) {
         messages.push({
           role: "user",

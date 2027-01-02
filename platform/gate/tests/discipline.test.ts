@@ -495,9 +495,11 @@ test("the test runner main rejects a raised retry and does not need a manifest",
   const dir = createTempDir("trio-main-");
   try {
     mkdirSync(join(dir, "platform/gate/src"), { recursive: true });
-    for (const file of ["run-tests.ts", "gate-test-reporter.ts", "exit-hook.ts", "temp-dir.ts", "is-main.ts", "repo-root.ts", "pr-diff.ts", "scan-roots.ts", "select-tests.ts", "stack-profile.ts", "stack-adapters.ts", "pnpm-store.ts", "test-shard.ts"]) {
+    for (const file of ["run-tests.ts", "gate-test-reporter.ts", "exit-hook.ts", "temp-dir.ts", "is-main.ts", "repo-root.ts", "pr-diff.ts", "scan-roots.ts", "select-tests.ts", "stack-profile.ts", "stack-adapters.ts", "pnpm-store.ts", "test-shard.ts", "runner-toolchain-load.ts"]) {
       copyFileSync(join(root, "platform/gate/src", file), join(dir, "platform/gate/src", file));
     }
+    mkdirSync(join(dir, "config"), { recursive: true });
+    copyFileSync(join(root, "config/runner-toolchain.json"), join(dir, "config/runner-toolchain.json"));
     writeFileSync(join(dir, "pnpm-workspace.yaml"), "packages: []\n");
     symlinkSync(join(root, "node_modules"), join(dir, "node_modules"), "dir");
     mkdirSync(join(dir, "apps/payments/api/tests/nested"), { recursive: true });
@@ -529,9 +531,11 @@ test("the test runner main rejects a spec it does not run", () => {
   const dir = createTempDir("trio-unrun-");
   try {
     mkdirSync(join(dir, "platform/gate/src"), { recursive: true });
-    for (const file of ["run-tests.ts", "gate-test-reporter.ts", "exit-hook.ts", "temp-dir.ts", "is-main.ts", "repo-root.ts", "pr-diff.ts", "scan-roots.ts", "select-tests.ts", "stack-profile.ts", "stack-adapters.ts", "pnpm-store.ts", "test-shard.ts"]) {
+    for (const file of ["run-tests.ts", "gate-test-reporter.ts", "exit-hook.ts", "temp-dir.ts", "is-main.ts", "repo-root.ts", "pr-diff.ts", "scan-roots.ts", "select-tests.ts", "stack-profile.ts", "stack-adapters.ts", "pnpm-store.ts", "test-shard.ts", "runner-toolchain-load.ts"]) {
       copyFileSync(join(root, "platform/gate/src", file), join(dir, "platform/gate/src", file));
     }
+    mkdirSync(join(dir, "config"), { recursive: true });
+    copyFileSync(join(root, "config/runner-toolchain.json"), join(dir, "config/runner-toolchain.json"));
     writeFileSync(join(dir, "pnpm-workspace.yaml"), "packages: []\n");
     symlinkSync(join(root, "node_modules"), join(dir, "node_modules"), "dir");
     mkdirSync(join(dir, "apps/payments/api/tests"), { recursive: true });

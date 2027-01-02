@@ -154,6 +154,9 @@ async function unlock(context: BrowserContext, root: string, path: string): Prom
   await page.getByLabel("Password").fill(passwordFor(root, team));
   await page.getByRole("button", { name: "Open" }).click();
   await heading.waitFor({ state: "hidden", timeout: 5_000 });
+  await page.getByRole("heading", { name: `${team} workspace` }).waitFor({ timeout: 10_000 });
+  const preview = page.locator("button.screen-open").filter({ visible: true });
+  if ((await preview.count()) > 0) await preview.first().click();
 }
 
 function stepCall(checkId: string, call: McpCall): McpCall {

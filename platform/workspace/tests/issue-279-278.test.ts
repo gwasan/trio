@@ -13,6 +13,7 @@ import { handleChat, handleSelect } from "../src/engine.ts";
 import { attachProductGate } from "../src/product-gate.ts";
 import { optionCardSchema } from "../src/schema.ts";
 import { prepareSiblingContracts } from "../src/sibling-contracts.ts";
+import { linkBrowserCheckers } from "./fixture-browser-checkers.ts";
 
 function git(cwd: string, ...args: string[]): string {
   const identity = ["-c", "user.name=seed", "-c", "user.email=seed@localhost"];
@@ -35,6 +36,7 @@ function seedProduct(dir: string): void {
   write(dir, "tests/health.test.js", healthTest);
   write(dir, "Dockerfile", dockerfile);
   attachProductGate(dir);
+  linkBrowserCheckers(dir);
   git(dir, "init", "-b", "main");
   git(dir, "add", "-A");
   git(dir, "commit", "-q", "-m", "seed");
@@ -288,6 +290,7 @@ function workspacePair(kind: "match" | "flat" | "array" | "rename" | "list"): { 
   write(web, "tests/home.test.js", healthTest);
   write(web, "Dockerfile", dockerfile);
   attachProductGate(web, "node");
+  linkBrowserCheckers(web);
   git(web, "init", "-b", "main");
   git(web, "add", "-A");
   git(web, "commit", "-q", "-m", "seed");
@@ -348,6 +351,7 @@ function backendPair(kind: "match" | "flat" | "rename"): { root: string; web: st
   write(pair.api, "Dockerfile", dockerfile);
   write(pair.api, "openapi.json", JSON.stringify(doc, null, 2) + "\n");
   attachProductGate(pair.api, "node");
+  linkBrowserCheckers(pair.api);
   git(pair.api, "init", "-b", "main");
   git(pair.api, "add", "-A");
   git(pair.api, "commit", "-q", "-m", "seed");

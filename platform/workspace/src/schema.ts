@@ -73,6 +73,7 @@ export const visualBlockSchema = z
       "status",
       "plan",
       "qa-evidence",
+      "proof",
       "spend",
       "flow-preview",
       "option-card",

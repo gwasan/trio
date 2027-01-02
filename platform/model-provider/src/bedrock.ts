@@ -1,3 +1,4 @@
+import { COST_CAP_MESSAGE, costCapReached } from "./cost-budget.ts";
 import { bedrockToolUseName, converseDetailed, converseTools, credentialsFromDefaultChain } from "../../../template/app/deploy/bedrock.mjs";
 
 import type {
@@ -56,6 +57,7 @@ export function createBedrockProvider(settings: BedrockSettings): ModelProvider 
     const fetchImpl = settings.fetchImpl ?? fetch;
     const credentials = settings.credentials ?? (await credentialsFromDefaultChain(fetchImpl));
     const send = async (maxTokens: number | undefined): Promise<ModelCompletion> => {
+    if (costCapReached()) throw new Error(COST_CAP_MESSAGE);
       const completion = (await converseDetailed({
         region: settings.region,
         modelId: settings.modelId,
@@ -86,6 +88,7 @@ export function createBedrockProvider(settings: BedrockSettings): ModelProvider 
     const fetchImpl = settings.fetchImpl ?? fetch;
     const credentials = settings.credentials ?? (await credentialsFromDefaultChain(fetchImpl));
     const send = async (maxTokens: number | undefined): Promise<ToolConversationResponse> => {
+    if (costCapReached()) throw new Error(COST_CAP_MESSAGE);
       const completion = (await converseTools({
         region: settings.region,
         modelId: settings.modelId,

@@ -1,12 +1,15 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, globSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, globSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { z } from "zod";
 
 import type { ModelProvider } from "../../model-provider/src/index.ts";
+import { browserCheckerLinkRoots, browserCheckersFor, checkerPresent, productCheckerInstalled, resolvedCheckerSourceRoot } from "./browser-checker-link.ts";
 import { resolveStackAdapter } from "./adapters/index.ts";
+import { deployableApps, ensureTurborepoTestSetup, isTurboAppsMonorepo, monorepoDockerfileProblems } from "./monorepo-apps.ts";
+import { ensurePlaywrightLintRules, preRunProductGate } from "./scaffold-prepare.ts";
+import { browserAppsInScope } from "./journey-match.ts";
 import { loadProductPolicyFile } from "./policy.ts";
 import {
   attachProductGate,
@@ -21,6 +24,10 @@ import {
 } from "./product-gate.ts";
 import { formatCharterContext, loadResolvedCharter, writeCharterSnapshot } from "./charter.ts";
 import { supportsToolCalling, type GateEvaluation } from "./builder-driver.ts";
+import { deliveryStampProblem } from "./gate-stamp.ts";
+import { loopHealthTeamDir, readLoopHealthRecords, recordLoopHealthAttempt } from "./loop-health.ts";
+import { COST_CAP_MESSAGE, costCapReached, setCostPhase } from "./cost-control.ts";
+import { paidAttemptLaunchFromEnvironment } from "./model-policy.ts";
 import { resolveBuilderDriver, selectBuilderDriver } from "./opencode-driver.ts";
 import { emptyDeliveryProblems, extractFrontendCalls, isDeliveryMetadataPath, prepareSiblingContracts, siblingContractProblems } from "./sibling-contracts.ts";
 import { crossTeamDependencies, loadTeamScope, UnownedRouteError, ownershipDependencies, recordDependencies, siblingScopeRoots, type CrossTeamDependency } from "./cross-team-dependency.ts";
@@ -527,7 +534,13 @@ export function generationContext(root: string): string {
 }
 
 function dockerfileValid(root: string, dockerfilePath: string): boolean {
+  if (deployableApps(root).length > 0) return monorepoDockerfileProblems(root, productDockerfileProblems).length === 0;
   return productDockerfileProblems(root, dockerfilePath).length === 0;
+}
+
+function productDockerProblems(root: string, dockerfilePath: string): string[] {
+  if (deployableApps(root).length > 0) return monorepoDockerfileProblems(root, productDockerfileProblems);
+  return productDockerfileProblems(root, dockerfilePath);
 }
 
 export function isAutomatedTestPath(file: string): boolean {
@@ -729,15 +742,7 @@ function packageJsonNeedsInstall(root: string): boolean {
 function childEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = productCheckEnv({ ...process.env });
   delete env.NODE_ENV;
-  let dir = dirname(fileURLToPath(import.meta.url));
-  while (dir !== dirname(dir)) {
-    const modules = join(dir, "node_modules");
-    if (existsSync(join(modules, "playwright")) && existsSync(join(modules, "axe-core"))) {
-      env.NODE_PATH = env.NODE_PATH === undefined || env.NODE_PATH === "" ? modules : env.NODE_PATH + ":" + modules;
-      break;
-    }
-    dir = dirname(dir);
-  }
+  delete env.NODE_PATH;
   return env;
 }
 
@@ -762,7 +767,46 @@ function dropStrayNpmLock(root: string, originallyPresent: boolean): void {
   if (existsSync(lock)) unlinkSync(lock);
 }
 
+function resolvesInside(root: string, entry: string): boolean {
+  try {
+    const resolved = realpathSync(entry);
+    const base = realpathSync(root);
+    return resolved === base || resolved.startsWith(base + "/");
+  } catch {
+    return false;
+  }
+}
+
+function removeExternalModuleSymlinks(root: string): void {
+  const modules = join(root, "node_modules");
+  if (!existsSync(modules)) return;
+  const removeIfExternal = (entry: string): void => {
+    try {
+      if (!lstatSync(entry).isSymbolicLink() || resolvesInside(root, entry)) return;
+      unlinkSync(entry);
+    } catch {
+      return;
+    }
+  };
+  for (const name of readdirSync(modules)) {
+    const entry = join(modules, name);
+    let stat;
+    try {
+      stat = lstatSync(entry);
+    } catch {
+      continue;
+    }
+    if (stat.isSymbolicLink()) {
+      removeIfExternal(entry);
+      continue;
+    }
+    if (!name.startsWith("@") || !stat.isDirectory()) continue;
+    for (const child of readdirSync(entry)) removeIfExternal(join(entry, child));
+  }
+}
+
 function installDependencies(root: string): { ok: boolean; out: string } {
+  removeExternalModuleSymlinks(root);
   const hadNpmLock = existsSync(join(root, "package-lock.json"));
   const bin = packageManagerBin(root);
   const args = bin === "pnpm" ? ["install", "--prod=false"] : ["install", "--include=dev", "--no-audit", "--no-fund"];
@@ -773,6 +817,7 @@ function installDependencies(root: string): { ok: boolean; out: string } {
     env: { ...childEnv(), NODE_ENV: "development" },
   });
   dropStrayNpmLock(root, hadNpmLock);
+  if (result.status === 0) linkPortalBrowserCheckers(root);
   const out = `${result.stdout ?? ""}${result.stderr ?? ""}`.trim();
   return { ok: result.status === 0, out: out === "" ? `exit ${result.status ?? "missing"}` : out };
 }
@@ -811,7 +856,7 @@ export function repairExternalBinSymlinks(root: string): number {
         if (idx < 0) continue;
         const suffix = absolute.slice(idx + marker.length);
         const local = join(modules, suffix);
-        if (!existsSync(local)) continue;
+        if (local === entry || !existsSync(local)) continue;
         let link = relative(dir, local);
         if (link === "") continue;
         if (!link.startsWith(".")) link = `./${link}`;
@@ -1367,6 +1412,20 @@ function appRouterDocumentProblems(
   return problems;
 }
 
+export function linkPortalBrowserCheckers(root: string, sourceRoot = resolvedCheckerSourceRoot()): void {
+  const resolved = resolvedCheckerSourceRoot(sourceRoot);
+  if (!checkerPresent(resolved, "playwright") && !checkerPresent(resolved, "@playwright/test")) return;
+  for (const linkRoot of browserCheckerLinkRoots(root)) {
+    for (const name of browserCheckersFor(linkRoot, root)) {
+      if (!checkerPresent(resolved, name) || productCheckerInstalled(linkRoot, name)) continue;
+      const source = join(resolved, ...name.split("/"));
+      const target = join(linkRoot, "node_modules", ...name.split("/"));
+      mkdirSync(dirname(target), { recursive: true });
+      cpSync(source, target, { recursive: true, dereference: true });
+    }
+  }
+}
+
 function rememberOriginal(root: string, path: string, originals: Map<string, string | undefined>): void {
   if (originals.has(path)) return;
   const full = join(root, path);
@@ -1867,6 +1926,17 @@ export async function verifyGeneratedProduct(input: {
   readonly issues?: string;
   readonly team?: string;
 }): Promise<{ ok: boolean; out: string }> {
+  if (existsSync(join(input.root, "pnpm-lock.yaml")) && existsSync(join(input.root, "pnpm-workspace.yaml"))) {
+    const locked = spawnSync("pnpm", ["install", "--lockfile-only", "--ignore-scripts"], {
+      cwd: input.root,
+      encoding: "utf8",
+      timeout: 300_000,
+      env: { ...process.env, COREPACK_ENABLE_DOWNLOAD_PROMPT: "0" },
+    });
+    if (locked.status !== 0) {
+      return { ok: false, out: "Fix: could not write pnpm-lock.yaml with pnpm install --lockfile-only. " + String(locked.stdout ?? "") + String(locked.stderr ?? "") + (locked.error ? locked.error.message : "") };
+    }
+  }
   const booted = await bootProductHttp(input.root);
   if (!booted.ok) return booted;
   const missing = missingRequestedHexColours(input.root, input.title);
@@ -1893,7 +1963,7 @@ ${suite.out}` };
       input.root,
       "npm run gate",
       undefined,
-      input.team === undefined || input.team === "" ? undefined : { TRIO_TEAM: input.team },
+      { TRIO_EVALUATOR: "1", ...(input.team === undefined || input.team === "" ? {} : { TRIO_TEAM: input.team }) },
     );
     if (!gated.ok) return { ok: false, out: gated.out };
   }
@@ -1918,6 +1988,25 @@ export function changedSinceSnapshot(root: string, before: ReadonlyMap<string, U
   }
   for (const path of before.keys()) {
     if (!after.has(path)) changed.add(path);
+  }
+  const ignored = spawnSync("git", ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"], {
+    cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024,
+  });
+  if (ignored.status === 0) {
+    for (const path of String(ignored.stdout).split(String.fromCharCode(0))) {
+      if (path !== "") changed.delete(path);
+    }
+    const missing = [...changed].filter((path) => !after.has(path));
+    if (missing.length > 0) {
+      const checked = spawnSync("git", ["check-ignore", "-z", "--stdin"], {
+        cwd: root, input: missing.join(String.fromCharCode(0)) + String.fromCharCode(0), encoding: "utf8", maxBuffer: 64 * 1024 * 1024,
+      });
+      if (checked.status === 0 || checked.status === 1) {
+        for (const path of String(checked.stdout).split(String.fromCharCode(0))) {
+          if (path !== "") changed.delete(path);
+        }
+      }
+    }
   }
   return [...changed].sort();
 }
@@ -1961,10 +2050,14 @@ async function generateProductWithToolLoop(input: {
   readonly provider: ModelProvider;
   readonly issues?: string;
   readonly dataDir?: string;
+  readonly teamDir?: string;
   readonly stack?: string;
   readonly contracts?: string;
   readonly pathOwnership?: PathOwnershipConfig | null;
+  readonly refactorOnly?: boolean;
 }, driverName: "tool-loop" | "opencode" = "tool-loop"): Promise<GenerateResult> {
+  const preRun = await refuseFailedBaseline(input.checkout);
+  if (preRun !== undefined) return preRun;
   const converse = input.provider.converseTools;
   if (converse === undefined && driverName !== "opencode") {
     throw new Error("Fix: the configured model provider does not support native tool calling.");
@@ -2005,6 +2098,10 @@ async function generateProductWithToolLoop(input: {
   }
   const ownershipContext = input.pathOwnership ? pathOwnershipReadOnlyContext(input.checkout, input.pathOwnership) : "";
   const siblingContracts = [prepareSiblingContracts(input.checkout, input.dataDir), ownershipContext].filter((part) => part !== "").join("\n\n");
+  const adapter = resolveStackAdapter(input.stack, input.checkout);
+  for (const file of attachProductGate(input.checkout, charterHints, adapter.id)) written.add(file);
+  linkPortalBrowserCheckers(input.checkout);
+  ensureNodeModulesIgnored(input.checkout);
   const baseline = checkoutFileSnapshot(input.checkout);
   const teamScope = loadTeamScope(input.team, [input.checkout, ...siblingScopeRoots(input.checkout, input.dataDir)], input.pathOwnership);
   const observedCalls: Call[] = [];
@@ -2038,7 +2135,34 @@ async function generateProductWithToolLoop(input: {
   };
 
   const requestedPaths = requestedFilePaths([input.title, input.plan ?? ""].join("\n"));
-  const adapter = resolveStackAdapter(input.stack, input.checkout);
+  if (existsSync(join(input.checkout, "scripts/trio-product-gate.mjs"))) {
+    const currentGate: [string, string][] = [
+      ["scripts/trio-product-gate.mjs", productGateScript(adapter.id)],
+      [".github/workflows/trio-product-gate.yml", workflowText(loadProductPolicyFile(input.checkout).qualityTools)],
+    ];
+    for (const [path, content] of currentGate) {
+      const target = join(input.checkout, path);
+      if (existsSync(target) && readFileSync(target, "utf8") !== content) {
+        rememberOriginal(input.checkout, path, originals);
+        writeFileSync(target, content);
+        baseline.set(path, readFileSync(target));
+      }
+    }
+  }
+  const canEditLintConfig = input.pathOwnership === undefined || input.pathOwnership === null || pathOwnershipProblems(input.checkout, ["packages/eslint-config/next.js"], input.pathOwnership.team).length === 0;
+  if (canEditLintConfig && isTurboAppsMonorepo(input.checkout) && browserAppsInScope(input.checkout).length > 0) {
+    const lintDirs = existsSync(join(input.checkout, "packages")) ? readdirSync(join(input.checkout, "packages")) : [];
+    for (const name of lintDirs) {
+      for (const file of ["package.json", "base.js", "next.js"]) {
+        const path = "packages/" + name + "/" + file;
+        if (name.includes("eslint-config")) rememberOriginal(input.checkout, path, originals);
+      }
+    }
+    for (const path of ensurePlaywrightLintRules(input.checkout)) {
+      baseline.set(path, readFileSync(join(input.checkout, path)));
+    }
+  }
+
   const brief = [
     "You are the Trio Engineer. Implement the feature brief by editing files directly in the repository worktree with the provided tools. Do not reply with file contents or delimited file blocks.",
     driverName === "opencode"
@@ -2051,9 +2175,11 @@ async function generateProductWithToolLoop(input: {
       ? "Verify your work with your shell tools inside the repository worktree, for example npm run build, npm test, or a targeted typecheck or test command, and fix any failure it reports."
       : "Verify your work with run_command, for example npm run build, npm test, or a targeted typecheck or test command, and fix any failure it reports.",
     "When the implementation is complete and verified, stop calling tools and reply with a short summary.",
+    "Delivery requires a passing pnpm run gate on the exact tree you finish with. Run pnpm run gate before you stop. If it fails, fix the reported cause and run pnpm run gate again. Trio refuses to open a delivery unless that passing run stamped this exact tree.",
     "Write ZERO code comments (no `//` or `/* */`) unless a comment contains an external `http://` or `https://` URL for an upstream bug.",
     "Write real runtime automated tests that exercise behaviour. Start the app or import its modules, send requests, and assert responses.",
     "Never overwrite scripts/trio-product-gate.mjs or .github/workflows/trio-gate.yml.",
+    "Never run git commit --amend, git rebase, or git reset on existing commits; leave edits in the working tree or create a new commit.",
     dependencyRule,
     ...(driverName === "opencode" ? OPENCODE_BUILDER_RULES : []),
     `Team: ${input.team}`,
@@ -2073,6 +2199,10 @@ async function generateProductWithToolLoop(input: {
     .filter((line) => line !== "")
     .join("\n\n");
   const evaluateGates = async (): Promise<GateEvaluation> => {
+    setCostPhase("evaluating", input.checkout);
+    return evaluateCurrentTree();
+  };
+  const evaluateCurrentTree = async (): Promise<GateEvaluation> => {
     const changedNow = changedSinceSnapshot(input.checkout, baseline);
     const emptyProblems = emptyDeliveryProblems(input.checkout);
     const contractProblems = [...siblingContractProblems(input.checkout), ...pathOwnershipProblems(input.checkout, undefined, input.team)];
@@ -2089,6 +2219,9 @@ async function generateProductWithToolLoop(input: {
     if (emptyProblems.length > 0 || contractProblems.length > 0) {
       return { ok: false, output: [...emptyProblems, ...contractProblems].join("\n") };
     }
+    const stampProblem = deliveryStampProblem(input.checkout);
+    if (stampProblem !== undefined) return { ok: false, feedback: true, output: stampProblem };
+    ensureTurborepoTestSetup(input.checkout);
     for (const path of changedNow) written.add(path);
     const changedFiles = changedNow
       .filter((path) => existsSync(join(input.checkout, path)))
@@ -2114,14 +2247,14 @@ async function generateProductWithToolLoop(input: {
     const syntax = checkWrittenJavaScript(input.checkout, writtenNow);
     if (!syntax.ok) problems.push(`Fix: JavaScript syntax check failed.\n${capTestFailure(syntax.out, TEST_FAILURE_CAP)}`);
     const dockerfilePath = existsSync(join(input.checkout, "Dockerfile")) ? "Dockerfile" : "Dockerfile";
-    const dockerProblems = productDockerfileProblems(input.checkout, dockerfilePath);
+    const dockerProblems = productDockerProblems(input.checkout, dockerfilePath);
     if (dockerProblems.length > 0 || !dockerfileValid(input.checkout, dockerfilePath)) {
       problems.push(dockerProblems[0] ?? `Fix: ${dockerfilePath} is missing or is not a valid Dockerfile.`);
     }
     if (!checkoutHasAutomatedTests(input.checkout, writtenNow)) {
       problems.push("Fix: add automated tests for the product.");
     }
-    if (changedNow.some((path) => isProductSourcePath(path)) && !changedNow.some((path) => isAutomatedTestPath(path))) {
+    if (process.env.TRIO_REFACTOR_ONLY !== "1" && changedNow.some((path) => isProductSourcePath(path)) && !changedNow.some((path) => isAutomatedTestPath(path))) {
       problems.push(
         "Fix: product source changed without adding or updating an automated test under tests/. Add or update a runtime automated test that covers the changed behaviour.",
       );
@@ -2167,7 +2300,19 @@ async function generateProductWithToolLoop(input: {
     return { ok: true, output: `${tested.out}\n${verified.out}` };
   };
   const driver = selectBuilderDriver(driverName);
+  const launch = paidAttemptLaunchFromEnvironment();
+  if (launch !== undefined && !launch.allowed) {
+    return failGeneration({ ok: false, unavailable: false, detail: launch.reason, summary: "", files: [], testOutput: "" });
+  }
+  const previousModelReason = process.env.TRIO_MODEL_REASON;
+  const previousModel = process.env.TRIO_MODEL;
+  if (launch !== undefined && launch.allowed) {
+    process.env.TRIO_MODEL = launch.model;
+    process.env.TRIO_MODEL_REASON = launch.reason;
+  }
+  const previousTeamDir = process.env.TRIO_TEAM_DIR;
   try {
+    if (input.teamDir !== undefined && input.teamDir !== "") process.env.TRIO_TEAM_DIR = input.teamDir;
     const result = await driver.run({
       worktree: input.checkout,
       system:
@@ -2176,12 +2321,20 @@ async function generateProductWithToolLoop(input: {
           : "You are a software builder working inside one repository worktree. Inspect files with list_files, read_file, and search_files, change them with write_file and edit_file, and verify with run_command. Never answer with delimited file blocks. Stay inside the worktree.",
       brief,
       converse: async (request) => {
+        if (costCapReached()) throw new Error(COST_CAP_MESSAGE);
         if (converse === undefined) throw new Error("Fix: the configured model provider does not support native tool calling.");
         return converse.call(input.provider, request);
       },
       evaluateGates,
     });
+    if (previousTeamDir === undefined) delete process.env.TRIO_TEAM_DIR;
+    else process.env.TRIO_TEAM_DIR = previousTeamDir;
+    if (previousModelReason === undefined) delete process.env.TRIO_MODEL_REASON;
+    else process.env.TRIO_MODEL_REASON = previousModelReason;
+    if (previousModel === undefined) delete process.env.TRIO_MODEL;
+    else process.env.TRIO_MODEL = previousModel;
     if (result.ok) {
+      setCostPhase("delivering", input.checkout);
       const files = [...written].sort();
       return {
         ok: true,
@@ -2201,7 +2354,18 @@ async function generateProductWithToolLoop(input: {
       testOutput: result.lastFailure,
     });
   } catch (error) {
+    if (previousTeamDir === undefined) delete process.env.TRIO_TEAM_DIR;
+    else process.env.TRIO_TEAM_DIR = previousTeamDir;
+    if (previousModelReason === undefined) delete process.env.TRIO_MODEL_REASON;
+    else process.env.TRIO_MODEL_REASON = previousModelReason;
+    if (previousModel === undefined) delete process.env.TRIO_MODEL;
+    else process.env.TRIO_MODEL = previousModel;
     const lastError = error instanceof Error ? error.message : "Fix: code generation failed.";
+    const healthDir = loopHealthTeamDir(input.checkout, input.teamDir);
+    if (healthDir !== undefined) {
+      const previous = readLoopHealthRecords(healthDir).at(-1)?.attempt ?? 0;
+      recordLoopHealthAttempt({ teamDir: healthDir, attempt: previous + 1, gateOk: false, aborted: true, output: lastError });
+    }
     if (credentialsUnavailable(error)) {
       return failGeneration({ ok: false, unavailable: true, detail: lastError, summary: "", files: [], testOutput: lastError });
     }
@@ -2216,7 +2380,32 @@ async function generateProductWithToolLoop(input: {
   }
 }
 
-export async function generateProduct(input: {
+
+async function refuseFailedBaseline(checkout: string): Promise<GenerateResult | undefined> {
+  const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: checkout, encoding: "utf8" });
+  const base = spawnSync("git", ["rev-parse", "origin/main"], { cwd: checkout, encoding: "utf8" });
+  const status = spawnSync("git", ["status", "--porcelain"], { cwd: checkout, encoding: "utf8" });
+  const untouched = head.status === 0 && base.status === 0 && String(head.stdout).trim() === String(base.stdout).trim() && String(status.stdout ?? "").trim() === "";
+  if (!untouched) return undefined;
+  const checked = await preRunProductGate(checkout);
+  if (checked.ok) return undefined;
+  const detail = "Fix: the untouched target repository failed the product gate before any builder turn.\n" + checked.findings.join("\n");
+  return { ok: false, unavailable: false, detail, summary: "", files: [], testOutput: detail };
+}
+
+export async function generateProduct(input: Parameters<typeof generateProductInner>[0]): Promise<GenerateResult> {
+  const previous = process.env.TRIO_REFACTOR_ONLY;
+  if (input.refactorOnly === true) process.env.TRIO_REFACTOR_ONLY = "1";
+  else delete process.env.TRIO_REFACTOR_ONLY;
+  try {
+    return await generateProductInner(input);
+  } finally {
+    if (previous === undefined) delete process.env.TRIO_REFACTOR_ONLY;
+    else process.env.TRIO_REFACTOR_ONLY = previous;
+  }
+}
+
+async function generateProductInner(input: {
   readonly checkout: string;
   readonly team: string;
   readonly title: string;
@@ -2225,9 +2414,11 @@ export async function generateProduct(input: {
   readonly provider: ModelProvider;
   readonly issues?: string;
   readonly dataDir?: string;
+  readonly teamDir?: string;
   readonly stack?: string;
   readonly contracts?: string;
   readonly pathOwnership?: PathOwnershipConfig | null;
+  readonly refactorOnly?: boolean;
 }): Promise<GenerateResult> {
   const driverName = resolveBuilderDriver({ roots: [input.checkout, input.dataDir] });
   if (driverName === "opencode" || (supportsToolCalling(input.provider) && driverName === "tool-loop")) {
@@ -2386,7 +2577,8 @@ export async function generateProduct(input: {
         repair = testRepairPrompt(syntax.out, failingFileContext(input.checkout, [{ path: syntax.file, content: "" }]), writtenFiles());
         continue;
       }
-      const dockerProblems = productDockerfileProblems(input.checkout, manifest.dockerfilePath);
+      ensureTurborepoTestSetup(input.checkout);
+      const dockerProblems = productDockerProblems(input.checkout, manifest.dockerfilePath);
       if (dockerProblems.length > 0 || !dockerfileValid(input.checkout, manifest.dockerfilePath)) {
         throw new Error(dockerProblems[0] ?? `Fix: ${manifest.dockerfilePath} is missing or is not a valid Dockerfile.`);
       }
@@ -2416,7 +2608,7 @@ export async function generateProduct(input: {
         repair = otherRepairPrompt(lastError, writtenFiles());
         continue;
       }
-      if (changedNow.some((path) => isProductSourcePath(path)) && !changedNow.some((path) => isAutomatedTestPath(path))) {
+      if (process.env.TRIO_REFACTOR_ONLY !== "1" && changedNow.some((path) => isProductSourcePath(path)) && !changedNow.some((path) => isAutomatedTestPath(path))) {
         lastError =
           "Fix: product source changed without adding or updating an automated test under tests/. Add or update a runtime automated test that covers the changed behaviour.";
         notes.push(`Attempt ${n}/${MAX_GENERATION_ATTEMPTS} failed: ${capTestFailure(lastError, TEST_FAILURE_CAP)}`);

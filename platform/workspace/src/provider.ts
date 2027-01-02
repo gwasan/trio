@@ -6,6 +6,7 @@ import {
   type ToolConversationRequest,
   type ToolConversationResponse,
 } from "../../model-provider/src/index.ts";
+import { paidAttemptLaunchFromEnvironment } from "./model-policy.ts";
 
 function bedrockRegion(): string {
   return process.env.AWS_REGION ?? process.env.AWS_DEFAULT_REGION ?? "";
@@ -95,6 +96,45 @@ function withModelFallback(providers: readonly ModelProvider[]): ModelProvider {
   };
 }
 
+function policySelectedModel(): string | undefined {
+  const launch = paidAttemptLaunchFromEnvironment();
+  if (launch === undefined) return undefined;
+  if (!launch.allowed) throw new Error(launch.reason);
+  return launch.model;
+}
+
+function withPolicyModel(base: ModelProvider, rebuild: (modelId: string) => ModelProvider): ModelProvider {
+  const current = (): ModelProvider => {
+    const selected = policySelectedModel();
+    return selected === undefined ? base : rebuild(selected);
+  };
+  return {
+    id: base.id,
+    get modelId() {
+      return policySelectedModel() ?? base.modelId;
+    },
+    async complete(request: ModelRequest): Promise<string> {
+      return current().complete(request);
+    },
+    async completeDetailed(request: ModelRequest): Promise<ModelCompletion> {
+      const provider = current();
+      if (provider.completeDetailed !== undefined) return provider.completeDetailed(request);
+      return { text: await provider.complete(request) };
+    },
+    ...(base.converseTools === undefined
+      ? {}
+      : {
+          async converseTools(request: ToolConversationRequest): Promise<ToolConversationResponse> {
+            const provider = current();
+            if (provider.converseTools === undefined) {
+              throw new Error("Fix: the configured model provider does not support native tool calling.");
+            }
+            return provider.converseTools(request);
+          },
+        }),
+  };
+}
+
 export function createWorkspaceProvider(preferredModel?: string): ModelProvider | undefined {
   const selected = process.env.TRIO_PROVIDER ?? "";
   if (selected === "openai-compatible" || selected === "litellm" || selected === "portkey") {
@@ -102,28 +142,33 @@ export function createWorkspaceProvider(preferredModel?: string): ModelProvider 
     const modelId = preferredModel ?? process.env.TRIO_MODEL ?? "";
     const apiKey = process.env.TRIO_API_KEY ?? "";
     if (baseUrl === "" || modelId === "" || apiKey === "") return undefined;
-    return createModelProvider({
-      provider: "openai-compatible",
-      settings: { baseUrl, modelId, apiKey },
-    });
+    return withPolicyModel(
+      createModelProvider({
+        provider: "openai-compatible",
+        settings: { baseUrl, modelId, apiKey },
+      }),
+      (selected) =>
+        createModelProvider({
+          provider: "openai-compatible",
+          settings: { baseUrl, modelId: selected, apiKey },
+        }),
+    );
   }
   if (wantsBedrock()) {
     const models = listedModels(preferredModel);
     const region = bedrockRegion();
     if (models.length === 0 || region === "") return undefined;
     const credentials = bedrockCredentials();
-    return withModelFallback(
-      models.map((modelId) =>
-        createModelProvider({
-          provider: "bedrock",
-          settings: {
-            region,
-            modelId,
-            ...(credentials === undefined ? {} : { credentials }),
-          },
-        }),
-      ),
-    );
+    const bedrockProvider = (modelId: string): ModelProvider =>
+      createModelProvider({
+        provider: "bedrock",
+        settings: {
+          region,
+          modelId,
+          ...(credentials === undefined ? {} : { credentials }),
+        },
+      });
+    return withPolicyModel(withModelFallback(models.map(bedrockProvider)), bedrockProvider);
   }
   return undefined;
 }

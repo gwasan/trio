@@ -27,6 +27,14 @@ cleanup() {
 }
 trap cleanup EXIT
 
+df_bin=${TRIO_DF:-df}
+inode_use=$("$df_bin" -i / | awk 'NR==2 {gsub("%","",$5); print $5}')
+disk_use=$("$df_bin" -P / | awk 'NR==2 {gsub("%","",$5); print $5}')
+if [[ "$inode_use" -gt 85 || "$disk_use" -gt 85 ]]; then
+  echo "Fix: root inode use is ${inode_use}%, root disk use is ${disk_use}%. Refusing to start the build when either is above 85%." >&2
+  exit 1
+fi
+
 version=$(node -p 'require(process.argv[1]).version' "$root/package.json")
 if [[ -n "${1:-}" ]]; then
   tgz=$(cd "$1" && pwd)

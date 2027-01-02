@@ -1,0 +1,873 @@
+diff --git a/apps/truecontact-api/Dockerfile b/apps/truecontact-api/Dockerfile
+new file mode 100644
+index 0000000..c218cd9
+--- /dev/null
++++ b/apps/truecontact-api/Dockerfile
+@@ -0,0 +1,59 @@
++# Dockerfile for truecontact-api
++# Multi-stage Dockerfile built from the repository root that uses pnpm, runs turbo prune <package name> --docker
++
++# Base stage
++FROM node:24-alpine AS base
++RUN npm install -g pnpm
++
++# Prune stage - run turbo prune from repo root
++FROM base AS pruner
++WORKDIR /app
++COPY . .
++RUN npx turbo prune truecontact-api --docker
++
++# Installer stage - install production dependencies
++FROM base AS installer
++WORKDIR /app
++ 
++# Copy pruned package.json and lockfile
++COPY --from=pruner /app/out/json/ .
++RUN pnpm install --prod --frozen-lockfile
++
++# Builder stage - build the application
++FROM base AS builder
++WORKDIR /app
++
++# Copy pruned package.json and lockfile
++COPY --from=pruner /app/out/json/ .
++
++# Install all dependencies (including dev dependencies) for building
++RUN pnpm install --frozen-lockfile
++
++# Copy pruned source code
++COPY --from=pruner /app/out/full/ .
++
++# Build the application
++RUN pnpm turbo run build --filter=truecontact-api...
++
++# Production stage
++FROM node:24-alpine AS runner
++WORKDIR /app
++
++# Create non-root user
++RUN addgroup --gid 1001 --system nodejs
++RUN adduser --uid 1001 --system --ingroup nodejs nodejs
++USER nodejs
++
++# Copy built application and production dependencies
++COPY --from=installer --chown=nodejs:nodejs /app/ .
++COPY --from=builder --chown=nodejs:nodejs /app/apps/truecontact-api/dist ./apps/truecontact-api/dist
++
++# Expose port
++EXPOSE 3000
++
++# Add healthcheck
++HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
++  CMD node -e "fetch('http://localhost:' + (process.env.PORT || 3000) + '/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
++
++# Start the application
++CMD ["node", "apps/truecontact-api/dist/main"]
+\ No newline at end of file
+diff --git a/apps/truecontact-api/src/app.controller.spec.ts b/apps/truecontact-api/src/app.controller.spec.ts
+index 82ef017..5b7f790 100644
+--- a/apps/truecontact-api/src/app.controller.spec.ts
++++ b/apps/truecontact-api/src/app.controller.spec.ts
+@@ -1,4 +1,6 @@
+ import { Test, TestingModule } from '@nestjs/testing';
++import { vi } from 'vitest';
++import { HealthCheckService } from '@nestjs/terminus';
+ import { AppController } from './app.controller.js';
+ import { AppService } from './app.service.js';
+ 
+@@ -8,7 +10,15 @@ describe('AppController', () => {
+   beforeEach(async () => {
+     const app: TestingModule = await Test.createTestingModule({
+       controllers: [AppController],
+-      providers: [AppService],
++      providers: [
++        AppService,
++        {
++          provide: HealthCheckService,
++          useValue: {
++            check: vi.fn().mockResolvedValue({ status: 'ok', info: {} }),
++          },
++        },
++      ],
+     }).compile();
+ 
+     appController = app.get<AppController>(AppController);
+diff --git a/apps/truecontact-api/src/app.controller.ts b/apps/truecontact-api/src/app.controller.ts
+index 22fbf4d..307420e 100644
+--- a/apps/truecontact-api/src/app.controller.ts
++++ b/apps/truecontact-api/src/app.controller.ts
+@@ -1,12 +1,22 @@
+ import { Controller, Get } from '@nestjs/common';
++import { HealthCheck, HealthCheckService } from '@nestjs/terminus';
+ import { AppService } from './app.service.js';
+ 
+ @Controller()
+ export class AppController {
+-  constructor(private readonly appService: AppService) {}
++  constructor(
++    private readonly appService: AppService,
++    private readonly healthCheckService: HealthCheckService,
++  ) {}
+ 
+   @Get()
+   getHello(): string {
+     return this.appService.getHello();
+   }
++
++  @Get('health')
++  @HealthCheck()
++  health() {
++    return this.healthCheckService.check([]);
++  }
+ }
+diff --git a/apps/truecontact-api/src/app.module.ts b/apps/truecontact-api/src/app.module.ts
+index 4f52fc7..f1455ca 100644
+--- a/apps/truecontact-api/src/app.module.ts
++++ b/apps/truecontact-api/src/app.module.ts
+@@ -1,5 +1,6 @@
+ import { Module } from '@nestjs/common';
+ import { createObserveModule } from '@nestjs/observe';
++import { TerminusModule } from '@nestjs/terminus';
+ import { AppController } from './app.controller.js';
+ import { AppService } from './app.service.js';
+ 
+@@ -15,6 +16,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
+       appSecret: process.env.OBSERVE_APP_SECRET ?? 'YOUR_APP_SECRET',
+       serviceId: 'truecontact-api',
+     }),
++    TerminusModule,
+   ],
+   controllers: [AppController],
+   providers: [AppService],
+diff --git a/apps/truecontact-web/Dockerfile b/apps/truecontact-web/Dockerfile
+new file mode 100644
+index 0000000..a874d88
+--- /dev/null
++++ b/apps/truecontact-web/Dockerfile
+@@ -0,0 +1,60 @@
++# Dockerfile for truecontact-web
++# Multi-stage Dockerfile built from the repository root that uses pnpm, runs turbo prune <package name> --docker
++
++# Base stage
++FROM node:24-alpine AS base
++RUN npm install -g pnpm
++
++# Prune stage - run turbo prune from repo root
++FROM base AS pruner
++WORKDIR /app
++COPY . .
++RUN npx turbo prune truecontact-web --docker
++
++# Installer stage - install production dependencies
++FROM base AS installer
++WORKDIR /app
++ 
++# Copy pruned package.json and lockfile
++COPY --from=pruner /app/out/json/ .
++RUN pnpm install --prod --frozen-lockfile
++
++# Builder stage - build the application
++FROM base AS builder
++WORKDIR /app
++
++# Copy pruned package.json and lockfile
++COPY --from=pruner /app/out/json/ .
++
++# Install all dependencies (including dev dependencies) for building
++RUN pnpm install --frozen-lockfile
++
++# Copy pruned source code
++COPY --from=pruner /app/out/full/ .
++
++# Build the application
++RUN pnpm turbo run build --filter=truecontact-web...
++
++# Runner stage
++FROM node:24-alpine AS runner
++WORKDIR /app
++
++# Create non-root user
++RUN addgroup --gid 1001 --system nodejs
++RUN adduser --uid 1001 --system --ingroup nodejs nodejs
++USER nodejs
++
++# Copy built application and production dependencies
++COPY --from=installer --chown=nodejs:nodejs /app/ .
++COPY --from=builder --chown=nodejs:nodejs /app/apps/truecontact-web/.next ./apps/truecontact-web/.next
++COPY --from=builder --chown=nodejs:nodejs /app/apps/truecontact-web/public ./apps/truecontact-web/public
++
++# Expose port
++EXPOSE 3000
++
++# Add healthcheck
++HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
++  CMD node -e "fetch('http://localhost:' + (process.env.PORT || 3000) + '/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
++
++# Start the application
++CMD ["npx", "next", "start", "apps/truecontact-web"]
+\ No newline at end of file
+diff --git a/apps/truecontact-web/app/check-contact/page.tsx b/apps/truecontact-web/app/check-contact/page.tsx
+new file mode 100644
+index 0000000..47b7dc1
+--- /dev/null
++++ b/apps/truecontact-web/app/check-contact/page.tsx
+@@ -0,0 +1,77 @@
++import styles from "../page.module.css";
++
++export default function CheckContact() {
++  return (
++    <div className={styles.page}>
++      <main className={styles.main} style={{ maxWidth: '800px' }}>
++        <h1>Check a Contact</h1>
++        <p>
++          Enter a phone number, email address, or website to verify if it really belongs 
++          to the organisation it claims to be from.
++        </p>
++        
++        <div style={{ 
++          marginTop: '2rem',
++          padding: '2rem',
++          border: '1px solid var(--gray-alpha-200)',
++          borderRadius: '8px',
++          width: '100%'
++        }}>
++          <form style={{ 
++            display: 'flex', 
++            flexDirection: 'column',
++            gap: '1rem'
++          }}>
++            <div>
++              <label htmlFor="contact" style={{ display: 'block', marginBottom: '0.5rem' }}>
++                Phone number, email, or website
++              </label>
++              <input 
++                type="text" 
++                id="contact"
++                placeholder="e.g. +61 2 1234 5678 or contact@example.com"
++                style={{
++                  width: '100%',
++                  padding: '0.75rem',
++                  borderRadius: '4px',
++                  border: '1px solid var(--gray-alpha-200)',
++                  background: 'var(--background)'
++                }}
++              />
++            </div>
++            
++            <button 
++              type="submit"
++              style={{
++                padding: '0.75rem 1.5rem',
++                borderRadius: '8px',
++                border: 'none',
++                background: 'var(--foreground)',
++                color: 'var(--background)',
++                fontWeight: '500',
++                cursor: 'pointer',
++                width: 'fit-content'
++              }}
++            >
++              Check Contact
++            </button>
++          </form>
++        </div>
++        
++        <div style={{ 
++          marginTop: '2rem',
++          padding: '1rem',
++          backgroundColor: 'var(--gray-alpha-100)',
++          borderRadius: '8px'
++        }}>
++          <h3>How it works</h3>
++          <ul style={{ paddingLeft: '1.5rem', marginTop: '0.5rem' }}>
++            <li>Enter the contact details you want to verify</li>
++            <li>We check our database of verified organisations</li>
++            <li>Receive a clear result: Verified, Unverified, or Unknown</li>
++          </ul>
++        </div>
++      </main>
++    </div>
++  );
++}
+\ No newline at end of file
+diff --git a/apps/truecontact-web/app/layout.tsx b/apps/truecontact-web/app/layout.tsx
+index 8469537..c0fe924 100644
+--- a/apps/truecontact-web/app/layout.tsx
++++ b/apps/truecontact-web/app/layout.tsx
+@@ -1,5 +1,6 @@
+ import type { Metadata } from "next";
+ import localFont from "next/font/local";
++import Link from "next/link";
+ import "./globals.css";
+ 
+ const geistSans = localFont({
+@@ -12,8 +13,8 @@ const geistMono = localFont({
+ });
+ 
+ export const metadata: Metadata = {
+-  title: "Create Next App",
+-  description: "Generated by create next app",
++  title: "TrueContact - Verify Contacts and Messages",
++  description: "Check whether a phone number, email address, website or message sender really belongs to the organisation it claims to be",
+ };
+ 
+ export default function RootLayout({
+@@ -24,7 +25,55 @@ export default function RootLayout({
+   return (
+     <html lang="en">
+       <body className={`${geistSans.variable} ${geistMono.variable}`}>
+-        {children}
++        <nav style={{
++          display: 'flex',
++          justifyContent: 'space-between',
++          alignItems: 'center',
++          padding: '1rem 2rem',
++          backgroundColor: 'var(--background)',
++          borderBottom: '1px solid var(--gray-alpha-200)',
++        }}>
++          <Link href="/" style={{
++            fontSize: '1.5rem',
++            fontWeight: 'bold',
++            color: 'var(--foreground)',
++            textDecoration: 'none',
++          }}>
++            TrueContact
++          </Link>
++          <div style={{
++            display: 'flex',
++            gap: '1.5rem',
++          }}>
++            <Link href="/" style={{
++              color: 'var(--foreground)',
++              textDecoration: 'none',
++            }}>
++              Home
++            </Link>
++            <Link href="/check-contact" style={{
++              color: 'var(--foreground)',
++              textDecoration: 'none',
++            }}>
++              Check a Contact
++            </Link>
++            <Link href="/scam-alerts" style={{
++              color: 'var(--foreground)',
++              textDecoration: 'none',
++            }}>
++              Scam Alerts
++            </Link>
++            <Link href="/verify-message" style={{
++              color: 'var(--foreground)',
++              textDecoration: 'none',
++            }}>
++              Verify a Message
++            </Link>
++          </div>
++        </nav>
++        <main>
++          {children}
++        </main>
+       </body>
+     </html>
+   );
+diff --git a/apps/truecontact-web/app/page.module.css b/apps/truecontact-web/app/page.module.css
+index 6108b60..5ece55f 100644
+--- a/apps/truecontact-web/app/page.module.css
++++ b/apps/truecontact-web/app/page.module.css
+@@ -10,9 +10,9 @@
+   grid-template-rows: 20px 1fr 20px;
+   align-items: center;
+   justify-items: center;
+-  min-height: 100svh;
+-  padding: 80px;
+-  gap: 64px;
++  min-height: calc(100vh - 80px); /* Account for navbar height */
++  padding: 40px 20px;
++  gap: 32px;
+   font-synthesis: none;
+ }
+ 
+@@ -32,6 +32,9 @@
+   flex-direction: column;
+   gap: 32px;
+   grid-row-start: 2;
++  width: 100%;
++  max-width: 1200px;
++  padding: 0 20px;
+ }
+ 
+ .main ol {
+@@ -82,6 +85,7 @@ a.primary {
+   background: var(--foreground);
+   color: var(--background);
+   gap: 8px;
++  text-decoration: none;
+ }
+ 
+ a.secondary {
+@@ -114,6 +118,9 @@ button.secondary {
+   grid-row-start: 3;
+   display: flex;
+   gap: 24px;
++  width: 100%;
++  justify-content: center;
++  padding: 20px;
+ }
+ 
+ .footer a {
+@@ -146,12 +153,13 @@ button.secondary {
+ 
+ @media (max-width: 600px) {
+   .page {
+-    padding: 32px;
+-    padding-bottom: 80px;
++    padding: 20px 16px;
++    gap: 24px;
+   }
+ 
+   .main {
+     align-items: center;
++    padding: 0 16px;
+   }
+ 
+   .main ol {
+@@ -160,12 +168,16 @@ button.secondary {
+ 
+   .ctas {
+     flex-direction: column;
++    width: 100%;
++    max-width: 300px;
+   }
+ 
+   .ctas a {
+     font-size: 14px;
+     height: 40px;
+     padding: 0 16px;
++    width: 100%;
++    justify-content: center;
+   }
+ 
+   a.secondary {
+@@ -176,6 +188,27 @@ button.secondary {
+     flex-wrap: wrap;
+     align-items: center;
+     justify-content: center;
++    padding: 16px;
++  }
++  
++  .footer p {
++    text-align: center;
++    font-size: 14px;
++  }
++}
++
++@media (max-width: 390px) {
++  .page {
++    padding: 16px 12px;
++    gap: 20px;
++  }
++  
++  .main {
++    padding: 0 12px;
++  }
++  
++  .ctas {
++    max-width: 100%;
+   }
+ }
+ 
+diff --git a/apps/truecontact-web/app/page.tsx b/apps/truecontact-web/app/page.tsx
+index 593833b..c5395f1 100644
+--- a/apps/truecontact-web/app/page.tsx
++++ b/apps/truecontact-web/app/page.tsx
+@@ -1,101 +1,118 @@
+-import Image, { type ImageProps } from "next/image";
+-import { Button } from "@repo/ui/button";
++'use client';
++
++import { useState, useEffect } from "react";
++import Image from "next/image";
+ import styles from "./page.module.css";
+ 
+-type Props = Omit<ImageProps, "src"> & {
+-  srcLight: string;
+-  srcDark: string;
+-};
++export default function Home() {
++  const [serviceStatus, setServiceStatus] = useState<string | null>(null);
++  const [isLoading, setIsLoading] = useState(true);
+ 
+-const ThemeImage = (props: Props) => {
+-  const { srcLight, srcDark, ...rest } = props;
++  useEffect(() => {
++    const fetchServiceStatus = async () => {
++      try {
++        const response = await fetch('http://localhost:3000/health');
++        if (response.ok) {
++          setServiceStatus('Healthy');
++        } else {
++          setServiceStatus('Unhealthy');
++        }
++      } catch (error) {
++        setServiceStatus('Unreachable');
++      } finally {
++        setIsLoading(false);
++      }
++    };
+ 
+-  return (
+-    <>
+-      <Image {...rest} src={srcLight} className="imgLight" />
+-      <Image {...rest} src={srcDark} className="imgDark" />
+-    </>
+-  );
+-};
++    fetchServiceStatus();
++  }, []);
+ 
+-export default function Home() {
+   return (
+     <div className={styles.page}>
+       <main className={styles.main}>
+-        <ThemeImage
+-          className={styles.logo}
+-          srcLight="turborepo-dark.svg"
+-          srcDark="turborepo-light.svg"
+-          alt="Turborepo logo"
+-          width={180}
+-          height={38}
+-          priority
+-        />
+-        <ol>
+-          <li>
+-            Get started by editing <code>apps/web/app/page.tsx</code>
+-          </li>
+-          <li>Save and see your changes instantly.</li>
+-        </ol>
++        <h1 style={{ 
++          fontSize: '2.5rem', 
++          textAlign: 'center',
++          marginBottom: '1rem'
++        }}>
++          TrueContact
++        </h1>
++        
++        <p style={{ 
++          textAlign: 'center', 
++          maxWidth: '600px',
++          lineHeight: '1.6',
++          marginBottom: '2rem'
++        }}>
++          Help people check whether a phone number, email address, website or message sender 
++          really belongs to the organisation it claims to be, see current scam alerts, and verify a message.
++        </p>
++
++        <div style={{ 
++          display: 'flex',
++          flexDirection: 'column' as const,
++          alignItems: 'center',
++          gap: '1rem',
++          marginBottom: '2rem'
++        }}>
++          <div style={{
++            display: 'flex',
++            gap: '1rem',
++            flexWrap: 'wrap',
++            justifyContent: 'center'
++          }}>
++            <a href="/check-contact" className={styles.primary} style={{
++              padding: '0.75rem 1.5rem',
++              borderRadius: '8px',
++              textDecoration: 'none',
++              fontWeight: '500'
++            }}>
++              Check a Contact
++            </a>
++            <a href="/scam-alerts" className={styles.primary} style={{
++              padding: '0.75rem 1.5rem',
++              borderRadius: '8px',
++              textDecoration: 'none',
++              fontWeight: '500'
++            }}>
++              Scam Alerts
++            </a>
++            <a href="/verify-message" className={styles.primary} style={{
++              padding: '0.75rem 1.5rem',
++              borderRadius: '8px',
++              textDecoration: 'none',
++              fontWeight: '500'
++            }}>
++              Verify a Message
++            </a>
++          </div>
++        </div>
+ 
+-        <div className={styles.ctas}>
+-          <a
+-            className={styles.primary}
+-            href="https://vercel.com/new/clone?demo-description=Learn+to+implement+a+monorepo+with+a+two+Next.js+sites+that+has+installed+three+local+packages.&demo-image=%2F%2Fimages.ctfassets.net%2Fe5382hct74si%2F4K8ZISWAzJ8X1504ca0zmC%2F0b21a1c6246add355e55816278ef54bc%2FBasic.png&demo-title=Monorepo+with+Turborepo&demo-url=https%3A%2F%2Fexamples-basic-web.vercel.sh%2F&from=templates&project-name=Monorepo+with+Turborepo&repository-name=monorepo-turborepo&repository-url=https%3A%2F%2Fgithub.com%2Fvercel%2Fturborepo%2Ftree%2Fmain%2Fexamples%2Fbasic&root-directory=apps%2Fdocs&skippable-integrations=1&teamSlug=vercel&utm_source=create-turbo"
+-            target="_blank"
+-            rel="noopener noreferrer"
+-          >
+-            <Image
+-              className={styles.logo}
+-              src="/vercel.svg"
+-              alt="Vercel logomark"
+-              width={20}
+-              height={20}
+-            />
+-            Deploy now
+-          </a>
+-          <a
+-            href="https://turborepo.dev/docs?utm_source"
+-            target="_blank"
+-            rel="noopener noreferrer"
+-            className={styles.secondary}
+-          >
+-            Read our docs
+-          </a>
++        <div style={{
++          marginTop: '2rem',
++          padding: '1rem',
++          border: '1px solid var(--gray-alpha-200)',
++          borderRadius: '8px',
++          textAlign: 'center',
++          maxWidth: '400px'
++        }}>
++          <h3>Service Status</h3>
++          {isLoading ? (
++            <p>Checking service...</p>
++          ) : (
++            <p>API Service: <span style={{ 
++              color: serviceStatus === 'Healthy' ? 'green' : 'red',
++              fontWeight: 'bold'
++            }}>{serviceStatus}</span></p>
++          )}
+         </div>
+-        <Button appName="web" className={styles.secondary}>
+-          Open alert
+-        </Button>
+       </main>
+-      <footer className={styles.footer}>
+-        <a
+-          href="https://vercel.com/templates?search=turborepo&utm_source=create-next-app&utm_medium=appdir-template&utm_campaign=create-next-app"
+-          target="_blank"
+-          rel="noopener noreferrer"
+-        >
+-          <Image
+-            aria-hidden
+-            src="/window.svg"
+-            alt="Window icon"
+-            width={16}
+-            height={16}
+-          />
+-          Examples
+-        </a>
+-        <a
+-          href="https://turborepo.dev?utm_source=create-turbo"
+-          target="_blank"
+-          rel="noopener noreferrer"
+-        >
+-          <Image
+-            aria-hidden
+-            src="/globe.svg"
+-            alt="Globe icon"
+-            width={16}
+-            height={16}
+-          />
+-          Go to turborepo.dev →
+-        </a>
++      
++      <footer className={styles.footer} style={{ 
++        justifyContent: 'center',
++        paddingTop: '2rem'
++      }}>
++        <p>© {new Date().getFullYear()} TrueContact - Helping Australians verify contacts and messages</p>
+       </footer>
+     </div>
+   );
+diff --git a/apps/truecontact-web/app/scam-alerts/page.tsx b/apps/truecontact-web/app/scam-alerts/page.tsx
+new file mode 100644
+index 0000000..eedfd11
+--- /dev/null
++++ b/apps/truecontact-web/app/scam-alerts/page.tsx
+@@ -0,0 +1,74 @@
++import styles from "../page.module.css";
++
++export default function ScamAlerts() {
++  return (
++    <div className={styles.page}>
++      <main className={styles.main} style={{ maxWidth: '800px' }}>
++        <h1>Scam Alerts</h1>
++        <p>
++          Current warnings about known scams targeting Australians. 
++          Stay informed about the latest tactics used by fraudsters.
++        </p>
++        
++        <div style={{ 
++          marginTop: '2rem',
++          width: '100%'
++        }}>
++          <div style={{
++            border: '1px solid var(--gray-alpha-200)',
++            borderRadius: '8px',
++            padding: '1.5rem',
++            marginBottom: '1rem'
++          }}>
++            <h3 style={{ color: '#e63946' }}>⚠️ Urgent Tax Refund Scam</h3>
++            <p>
++              Fraudsters are impersonating the Australian Tax Office, claiming urgent tax refunds. 
++              They ask for personal details and payment of "processing fees".
++            </p>
++            <p><strong>Reported since:</strong> December 2026</p>
++          </div>
++          
++          <div style={{
++            border: '1px solid var(--gray-alpha-200)',
++            borderRadius: '8px',
++            padding: '1.5rem',
++            marginBottom: '1rem'
++          }}>
++            <h3 style={{ color: '#e63946' }}>⚠️ Fake Energy Bill Emails</h3>
++            <p>
++              Phishing emails pretending to be from energy retailers with fake bills attached. 
++              Links lead to credential harvesting sites.
++            </p>
++            <p><strong>Reported since:</strong> November 2026</p>
++          </div>
++          
++          <div style={{
++            border: '1px solid var(--gray-alpha-200)',
++            borderRadius: '8px',
++            padding: '1.5rem'
++          }}>
++            <h3>Stay Protected</h3>
++            <p>
++              Report suspicious contacts to us and subscribe to alerts to receive notifications 
++              about new scams as they emerge.
++            </p>
++            <button 
++              style={{
++                marginTop: '1rem',
++                padding: '0.75rem 1.5rem',
++                borderRadius: '8px',
++                border: 'none',
++                background: 'var(--foreground)',
++                color: 'var(--background)',
++                fontWeight: '500',
++                cursor: 'pointer'
++              }}
++            >
++              Subscribe to Alerts
++            </button>
++          </div>
++        </div>
++      </main>
++    </div>
++  );
++}
+\ No newline at end of file
+diff --git a/apps/truecontact-web/app/verify-message/page.tsx b/apps/truecontact-web/app/verify-message/page.tsx
+new file mode 100644
+index 0000000..34e13f7
+--- /dev/null
++++ b/apps/truecontact-web/app/verify-message/page.tsx
+@@ -0,0 +1,98 @@
++import styles from "../page.module.css";
++
++export default function VerifyMessage() {
++  return (
++    <div className={styles.page}>
++      <main className={styles.main} style={{ maxWidth: '800px' }}>
++        <h1>Verify a Message</h1>
++        <p>
++          Check whether a message really came from the organisation it names. 
++          Paste the message content to verify its authenticity.
++        </p>
++        
++        <div style={{ 
++          marginTop: '2rem',
++          padding: '2rem',
++          border: '1px solid var(--gray-alpha-200)',
++          borderRadius: '8px',
++          width: '100%'
++        }}>
++          <form style={{ 
++            display: 'flex', 
++            flexDirection: 'column',
++            gap: '1rem'
++          }}>
++            <div>
++              <label htmlFor="message" style={{ display: 'block', marginBottom: '0.5rem' }}>
++                Message content
++              </label>
++              <textarea 
++                id="message"
++                rows={6}
++                placeholder="Paste the message you want to verify..."
++                style={{
++                  width: '100%',
++                  padding: '0.75rem',
++                  borderRadius: '4px',
++                  border: '1px solid var(--gray-alpha-200)',
++                  background: 'var(--background)',
++                  fontFamily: 'var(--font-geist-sans)',
++                  resize: 'vertical'
++                }}
++              />
++            </div>
++            
++            <div>
++              <label htmlFor="sender" style={{ display: 'block', marginBottom: '0.5rem' }}>
++                Sender information (if available)
++              </label>
++              <input 
++                type="text" 
++                id="sender"
++                placeholder="e.g. sender email, phone number, or organisation name"
++                style={{
++                  width: '100%',
++                  padding: '0.75rem',
++                  borderRadius: '4px',
++                  border: '1px solid var(--gray-alpha-200)',
++                  background: 'var(--background)'
++                }}
++              />
++            </div>
++            
++            <button 
++              type="submit"
++              style={{
++                padding: '0.75rem 1.5rem',
++                borderRadius: '8px',
++                border: 'none',
++                background: 'var(--foreground)',
++                color: 'var(--background)',
++                fontWeight: '500',
++                cursor: 'pointer',
++                width: 'fit-content'
++              }}
++            >
++              Verify Message
++            </button>
++          </form>
++        </div>
++        
++        <div style={{ 
++          marginTop: '2rem',
++          padding: '1rem',
++          backgroundColor: 'var(--gray-alpha-100)',
++          borderRadius: '8px'
++        }}>
++          <h3>What we check</h3>
++          <ul style={{ paddingLeft: '1.5rem', marginTop: '0.5rem' }}>
++            <li>Sender authentication (DKIM, SPF, DMARC for emails)</li>
++            <li>Message content against known scam patterns</li>
++            <li>Links against malicious URL databases</li>
++            <li>Attachments for malware signatures</li>
++          </ul>
++        </div>
++      </main>
++    </div>
++  );
++}
+\ No newline at end of file

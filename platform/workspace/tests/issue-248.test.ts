@@ -7,6 +7,7 @@ import { test } from "node:test";
 
 import type { ModelProvider } from "../../model-provider/src/index.ts";
 import { capRepairExcerpt, generateProduct, repairHints } from "../src/generate.ts";
+import "./fixture-browser-checkers.ts";
 
 function writeFile(root: string, relativePath: string, content: string): void {
   const path = join(root, relativePath);

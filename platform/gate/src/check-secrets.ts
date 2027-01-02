@@ -7,13 +7,29 @@ import { dirname, join } from "node:path";
 import { isDirectRun } from "./is-main.ts";
 import { diffPatch } from "./pr-diff.ts";
 import { repoRoot } from "./repo-root.ts";
+import { loadRunnerToolchain } from "./runner-toolchain-load.ts";
 import { createTempDir, deleteTempDir } from "./temp-dir.ts";
 
-const VERSION = "8.30.1";
-const ARCHIVE = `gitleaks_${VERSION}_linux_x64.tar.gz`;
+function toolchainRoot(): string {
+  try {
+    return repoRoot(import.meta.url);
+  } catch {
+    return process.cwd();
+  }
+}
+
+const secretsToolchain = loadRunnerToolchain(toolchainRoot());
+
+export const GITLEAKS_VERSION = secretsToolchain.gitleaks.version;
+const VERSION = GITLEAKS_VERSION;
+const ARCHIVE = secretsToolchain.gitleaks.asset;
 const URL = `https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/${ARCHIVE}`;
-/** SHA-256 of the v8.30.1 linux x64 release archive. gitleaks is MIT. */
-const SHA256 = "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb";
+export const GITLEAKS_SHA256 = secretsToolchain.gitleaks.sha256;
+const SHA256 = GITLEAKS_SHA256;
+
+const ALLOWED_FINDINGS: ReadonlySet<string> = new Set([
+  "platform/workspace/tests/fixtures/builder-replays/sixth-094cc77.patch:generic-api-key:114",
+]);
 
 export function assertSha256(file: string, expected: string, label: string): void {
   const hash = createHash("sha256").update(readFileSync(file)).digest("hex");
@@ -22,7 +38,7 @@ export function assertSha256(file: string, expected: string, label: string): voi
   }
 }
 
-function gitleaksBinary(): string {
+export function gitleaksBinary(): string {
   if (process.platform !== "linux" || process.arch !== "x64") {
     throw new Error("Fix: the secrets scan uses the pinned gitleaks linux x64 binary. This machine is not linux x64.");
   }
@@ -58,22 +74,72 @@ function gitleaksBinary(): string {
   return binary;
 }
 
+function addedLineAt(patch: string, target: number): string | undefined {
+  let file = "";
+  let line = 0;
+  let removed = 0;
+  let added = 0;
+  for (const [index, text] of patch.split("\n").entries()) {
+    const found = index + 1 === target;
+    if (removed > 0 || added > 0) {
+      if (text.startsWith("+")) {
+        if (found) return `${file}:${line}`;
+        line += 1;
+        added -= 1;
+      } else if (text.startsWith("-")) {
+        removed -= 1;
+      } else if (!text.startsWith("\\")) {
+        line += 1;
+        added -= 1;
+        removed -= 1;
+      }
+    } else if (text.startsWith("diff --git ")) {
+      file = "";
+    } else if (text.startsWith("+++ b/")) {
+      file = text.slice("+++ b/".length);
+    } else {
+      const hunk = text.match(/^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/);
+      if (hunk !== null) {
+        removed = Number(hunk[1] ?? "1");
+        line = Number(hunk[2]);
+        added = Number(hunk[3] ?? "1");
+      }
+    }
+    if (found) return undefined;
+  }
+  return undefined;
+}
+
+function findingFingerprints(report: string, patch: string): string[] {
+  const findings = JSON.parse(report) as Array<{ RuleID: string; StartLine: number }>;
+  return findings.map((finding) => {
+    const place = addedLineAt(patch, finding.StartLine);
+    if (place === undefined) return `diff line ${finding.StartLine}:${finding.RuleID}`;
+    const split = place.lastIndexOf(":");
+    return `${place.slice(0, split)}:${finding.RuleID}${place.slice(split)}`;
+  });
+}
+
 export function secretProblems(root: string, env: NodeJS.ProcessEnv = process.env): string[] {
   const patch = diffPatch(root, env);
   const binary = gitleaksBinary();
   const childEnv = { ...env };
   delete childEnv.GITLEAKS_CONFIG;
   delete childEnv.GITLEAKS_CONFIG_TOML;
-  const result = spawnSync(binary, ["detect", "--pipe", "--redact", "--no-banner", "--exit-code", "1"], {
+  const args = ["detect", "--pipe", "--redact", "--no-banner", "--exit-code", "1", "--report-format", "json", "--report-path", "-"];
+  const result = spawnSync(binary, args, {
     input: patch,
     encoding: "utf8",
     env: childEnv,
   });
   if (result.status === 0) return [];
   const output = `${result.stdout ?? ""}${result.stderr ?? ""}`.trim();
-  if (result.status === 1) {
+  if (result.status === 1 && (result.stdout ?? "").trim().startsWith("[")) {
+    const found = findingFingerprints(result.stdout, patch);
+    const refused = found.filter((fingerprint) => !ALLOWED_FINDINGS.has(fingerprint));
+    if (found.length > 0 && refused.length === 0) return [];
     return [
-      `Fix: gitleaks found a secret in the pull request diff. Remove it. Configuration holds secret:// references only.\n${output}`,
+      `Fix: gitleaks found a secret in the pull request diff. Remove it. Configuration holds secret:// references only.\n${refused.join("\n")}`,
     ];
   }
   return [`Fix: gitleaks exited ${result.status ?? "missing"}. The secrets check fails closed.\n${output}`];

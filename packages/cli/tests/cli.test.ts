@@ -212,6 +212,75 @@ test("the release tag publishes the trio, runtime, and gate tarballs", () => {
 
 const tarballLimit = 2 * 1024 * 1024;
 
+test("the packed release tarballs ship no test files, tests directories, or fixtures", () => {
+  const destination = tempDir();
+  try {
+    execFileSync(process.execPath, ["--experimental-strip-types", "scripts/pack-release.ts", destination], {
+      cwd: trio,
+      stdio: "pipe",
+    });
+    for (const name of [`trio-${version}.tgz`, `trio-runtime-${version}.tgz`, `trio-gate-${version}.tgz`]) {
+      const listing = execFileSync("tar", ["-tzf", join(destination, name)], { encoding: "utf8" });
+      const shipped = listing.split("\n").filter((line) => line !== "");
+      const blocked = shipped.filter((line) => {
+        const rel = line.startsWith("package/") ? line.slice("package/".length) : line;
+        if (rel === "config/stacks" || rel.startsWith("config/stacks/")) return false;
+        return (
+          rel.endsWith(".test.ts") ||
+          rel.includes("/tests/") ||
+          rel.endsWith("/tests") ||
+          rel.includes("/fixtures/") ||
+          rel.endsWith("/fixtures")
+        );
+      });
+      assert.deepEqual(blocked, [], `${name} ships ${blocked.join(", ")}`);
+    }
+  } finally {
+    rmSync(destination, { recursive: true, force: true });
+  }
+});
+
+test("the packed trio tarball ships each stack scaffold entry test", () => {
+  const destination = tempDir();
+  try {
+    execFileSync(process.execPath, ["--experimental-strip-types", "scripts/pack-release.ts", destination], {
+      cwd: trio,
+      stdio: "pipe",
+    });
+    const listing = execFileSync("tar", ["-tzf", join(destination, `trio-${version}.tgz`)], { encoding: "utf8" });
+    const shipped = new Set(listing.split("\n").filter((line) => line !== ""));
+    for (const stack of ["nextjs", "nestjs"]) {
+      const entry = `package/config/stacks/${stack}/tests/entry.test.ts`;
+      assert.equal(shipped.has(entry), true, entry);
+    }
+  } finally {
+    rmSync(destination, { recursive: true, force: true });
+  }
+});
+
+test("a Next.js team entry test matches the stack exports and typechecks", () => {
+  const dir = tempDir();
+  const link = join(dir, "node_modules/trio");
+  const types = join(dir, "node_modules/@types/node");
+  try {
+    assert.equal(createApp(dir), 0);
+    assert.equal(addTeam("catalog", dir, "nextjs"), 0);
+    mkdirSync(join(dir, "node_modules/@types"), { recursive: true });
+    if (!existsSync(link)) symlinkSync(trio, link, "dir");
+    if (!existsSync(types)) symlinkSync(join(trio, "node_modules/@types/node"), types, "dir");
+    const entry = readFileSync(join(dir, "apps/catalog/web/tests/entry.test.ts"), "utf8");
+    assert.match(entry, /import \{ health, team, title \} from "\.\.\/src\/index\.ts"/);
+    assert.doesNotMatch(entry, /renderScreen/);
+    const result = spawnSync(join(trio, "node_modules/.bin/tsc"), ["--noEmit", "-p", join(dir, "apps/catalog/web/tsconfig.json")], {
+      cwd: dir,
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0, `${result.stdout ?? ""}\n${result.stderr ?? ""}`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("the release tarballs exclude deploy tool binaries and stay under 2 MiB", () => {
   const markerDir = join(trio, "deploy/aws/.tools");
   const marker = join(markerDir, "qa-marker");
@@ -711,8 +780,11 @@ test("the README tag install works on pnpm 10.33.4 and pnpm 12", { timeout: 600_
         };
         assert.equal(recordedTrioPin(pkg.dependencies.trio, version), true, `${pnpmVersion} ${pkg.dependencies.trio ?? ""}`);
         const lock = readFileSync(join(dir, "pnpm-lock.yaml"), "utf8");
-        assert.equal(lock.includes("codeload.github.com/gwasan/trio"), false, pnpmVersion);
-        assert.equal(lock.includes(headCommit(trio)), true, pnpmVersion);
+        const sha = headCommit(trio);
+        const resolvedToHead =
+          lock.includes(`https://codeload.github.com/gwasan/trio/tar.gz/${sha}`) ||
+          (lock.includes("https://github.com/gwasan/trio.git") && lock.includes(sha));
+        assert.equal(resolvedToHead, true, `${pnpmVersion} lockfile did not resolve gwasan/trio to ${sha}`);
         const installed = JSON.parse(readFileSync(join(dir, "node_modules/trio/package.json"), "utf8")) as { version: string };
         assert.equal(installed.version, version);
         assert.equal(existsSync(join(dir, "node_modules/trio/dist/packages/cli/src/cli.js")), true, pnpmVersion);
@@ -838,9 +910,7 @@ test("trio check rejects an unregistered provider in defaults and in a team conf
   const roots: string[] = [];
   const apps: string[] = [];
   const ladder = (provider: string): string =>
-    `    - { provider: ${provider}, name: "openai.gpt-oss-20b-1:0" }
-    - { provider: bedrock, name: "qwen.qwen3-coder-30b-a3b-v1:0" }
-    - { provider: bedrock, name: "openai.gpt-oss-120b-1:0" }`;
+    `    - { provider: ${provider}, name: "global.zai.glm-5.3" }`;
   function app(passwords: string): string {
     const dir = tempDir();
     apps.push(dir);

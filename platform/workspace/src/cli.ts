@@ -1,5 +1,6 @@
 import { isDirectRun } from "../../gate/src/is-main.ts";
 import { startWorkspaceMcp } from "./mcp.ts";
+import { prepareMonorepoBaseline } from "./scaffold-prepare.ts";
 import { workspaceChatTool, workspaceSelectTool, workspaceSnapshotTool } from "./tools.ts";
 
 function flag(args: readonly string[], name: string): string | undefined {
@@ -21,6 +22,12 @@ export async function runWorkspaceCli(args: readonly string[]): Promise<number> 
   try {
     if (command === "mcp") {
       await startWorkspaceMcp();
+      return 0;
+    }
+    if (command === "prepare") {
+      const root = flag(args, "--root") ?? process.cwd();
+      const written = prepareMonorepoBaseline(root);
+      console.log(JSON.stringify({ written }));
       return 0;
     }
     const team = required(args, "--team");

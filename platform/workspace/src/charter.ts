@@ -236,8 +236,8 @@ export function charterMemoryHints(memory: WorkspaceMemory): { type: string; tit
 }
 
 export function formatCharterContext(hints: readonly { type: string; title: string; content: string }[]): string {
-  if (hints.length === 0) return "";
-  return ["Resolved workspace charter:", ...hints.map((node) => `- [${node.type}] ${node.title}: ${node.content}`)].join("\n");
+  if (hints.length === 0) return "Every journey for ACn carries @ACn on its test or its describe.";
+  return ["Resolved workspace charter:", ...hints.map((node) => `- [${node.type}] ${node.title}: ${node.content}`), "Every journey for ACn carries @ACn on its test or its describe."].join("\n");
 }
 
 export function loadResolvedCharter(dataDir: string | undefined): { type: string; title: string; content: string }[] {

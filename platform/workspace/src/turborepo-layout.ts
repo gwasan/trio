@@ -329,7 +329,7 @@ export function turborepoLayoutProblems(root: string, stack: "nextjs" | "nestjs"
       ? turbo.tasks
       : {}) as Record<string, Record<string, unknown>>;
     for (const task of L.requiredTurboTasks) {
-      if (tasks[task] === undefined) {
+      if (tasks[task] === undefined && !(task === "typecheck" && tasks["check-types"] !== undefined)) {
         problems.push("Fix: turbo.json is missing required task " + task + ".");
       }
     }
@@ -349,7 +349,8 @@ export function turborepoLayoutProblems(root: string, stack: "nextjs" | "nestjs"
     const scripts = (rootPkg.scripts && typeof rootPkg.scripts === "object" ? rootPkg.scripts : {}) as Record<string, unknown>;
     for (const name of L.requiredRootScripts) {
       const cmd = typeof scripts[name] === "string" ? scripts[name] : "";
-      if (!/\bturbo\s+run\b/.test(cmd)) {
+      const alias = name === "typecheck" && typeof scripts["check-types"] === "string" ? scripts["check-types"] : "";
+      if (!/\bturbo\s+run\b/.test(cmd) && !/\bturbo\s+run\b/.test(alias)) {
         problems.push("Fix: root package.json script " + name + " must call turbo run.");
       }
     }

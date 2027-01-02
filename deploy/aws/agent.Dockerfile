@@ -7,7 +7,10 @@ ENV PORT=8091
 EXPOSE 8091
 RUN mkdir -p /home/node/.cache/packages && chown -R node:node /home/node/.cache
 
-RUN npm install -g opencode-ai@1.19.6 && opencode --version
+RUN npm install -g opencode-ai@1.19.6 && opencode --version \
+ && mkdir -p /opt/opencode-plugin \
+ && npm install --prefix /opt/opencode-plugin --omit=dev @opencode-ai/plugin@1.19.6 \
+ && chmod -R a+rX /opt/opencode-plugin
 
 ENV TRIO_BUILDER_DRIVER=opencode
 

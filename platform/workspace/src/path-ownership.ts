@@ -2,9 +2,10 @@ import { frontendContextTestPaths } from "./journey-locations.ts";
 import { loadProductPolicyFile, type QualityTools } from "./policy.ts";
 import { resolveStackAdapter } from "./adapters/index.ts";
 import { productGateScript, workflowText } from "./product-gate.ts";
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { dirname, join } from "node:path";
+import { createHash } from "node:crypto";
+import { dirname, join, relative } from "node:path";
 
 
 export interface SharedPathRule {
@@ -378,7 +379,7 @@ function generatedPackageJson(base: string): string | undefined {
     const pkg = JSON.parse(base) as { scripts?: Record<string, string> };
     const scripts = { ...(pkg.scripts ?? {}) };
     if (typeof scripts.test !== "string" || scripts.test.trim() === "") scripts.test = "node --test";
-    scripts.gate = "npm test && node scripts/trio-product-gate.mjs";
+    scripts.gate = "node scripts/trio-product-gate.mjs";
     return `${JSON.stringify({ ...pkg, scripts }, null, 2)}\n`;
   } catch {
     return undefined;
@@ -403,9 +404,40 @@ function baseFileText(root: string, defaultBranch: string, file: string): string
   return undefined;
 }
 
+function walkDirectoryOwnershipFiles(root: string, dir: string, out: Set<string>): void {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === ".git") continue;
+    const full = join(dir, entry.name);
+    const rel = normalizePath(relative(root, full));
+    if (isIgnoredOwnershipFile(rel)) continue;
+    if (entry.isDirectory() && !entry.isSymbolicLink()) {
+      walkDirectoryOwnershipFiles(root, full, out);
+    } else {
+      out.add(rel);
+    }
+  }
+}
+
+function expandDirectoryOwnershipPaths(root: string, files: readonly string[]): string[] {
+  const expanded = new Set<string>();
+  for (const file of files) {
+    expanded.add(file);
+    const full = join(root, file);
+    if (!existsSync(full)) continue;
+    const stat = lstatSync(full);
+    if (stat.isDirectory() && !stat.isSymbolicLink()) {
+      walkDirectoryOwnershipFiles(root, full, expanded);
+    }
+  }
+  return [...expanded];
+}
+
 function isUnchangedGeneratedFile(root: string, defaultBranch: string, file: string): boolean {
+  if (file !== "package.json" && file !== "scripts/trio-product-gate.mjs" && file !== ".github/workflows/trio-product-gate.yml") {
+    return false;
+  }
   const full = join(root, file);
-  if (!existsSync(full)) return false;
+  if (!existsSync(full) || !lstatSync(full).isFile()) return false;
   const current = readFileSync(full, "utf8");
   if (file === "package.json") {
     const base = baseFileText(root, defaultBranch, file);
@@ -413,7 +445,13 @@ function isUnchangedGeneratedFile(root: string, defaultBranch: string, file: str
     return generatedPackageJson(base) === current;
   }
   if (file === "scripts/trio-product-gate.mjs") {
-    return productGateScript(resolveStackAdapter(undefined, root).id) === current;
+    if (typeof productGateScript === "function" && typeof resolveStackAdapter === "function") {
+      return productGateScript(resolveStackAdapter(undefined, root).id) === current;
+    }
+    const stamp = /const TRIO_GATE_SHA256 = "([0-9a-f]+)";/.exec(current);
+    if (stamp === null) return false;
+    const unstamped = current.replace(stamp[0], () => "const TRIO_GATE_SHA256 = " + '""' + ";");
+    return createHash("sha256").update(unstamped).digest("hex") === stamp[1];
   }
   if (file === ".github/workflows/trio-product-gate.yml") return generatedWorkflowTexts(root).includes(current);
   return false;
@@ -432,20 +470,27 @@ export function pathOwnershipProblems(root: string, changedFiles?: readonly stri
     return ["Fix: " + PATH_OWNERSHIP_FILE + " is not valid JSON. Restore the committed path ownership before delivering."];
   }
   if (config === undefined) return ["Fix: " + PATH_OWNERSHIP_FILE + " has no teams list. Restore the committed path ownership before delivering."];
-  const files = (changedFiles ? [...changedFiles] : readChangedFilesForOwnership(root, config.defaultBranch ?? "main"))
-    .map(normalizePath)
-    .filter((f) => !isIgnoredOwnershipFile(f));
+  const files = expandDirectoryOwnershipPaths(
+    root,
+    (changedFiles ? [...changedFiles] : readChangedFilesForOwnership(root, config.defaultBranch ?? "main"))
+      .map(normalizePath)
+      .filter((f) => !isIgnoredOwnershipFile(f)),
+  );
   if (files.length === 0) return [];
   const actor = deliveringTeam(root, team);
   if (actor === undefined) {
     return ["Fix: " + PATH_OWNERSHIP_FILE + " declares path ownership, but the delivering team is unknown. Deliver on a trio/<team>/<id> branch or set TRIO_TEAM."];
   }
-  const known = config.teams.some((entry) => entry.team === actor) || config.sharedPaths.some((rule) => rule.owner === actor) || config.defaultOwner === actor;
+  const configuredTeams = (process.env.TRIO_TEAMS ?? "").split(",").map((part) => part.trim()).filter((part) => part !== "");
+  const staleOwner = (owner: string): boolean => configuredTeams.length > 0 && !configuredTeams.includes(owner);
+  const soleConfiguredActor = configuredTeams.length === 1 && configuredTeams[0] === actor;
+  const known = config.teams.some((entry) => entry.team === actor) || config.sharedPaths.some((rule) => rule.owner === actor) || config.defaultOwner === actor || configuredTeams.includes(actor);
   if (!known) {
     return ["Fix: team " + actor + " has no entry in " + PATH_OWNERSHIP_FILE + ". Add the team to the committed path ownership before delivering."];
   }
   const ownedPaths = config.teams.find((entry) => entry.team === actor)?.paths ?? [];
-  const peerTeams = config.teams.filter((entry) => entry.team !== actor);
+  const peerTeams = config.teams.filter((entry) => entry.team !== actor && !staleOwner(entry.team));
+  const staleDefault = config.defaultOwner !== undefined && staleOwner(config.defaultOwner);
   const problems: string[] = [];
   for (const changed of files) {
     if (isUnchangedGeneratedFile(root, config.defaultBranch ?? "main", changed)) continue;
@@ -456,10 +501,11 @@ export function pathOwnershipProblems(root: string, changedFiles?: readonly stri
       const owner = config.sharedPaths.find((rule) => globMatches(rule.path, changed))?.owner;
       if (owner !== undefined && owner === actor) continue;
       if (ownedPaths.some((pattern) => globMatches(pattern, changed))) continue;
+      if (soleConfiguredActor && (owner === undefined || staleOwner(owner))) continue;
       problems.push("Fix: " + changed + " is the committed path ownership configuration and team " + actor + " does not own it. Submit a cross-team request to change path ownership.");
       continue;
     }
-    const shared = config.sharedPaths.find((rule) => globMatches(rule.path, changed));
+    const shared = config.sharedPaths.find((rule) => globMatches(rule.path, changed) && !staleOwner(rule.owner));
     if (shared && shared.owner !== actor) {
       problems.push(
         "Fix: " +
@@ -492,7 +538,9 @@ export function pathOwnershipProblems(root: string, changedFiles?: readonly stri
       );
     } else if (config.defaultOwner !== undefined && config.defaultOwner === actor) {
       continue;
-    } else if (config.defaultOwner !== undefined) {
+    } else if (soleConfiguredActor && (config.defaultOwner === undefined || staleDefault)) {
+      continue;
+    } else if (config.defaultOwner !== undefined && !staleDefault) {
       problems.push(
         "Fix: " +
           changed +

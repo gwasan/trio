@@ -322,7 +322,10 @@ export function addTeam(
     for (const area of ["web", "api"] as const) {
       const id = areas[area];
       if (id === "plain") continue;
-      copyScaffold(join(stacksDirectory(), id), join(root, "apps", name, area), name);
+      const destination = join(root, "apps", name, area);
+      const scaffold = join(stacksDirectory(), id);
+      copyScaffold(scaffold, destination, name);
+      writeScaffoldEntryTest(scaffold, destination, area, name);
     }
     applyScripts(root, name, areas);
     if (ensureTurbo(root) !== 0) return 1;
@@ -451,6 +454,23 @@ function ensureTurbo(root: string): number {
   }
   writeFileSync(destination, readFileSync(source, "utf8"));
   return 0;
+}
+
+function writeScaffoldEntryTest(from: string, dir: string, area: PackageArea, team: string): void {
+  const file = join(dir, "tests", "entry.test.ts");
+  const scaffoldTest = join(from, "tests", "entry.test.ts");
+  if (existsSync(scaffoldTest)) {
+    mkdirSync(join(dir, "tests"), { recursive: true });
+    writeFileSync(file, readFileSync(scaffoldTest, "utf8").replaceAll("{{team}}", team));
+    return;
+  }
+  if (existsSync(file)) return;
+  mkdirSync(join(dir, "tests"), { recursive: true });
+  const body =
+    area === "web"
+      ? `import assert from "node:assert/strict";\nimport { test } from "node:test";\n\nimport { health, team, title } from "../src/index.ts";\n\ntest("the screen names the team", () => {\n  assert.equal(team, "${team}");\n  assert.equal(title(), "${team}");\n  assert.deepEqual(health(), { status: "ok" });\n});\n`
+      : `import assert from "node:assert/strict";\nimport { test } from "node:test";\n\nimport { health, team } from "../src/index.ts";\n\ntest("the public entry point names the team", () => {\n  assert.equal(team, "${team}");\n  assert.deepEqual(health(), { status: "ok" });\n});\n`;
+  writeFileSync(file, body);
 }
 
 function copyScaffold(from: string, to: string, team: string): void {

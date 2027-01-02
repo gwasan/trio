@@ -1,12 +1,11 @@
 import { mkdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { expect, test } from "@playwright/test";
 
 import { openTeamStore } from "../../team-store/src/index.ts";
 import { openWorkspaceMemory } from "../../team-store/src/workspace-memory.ts";
 
-const artifacts = "/opt/cursor/artifacts";
 
 function password(team: string): string {
   const text = readFileSync("test-results/portal.secret", "utf8");
@@ -92,11 +91,11 @@ async function reveal(page: import("@playwright/test").Page, name: string): Prom
   expect(box?.y ?? 999).toBeLessThan(180);
 }
 
-async function shot(page: import("@playwright/test").Page, name: string): Promise<void> {
-  mkdirSync(artifacts, { recursive: true });
-  mkdirSync(join(process.cwd(), "test-results/issue-204"), { recursive: true });
-  await page.screenshot({ path: join(artifacts, `audit2-${name}.png`), fullPage: false });
-  await page.screenshot({ path: join(process.cwd(), "test-results/issue-204", `${name}.png`), fullPage: false });
+async function shot(page: import("@playwright/test").Page, name: string, testInfo: import("@playwright/test").TestInfo): Promise<void> {
+  const configured = (process.env.TRIO_SCREENSHOT_DIR ?? "").trim();
+  const path = configured === "" ? testInfo.outputPath(`audit2-${name}.png`) : join(configured, `audit2-${name}.png`);
+  mkdirSync(dirname(path), { recursive: true });
+  await page.screenshot({ path, fullPage: false });
 }
 
 async function assertNoLeakedHidden(page: import("@playwright/test").Page): Promise<void> {
@@ -286,7 +285,7 @@ for (const viewport of [
   { width: 390, height: 844, tag: "mobile" },
   { width: 1280, height: 800, tag: "desktop" },
 ]) {
-  test(`every portal surface is crisp at ${viewport.width}x${viewport.height}`, async ({ page }) => {
+  test(`every portal surface is crisp at ${viewport.width}x${viewport.height}`, async ({ page }, testInfo) => {
     test.setTimeout(180_000);
     const errors = watchErrors(page);
     await page.setViewportSize({ width: viewport.width, height: viewport.height });
@@ -295,24 +294,24 @@ for (const viewport of [
     await expect(page.getByRole("heading", { name: "Teams" })).toBeVisible();
     await expect(page.locator(".team-mark").first()).toBeVisible();
     await assertNoOverflow(page);
-    await shot(page, `${viewport.tag}-home`);
+    await shot(page, `${viewport.tag}-home`, testInfo);
 
     await page.goto("/missing-workspace");
     await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
     await assertNoOverflow(page);
-    await shot(page, `${viewport.tag}-not-found`);
+    await shot(page, `${viewport.tag}-not-found`, testInfo);
 
     await page.goto("/team/payments");
     await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
     await expect(page.getByLabel("Team")).toBeVisible();
     await assertNoOverflow(page);
-    await shot(page, `${viewport.tag}-signin`);
+    await shot(page, `${viewport.tag}-signin`, testInfo);
 
     await page.getByLabel("Password").fill("wrong-password");
     await page.getByRole("button", { name: "Open workspace" }).click();
     await expect(page.getByRole("alert")).toContainText("did not match");
     await assertNoOverflow(page);
-    await shot(page, `${viewport.tag}-signin-error`);
+    await shot(page, `${viewport.tag}-signin-error`, testInfo);
 
     let delayedWorkspace = false;
     await page.route("**/team/payments/workspace?*", async (route) => {
@@ -330,7 +329,7 @@ for (const viewport of [
     await expect(page.locator("#message")).toBeDisabled();
     await expect(page.locator(".composer .send")).toBeDisabled();
     await assertNoOverflow(page);
-    await shot(page, `${viewport.tag}-loading`);
+    await shot(page, `${viewport.tag}-loading`, testInfo);
     await expect(page.locator("#bot-switcher button").first()).toBeVisible();
     await expect(page.locator("#bot-switcher .monogram").first()).toBeVisible();
     await page.unroute("**/team/payments/workspace?*");
@@ -394,7 +393,7 @@ for (const viewport of [
     expect(clipped).toBe(0);
     await assertNoOverflow(page);
     await assertNoLeakedHidden(page);
-    await shot(page, `${viewport.tag}-chat`);
+    await shot(page, `${viewport.tag}-chat`, testInfo);
 
     if (viewport.width < 768) {
       await page.getByRole("button", { name: "Open menu" }).click();
@@ -407,18 +406,18 @@ for (const viewport of [
       expect(drawerPad.top).toBeGreaterThanOrEqual(16);
       expect(drawerPad.left).toBeGreaterThanOrEqual(16);
       await assertNoOverflow(page);
-      await shot(page, `${viewport.tag}-drawer`);
+      await shot(page, `${viewport.tag}-drawer`, testInfo);
       await page.getByRole("button", { name: "Close menu" }).click();
     } else {
       await expect(page.locator("#sidebar")).toBeVisible();
       await expect(page.locator("#team-switch")).toBeVisible();
-      await shot(page, `${viewport.tag}-sidebar`);
+      await shot(page, `${viewport.tag}-sidebar`, testInfo);
     }
 
     await page.getByRole("button", { name: "Chat actions" }).filter({ visible: true }).click();
     await expect(page.locator("#chat-overflow")).toBeVisible();
     await assertNoOverflow(page);
-    await shot(page, `${viewport.tag}-chat-actions`);
+    await shot(page, `${viewport.tag}-chat-actions`, testInfo);
     await page.keyboard.press("Escape");
 
     await page.reload();
@@ -486,7 +485,7 @@ for (const viewport of [
     expect((copyBox?.x ?? 0) + (copyBox?.width ?? 0)).toBeLessThanOrEqual(viewport.width + 1);
     await page.locator(".mermaid-block").first().scrollIntoViewIfNeeded();
     await assertNoOverflow(page);
-    await shot(page, `${viewport.tag}-chat-diagram`);
+    await shot(page, `${viewport.tag}-chat-diagram`, testInfo);
 
     await page.getByRole("heading", { name: "Plan" }).evaluate((node) => node.scrollIntoView({ block: "start" }));
     const planCard = page.locator(".plan-card").first();
@@ -499,13 +498,13 @@ for (const viewport of [
     expect((planBox?.y ?? 0) + (planBox?.height ?? 0)).toBeLessThanOrEqual((planComposer?.y ?? 0) - 6);
     expect((planLog?.y ?? 0) + (planLog?.height ?? 0)).toBeLessThanOrEqual((planComposer?.y ?? 0) - 8);
     await assertNoOverflow(page);
-    await shot(page, `${viewport.tag}-chat-plan`);
+    await shot(page, `${viewport.tag}-chat-plan`, testInfo);
     await page.getByRole("heading", { name: "Shipped" }).evaluate((node) => node.scrollIntoView({ block: "start" }));
     await assertNoOverflow(page);
-    await shot(page, `${viewport.tag}-chat-shipped`);
+    await shot(page, `${viewport.tag}-chat-shipped`, testInfo);
     await page.getByText("Merge and deploy", { exact: true }).evaluate((node) => node.scrollIntoView({ block: "center" }));
     await assertNoOverflow(page);
-    await shot(page, `${viewport.tag}-chat-merge`);
+    await shot(page, `${viewport.tag}-chat-merge`, testInfo);
 
     const rawLogsOpen = page.locator("details.raw-logs").first();
     await rawLogsOpen.scrollIntoViewIfNeeded();
@@ -522,14 +521,14 @@ for (const viewport of [
     expect(qaBox).not.toBeNull();
     expect(qaBox?.y ?? 0).toBeGreaterThanOrEqual((rawHead?.y ?? 0) + (rawHead?.height ?? 0) - 2);
     await assertNoOverflow(page);
-    await shot(page, `${viewport.tag}-chat-raw-logs`);
+    await shot(page, `${viewport.tag}-chat-raw-logs`, testInfo);
     await rawLogsOpen.locator("summary").click();
 
     await page.getByRole("heading", { name: "QA evidence" }).first().click();
     await expect(page.locator("#inspector")).toBeVisible();
     await expect(page.locator("#inspector-body h3")).toHaveCount(0);
     await assertNoOverflow(page);
-    await shot(page, `${viewport.tag}-inspector`);
+    await shot(page, `${viewport.tag}-inspector`, testInfo);
     await page.getByRole("button", { name: "Close inspector" }).click();
 
     await goView(page, "Tasks");
@@ -543,7 +542,7 @@ for (const viewport of [
       expect(await taskLogs.evaluate((node) => (node as unknown as { open: boolean }).open)).toBe(false);
     }
     await assertNoOverflow(page);
-    await shot(page, `${viewport.tag}-tasks`);
+    await shot(page, `${viewport.tag}-tasks`, testInfo);
     await page.locator("#task-list").getByText("Receipt note delivery").click();
     await expect(page.locator("#inspector")).toBeVisible();
     const inspectPill = page.locator("#inspector .pill").first();
@@ -553,14 +552,14 @@ for (const viewport of [
     expect(pillBox).not.toBeNull();
     expect(inspectorBox).not.toBeNull();
     expect(pillBox?.width ?? 0).toBeLessThan((inspectorBox?.width ?? 0) * 0.7);
-    await shot(page, `${viewport.tag}-task-inspect`);
+    await shot(page, `${viewport.tag}-task-inspect`, testInfo);
     await page.getByRole("button", { name: "Close inspector" }).click();
 
     await goView(page, "Changes");
     await expect(page.getByLabel("Search changes")).toBeVisible();
     await expect(page.locator("#change-toolbar").getByRole("button", { name: "Flow Graph", exact: true })).toBeVisible();
     await assertNoOverflow(page);
-    await shot(page, `${viewport.tag}-changes`);
+    await shot(page, `${viewport.tag}-changes`, testInfo);
     await page.getByRole("button", { name: "Flow Graph", exact: true }).click();
     await expect(page.locator("[data-node='customer']")).toBeVisible();
     await expect(page.locator("#change-list")).toBeHidden();
@@ -591,7 +590,7 @@ for (const viewport of [
         return true;
       }).toBe(true);
     }
-    await shot(page, `${viewport.tag}-flow-graph`);
+    await shot(page, `${viewport.tag}-flow-graph`, testInfo);
     await page.locator("[data-node='customer']").click();
     await expect(page.locator("#inspector")).toBeVisible();
     await expect(page.locator("#graph-stage")).toContainText("Home page");
@@ -609,7 +608,7 @@ for (const viewport of [
       }).toBe(true);
     }
     await assertNoOverflow(page);
-    await shot(page, `${viewport.tag}-flow-inspect`);
+    await shot(page, `${viewport.tag}-flow-inspect`, testInfo);
     await page.getByRole("button", { name: "Close inspector" }).click();
 
     await goView(page, "Memory & Bots");
@@ -619,24 +618,24 @@ for (const viewport of [
     await expect(page.getByRole("heading", { name: "Spend and usage" })).toBeVisible();
     await reveal(page, "Settings");
     await assertNoOverflow(page);
-    await shot(page, `${viewport.tag}-settings`);
+    await shot(page, `${viewport.tag}-settings`, testInfo);
     await expect(page.getByRole("heading", { name: "Connectors" })).toBeVisible();
     await expect(page.getByText("Preview appears after the first deploy")).toBeVisible();
     expect(await page.locator("#panel-bots").innerText()).not.toContain("Preview not connected");
     expect(await page.locator("#panel-bots").innerText()).not.toContain("No preview URL");
     await reveal(page, "Connectors");
     await assertNoOverflow(page);
-    await shot(page, `${viewport.tag}-connectors`);
+    await shot(page, `${viewport.tag}-connectors`, testInfo);
     await expect(page.locator(".agent-card").first()).toBeVisible();
     await expect(page.locator(".agent-card").getByText("Skills").first()).toBeVisible();
     await reveal(page, "Agents");
     await assertNoOverflow(page);
-    await shot(page, `${viewport.tag}-agents`);
+    await shot(page, `${viewport.tag}-agents`, testInfo);
     await expect(page.getByRole("heading", { name: "Skills" })).toBeVisible();
     await expect(page.locator(".skill-card").first()).toBeVisible();
     await reveal(page, "Skills");
     await assertNoOverflow(page);
-    await shot(page, `${viewport.tag}-skills`);
+    await shot(page, `${viewport.tag}-skills`, testInfo);
     await expect(page.getByRole("heading", { name: "Activity", exact: true })).toBeVisible();
     await expect(page.locator(".activity-card").getByText("Share the receipt note contract.")).toBeVisible();
     await expect(page.locator(".activity-card .pill").first()).toBeVisible();
@@ -644,7 +643,7 @@ for (const viewport of [
     expect(await page.locator(".activity-card").innerText()).not.toContain("contract. · Open");
     await reveal(page, "Activity");
     await assertNoOverflow(page);
-    await shot(page, `${viewport.tag}-activity`);
+    await shot(page, `${viewport.tag}-activity`, testInfo);
 
     await page.getByRole("button", { name: "Timeline", exact: true }).click();
     await expect(page.locator("[data-memory-view='timeline']")).toBeVisible();
@@ -658,7 +657,7 @@ for (const viewport of [
     await expect(packageCard).toContainText("Package ·");
     await expect(packageCard).not.toContainText("Repository ·");
     await assertNoOverflow(page);
-    await shot(page, `${viewport.tag}-memory-timeline`);
+    await shot(page, `${viewport.tag}-memory-timeline`, testInfo);
 
     await page.getByRole("button", { name: "Graph", exact: true }).click();
     await expect(page.locator("[data-memory-view='graph']")).toBeVisible();
@@ -737,7 +736,7 @@ for (const viewport of [
       expect(Math.abs(((paymentsApiBox?.y ?? 0) + (paymentsApiBox?.height ?? 0) / 2) - ((paymentsNode?.y ?? 0) + (paymentsNode?.height ?? 0) / 2))).toBeLessThan(160);
     }
     await assertNoOverflow(page);
-    await shot(page, `${viewport.tag}-memory-graph`);
+    await shot(page, `${viewport.tag}-memory-graph`, testInfo);
     await graph.locator("[data-memory-node][aria-label='Payments']").click();
     await expect(page.locator("#inspector")).toBeVisible();
     await expect(page.locator(".memory-inspect")).toBeVisible();
@@ -776,7 +775,7 @@ for (const viewport of [
       }).toBe(true);
     }
     await assertNoOverflow(page);
-    await shot(page, `${viewport.tag}-memory-inspect`);
+    await shot(page, `${viewport.tag}-memory-inspect`, testInfo);
     await page.getByRole("button", { name: "Close inspector" }).click();
 
     await page.getByRole("button", { name: "Tree", exact: true }).click();
@@ -789,7 +788,7 @@ for (const viewport of [
     await page.getByText("Connected Workspace Memory", { exact: true }).evaluate((node) => node.scrollIntoView({ block: "start" }));
     await expect(page.locator("[data-memory-view='tree'] .memory-node").first()).toBeVisible();
     await assertNoOverflow(page);
-    await shot(page, `${viewport.tag}-memory-tree`);
+    await shot(page, `${viewport.tag}-memory-tree`, testInfo);
 
     if (viewport.width >= 768) {
       await page.getByRole("button", { name: "Collapse sidebar" }).click();
@@ -798,7 +797,7 @@ for (const viewport of [
       const rail = await page.locator("#sidebar").boundingBox();
       expect(rail?.width ?? 0).toBeLessThan(88);
       await assertNoOverflow(page);
-      await shot(page, `${viewport.tag}-sidebar-collapsed`);
+      await shot(page, `${viewport.tag}-sidebar-collapsed`, testInfo);
       await page.getByRole("button", { name: "Expand sidebar" }).click();
     }
 
@@ -816,7 +815,7 @@ for (const viewport of [
     expect(inspectPad.top).toBeGreaterThanOrEqual(16);
     expect(inspectPad.left).toBeGreaterThanOrEqual(16);
     await assertNoOverflow(page);
-    await shot(page, `${viewport.tag}-screen-preview`);
+    await shot(page, `${viewport.tag}-screen-preview`, testInfo);
     await page.getByRole("button", { name: "Close inspector" }).click();
 
     await page.route("**/team/payments/workspace?*", async (route) => {
@@ -843,7 +842,7 @@ for (const viewport of [
     expect(errorBox).not.toBeNull();
     expect(errorBox?.height ?? 0).toBeLessThan(220);
     await assertNoOverflow(page);
-    await shot(page, `${viewport.tag}-error`);
+    await shot(page, `${viewport.tag}-error`, testInfo);
     await page.unroute("**/team/payments/workspace?*");
     await page.reload();
     await expect(page.getByRole("heading", { name: "payments workspace" })).toBeVisible();
@@ -857,24 +856,24 @@ for (const viewport of [
     await expect(page.getByRole("button", { name: "Clear search" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Clear search" })).toHaveClass(/solid/);
     await assertNoOverflow(page);
-    await shot(page, `${viewport.tag}-chat-empty-search`);
+    await shot(page, `${viewport.tag}-chat-empty-search`, testInfo);
 
     await signIn(page, "orders");
     await expect(page.locator("#chat-log")).toBeVisible();
     await assertNoOverflow(page);
-    await shot(page, `${viewport.tag}-orders-chat`);
+    await shot(page, `${viewport.tag}-orders-chat`, testInfo);
     await goView(page, "Tasks");
     await expect(page.getByLabel("Search tasks")).toBeVisible();
     await expect(page.getByText("No tasks yet")).toBeVisible();
     await expect(page.locator("#task-pager")).toBeEmpty();
     await assertNoOverflow(page);
-    await shot(page, `${viewport.tag}-orders-tasks`);
+    await shot(page, `${viewport.tag}-orders-tasks`, testInfo);
     await goView(page, "Changes");
     await expect(page.getByLabel("Search changes")).toBeVisible();
     await expect(page.getByText("No changes yet")).toBeVisible();
     await expect(page.locator("#change-toolbar").getByRole("button", { name: "Flow Graph", exact: true })).toBeVisible();
     await assertNoOverflow(page);
-    await shot(page, `${viewport.tag}-orders-changes`);
+    await shot(page, `${viewport.tag}-orders-changes`, testInfo);
     await goView(page, "Memory & Bots");
     await expect(page.getByRole("heading", { name: "Activity", exact: true })).toBeVisible();
     await expect(page.getByText("No activity yet")).toBeVisible();
@@ -882,7 +881,7 @@ for (const viewport of [
     await expect(page.locator("#panel-bots")).toContainText("No answer recorded yet.");
     expect(await page.locator("#panel-bots").innerText()).not.toContain("Waiting for an answer.");
     await assertNoOverflow(page);
-    await shot(page, `${viewport.tag}-orders-memory`);
+    await shot(page, `${viewport.tag}-orders-memory`, testInfo);
 
     expect(errors.pageErrors).toEqual([]);
     expect(errors.consoleErrors).toEqual([]);

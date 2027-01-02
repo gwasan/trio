@@ -1,3 +1,4 @@
+import { COST_CAP_MESSAGE, costCapReached } from "./cost-budget.ts";
 import { openAiReplyText } from "./reply.ts";
 
 import type {
@@ -90,6 +91,7 @@ export function createOpenAiCompatibleProvider(settings: OpenAiCompatibleSetting
   const url = completionsUrl(settings.baseUrl);
   const fetchImpl = settings.fetchImpl ?? fetch;
   const completeDetailed = async (request: ModelRequest): Promise<ModelCompletion> => {
+    if (costCapReached()) throw new Error(COST_CAP_MESSAGE);
     const message = request.message.trim();
     if (message === "") throw new Error("Fix: the message must be a short non-empty string.");
     const response = await fetchImpl(url, {
@@ -123,6 +125,7 @@ export function createOpenAiCompatibleProvider(settings: OpenAiCompatibleSetting
     return stopReason === "" ? { text } : { text, stopReason };
   };
   const converseWithTools = async (request: ToolConversationRequest): Promise<ToolConversationResponse> => {
+    if (costCapReached()) throw new Error(COST_CAP_MESSAGE);
     if (request.messages.length === 0) throw new Error("Fix: the conversation must contain at least one message.");
     const body: Record<string, unknown> = {
       model: settings.modelId,
