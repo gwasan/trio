@@ -16,6 +16,9 @@ template/fixtures
 **/*.test.mjs
 **/tests
 **/fixtures
+!config/stacks/**/*.test.ts
+!config/stacks/**/tests
+!config/stacks/**/tests/**
 platform/gate/src/check-runner-toolchain.ts
 platform/gate/src/check-runner-toolchain-ci.ts
 platform/gate/src/check-test-shards.ts

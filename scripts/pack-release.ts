@@ -118,6 +118,7 @@ function packagedFileMode(name: string, modes: ReadonlyMap<string, number>): num
 
 function releaseTestPath(name: string): boolean {
   const rel = name.startsWith("package/") ? name.slice("package/".length) : name;
+  if (rel === "config/stacks" || rel.startsWith("config/stacks/")) return false;
   const parts = rel.split("/");
   if (parts.includes("tests") || parts.includes("fixtures")) return true;
   return rel.endsWith(".test.ts") || rel.endsWith(".spec.ts") || rel.endsWith(".test.mjs");

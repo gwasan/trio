@@ -323,8 +323,9 @@ export function addTeam(
       const id = areas[area];
       if (id === "plain") continue;
       const destination = join(root, "apps", name, area);
-      copyScaffold(join(stacksDirectory(), id), destination, name);
-      writeScaffoldEntryTest(destination, area, name);
+      const scaffold = join(stacksDirectory(), id);
+      copyScaffold(scaffold, destination, name);
+      writeScaffoldEntryTest(scaffold, destination, area, name);
     }
     applyScripts(root, name, areas);
     if (ensureTurbo(root) !== 0) return 1;
@@ -455,8 +456,14 @@ function ensureTurbo(root: string): number {
   return 0;
 }
 
-function writeScaffoldEntryTest(dir: string, area: PackageArea, team: string): void {
+function writeScaffoldEntryTest(from: string, dir: string, area: PackageArea, team: string): void {
   const file = join(dir, "tests", "entry.test.ts");
+  const scaffoldTest = join(from, "tests", "entry.test.ts");
+  if (existsSync(scaffoldTest)) {
+    mkdirSync(join(dir, "tests"), { recursive: true });
+    writeFileSync(file, readFileSync(scaffoldTest, "utf8").replaceAll("{{team}}", team));
+    return;
+  }
   if (existsSync(file)) return;
   mkdirSync(join(dir, "tests"), { recursive: true });
   const body =

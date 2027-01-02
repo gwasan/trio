@@ -222,18 +222,62 @@ test("the packed release tarballs ship no test files, tests directories, or fixt
     for (const name of [`trio-${version}.tgz`, `trio-runtime-${version}.tgz`, `trio-gate-${version}.tgz`]) {
       const listing = execFileSync("tar", ["-tzf", join(destination, name)], { encoding: "utf8" });
       const shipped = listing.split("\n").filter((line) => line !== "");
-      const blocked = shipped.filter(
-        (line) =>
-          line.endsWith(".test.ts") ||
-          line.includes("/tests/") ||
-          line.endsWith("/tests") ||
-          line.includes("/fixtures/") ||
-          line.endsWith("/fixtures"),
-      );
+      const blocked = shipped.filter((line) => {
+        const rel = line.startsWith("package/") ? line.slice("package/".length) : line;
+        if (rel === "config/stacks" || rel.startsWith("config/stacks/")) return false;
+        return (
+          rel.endsWith(".test.ts") ||
+          rel.includes("/tests/") ||
+          rel.endsWith("/tests") ||
+          rel.includes("/fixtures/") ||
+          rel.endsWith("/fixtures")
+        );
+      });
       assert.deepEqual(blocked, [], `${name} ships ${blocked.join(", ")}`);
     }
   } finally {
     rmSync(destination, { recursive: true, force: true });
+  }
+});
+
+test("the packed trio tarball ships each stack scaffold entry test", () => {
+  const destination = tempDir();
+  try {
+    execFileSync(process.execPath, ["--experimental-strip-types", "scripts/pack-release.ts", destination], {
+      cwd: trio,
+      stdio: "pipe",
+    });
+    const listing = execFileSync("tar", ["-tzf", join(destination, `trio-${version}.tgz`)], { encoding: "utf8" });
+    const shipped = new Set(listing.split("\n").filter((line) => line !== ""));
+    for (const stack of ["nextjs", "nestjs"]) {
+      const entry = `package/config/stacks/${stack}/tests/entry.test.ts`;
+      assert.equal(shipped.has(entry), true, entry);
+    }
+  } finally {
+    rmSync(destination, { recursive: true, force: true });
+  }
+});
+
+test("a Next.js team entry test matches the stack exports and typechecks", () => {
+  const dir = tempDir();
+  const link = join(dir, "node_modules/trio");
+  const types = join(dir, "node_modules/@types/node");
+  try {
+    assert.equal(createApp(dir), 0);
+    assert.equal(addTeam("catalog", dir, "nextjs"), 0);
+    mkdirSync(join(dir, "node_modules/@types"), { recursive: true });
+    if (!existsSync(link)) symlinkSync(trio, link, "dir");
+    if (!existsSync(types)) symlinkSync(join(trio, "node_modules/@types/node"), types, "dir");
+    const entry = readFileSync(join(dir, "apps/catalog/web/tests/entry.test.ts"), "utf8");
+    assert.match(entry, /import \{ health, team, title \} from "\.\.\/src\/index\.ts"/);
+    assert.doesNotMatch(entry, /renderScreen/);
+    const result = spawnSync(join(trio, "node_modules/.bin/tsc"), ["--noEmit", "-p", join(dir, "apps/catalog/web/tsconfig.json")], {
+      cwd: dir,
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0, `${result.stdout ?? ""}\n${result.stderr ?? ""}`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
