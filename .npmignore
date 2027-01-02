@@ -13,6 +13,9 @@ packages/cli/tests
 template/fixtures
 **/*.test.ts
 **/*.spec.ts
+**/*.test.mjs
+**/tests
+**/fixtures
 platform/gate/src/check-runner-toolchain.ts
 platform/gate/src/check-runner-toolchain-ci.ts
 platform/gate/src/check-test-shards.ts

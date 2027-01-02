@@ -212,6 +212,31 @@ test("the release tag publishes the trio, runtime, and gate tarballs", () => {
 
 const tarballLimit = 2 * 1024 * 1024;
 
+test("the packed release tarballs ship no test files, tests directories, or fixtures", () => {
+  const destination = tempDir();
+  try {
+    execFileSync(process.execPath, ["--experimental-strip-types", "scripts/pack-release.ts", destination], {
+      cwd: trio,
+      stdio: "pipe",
+    });
+    for (const name of [`trio-${version}.tgz`, `trio-runtime-${version}.tgz`, `trio-gate-${version}.tgz`]) {
+      const listing = execFileSync("tar", ["-tzf", join(destination, name)], { encoding: "utf8" });
+      const shipped = listing.split("\n").filter((line) => line !== "");
+      const blocked = shipped.filter(
+        (line) =>
+          line.endsWith(".test.ts") ||
+          line.includes("/tests/") ||
+          line.endsWith("/tests") ||
+          line.includes("/fixtures/") ||
+          line.endsWith("/fixtures"),
+      );
+      assert.deepEqual(blocked, [], `${name} ships ${blocked.join(", ")}`);
+    }
+  } finally {
+    rmSync(destination, { recursive: true, force: true });
+  }
+});
+
 test("the release tarballs exclude deploy tool binaries and stay under 2 MiB", () => {
   const markerDir = join(trio, "deploy/aws/.tools");
   const marker = join(markerDir, "qa-marker");

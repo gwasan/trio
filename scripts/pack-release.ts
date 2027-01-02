@@ -116,6 +116,13 @@ function packagedFileMode(name: string, modes: ReadonlyMap<string, number>): num
   return 0o644;
 }
 
+function releaseTestPath(name: string): boolean {
+  const rel = name.startsWith("package/") ? name.slice("package/".length) : name;
+  const parts = rel.split("/");
+  if (parts.includes("tests") || parts.includes("fixtures")) return true;
+  return rel.endsWith(".test.ts") || rel.endsWith(".spec.ts") || rel.endsWith(".test.mjs");
+}
+
 function normalizeTarball(tgzPath: string, mtime: number, modes: ReadonlyMap<string, number>): void {
   const raw = gunzipSync(readFileSync(tgzPath));
   const entries: { name: string; mode: number; content: Buffer }[] = [];
@@ -151,6 +158,7 @@ function normalizeTarball(tgzPath: string, mtime: number, modes: ReadonlyMap<str
     const name = pendingPath ?? headerPath;
     pendingPath = undefined;
     if (typeFlag !== 0x30 && typeFlag !== 0) continue;
+    if (releaseTestPath(name)) continue;
     entries.push({ name, mode: packagedFileMode(name, modes), content });
   }
   entries.sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
@@ -221,7 +229,13 @@ function stageRuntime(dir: string): void {
   cpSync(join(root, "config/schema/spec.schema.json"), join(dir, "config/schema/spec.schema.json"));
   cpSync(join(root, "deploy/aws"), join(dir, "deploy/aws"), {
     recursive: true,
-    filter: (source) => !source.includes(`${join("deploy", "aws")}/.`) && !source.endsWith(".tfstate"),
+    filter: (source) => {
+      if (source.includes(`${join("deploy", "aws")}/.`) || source.endsWith(".tfstate")) return false;
+      const name = source.slice(source.lastIndexOf("/") + 1);
+      if (name === "tests" || name === "fixtures") return false;
+      if (name.endsWith(".test.mjs") || name.endsWith(".test.ts") || name.endsWith(".spec.ts")) return false;
+      return true;
+    },
   });
   const spike = JSON.parse(readFileSync(join(root, "spikes/runtime/package.json"), "utf8")) as {
     dependencies?: Record<string, string>;
