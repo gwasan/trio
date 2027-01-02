@@ -34,6 +34,7 @@ function readyProbe(): ToolchainProbe {
     oasdiff: true,
     gitleaks: true,
     playwrightChromium: true,
+    userNamespaces: true,
   };
 }
 
@@ -45,6 +46,11 @@ test("a tool added to CI but not to the declaration fails", () => {
   const problems = ciDivergenceProblems(mutated, declaration).join("\n");
   assert.match(problems, /Fix:/);
   assert.match(problems, /jq/);
+});
+
+test("a missing user namespace fails the preflight with a clear Fix line", () => {
+  const problems = preflightProblems(declaration, { ...readyProbe(), userNamespaces: false });
+  assert.equal(problems.some((line) => line.startsWith("Fix: unprivileged user namespaces are required")), true, problems.join("\n"));
 });
 
 test("a missing local tool fails the preflight with a clear Fix line", () => {

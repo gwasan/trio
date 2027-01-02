@@ -13,6 +13,7 @@
   "lintModules": "node_modules",
   "playwrightBrowser": "chromium",
   "playwrightVersion": "1.66.0",
+  "userNamespaces": true,
   "setupScript": "platform/gate/src/setup-runner-toolchain.ts",
   "testsJobEnv": [
     "CI",

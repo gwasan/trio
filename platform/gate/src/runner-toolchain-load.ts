@@ -18,6 +18,7 @@ export type RunnerToolchain = {
   readonly lintModules: string;
   readonly playwrightBrowser: string;
   readonly playwrightVersion: string;
+  readonly userNamespaces: boolean;
   readonly setupScript: string;
   readonly testsJobEnv: readonly string[];
   readonly oasdiff: {

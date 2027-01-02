@@ -23,6 +23,7 @@ export type ToolchainProbe = {
   readonly oasdiff: boolean;
   readonly gitleaks: boolean;
   readonly playwrightChromium: boolean;
+  readonly userNamespaces: boolean;
 };
 
 function major(version: string): string {
@@ -70,7 +71,15 @@ export function preflightProblems(declaration: RunnerToolchain, probe: Toolchain
   if (!probe.playwrightChromium) {
     problems.push(`Fix: Playwright ${declaration.playwrightBrowser} ${declaration.playwrightVersion} is missing.`);
   }
+  if (declaration.userNamespaces && !probe.userNamespaces) {
+    problems.push("Fix: unprivileged user namespaces are required.");
+  }
   return problems;
+}
+
+export function userNamespacesAvailable(): boolean {
+  const probe = spawnSync("unshare", ["-Urm", "--propagation", "unchanged", "true"], { encoding: "utf8" });
+  return probe.status === 0;
 }
 
 function commandVersion(command: string, args: readonly string[]): string | undefined {
@@ -148,6 +157,7 @@ export function probeRunnerToolchain(root: string, declaration: RunnerToolchain,
     oasdiff: existsSync(oasdiffCache),
     gitleaks: existsSync(gitleaks),
     playwrightChromium: playwrightChromiumPresent(),
+    userNamespaces: userNamespacesAvailable(),
   };
 }
 

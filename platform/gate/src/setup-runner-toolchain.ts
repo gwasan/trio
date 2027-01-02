@@ -6,7 +6,7 @@ import { oasdiffBin } from "./check-openapi.ts";
 import { gitleaksBinary } from "./check-secrets.ts";
 import { isDirectRun } from "./is-main.ts";
 import { repoRoot } from "./repo-root.ts";
-import { loadRunnerToolchain } from "./runner-toolchain.ts";
+import { loadRunnerToolchain, userNamespacesAvailable } from "./runner-toolchain.ts";
 
 
 
@@ -33,8 +33,32 @@ function installPython(root: string, venvPackage: string): void {
   run("sudo", ["apt-get", "install", "-y", "python3", venvPackage], root);
 }
 
+function sysctlValue(name: string): string | undefined {
+  const result = spawnSync("sysctl", ["-n", name], { encoding: "utf8" });
+  if (result.status !== 0) return undefined;
+  const value = String(result.stdout ?? "").trim();
+  return value === "" ? undefined : value;
+}
+
+function enableUserNamespaces(): void {
+  if (userNamespacesAvailable()) return;
+  const settings: ReadonlyArray<readonly [string, string]> = [
+    ["kernel.apparmor_restrict_unprivileged_userns", "0"],
+    ["kernel.unprivileged_userns_clone", "1"],
+  ];
+  for (const [name, value] of settings) {
+    const current = sysctlValue(name);
+    if (current === undefined || current === value) continue;
+    run("sudo", ["sysctl", "-w", `${name}=${value}`], process.cwd());
+  }
+  if (!userNamespacesAvailable()) {
+    throw new Error("Fix: unprivileged user namespaces are required.");
+  }
+}
+
 export function setupRunnerToolchain(root: string): void {
   const declaration = loadRunnerToolchain(root);
+  if (declaration.userNamespaces) enableUserNamespaces();
   if (process.env.AWS_REGION === undefined || process.env.AWS_REGION === "") {
     process.env.AWS_REGION = declaration.awsRegion;
   }
