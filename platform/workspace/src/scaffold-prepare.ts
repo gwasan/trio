@@ -3,8 +3,9 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 
+import { observeGateFonts } from "./font-evidence.ts";
 import { deployableApps, ensureTurborepoTestSetup, isTurboAppsMonorepo } from "./monorepo-apps.ts";
-import { attachProductGate, bootProductHttp, withFontEvidence } from "./product-gate.ts";
+import { attachProductGate, bootProductHttp } from "./product-gate.ts";
 import { readRecordedCriterionIds } from "./journey-match.ts";
 
 type CommentSpan = { readonly start: number; readonly end: number; readonly raw: string };
@@ -698,7 +699,7 @@ function copyCheckout(root: string): string {
   return dest;
 }
 
-export async function preRunProductGate(root: string): Promise<{ ok: boolean; findings: string[] }> {
+export async function preRunProductGate(root: string, observe?: (output: string) => void): Promise<{ ok: boolean; findings: string[] }> {
   if (!isTurboAppsMonorepo(root)) return { ok: true, findings: [] };
   const copy = copyCheckout(root);
   const findings: string[] = [];
@@ -711,10 +712,13 @@ export async function preRunProductGate(root: string): Promise<{ ok: boolean; fi
     VITEST_MAX_WORKERS: "2",
   };
   delete env.NODE_ENV;
-  const run = (name: string, args: string[]): boolean => {
-    const result = spawnSync(name, args, { cwd: copy, encoding: "utf8", timeout: 600000, maxBuffer: 64 * 1024 * 1024, env });
+  const run = (name: string, args: string[], runEnv: NodeJS.ProcessEnv = env, extra: (output: string) => string = () => ""): boolean => {
+    const result = spawnSync(name, args, { cwd: copy, encoding: "utf8", timeout: 600000, maxBuffer: 64 * 1024 * 1024, env: runEnv });
+    const printed = (String(result.stdout ?? "") + nl + String(result.stderr ?? "") + (result.error ? nl + result.error.message : "")).trim();
+    const added = extra(printed);
+    const output = added === "" ? printed : printed + nl + added;
+    observe?.("$ " + [name, ...args].join(" ") + " (exit " + String(result.status) + ")" + nl + output);
     if (result.status === 0) return true;
-    const output = (String(result.stdout ?? "") + nl + String(result.stderr ?? "") + (result.error ? nl + result.error.message : "")).trim();
     const tail = output.length > 6000 ? output.slice(-6000) : output;
     findings.push("Fix: pre-run command failed: " + [name, ...args].join(" ") + " (exit " + String(result.status) + ")." + nl + tail);
     return false;
@@ -744,20 +748,23 @@ export async function preRunProductGate(root: string): Promise<{ ok: boolean; fi
         cwd: copy, encoding: "utf8", timeout: 120000, maxBuffer: 16 * 1024 * 1024, env,
       });
       const out = String(listed.stdout ?? "") + nl + String(listed.stderr ?? "");
+      observe?.("$ pnpm --filter ./" + app.dir + " exec playwright test --list (exit " + String(listed.status) + ")" + nl + out.trim());
       if (listed.status !== 0 || /No tests found/.test(out) || !/Total: [1-9][0-9]* tests?/.test(out)) {
         findings.push("Fix: Playwright does not discover journey tests in " + app.dir + "." + nl + out.trim().slice(-4000));
       }
     }
     const booted = await bootProductHttp(copy);
+    observe?.("boot (" + (booted.ok ? "ok" : "failed") + ")" + nl + booted.out);
     if (!booted.ok) findings.push(booted.out);
     if (existsSync(join(copy, "scripts", "trio-product-gate.mjs"))) {
-      const gatePath = join(copy, "scripts", "trio-product-gate.mjs");
-      const gateSource = readFileSync(gatePath, "utf8");
-      const evidenced = withFontEvidence(gateSource);
-      if (evidenced !== gateSource) writeFileSync(gatePath, evidenced);
       const before = findings.length;
-      if (typeof scripts.gate === "string" && String(scripts.gate).trim() !== "") run("pnpm", ["run", "gate"]);
-      else run(process.execPath, ["scripts/trio-product-gate.mjs"]);
+      const fonts = observe === undefined ? undefined : observeGateFonts(readFileSync(join(copy, "scripts", "trio-product-gate.mjs"), "utf8"), env);
+      try {
+        if (typeof scripts.gate === "string" && String(scripts.gate).trim() !== "") run("pnpm", ["run", "gate"], fonts?.env, fonts?.evidence);
+        else run(process.execPath, ["scripts/trio-product-gate.mjs"], fonts?.env, fonts?.evidence);
+      } finally {
+        fonts?.dispose();
+      }
       if (findings.length > before && !findings[findings.length - 1]?.includes("pre-run")) findings.push("Fix: pre-run product gate failed.");
     } else {
       findings.push("Fix: scripts/trio-product-gate.mjs is missing from the untouched baseline.");

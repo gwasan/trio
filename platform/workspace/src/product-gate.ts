@@ -7,6 +7,7 @@ import { dirname, join, relative } from "node:path";
 import { readCharterSnapshot, writeCharterSnapshot } from "./charter.ts";
 import ts from "typescript";
 import { resolveStackAdapter } from "./adapters/index.ts";
+import { FONT_EVIDENCE_SOURCE } from "./font-evidence.ts";
 import { journeyLocationsSource } from "./journey-locations.ts";
 import { turborepoCharterEntries } from "./turborepo-layout.ts";
 import { loadProductPolicyFile, type QualityTools } from "./policy.ts";
@@ -741,61 +742,10 @@ export async function bootProductHttp(root: string): Promise<{ ok: boolean; out:
   }
 }
 
-const RECORDED_FONT_FINDING = 'if (/times new roman/i.test(look.font)) liveFail("Fix: " + target.route + " renders in the browser default font Times New Roman. Load app/globals.css with system-ui, -apple-system, sans-serif.");';
-
-const FONT_EVIDENCE_BLOCK = `if (/times new roman/i.test(look.font)) {
-            liveFail("Fix: " + target.route + " renders in the browser default font Times New Roman. Load app/globals.css with system-ui, -apple-system, sans-serif.");
-            let resolvedFont = "";
-            try {
-              const session = await mobile.context().newCDPSession(mobile);
-              await session.send("DOM.enable");
-              await session.send("CSS.enable");
-              const documentNode = await session.send("DOM.getDocument");
-              const bodyNode = await session.send("DOM.querySelector", { nodeId: documentNode.root.nodeId, selector: "body" });
-              const platformFonts = await session.send("CSS.getPlatformFontsForNode", { nodeId: bodyNode.nodeId });
-              resolvedFont = (platformFonts.fonts || []).map((item) => item.familyName).filter(Boolean).join(", ");
-              await session.detach();
-            } catch {}
-            let playwrightVersion = "";
-            for (const candidate of ["node_modules/playwright/package.json", "node_modules/playwright-core/package.json", "node_modules/@playwright/test/package.json"]) {
-              try {
-                const version = JSON.parse(readFileSync(join(root, candidate), "utf8")).version;
-                if (typeof version === "string" && version !== "") { playwrightVersion = version; break; }
-              } catch {}
-            }
-            const executable = typeof playwright.chromium.executablePath === "function" ? playwright.chromium.executablePath() : "";
-            liveFail("font evidence: computed " + look.font + "; resolved " + (resolvedFont === "" ? "none" : resolvedFont) + "; playwright " + (playwrightVersion === "" ? "unknown" : playwrightVersion) + "; chromium " + browser.version() + " " + executable + "; url " + mobile.url() + "; port " + String(port) + "; stylesheets " + (trioStylesheetRequests.length === 0 ? "none" : trioStylesheetRequests.join(" | ")));
-          }`;
-
-const FONT_STYLESHEET_LISTENER = `
-        const trioStylesheetRequests = [];
-        mobile.on("response", (seen) => {
-          const url = seen.url();
-          const kind = seen.request().resourceType();
-          if (kind !== "stylesheet" && !/\\.css(?:\\?|$)/.test(url)) return;
-          trioStylesheetRequests.push(url + " status " + String(seen.status()) + " content-type " + (seen.headers()["content-type"] || ""));
-        });`;
-
-export function withFontEvidence(script: string): string {
-  if (script.includes("font evidence:") || !script.includes(RECORDED_FONT_FINDING)) return script;
-  const pageLines = [
-    "const mobile = await browser.newPage({ viewport: { width: 390, height: 844 } });",
-    "const mobile = await (await browser.newContext({ viewport: { width: 390, height: 844 } })).newPage();",
-  ];
-  const pageLine = pageLines.find((line) => script.includes(line));
-  if (pageLine === undefined) return script;
-  let next = script.replace(pageLine, pageLine + FONT_STYLESHEET_LISTENER);
-  next = next.replace(RECORDED_FONT_FINDING, FONT_EVIDENCE_BLOCK);
-  if (!next.includes('const TRIO_GATE_SHA256 = "')) return next;
-  const body = next.replace(/const TRIO_GATE_SHA256 = "[0-9a-f]*";/, 'const TRIO_GATE_SHA256 = "";');
-  const digest = createHash("sha256").update(body).digest("hex");
-  return body.replace('const TRIO_GATE_SHA256 = "";', `const TRIO_GATE_SHA256 = "${digest}";`);
-}
-
 export function productGateScript(stack = "node"): string {
   return stampGateScript(
     productGateScriptBody(stack)
-      .replace("/*TRIO_MONOREPO_APPS*/", () => monorepoAppsSource())
+      .replace("/*TRIO_MONOREPO_APPS*/", () => monorepoAppsSource() + "\n" + FONT_EVIDENCE_SOURCE)
       .replace("/*TRIO_CONTRACT_ANALYSIS*/", () => contractAnalysisSource())
       .replace("/*TRIO_TURBOREPO_LAYOUT*/", () => (stack === "nextjs" || stack === "nestjs" ? turborepoLayoutSource() : ""))
       .replace("/*TRIO_PATH_OWNERSHIP*/", () => journeyLocationsSource() + "\n" + policySource() + "\n" + workflowSource() + "\n" + pathOwnershipSource() + "\n" + journeyMatchSource()),
@@ -2297,6 +2247,7 @@ try {
     }
   };
   let playwright;
+  let playwrightEntry = "";
   for (const appRoot of playwrightRoots) {
     for (const name of ["@playwright/test", "playwright"]) {
       const href = checkerEntry(appRoot, name);
@@ -2306,6 +2257,7 @@ try {
         const candidate = loaded.chromium ? loaded : loaded.default;
         if (candidate && candidate.chromium) {
           playwright = candidate;
+          playwrightEntry = href;
           break;
         }
       } catch {}
@@ -2360,15 +2312,10 @@ try {
         const liveProblems = [];
         const liveFail = (message) => { liveProblems.push(message); };
         const mobile = await (await browser.newContext({ viewport: { width: 390, height: 844 } })).newPage();
-        const trioStylesheetRequests = [];
-        mobile.on("response", (seen) => {
-          const url = seen.url();
-          const kind = seen.request().resourceType();
-          if (kind !== "stylesheet" && !/\\.css(?:\\?|$)/.test(url)) return;
-          trioStylesheetRequests.push(url + " status " + String(seen.status()) + " content-type " + (seen.headers()["content-type"] || ""));
-        });
         trioNetworkMonitor(mobile.context(), "http://127.0.0.1:" + port, (message) => trioVisualProblems.push(message));
+        const fontEvidence = trioFontEvidence(mobile, browser, playwright.chromium, playwrightEntry);
         for (const target of trioPageRoutes) {
+          fontEvidence.reset();
           const response = await mobile.goto("http://127.0.0.1:" + port + target.route, { waitUntil: "networkidle" });
           if (response === null || response.status() !== 200) liveFail("Fix: GET " + target.route + " did not return HTTP 200.");
           const contentType = response === null ? "" : (response.headers()["content-type"] || "");
@@ -2399,29 +2346,8 @@ try {
             };
           });
           if (!look.styled) liveFail("Fix: " + target.route + " loads no stylesheet.");
-          if (/times new roman/i.test(look.font)) {
-            liveFail("Fix: " + target.route + " renders in the browser default font Times New Roman. Load app/globals.css with system-ui, -apple-system, sans-serif.");
-            let resolvedFont = "";
-            try {
-              const session = await mobile.context().newCDPSession(mobile);
-              await session.send("DOM.enable");
-              await session.send("CSS.enable");
-              const documentNode = await session.send("DOM.getDocument");
-              const bodyNode = await session.send("DOM.querySelector", { nodeId: documentNode.root.nodeId, selector: "body" });
-              const platformFonts = await session.send("CSS.getPlatformFontsForNode", { nodeId: bodyNode.nodeId });
-              resolvedFont = (platformFonts.fonts || []).map((item) => item.familyName).filter(Boolean).join(", ");
-              await session.detach();
-            } catch {}
-            let playwrightVersion = "";
-            for (const candidate of ["node_modules/playwright/package.json", "node_modules/playwright-core/package.json", "node_modules/@playwright/test/package.json"]) {
-              try {
-                const version = JSON.parse(readFileSync(join(root, candidate), "utf8")).version;
-                if (typeof version === "string" && version !== "") { playwrightVersion = version; break; }
-              } catch {}
-            }
-            const executable = typeof playwright.chromium.executablePath === "function" ? playwright.chromium.executablePath() : "";
-            liveFail("font evidence: computed " + look.font + "; resolved " + (resolvedFont === "" ? "none" : resolvedFont) + "; playwright " + (playwrightVersion === "" ? "unknown" : playwrightVersion) + "; chromium " + browser.version() + " " + executable + "; url " + mobile.url() + "; port " + String(port) + "; stylesheets " + (trioStylesheetRequests.length === 0 ? "none" : trioStylesheetRequests.join(" | ")));
-          }
+          if (/times new roman/i.test(look.font)) liveFail("Fix: " + target.route + " renders in the browser default font Times New Roman. Load app/globals.css with system-ui, -apple-system, sans-serif.");
+          if (/times new roman/i.test(look.font)) console.error(await fontEvidence.collect(look.font));
           if (look.small.length > 0) liveFail("Fix: " + target.route + " has controls shorter than 44px at 390px mobile width: " + look.small.join(", ") + ".");
           if (look.overflow) liveFail("Fix: " + target.route + " overflows horizontally at 390px.");
           await trioAccessibility(mobile, target.route);

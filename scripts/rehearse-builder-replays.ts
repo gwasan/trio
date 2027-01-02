@@ -45,9 +45,10 @@ export async function rehearseBuilderReplays(baseline: string, output?: string) 
 
   const base = cloneBaseline(baseline);
   try {
-    const pre = await preRunProductGate(base);
+    const preOutput: string[] = [];
+    const pre = await preRunProductGate(base, (output) => preOutput.push(output));
     console.log("baseline pre-run", JSON.stringify({ ok: pre.ok, findings: relevant(pre.findings) }));
-    if (!pre.ok) console.log("baseline pre-run output" + String.fromCharCode(10) + pre.findings.join(String.fromCharCode(10)));
+    if (!pre.ok) console.log(["baseline pre-run full output", ...preOutput, "baseline pre-run findings", ...pre.findings].join(String.fromCharCode(10)));
     evidence.baselinePreRun = pre;
     save();
     assert.equal(pre.ok, true, relevant(pre.findings).join(String.fromCharCode(10)));
